@@ -154,9 +154,10 @@ function canonicalJSONString(data: CanonicalRuntimeEvent): string {
 async function normalize(data: RuntimeEvent): Promise<LogEvent | undefined> {
   const canonical = canonicalRuntimeEvent(data);
   if (!canonical) return;
-  const prefix = "./examples/";
   const servicePath = canonical.metadata.service_path ?? "";
-  const functionName = servicePath.startsWith(prefix) ? servicePath.slice(prefix.length) : "";
+  // Production uses an absolute mount; the pinned-runtime verifier uses examples.
+  const prefix = ["/home/deno/functions/", "./examples/"].find((prefix) => servicePath.startsWith(prefix));
+  const functionName = prefix ? servicePath.slice(prefix.length) : "";
   const executionId = canonical.metadata.execution_id ?? "";
   if (functionName === "main" || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(functionName) || !executionId) return;
 

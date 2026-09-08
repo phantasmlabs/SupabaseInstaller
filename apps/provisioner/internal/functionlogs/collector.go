@@ -456,6 +456,21 @@ func (c *Collector) ingest(response http.ResponseWriter, request *http.Request) 
 		http.Error(response, "storage unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	// A successfully validated and stored batch proves the adapter is compatible,
+	// including after a runtime update with a persisted incompatibility status.
+	c.healthMu.Lock()
+	recovered := c.health.Status == "incompatible"
+	if recovered {
+		c.health.Status = "healthy"
+		if c.health.Dropped > 0 {
+			c.health.Status = "dropped"
+		}
+		c.health.Detail = ""
+	}
+	c.healthMu.Unlock()
+	if recovered {
+		_ = c.persistHealth()
+	}
 	response.WriteHeader(http.StatusNoContent)
 }
 

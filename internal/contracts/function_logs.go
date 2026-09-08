@@ -263,10 +263,14 @@ func ParseEdgeRuntimeEvent(raw []byte) (EdgeRuntimeEvent, error) {
 	if err != nil {
 		return EdgeRuntimeEvent{}, incompatibleEvent("invalid timestamp")
 	}
-	const servicePathPrefix = "./examples/"
-	functionName := strings.TrimPrefix(envelope.Metadata.ServicePath, servicePathPrefix)
-	if !strings.HasPrefix(envelope.Metadata.ServicePath, servicePathPrefix) ||
-		functionName == "" || strings.ContainsAny(functionName, `/\\`) ||
+	functionName := ""
+	for _, prefix := range []string{"/home/deno/functions/", "./examples/"} {
+		if strings.HasPrefix(envelope.Metadata.ServicePath, prefix) {
+			functionName = strings.TrimPrefix(envelope.Metadata.ServicePath, prefix)
+			break
+		}
+	}
+	if functionName == "" || strings.ContainsAny(functionName, `/\\`) ||
 		ValidateFunctionName(functionName) != nil {
 		return EdgeRuntimeEvent{}, incompatibleEvent("invalid metadata.service_path")
 	}

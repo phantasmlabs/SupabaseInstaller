@@ -206,3 +206,15 @@ func TestFunctionLogPageJSONIncludesNewerDrainState(t *testing.T) {
 		t.Fatalf("JSON %s missing hasMoreNewer", raw)
 	}
 }
+
+func TestParseEdgeRuntimeEventProductionPath(t *testing.T) {
+	raw, err := os.ReadFile("../templates/manager/function-logs/event-worker/fixtures/log-event.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.ReplaceAll(raw, []byte("./examples/contract-log"), []byte("/home/deno/functions/contract-log"))
+	event, err := ParseEdgeRuntimeEvent(raw)
+	if err != nil || event.FunctionName != "contract-log" {
+		t.Fatalf("production event = %+v, %v", event, err)
+	}
+}

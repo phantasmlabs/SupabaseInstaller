@@ -646,3 +646,24 @@ func TestCollectorSnapshotFailureHealthRecoversWithoutDroppedEvents(t *testing.T
 		t.Fatalf("recovered health=%#v", health)
 	}
 }
+
+func TestCollectorRecoversCompatibilityAfterSuccessfulIngest(t *testing.T) {
+	for _, dropped := range []uint64{0, 3} {
+		t.Run(fmt.Sprint(dropped), func(t *testing.T) {
+			collector, handler := newCollectorTest(t, &collectorStore{}, &bytes.Buffer{}, time.Hour)
+			collector.healthMu.Lock()
+			collector.health = contracts.FunctionLogHealth{Status: "incompatible", Dropped: dropped, Rejected: 2}
+			collector.healthMu.Unlock()
+			if got := requestBatch(t, handler, validBatch(), "application/json").Code; got != http.StatusNoContent {
+				t.Fatal(got)
+			}
+			want := "healthy"
+			if dropped > 0 {
+				want = "dropped"
+			}
+			if got := collector.Health(); got.Status != want || got.Rejected != 2 || got.Dropped != dropped {
+				t.Fatalf("health = %+v", got)
+			}
+		})
+	}
+}
