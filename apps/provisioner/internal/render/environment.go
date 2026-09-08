@@ -371,7 +371,9 @@ func requireRuntimeSecrets(input Input) error {
 }
 
 func storageRegion(storage contracts.StorageConfig) string {
-	if storage.Backend == contracts.StorageBackendR2 && strings.TrimSpace(storage.Region) == "" {
+	// R2 placement hints (for example APAC) are not S3 signing regions.
+	// Override legacy input as well as defaults so it cannot break object uploads.
+	if storage.Backend == contracts.StorageBackendR2 {
 		return "auto"
 	}
 	return storage.Region

@@ -406,7 +406,9 @@ func routeForProxy(slug string, configuration contracts.ProjectConfiguration, se
 }
 
 func storageLocationChanged(before, after contracts.StorageConfig) bool {
-	return before.Backend != after.Backend || before.Bucket != after.Bucket || before.Region != after.Region || before.Endpoint != after.Endpoint || before.AccountID != after.AccountID || before.LocalPath != after.LocalPath
+	// R2 always signs with auto; correcting a legacy region does not move bytes.
+	regionChanged := before.Region != after.Region && !(before.Backend == contracts.StorageBackendR2 && after.Backend == contracts.StorageBackendR2)
+	return before.Backend != after.Backend || before.Bucket != after.Bucket || regionChanged || before.Endpoint != after.Endpoint || before.AccountID != after.AccountID || before.LocalPath != after.LocalPath
 }
 
 // rejectPostgresMajorUpgrade keeps a Compose refresh from mounting an existing

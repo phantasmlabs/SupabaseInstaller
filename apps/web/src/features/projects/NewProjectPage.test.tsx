@@ -821,7 +821,7 @@ it('clears Custom SMTP credentials when its module is disabled while Authenticat
   await waitFor(() => expect(body?.configuration.auth.smtp).toEqual({ enabled: false, host: '', port: 587, username: '', passwordSet: false, password: { action: '' }, senderEmail: '', senderName: '' }))
 })
 
-it('forces R2 path-style and submits the upload limit in bytes', async () => {
+it('forces R2 region and path-style and submits the upload limit in bytes', async () => {
   window.PointerEvent = class extends window.MouseEvent {} as typeof PointerEvent
   let body: any
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -840,6 +840,8 @@ it('forces R2 path-style and submits the upload limit in bytes', async () => {
   await user.click(screen.getByRole('combobox', { name: 'Storage backend' }))
   await user.click(await screen.findByRole('option', { name: 'Cloudflare R2' }))
   expect(screen.queryByText('Force path style')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Region')).toHaveValue('auto')
+  expect(screen.getByLabelText('Region')).toHaveAttribute('readonly')
   await user.type(screen.getByLabelText('Bucket'), 'objects')
   await user.type(screen.getByLabelText('Account ID'), 'abcdef0123456789abcdef0123456789')
   await user.type(screen.getByLabelText('Access key ID'), 'access')
@@ -847,7 +849,7 @@ it('forces R2 path-style and submits the upload limit in bytes', async () => {
   fireEvent.change(screen.getByLabelText('Upload limit (MiB)'), { target: { value: '512' } })
   await user.click(screen.getByRole('button', { name: 'Continue' }))
   await user.click(screen.getByRole('button', { name: 'Install server' }))
-  await waitFor(() => expect(body?.configuration.storage).toMatchObject({ backend: 'r2', forcePathStyle: true, uploadFileSizeLimit: 512 * 1024 * 1024 }))
+  await waitFor(() => expect(body?.configuration.storage).toMatchObject({ backend: 'r2', region: 'auto', forcePathStyle: true, uploadFileSizeLimit: 512 * 1024 * 1024 }))
 })
 
 it('blocks an invalid R2 upload limit instead of preserving the previous bytes', async () => {

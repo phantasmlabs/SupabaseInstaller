@@ -1182,3 +1182,25 @@ func TestRenderServiceSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderR2RegionIgnoresLocationHints(t *testing.T) {
+	for _, region := range []string{"", "auto", "Asia-Pacific (APAC)", "apac", "us-east-1"} {
+		t.Run(region, func(t *testing.T) {
+			cfg := testConfiguration()
+			cfg.Services.Storage = true
+			cfg.Storage = contracts.StorageConfig{Backend: contracts.StorageBackendR2, AccountID: "account", Bucket: "bucket", Region: region}
+			out, err := Project(Input{Slug: "r2-region", APIPort: 18001, Configuration: cfg})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.Env, "\nREGION=auto\n") {
+				t.Errorf("R2 region %q must render as auto", region)
+			}
+		})
+	}
+	for _, backend := range []contracts.StorageBackend{contracts.StorageBackendS3, contracts.StorageBackendAWSS3} {
+		if got := storageRegion(contracts.StorageConfig{Backend: backend, Region: "ap-southeast-1"}); got != "ap-southeast-1" {
+			t.Errorf("%s region changed to %q", backend, got)
+		}
+	}
+}

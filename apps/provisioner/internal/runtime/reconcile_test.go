@@ -1537,3 +1537,35 @@ func mustReadRuntime(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+func TestR2RegionCorrectionDoesNotChangeStorageLocation(t *testing.T) {
+	before := contracts.StorageConfig{Backend: contracts.StorageBackendR2, Bucket: "usepulse", AccountID: "account", Region: "Asia-Pacific (APAC)"}
+	after := before
+	after.Region = "auto"
+	if storageLocationChanged(before, after) {
+		t.Fatal("correcting the R2 signing region must not require an empty bucket")
+	}
+	for _, field := range []string{"bucket", "account", "endpoint", "backend"} {
+		changed := after
+		switch field {
+		case "bucket":
+			changed.Bucket = "other"
+		case "account":
+			changed.AccountID = "other"
+		case "endpoint":
+			changed.Endpoint = "https://other.example.com"
+		case "backend":
+			changed.Backend = contracts.StorageBackendAWSS3
+		}
+		if !storageLocationChanged(before, changed) {
+			t.Errorf("%s change must retain migration protection", field)
+		}
+	}
+	for _, backend := range []contracts.StorageBackend{contracts.StorageBackendS3, contracts.StorageBackendAWSS3} {
+		before.Backend = backend
+		after.Backend = backend
+		if !storageLocationChanged(before, after) {
+			t.Errorf("%s region change must retain migration protection", backend)
+		}
+	}
+}

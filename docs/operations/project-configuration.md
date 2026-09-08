@@ -46,7 +46,15 @@ provider secret recreates Auth; provider credentials are never returned by GET.
 
 Local and S3-compatible backends validate endpoint/protocol and credentials.
 For Cloudflare R2, Manager derives the HTTPS endpoint from the Account ID and
-renders the matching `https` protocol. Storage changes recreate Storage (and
+renders the matching `https` protocol. The S3 API region is always `auto`,
+including when an older configuration contains a placement hint such as
+`Asia-Pacific (APAC)`. R2 bucket placement is managed in Cloudflare and must not
+be used as the S3 API region. The creation and Storage settings forms display
+this region as read-only; saving Storage corrects a legacy stored value.
+Upgrading the installer alone does not recreate existing Storage containers;
+apply the Storage configuration to update their runtime region. Correcting only
+an R2 region does not change the object location and is allowed for non-empty
+buckets. Storage changes recreate Storage (and
 its dependency closure when required). Changing a backend or object-storage
 location is rejected while `storage.objects` is non-empty; migrate object bytes
 out of band before switching the configuration.
