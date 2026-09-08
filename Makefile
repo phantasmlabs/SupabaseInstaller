@@ -1,6 +1,6 @@
 GO_CACHE ?= /tmp/supabase-installer-go-cache
 
-.PHONY: test test-go test-web build lint integration verify-edge-event-worker
+.PHONY: test test-go test-web build lint integration verify-edge-event-worker verify-function-log-pipeline
 
 test: test-go test-web
 
@@ -23,3 +23,6 @@ integration:
 
 verify-edge-event-worker:
 	./scripts/verify-edge-event-worker.sh
+
+verify-function-log-pipeline:
+	GOCACHE=$(GO_CACHE) python3 scripts/verify-function-log-pipeline.py

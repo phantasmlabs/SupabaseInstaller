@@ -667,3 +667,45 @@ func TestCollectorRecoversCompatibilityAfterSuccessfulIngest(t *testing.T) {
 		})
 	}
 }
+
+// A runtime update preserves health.json. Opening the logs page must not be
+// mistaken for a function invocation: only a valid stored callback proves recovery.
+func TestCollectorRestartRecoversPersistedIncompatibilityOnFirstEvent(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "hello"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	healthPath := filepath.Join(t.TempDir(), "health.json")
+	now := time.Now().UTC()
+	reports := []string{"old-runtime-incompatible"}
+	if err := writeHealthSnapshotState(healthPath, contracts.FunctionLogHealth{Status: "incompatible"}, reports, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	collector, err := NewCollector(CollectorOptions{
+		ProjectID: "project", Store: &collectorStore{}, Redactor: &Redactor{},
+		FunctionsRoot: root, HealthPath: healthPath, Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer collector.Close()
+	handler := NewCollectorHandler(collector)
+	if got := collector.Health().Status; got != "incompatible" {
+		t.Fatalf("before callback = %s", got)
+	}
+	bad := validBatch()
+	bad.Events[0].FunctionName = "not-deployed"
+	if got := requestBatch(t, handler, bad, "application/json").Code; got != http.StatusBadRequest {
+		t.Fatal(got)
+	}
+	if got := collector.Health().Status; got != "incompatible" {
+		t.Fatalf("invalid callback cleared failure: %s", got)
+	}
+	if got := requestBatch(t, handler, validBatch(), "application/json").Code; got != http.StatusNoContent {
+		t.Fatal(got)
+	}
+	persisted, ids, valid, err := readHealthSnapshotStateForRestart(healthPath, now)
+	if err != nil || !valid || persisted.Status != "healthy" || persisted.Rejected != 1 || len(ids) != 1 || ids[0] != reports[0] {
+		t.Fatalf("persisted recovery = %+v, reports=%v, valid=%v, err=%v", persisted, ids, valid, err)
+	}
+}

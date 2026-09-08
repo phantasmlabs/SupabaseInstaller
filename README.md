@@ -52,6 +52,14 @@ Save the recovery codes shown by setup because they are displayed only once.
 must decode to exactly 32 bytes and the token must contain at least 32 bytes.
 The checked-in placeholders are rejected at startup.
 
+For a focused Functions logging check, run `make verify-function-log-pipeline`
+with Go, Python 3, Docker, and `supabase/edge-runtime:v1.74.0` available. It runs
+an isolated function and collector, verifies real console events in SQLite,
+and checks recovery from a persisted incompatibility after a runtime update.
+An existing incompatibility is cleared when the first valid function event is
+stored; opening the log viewer alone does not invoke a function. After updating
+the runtime, invoke an existing read-only health endpoint to verify recovery.
+
 For a disposable end-to-end run, execute `scripts/run-acceptance.sh`. It
 creates a fresh control-plane volume and temporary administrator automatically
 (or uses `SUPABASE_MANAGER_E2E_USERNAME` and
