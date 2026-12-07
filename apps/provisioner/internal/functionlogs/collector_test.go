@@ -29,6 +29,66 @@ type collectorStore struct {
 	maintained  chan struct{}
 }
 
+func TestCollectorCleanupRequiresLoopbackAndPublishesProjectScopedResults(t *testing.T) {
+	ctx := context.Background()
+	store := testStore(t, Options{SnapshotInterval: time.Hour})
+	now := time.Now()
+	if err := store.InsertBatch(ctx, []contracts.FunctionLogRecord{
+		record("first", "selected", "demo", now, contracts.FunctionLogLevelInfo, "first"),
+		record("second", "selected", "removed-function", now, contracts.FunctionLogLevelInfo, "second"),
+		record("third", "other", "demo", now, contracts.FunctionLogLevelInfo, "retain this"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(store.snapshotPath)
+	abandoned := filepath.Join(dir, ".function-logs-read-12345.db")
+	retained := filepath.Join(dir, "health.json")
+	for _, path := range []string{abandoned, retained} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := NewCollectorHandler(&Collector{projectID: "selected", store: store, logger: slog.Default()})
+	request := httptest.NewRequest(http.MethodPost, "/internal/v1/cleanup", nil)
+	request.Header.Set("X-Forwarded-For", "127.0.0.1")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("remote cleanup status = %d", response.Code)
+	}
+
+	request.RemoteAddr = "127.0.0.1:1234"
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var result contracts.FunctionLogCleanupResult
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil || response.Code != http.StatusOK || result.DeletedLogs != 2 || result.DeletedSnapshotFiles != 1 {
+		t.Fatalf("cleanup status = %d, result = %+v, error = %v", response.Code, result, err)
+	}
+	if _, err := os.Stat(abandoned); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandoned file remains: %v", err)
+	}
+	if _, err := os.Stat(retained); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := OpenReader(store.snapshotPath, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for _, want := range []struct {
+		project, function string
+		count             int
+	}{{"selected", "demo", 0}, {"selected", "removed-function", 0}, {"other", "demo", 1}} {
+		page, err := reader.Query(ctx, want.project, want.function, contracts.FunctionLogQuery{Limit: 10})
+		if err != nil || len(page.Logs) != want.count {
+			t.Fatalf("query %s/%s has %d records, want %d (error %v)", want.project, want.function, len(page.Logs), want.count, err)
+		}
+	}
+	if err := store.InsertBatch(ctx, []contracts.FunctionLogRecord{record("new", "selected", "demo", now, contracts.FunctionLogLevelInfo, "new")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (s *collectorStore) InsertBatch(_ context.Context, records []contracts.FunctionLogRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -85,6 +85,36 @@ it('starts a stopped server through the Actions menu', async () => {
   expect(screen.getByRole('table')).toHaveAttribute('data-slot', 'table')
 })
 
+it('clears project function logs only after confirmation from the Actions menu', async () => {
+  const mutations: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      mutations.push(String(input))
+      return Response.json({ deletedLogs: 3, deletedSnapshotFiles: 1 })
+    }
+    return Response.json({
+      id: 'bee', name: 'Bee', slug: 'bee', domain: 'bee.example.com', status: 'RUNNING',
+      health: 'HEALTHY', preset: 'LIGHTWEIGHT', services: { functions: true },
+    })
+  }))
+  const user = userEvent.setup()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const logsKey = ['function-logs', 'bee', 'demo']
+  client.setQueryData(logsKey, { logs: ['old log'] })
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects/bee/overview']}><Routes><Route path="/projects/:projectId/overview" element={<OverviewPage />} /></Routes></MemoryRouter></QueryClientProvider>)
+
+  await user.click(await screen.findByRole('button', { name: 'Actions' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Clear function logs' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Clear function logs?' })
+  expect(within(dialog).getByText(/for Bee/)).toBeVisible()
+  expect(mutations).toEqual([])
+  await user.click(within(dialog).getByRole('button', { name: 'Clear logs' }))
+
+  expect(await screen.findByText('Cleared 3 log entries and 1 temporary file.')).toBeVisible()
+  expect(mutations).toEqual(['/api/projects/bee/functions/logs/clear'])
+  expect(client.getQueryData(logsKey)).toBeUndefined()
+})
+
 it('retries a failed server from the Actions menu', async () => {
   let mutationPath = ''
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

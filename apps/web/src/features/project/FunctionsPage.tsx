@@ -26,6 +26,8 @@ const functionStepLabels: Record<string, string> = {
   RESTARTING_FUNCTIONS: 'Restarting Functions service',
   DEPLOY_FUNCTION: 'Finalizing function deployment',
 }
+const maxArchiveMiB = 25
+const maxArchiveBytes = maxArchiveMiB * 1024 * 1024
 
 export function FunctionsPage() {
   const { projectId = '' } = useParams()
@@ -33,6 +35,7 @@ export function FunctionsPage() {
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [archive, setArchive] = useState<File | null>(null)
+  const [archiveError, setArchiveError] = useState('')
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const [deleteName, setDeleteName] = useState<string | null>(null)
   const [activeOperationId, setActiveOperationId] = useState<string | null>(null)
@@ -87,7 +90,19 @@ export function FunctionsPage() {
   })
   const clearArchive = () => {
     setArchive(null)
+    setArchiveError('')
     if (archiveInputRef.current) archiveInputRef.current.value = ''
+  }
+  const selectArchive = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files?.[0] ?? null
+    if (selected && selected.size > maxArchiveBytes) {
+      clearArchive()
+      setArchiveError(`Choose a ZIP file of ${maxArchiveMiB} MiB or less.`)
+      return
+    }
+    setArchiveError('')
+    setArchive(selected)
+    if (selected && !name) setName(selected.name.replace(/\.zip$/i, ''))
   }
   if (functions.isLoading) return <main className="page">Loading functions…</main>
   if (functions.error) return <main className="page"><Alert variant="destructive">{functions.error.message}</Alert></main>
@@ -115,7 +130,15 @@ export function FunctionsPage() {
           <DialogHeader><DialogTitle>Deploy a function</DialogTitle><DialogDescription>Upload a ZIP archive to deploy an Edge Function to this project.</DialogDescription></DialogHeader>
           <div className="grid gap-6">
             <div className="grid gap-2"><Label htmlFor="function-name">Function name</Label><Input id="function-name" placeholder="Give your function a name..." value={name} onChange={(event) => setName(event.target.value)} /><p className="text-xs text-muted-foreground">This name is used in the function URL.</p></div>
-            <div className="grid gap-3"><div className="grid gap-1"><Label htmlFor="function-archive">Function ZIP file</Label><p className="text-xs text-muted-foreground">The archive must include <code>index.ts</code> at its root or in the requested function directory.</p></div><Input ref={archiveInputRef} id="function-archive" className="sr-only" type="file" accept=".zip,application/zip" onChange={(event) => { const selected = event.target.files?.[0] ?? null; setArchive(selected); if (selected && !name) setName(selected.name.replace(/\.zip$/i, '')) }} />{archive ? <Card className="border-border shadow-none"><CardContent className="flex items-center gap-3 px-3 py-3"><FileArchive className="size-5 text-muted-foreground" /><div className="min-w-0 flex-1"><p className="truncate text-sm">{archive.name}</p><p className="text-xs text-muted-foreground">ZIP archive ready to deploy</p></div><Button type="button" size="icon-sm" variant="ghost" aria-label="Remove ZIP file" onClick={clearArchive}><X /></Button></CardContent></Card> : <Button type="button" variant="outline" className="w-full justify-center border-dashed" onClick={() => archiveInputRef.current?.click()}><Upload />Choose ZIP file</Button>}</div>
+            <div className="grid gap-3">
+              <div className="grid gap-1">
+                <Label htmlFor="function-archive">Function ZIP file</Label>
+                <p id="function-archive-help" className="text-xs text-muted-foreground">Maximum {maxArchiveMiB} MiB. Include <code>index.ts</code> at the root or in the requested function directory.</p>
+              </div>
+              <Input ref={archiveInputRef} id="function-archive" className="sr-only" type="file" accept=".zip,application/zip" aria-invalid={Boolean(archiveError)} aria-describedby={archiveError ? 'function-archive-help function-archive-error' : 'function-archive-help'} onChange={selectArchive} />
+              {archiveError && <p id="function-archive-error" role="alert" className="text-sm text-destructive">{archiveError}</p>}
+              {archive ? <Card className="border-border shadow-none"><CardContent className="flex items-center gap-3 px-3 py-3"><FileArchive className="size-5 text-muted-foreground" /><div className="min-w-0 flex-1"><p className="truncate text-sm">{archive.name}</p><p className="text-xs text-muted-foreground">ZIP archive ready to deploy</p></div><Button type="button" size="icon-sm" variant="ghost" aria-label="Remove ZIP file" onClick={clearArchive}><X /></Button></CardContent></Card> : <Button type="button" variant="outline" className="w-full justify-center border-dashed" onClick={() => archiveInputRef.current?.click()}><Upload />Choose ZIP file</Button>}
+            </div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setDeployDialogOpen(false)}>Cancel</Button><Button onClick={() => upload.mutate()} disabled={!enabled || upload.isPending || operationInProgress || !archive || !name.trim()}><Upload />Deploy function</Button></DialogFooter>
         </>}

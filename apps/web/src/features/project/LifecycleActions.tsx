@@ -1,14 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
-import { ChevronDown, Pause, Play, RefreshCw, RotateCw, Trash2 } from 'lucide-react'
+import { ChevronDown, Eraser, Pause, Play, RefreshCw, RotateCw, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { apiFetch } from '../../api/client'
-import type { Project } from '../../api/types'
+import type { FunctionLogCleanupResult, Project } from '../../api/types'
 import { toast } from 'sonner'
 import { DeleteProjectDialog } from './DeleteProjectDialog'
 import { Button } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 type LifecycleAction = 'start' | 'stop' | 'restart'
@@ -32,6 +33,7 @@ export function LifecycleActions({ project, onSyncOfficialRuntime }: { project: 
   const queryClient = useQueryClient()
   const [message, setMessage] = useState('')
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
   const lifecycle = useMutation({
     mutationFn: (action: LifecycleAction) => apiFetch<{ projectId: string; operationId: string }>(`/api/projects/${project.id}/${action}`, { method: 'POST' }),
     onMutate: (action) => setMessage(actionLabels[action]),
@@ -55,6 +57,16 @@ export function LifecycleActions({ project, onSyncOfficialRuntime }: { project: 
     },
     onError: (error) => toast.error(error.message),
   })
+  const cleanup = useMutation({
+    mutationFn: () => apiFetch<FunctionLogCleanupResult>(`/api/projects/${encodeURIComponent(project.id)}/functions/logs/clear`, { method: 'POST' }),
+    onSuccess: ({ deletedLogs, deletedSnapshotFiles }) => {
+      queryClient.removeQueries({ queryKey: ['function-logs', project.id] })
+      const logs = `${deletedLogs.toLocaleString()} log ${deletedLogs === 1 ? 'entry' : 'entries'}`
+      const files = `${deletedSnapshotFiles.toLocaleString()} temporary ${deletedSnapshotFiles === 1 ? 'file' : 'files'}`
+      setMessage(`Cleared ${logs} and ${files}.`)
+      setCleanupOpen(false)
+    },
+  })
 
   return (
     <div className="lifecycle-wrap">
@@ -71,6 +83,10 @@ export function LifecycleActions({ project, onSyncOfficialRuntime }: { project: 
               <DropdownMenuItem disabled={lifecycle.isPending} onClick={() => lifecycle.mutate('restart')}><RotateCw /> {lifecycle.isPending ? 'Restarting Project…' : 'Restart Project'}</DropdownMenuItem>
             </>}
             {onSyncOfficialRuntime && <DropdownMenuItem onClick={onSyncOfficialRuntime}><RefreshCw /> Update Supabase runtime</DropdownMenuItem>}
+            <DropdownMenuItem disabled={!project.services.functions || cleanup.isPending} onClick={() => {
+              cleanup.reset()
+              setCleanupOpen(true)
+            }}><Eraser /> Clear function logs</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => setDeleteOpen(true)}><Trash2 /> Delete Project</DropdownMenuItem>
           </DropdownMenuContent>
@@ -78,6 +94,19 @@ export function LifecycleActions({ project, onSyncOfficialRuntime }: { project: 
       </div>
       {message && <span className="action-status" role="status">{message}</span>}
       {(lifecycle.error || retry.error || remove.error) && <Alert variant="destructive">{(lifecycle.error ?? retry.error ?? remove.error)?.message}</Alert>}
+      <AlertDialog open={cleanupOpen} onOpenChange={(open) => { if (!cleanup.isPending) setCleanupOpen(open) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear function logs?</AlertDialogTitle>
+            <AlertDialogDescription>This permanently deletes retained Edge Function logs and leftover log snapshot files for {project.name}. The log collector must be running and will continue collecting new events.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {cleanup.error && <Alert variant="destructive">{cleanup.error.message}</Alert>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cleanup.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={cleanup.isPending} onClick={() => cleanup.mutate()}>{cleanup.isPending ? 'Clearing…' : 'Clear logs'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <DeleteProjectDialog project={project} open={deleteOpen} busy={remove.isPending} onClose={() => setDeleteOpen(false)} onDelete={(mode, confirmation) => remove.mutate({ mode, confirmation })} />
     </div>
   )

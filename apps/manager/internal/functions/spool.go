@@ -8,9 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-)
 
-const maxArchiveBytes = 20 << 20
+	"supabase-manager/internal/contracts"
+)
 
 var operationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
@@ -40,14 +40,14 @@ func (s *Spool) Store(operationID string, source io.Reader) (string, string, err
 		return "", "", err
 	}
 	hash := sha256.New()
-	count, err := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(source, maxArchiveBytes+1))
+	count, err := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(source, contracts.MaxFunctionArchiveBytes+1))
 	if err != nil {
 		_ = temporary.Close()
 		return "", "", err
 	}
-	if count > maxArchiveBytes {
+	if count > contracts.MaxFunctionArchiveBytes {
 		_ = temporary.Close()
-		return "", "", fmt.Errorf("function archive exceeds 20 MiB")
+		return "", "", fmt.Errorf("function archive exceeds %d MiB", contracts.MaxFunctionArchiveMiB)
 	}
 	if err := temporary.Sync(); err != nil {
 		_ = temporary.Close()

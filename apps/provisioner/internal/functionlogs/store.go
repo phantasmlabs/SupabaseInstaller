@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +28,10 @@ const (
 	capacityDeleteBatch     = 256
 	incrementalVacuumPages  = 256
 	defaultSnapshotInterval = 5 * time.Second
+	snapshotTempPattern     = ".function-logs-read-*.db"
 )
+
+var abandonedSnapshotName = regexp.MustCompile(`^\.function-logs-read-[0-9]+\.db(-journal)?$`)
 
 type Options struct {
 	Now              func() time.Time
@@ -53,6 +57,7 @@ type Store struct {
 	publishSnapshot     func(context.Context) error
 	snapshotInterval    time.Duration
 	dirty               chan struct{}
+	cleanupRequest      chan snapshotCleanupRequest
 	closeRequest        chan snapshotCloseRequest
 	publisherDone       chan struct{}
 	dbCloseOnce         sync.Once
@@ -75,6 +80,17 @@ type Store struct {
 type snapshotCloseRequest struct {
 	ctx    context.Context
 	result chan error
+}
+
+type snapshotCleanupRequest struct {
+	ctx       context.Context
+	projectID string
+	result    chan snapshotCleanupResult
+}
+
+type snapshotCleanupResult struct {
+	cleanup contracts.FunctionLogCleanupResult
+	err     error
 }
 
 type snapshotPublishHooks struct {
@@ -148,6 +164,7 @@ func Open(path string, options Options) (*Store, error) {
 		return nil, fmt.Errorf("publish initial function log snapshot: %w", err)
 	}
 	store.dirty = make(chan struct{}, 1)
+	store.cleanupRequest = make(chan snapshotCleanupRequest)
 	store.closeRequest = make(chan snapshotCloseRequest)
 	store.publisherDone = make(chan struct{})
 	go store.runSnapshotPublisher()
@@ -240,6 +257,9 @@ func (s *Store) runSnapshotPublisher() {
 		case <-timerC:
 			timer = nil
 			timerC = nil
+			if !s.needsSnapshot() {
+				continue
+			}
 			err := s.publishAndRecord(context.Background())
 			if err != nil {
 				backoff = nextBackoff(backoff)
@@ -250,6 +270,9 @@ func (s *Store) runSnapshotPublisher() {
 				timer = time.NewTimer(backoff)
 				timerC = timer.C
 			}
+		case request := <-s.cleanupRequest:
+			cleanup, err := s.cleanProjectLogs(request.ctx, request.projectID)
+			request.result <- snapshotCleanupResult{cleanup: cleanup, err: err}
 		case request := <-s.closeRequest:
 			if timer != nil {
 				timer.Stop()
@@ -294,7 +317,7 @@ func (s *Store) publishReadSnapshot(ctx context.Context) (bool, error) {
 		err := s.publishSnapshot(ctx)
 		return err == nil, err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(s.snapshotPath), ".function-logs-read-*.db")
+	temp, err := os.CreateTemp(filepath.Dir(s.snapshotPath), snapshotTempPattern)
 	if err != nil {
 		return false, err
 	}
@@ -671,6 +694,88 @@ func (s *Store) Maintain(ctx context.Context) error {
 		}
 		mutated = true
 	}
+}
+
+// ClearProject removes the project's retained events and publishes the new
+// read snapshot before reporting success. The collector remains the sole writer.
+func (s *Store) ClearProject(ctx context.Context, projectID string) (contracts.FunctionLogCleanupResult, error) {
+	var result contracts.FunctionLogCleanupResult
+	if projectID == "" || s.cleanupRequest == nil {
+		return result, errors.New("function log cleanup requires a project and a writable store")
+	}
+	select {
+	case <-s.maintenanceToken:
+		defer func() { s.maintenanceToken <- struct{}{} }()
+	case <-ctx.Done():
+		return result, ctx.Err()
+	}
+	if err := s.beginOperation(); err != nil {
+		return result, err
+	}
+	defer s.lifecycleMu.RUnlock()
+
+	// The publisher serializes snapshot replacement and temp-file removal
+	// so cleanup cannot remove a file still being written by VACUUM INTO.
+	request := snapshotCleanupRequest{ctx: ctx, projectID: projectID, result: make(chan snapshotCleanupResult, 1)}
+	select {
+	case s.cleanupRequest <- request:
+	case <-ctx.Done():
+		return result, ctx.Err()
+	}
+	select {
+	case response := <-request.result:
+		return response.cleanup, response.err
+	case <-ctx.Done():
+		return result, ctx.Err()
+	}
+}
+
+func (s *Store) cleanProjectLogs(ctx context.Context, projectID string) (contracts.FunctionLogCleanupResult, error) {
+	var result contracts.FunctionLogCleanupResult
+	deleted, err := s.removeAbandonedSnapshots(ctx)
+	result.DeletedSnapshotFiles = deleted
+	if err != nil {
+		return result, err
+	}
+	rows, err := s.db.ExecContext(ctx, `DELETE FROM function_logs WHERE project_id = ?`, projectID)
+	if err != nil {
+		return result, err
+	}
+	s.markCommitted()
+	result.DeletedLogs, err = rows.RowsAffected()
+	if err != nil {
+		return result, err
+	}
+	if err := s.publishAndRecord(ctx); err != nil {
+		return result, err
+	}
+	_, err = s.db.ExecContext(ctx, `PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE)`)
+	return result, err
+}
+
+func (s *Store) removeAbandonedSnapshots(ctx context.Context) (int, error) {
+	dir := filepath.Dir(s.snapshotPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	var deleted int
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return deleted, err
+		}
+		if !entry.Type().IsRegular() || !abandonedSnapshotName.MatchString(entry.Name()) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return deleted, err
+		}
+		deleted++
+	}
+	return deleted, nil
 }
 
 // databaseUsageBytes measures live database pages rather than physical file

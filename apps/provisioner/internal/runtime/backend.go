@@ -203,6 +203,31 @@ func (backend *Backend) FunctionLogs(ctx context.Context, slug, name string, que
 	return page, nil
 }
 
+func (backend *Backend) ClearFunctionLogs(ctx context.Context, slug string) (contracts.FunctionLogCleanupResult, error) {
+	runtime, err := backend.projectFS.CurrentRuntimeFiles(slug)
+	if err != nil {
+		return contracts.FunctionLogCleanupResult{}, err
+	}
+	logDirectory, err := backend.projectFS.OpenFunctionLogDirectory(slug)
+	if errors.Is(err, os.ErrNotExist) {
+		return contracts.FunctionLogCleanupResult{}, nil
+	}
+	if err != nil {
+		return contracts.FunctionLogCleanupResult{}, err
+	}
+	_ = logDirectory.Close()
+	runner, ok := backend.runner.(interface {
+		ClearFunctionLogs(context.Context, compose.ProjectRef) (contracts.FunctionLogCleanupResult, error)
+	})
+	if !ok {
+		return contracts.FunctionLogCleanupResult{}, contracts.ErrFunctionLogsUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	project := compose.ProjectRef{Slug: slug, Dir: runtime.ProjectDir, ComposeFile: runtime.ComposeFile, EnvFile: runtime.EnvFile}
+	return runner.ClearFunctionLogs(ctx, project)
+}
+
 func (backend *Backend) RollbackFunction(ctx context.Context, request contracts.FunctionOperationRequest) (contracts.FunctionDeploymentResult, error) {
 	if request.Slug == "" {
 		return contracts.FunctionDeploymentResult{}, fmt.Errorf("server slug is required")

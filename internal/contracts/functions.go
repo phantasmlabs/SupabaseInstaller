@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+const MaxFunctionArchiveMiB = 25
+const MaxFunctionArchiveBytes = MaxFunctionArchiveMiB << 20
+
 type DeployFunctionRequest struct {
 	ProjectID   string    `json:"projectId"`
 	Slug        string    `json:"slug"`

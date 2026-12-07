@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -29,6 +30,7 @@ func RegisterFunctionsRoutes(mux *http.ServeMux, options FunctionsOptions) {
 	h := functionHandlers{service: options.Service, projects: options.Projects}
 	mux.HandleFunc("GET /api/projects/{id}/functions", h.list)
 	mux.HandleFunc("GET /api/projects/{id}/functions/{name}/logs", h.logs)
+	mux.HandleFunc("POST /api/projects/{id}/functions/logs/clear", h.clearLogs)
 	mux.HandleFunc("POST /api/projects/{id}/functions/{name}", h.deploy)
 	mux.HandleFunc("POST /api/projects/{id}/functions/{name}/deploy", h.deploy)
 	mux.HandleFunc("POST /api/projects/{id}/functions/{name}/rollback", h.rollback)
@@ -68,6 +70,19 @@ func (h functionHandlers) logs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
+func (h functionHandlers) clearLogs(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.getProject(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.service.ClearFunctionLogs(r.Context(), p)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "FUNCTION_LOG_CLEANUP_FAILED", "Unable to finish clearing logs. Make sure the project's function log collector is running and up to date.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 type functionHandlers struct {
 	service  *managerfunctions.Service
 	projects *project.Service
@@ -99,7 +114,7 @@ func (h functionHandlers) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"functions": items, "enabled": p.Services.Functions})
 }
 
-const maxFunctionUpload = 20 << 20
+const maxFunctionUploadRequest = contracts.MaxFunctionArchiveBytes + (64 << 10)
 
 func (h functionHandlers) deploy(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -111,17 +126,27 @@ func (h functionHandlers) deploy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxFunctionUpload+1024)
-	if err := r.ParseMultipartForm(maxFunctionUpload + 1024); err != nil {
-		writeError(w, http.StatusRequestEntityTooLarge, "FUNCTION_UPLOAD_TOO_LARGE", "Function ZIP is too large or invalid")
+	r.Body = http.MaxBytesReader(w, r.Body, maxFunctionUploadRequest)
+	if err := r.ParseMultipartForm(contracts.MaxFunctionArchiveBytes); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeFunctionUploadTooLarge(w)
+			return
+		}
+		writeError(w, http.StatusBadRequest, "INVALID_FUNCTION_ARCHIVE", "Upload a ZIP archive as multipart form data")
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("archive")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "FUNCTION_ARCHIVE_REQUIRED", "Upload a ZIP archive in the archive field")
 		return
 	}
 	defer file.Close()
+	if header.Size > contracts.MaxFunctionArchiveBytes {
+		writeFunctionUploadTooLarge(w)
+		return
+	}
 	if !strings.EqualFold(filepath.Ext(header.Filename), ".zip") {
 		writeError(w, http.StatusBadRequest, "FUNCTION_ARCHIVE_REQUIRED", "Upload a .zip archive")
 		return
@@ -137,6 +162,10 @@ func (h functionHandlers) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	h.runAsync(p, queued)
 	writeJSON(w, http.StatusAccepted, map[string]string{"projectId": p.ID, "operationId": queued.ID})
+}
+
+func writeFunctionUploadTooLarge(w http.ResponseWriter) {
+	writeError(w, http.StatusRequestEntityTooLarge, "FUNCTION_UPLOAD_TOO_LARGE", fmt.Sprintf("Function ZIP must be %d MiB or smaller", contracts.MaxFunctionArchiveMiB))
 }
 
 func (h functionHandlers) rollback(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ package compose
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"supabase-manager/apps/provisioner/internal/redact"
+	"supabase-manager/internal/contracts"
 )
 
 type ProjectRef struct {
@@ -226,6 +228,21 @@ func NewRunner(executor Executor) *Runner {
 
 func (r *Runner) Pull(ctx context.Context, project ProjectRef) error {
 	return r.run(ctx, project, "pull")
+}
+
+func (r *Runner) ClearFunctionLogs(ctx context.Context, project ProjectRef) (contracts.FunctionLogCleanupResult, error) {
+	args := append(r.baseArgs(project), "exec", "-T", "function-log-collector",
+		"wget", "-qO-", "--no-proxy", "--timeout=50", "--tries=1", "--max-redirect=0", "--post-data=cleanup",
+		"http://127.0.0.1:8081/internal/v1/cleanup")
+	output, err := r.executor.Run(ctx, "docker", args, nil)
+	if err != nil {
+		return contracts.FunctionLogCleanupResult{}, fmt.Errorf("call function log collector: %w", err)
+	}
+	var result contracts.FunctionLogCleanupResult
+	if err := json.Unmarshal(output, &result); err != nil {
+		return contracts.FunctionLogCleanupResult{}, errors.New("invalid function log cleanup response")
+	}
+	return result, nil
 }
 
 func (r *Runner) UpDatabase(ctx context.Context, project ProjectRef) error {

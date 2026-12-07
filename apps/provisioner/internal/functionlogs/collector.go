@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -304,11 +305,41 @@ func NewCollectorHandler(collector *Collector) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/v1/events", collector.ingest)
 	mux.HandleFunc("POST /internal/v1/status", collector.reportAdapterStatus)
+	mux.HandleFunc("POST /internal/v1/cleanup", collector.clearLogs)
 	mux.HandleFunc("GET /health/live", func(response http.ResponseWriter, _ *http.Request) {
 		response.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(response).Encode(map[string]string{"status": "live"})
 	})
 	return mux
+}
+
+func (c *Collector) clearLogs(response http.ResponseWriter, request *http.Request) {
+	// Provisioner calls this from inside the collector container. The event
+	// worker and other services can reach the collector over the Docker network.
+	host, _, err := net.SplitHostPort(request.RemoteAddr)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		http.Error(response, "cleanup requires a local connection", http.StatusForbidden)
+		return
+	}
+	store, ok := c.store.(interface {
+		ClearProject(context.Context, string) (contracts.FunctionLogCleanupResult, error)
+	})
+	if !ok {
+		http.Error(response, "log cleanup is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	const cleanupTimeout = 40 * time.Second
+	_ = http.NewResponseController(response).SetWriteDeadline(time.Now().Add(cleanupTimeout + 5*time.Second))
+	ctx, cancel := context.WithTimeout(request.Context(), cleanupTimeout)
+	defer cancel()
+	result, err := store.ClearProject(ctx, c.projectID)
+	if err != nil {
+		c.logger.Error("function log cleanup failed", "error", err)
+		http.Error(response, "log cleanup failed", http.StatusInternalServerError)
+		return
+	}
+	response.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(response).Encode(result)
 }
 
 type adapterStatusReport struct {

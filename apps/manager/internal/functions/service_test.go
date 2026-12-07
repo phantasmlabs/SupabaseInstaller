@@ -124,6 +124,9 @@ func (f *serviceProvisionerFake) FunctionLogs(_ context.Context, _ string, name 
 	f.name = name
 	return f.logs, f.err
 }
+func (*serviceProvisionerFake) ClearFunctionLogs(context.Context, string) (contracts.FunctionLogCleanupResult, error) {
+	return contracts.FunctionLogCleanupResult{}, nil
+}
 func (f *serviceProvisionerFake) RollbackFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error) {
 	return contracts.FunctionDeploymentResult{}, f.err
 }

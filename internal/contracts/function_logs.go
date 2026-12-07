@@ -61,6 +61,11 @@ type FunctionLogPage struct {
 	ServerTime   time.Time           `json:"serverTime"`
 }
 
+type FunctionLogCleanupResult struct {
+	DeletedLogs          int64 `json:"deletedLogs"`
+	DeletedSnapshotFiles int   `json:"deletedSnapshotFiles"`
+}
+
 var ErrFunctionNotFound = errors.New("function not found")
 var ErrFunctionLogsUnavailable = errors.New("function logs unavailable")
 

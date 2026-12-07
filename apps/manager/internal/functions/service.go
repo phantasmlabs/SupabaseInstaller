@@ -109,6 +109,13 @@ func (s *Service) FunctionLogs(ctx context.Context, p contracts.Project, name st
 	return page, nil
 }
 
+func (s *Service) ClearFunctionLogs(ctx context.Context, p contracts.Project) (contracts.FunctionLogCleanupResult, error) {
+	if s.provisioner == nil {
+		return contracts.FunctionLogCleanupResult{}, errors.New("functions service is unavailable")
+	}
+	return s.provisioner.ClearFunctionLogs(ctx, p.Slug)
+}
+
 func (s *Service) queueAction(ctx context.Context, p contracts.Project, name string, typ contracts.OperationType) (operation.Operation, error) {
 	if err := contracts.ValidateFunctionName(name); err != nil {
 		return operation.Operation{}, err

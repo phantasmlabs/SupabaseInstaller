@@ -93,6 +93,12 @@ fallback: this preserves exact attribution to functions deployed through the
 Manager. Existing servers must be reconciled once after upgrading so their
 rendered runtime gains the collector and Edge Runtime event-worker wiring.
 
+Use **Overview > Actions > Clear function logs** to permanently delete the
+project's retained Edge Function logs and leftover log snapshot files. The
+collector must be running and continues to accept new events during cleanup.
+After upgrading the Manager and Provisioner, use **Update Supabase runtime**
+to recreate existing collectors with cleanup support.
+
 The health value shown with function logs has these meanings:
 
 - `healthy`: the collector is accepting and persisting events.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -39,6 +40,9 @@ type functionListBackend interface {
 }
 type functionLogsBackend interface {
 	FunctionLogs(context.Context, string, string, contracts.FunctionLogQuery) (contracts.FunctionLogPage, error)
+}
+type functionLogCleanupBackend interface {
+	ClearFunctionLogs(context.Context, string) (contracts.FunctionLogCleanupResult, error)
 }
 type functionRollbackBackend interface {
 	RollbackFunction(context.Context, contracts.FunctionOperationRequest) (contracts.FunctionDeploymentResult, error)
@@ -87,6 +91,7 @@ func New(options Options) http.Handler {
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/{name}/deploy", service.deployFunction)
 	private.HandleFunc("GET /internal/v1/projects/{slug}/functions", service.listFunctions)
 	private.HandleFunc("GET /internal/v1/projects/{slug}/functions/{name}/logs", service.functionLogs)
+	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/logs/clear", service.clearFunctionLogs)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/{name}/rollback", service.rollbackFunction)
 	private.HandleFunc("DELETE /internal/v1/projects/{slug}/functions/{name}", service.deleteFunction)
 	private.HandleFunc("GET /internal/v1/host/resources", service.hostResources)
@@ -131,6 +136,22 @@ func (s *server) functionLogs(response http.ResponseWriter, request *http.Reques
 	writeJSON(response, http.StatusOK, page)
 }
 
+func (s *server) clearFunctionLogs(response http.ResponseWriter, request *http.Request) {
+	backend, ok := s.backend.(functionLogCleanupBackend)
+	if !ok {
+		writeError(response, http.StatusServiceUnavailable, "FUNCTION_LOG_CLEANUP_FAILED", "Function log cleanup is unavailable")
+		return
+	}
+	slug := request.PathValue("slug")
+	result, err := backend.ClearFunctionLogs(request.Context(), slug)
+	if err != nil {
+		s.logger.Error("function log cleanup failed", "slug", slug)
+		writeError(response, http.StatusBadGateway, "FUNCTION_LOG_CLEANUP_FAILED", "Unable to finish clearing function logs")
+		return
+	}
+	writeJSON(response, http.StatusOK, result)
+}
+
 func (s *server) deployFunction(response http.ResponseWriter, request *http.Request) {
 	backend, ok := s.backend.(functionDeploymentBackend)
 	if !ok {
@@ -147,9 +168,18 @@ func (s *server) deployFunction(response http.ResponseWriter, request *http.Requ
 		writeError(response, http.StatusBadRequest, "INVALID_FUNCTION_ARCHIVE", "Function archive must be a ZIP")
 		return
 	}
-	request.Body = http.MaxBytesReader(response, request.Body, 20<<20)
+	if request.ContentLength > contracts.MaxFunctionArchiveBytes {
+		writeFunctionArchiveTooLarge(response)
+		return
+	}
+	request.Body = http.MaxBytesReader(response, request.Body, contracts.MaxFunctionArchiveBytes)
 	result, err := backend.DeployFunction(request.Context(), contracts.DeployFunctionRequest{Slug: request.PathValue("slug"), Name: name, OperationID: operationID, Archive: request.Body})
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeFunctionArchiveTooLarge(response)
+			return
+		}
 		failure := deployFunctionFailureEnvelope(err)
 		s.logger.Error("function deployment failed", "slug", request.PathValue("slug"), "function", name, "operation_id", operationID, "error", failure.Diagnostic)
 		if result.RolledBack {
@@ -162,6 +192,10 @@ func (s *server) deployFunction(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	writeJSON(response, http.StatusOK, result)
+}
+
+func writeFunctionArchiveTooLarge(response http.ResponseWriter) {
+	writeError(response, http.StatusRequestEntityTooLarge, "FUNCTION_UPLOAD_TOO_LARGE", fmt.Sprintf("Function ZIP must be %d MiB or smaller", contracts.MaxFunctionArchiveMiB))
 }
 
 func (s *server) listFunctions(response http.ResponseWriter, request *http.Request) {

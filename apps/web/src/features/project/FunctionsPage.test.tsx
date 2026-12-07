@@ -95,6 +95,27 @@ it('opens the deployment dialog from the page header', async () => {
   expect(screen.getByRole('button', { name: 'Choose ZIP file' })).toBeVisible()
 })
 
+it('accepts a 25 MiB ZIP and rejects an archive one byte larger', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ functions: [], enabled: true })))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/projects/bee/functions']}><Routes><Route path="/projects/:projectId/functions" element={<FunctionsPage />} /></Routes></MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Deploy a new function' }))
+  const input = screen.getByLabelText('Function ZIP file')
+  const deploy = screen.getByRole('button', { name: 'Deploy function' })
+  const makeFile = (size: number) => {
+    const file = new File([], 'demo.zip', { type: 'application/zip' })
+    Object.defineProperty(file, 'size', { value: size })
+    return file
+  }
+  await user.upload(input, makeFile(25 * 1024 * 1024 + 1))
+  expect(screen.getByRole('alert')).toHaveTextContent('25 MiB or less')
+  expect(deploy).toBeDisabled()
+
+  await user.upload(input, makeFile(25 * 1024 * 1024))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(deploy).toBeEnabled()
+})
+
 it('opens the deployment dialog with the selected managed function name', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     if (String(input) === '/api/projects/bee/functions') return new Response(JSON.stringify({ functions: [{ name: 'hello-world', current: { sha256: 'abcdef1234567890', operationId: 'op-deploy', deployedAt: '2026-08-31T00:00:00Z' } }], enabled: true }), { status: 200, headers: { 'Content-Type': 'application/json' } })

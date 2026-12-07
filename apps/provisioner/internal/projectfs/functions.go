@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	maxFunctionArchiveBytes   = 20 << 20
 	maxFunctionExtractedBytes = 100 << 20
 	maxFunctionFiles          = 500
-	maxFunctionFileBytes      = 20 << 20
+	maxFunctionFileBytes      = contracts.MaxFunctionArchiveBytes
 )
 
 var operationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -196,12 +195,12 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 	if !operationIDPattern.MatchString(operationID) {
 		return FunctionReleaseStage{}, fmt.Errorf("invalid function operation id")
 	}
-	contents, err := io.ReadAll(io.LimitReader(archive, maxFunctionArchiveBytes+1))
+	contents, err := io.ReadAll(io.LimitReader(archive, contracts.MaxFunctionArchiveBytes+1))
 	if err != nil {
 		return FunctionReleaseStage{}, archiveIngestionError(fmt.Errorf("read function archive: %w", err))
 	}
-	if len(contents) > maxFunctionArchiveBytes {
-		return FunctionReleaseStage{}, archiveIngestionError(fmt.Errorf("function archive exceeds 20 MiB"))
+	if len(contents) > contracts.MaxFunctionArchiveBytes {
+		return FunctionReleaseStage{}, archiveIngestionError(fmt.Errorf("function archive exceeds %d MiB", contracts.MaxFunctionArchiveMiB))
 	}
 	reader, err := zip.NewReader(bytes.NewReader(contents), int64(len(contents)))
 	if err != nil {
@@ -273,7 +272,7 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 		}
 		paths[clean] = struct{}{}
 		if item.UncompressedSize64 > maxFunctionFileBytes {
-			return fail(archiveIngestionError(fmt.Errorf("function archive file exceeds 20 MiB")))
+			return fail(archiveIngestionError(fmt.Errorf("function archive file exceeds %d MiB", maxFunctionFileBytes>>20)))
 		}
 		if !isDirectory && clean == "index.ts" {
 			hasIndex = true
@@ -295,7 +294,7 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 			return fail(archiveIngestionError(fmt.Errorf("close function archive entry: %w", sourceCloseErr)))
 		}
 		if len(contents) > maxFunctionFileBytes {
-			return fail(archiveIngestionError(fmt.Errorf("function archive file exceeds 20 MiB")))
+			return fail(archiveIngestionError(fmt.Errorf("function archive file exceeds %d MiB", maxFunctionFileBytes>>20)))
 		}
 		copied := int64(len(contents))
 		if err := r.writeFunctionArchiveEntry(output, contents); err != nil {

@@ -38,6 +38,10 @@ func (f *logsProvisionerFake) FunctionLogs(_ context.Context, slug, name string,
 	f.slug, f.name, f.query = slug, name, query
 	return f.page, f.err
 }
+func (f *logsProvisionerFake) ClearFunctionLogs(_ context.Context, slug string) (contracts.FunctionLogCleanupResult, error) {
+	f.slug = slug
+	return contracts.FunctionLogCleanupResult{DeletedLogs: 3, DeletedSnapshotFiles: 1}, f.err
+}
 func (*logsProvisionerFake) RollbackFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error) {
 	return contracts.FunctionDeploymentResult{}, nil
 }
@@ -134,5 +138,14 @@ func TestFunctionLogsPublicRouteUsesSelectedProjectsSlug(t *testing.T) {
 	logsHandler(t, fake).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/projects/p-2/functions/demo/logs", nil))
 	if response.Code != http.StatusOK || fake.slug != "wasp" {
 		t.Fatalf("status/slug = %d/%q", response.Code, fake.slug)
+	}
+}
+
+func TestClearFunctionLogsUsesSelectedProject(t *testing.T) {
+	fake := &logsProvisionerFake{}
+	response := httptest.NewRecorder()
+	logsHandler(t, fake).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/projects/p-2/functions/logs/clear", nil))
+	if response.Code != http.StatusOK || fake.slug != "wasp" || !strings.Contains(response.Body.String(), `"deletedLogs":3`) {
+		t.Fatalf("response = %d %s, slug = %q", response.Code, response.Body.String(), fake.slug)
 	}
 }

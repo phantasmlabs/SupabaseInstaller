@@ -131,6 +131,57 @@ func TestFunctionLogsEndpointRejectsMalformedQuery(t *testing.T) {
 	}
 }
 
+func TestFunctionDeployEnforces25MiBZIPLimit(t *testing.T) {
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	token := strings.Repeat("a", 32)
+	handler := New(Options{ManagerToken: token, ProjectFS: root, Backend: &projectfsFunctionBackend{root: root}})
+	makeArchive := func(fileSize int) []byte {
+		var archive bytes.Buffer
+		archive.Grow(fileSize)
+		writer := zip.NewWriter(&archive)
+		index, err := writer.CreateHeader(&zip.FileHeader{Name: "index.ts", Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := index.Write(bytes.Repeat([]byte(" "), fileSize)); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return archive.Bytes()
+	}
+	const limit = 25 << 20
+	archive := makeArchive(limit - len(makeArchive(0)))
+	if len(archive) != limit {
+		t.Fatalf("fixture size = %d, want %d", len(archive), limit)
+	}
+	for _, test := range []struct {
+		name string
+		body io.Reader
+		want int
+	}{
+		{"at-limit", bytes.NewReader(archive), http.StatusOK},
+		{"above-limit-streamed", io.MultiReader(bytes.NewReader(archive), strings.NewReader("x")), http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/internal/v1/projects/bee/functions/demo/deploy", test.body)
+			request.Header.Set("Authorization", "Bearer "+token)
+			request.Header.Set("Content-Type", "application/zip")
+			request.Header.Set("X-Operation-ID", test.name)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.want {
+				t.Fatalf("status = %d, want %d: %s", response.Code, test.want, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestRotateDatabasePasswordEndpointReturnsRedactedFailureDiagnostic(t *testing.T) {
 	root, _ := projectfs.New(t.TempDir())
 	const password = "new-password-sentinel"

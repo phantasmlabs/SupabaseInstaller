@@ -26,6 +26,7 @@ type FunctionsClient interface {
 	DeployFunction(context.Context, string, string, string, io.Reader) (contracts.FunctionDeploymentResult, error)
 	ListFunctions(context.Context, string) ([]contracts.FunctionSummary, error)
 	FunctionLogs(context.Context, string, string, contracts.FunctionLogQuery) (contracts.FunctionLogPage, error)
+	ClearFunctionLogs(context.Context, string) (contracts.FunctionLogCleanupResult, error)
 	RollbackFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error)
 	DeleteFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error)
 }
@@ -153,6 +154,15 @@ func (c *Client) ListFunctions(ctx context.Context, slug string) ([]contracts.Fu
 		return nil, err
 	}
 	return output.Functions, nil
+}
+
+func (c *Client) ClearFunctionLogs(ctx context.Context, slug string) (contracts.FunctionLogCleanupResult, error) {
+	var result contracts.FunctionLogCleanupResult
+	if slug == "" {
+		return result, errors.New("project slug is required")
+	}
+	err := c.post(ctx, "/internal/v1/projects/"+url.PathEscape(slug)+"/functions/logs/clear", nil, &result)
+	return result, err
 }
 
 func (c *Client) FunctionLogs(ctx context.Context, slug, name string, query contracts.FunctionLogQuery) (contracts.FunctionLogPage, error) {
