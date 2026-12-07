@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -57,6 +58,7 @@ type Backend struct {
 	functions                   *FunctionService
 	templates                   templateSource
 	provisionerImageRef         string
+	workspaceLocks              sync.Map
 }
 
 // SetProvisionerImageRef supplies the exact image running this process for
@@ -103,6 +105,11 @@ func (backend *Backend) DeployFunction(ctx context.Context, request contracts.De
 	if request.Archive == nil {
 		return contracts.FunctionDeploymentResult{}, fmt.Errorf("function archive is required")
 	}
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return contracts.FunctionDeploymentResult{}, err
+	}
+	defer release()
 	if metadata, metadataErr := backend.projectFS.Metadata(request.Slug); metadataErr == nil && len(metadata.EnabledServices) > 0 {
 		enabled := false
 		for _, service := range metadata.EnabledServices {
@@ -204,6 +211,15 @@ func (backend *Backend) FunctionLogs(ctx context.Context, slug, name string, que
 }
 
 func (backend *Backend) ClearFunctionLogs(ctx context.Context, slug string) (contracts.FunctionLogCleanupResult, error) {
+	release, err := backend.beginRuntimeMutation(slug)
+	if err != nil {
+		return contracts.FunctionLogCleanupResult{}, err
+	}
+	defer release()
+	return backend.clearFunctionLogs(ctx, slug)
+}
+
+func (backend *Backend) clearFunctionLogs(ctx context.Context, slug string) (contracts.FunctionLogCleanupResult, error) {
 	runtime, err := backend.projectFS.CurrentRuntimeFiles(slug)
 	if err != nil {
 		return contracts.FunctionLogCleanupResult{}, err
@@ -232,6 +248,11 @@ func (backend *Backend) RollbackFunction(ctx context.Context, request contracts.
 	if request.Slug == "" {
 		return contracts.FunctionDeploymentResult{}, fmt.Errorf("server slug is required")
 	}
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return contracts.FunctionDeploymentResult{}, err
+	}
+	defer release()
 	runtime, err := backend.projectFS.CurrentRuntimeFiles(request.Slug)
 	if err != nil {
 		return contracts.FunctionDeploymentResult{}, err
@@ -244,6 +265,11 @@ func (backend *Backend) DeleteFunction(ctx context.Context, request contracts.Fu
 	if request.Slug == "" {
 		return contracts.FunctionDeploymentResult{}, fmt.Errorf("server slug is required")
 	}
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return contracts.FunctionDeploymentResult{}, err
+	}
+	defer release()
 	runtime, err := backend.projectFS.CurrentRuntimeFiles(request.Slug)
 	if err != nil {
 		return contracts.FunctionDeploymentResult{}, err
@@ -264,6 +290,11 @@ func (backend *Backend) consumeAcceptanceInspectorFailure() bool {
 }
 
 func (backend *Backend) Lifecycle(ctx context.Context, request contracts.LifecycleRequest) error {
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return err
+	}
+	defer release()
 	runtime, err := backend.projectFS.CurrentRuntimeFiles(request.Slug)
 	if err != nil {
 		return err

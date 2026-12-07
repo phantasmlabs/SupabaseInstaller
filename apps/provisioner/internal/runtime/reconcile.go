@@ -32,6 +32,11 @@ import (
 // are accepted for wire compatibility but are deliberately ignored: the
 // Manager serializes writes and the runtime always applies the supplied state.
 func (backend *Backend) Reconcile(ctx context.Context, request contracts.ReconcileProjectRequest) (contracts.ReconcileProjectResponse, error) {
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return contracts.ReconcileProjectResponse{}, err
+	}
+	defer release()
 	slog.Info("runtime reconciliation entered", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID)
 	var result contracts.ReconcileProjectResponse
 	var runtimeRollback func() error

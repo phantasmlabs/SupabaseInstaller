@@ -116,6 +116,13 @@ func (s *Service) ClearFunctionLogs(ctx context.Context, p contracts.Project) (c
 	return s.provisioner.ClearFunctionLogs(ctx, p.Slug)
 }
 
+func (s *Service) CleanWorkspace(ctx context.Context, p contracts.Project, options contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error) {
+	if s.provisioner == nil {
+		return contracts.WorkspaceCleanupResult{}, errors.New("workspace cleanup is unavailable")
+	}
+	return s.provisioner.CleanWorkspace(ctx, p.Slug, options)
+}
+
 func (s *Service) queueAction(ctx context.Context, p contracts.Project, name string, typ contracts.OperationType) (operation.Operation, error) {
 	if err := contracts.ValidateFunctionName(name); err != nil {
 		return operation.Operation{}, err

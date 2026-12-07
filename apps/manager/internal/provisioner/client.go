@@ -27,6 +27,7 @@ type FunctionsClient interface {
 	ListFunctions(context.Context, string) ([]contracts.FunctionSummary, error)
 	FunctionLogs(context.Context, string, string, contracts.FunctionLogQuery) (contracts.FunctionLogPage, error)
 	ClearFunctionLogs(context.Context, string) (contracts.FunctionLogCleanupResult, error)
+	CleanWorkspace(context.Context, string, contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error)
 	RollbackFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error)
 	DeleteFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error)
 }
@@ -162,6 +163,15 @@ func (c *Client) ClearFunctionLogs(ctx context.Context, slug string) (contracts.
 		return result, errors.New("project slug is required")
 	}
 	err := c.post(ctx, "/internal/v1/projects/"+url.PathEscape(slug)+"/functions/logs/clear", nil, &result)
+	return result, err
+}
+
+func (c *Client) CleanWorkspace(ctx context.Context, slug string, options contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error) {
+	var result contracts.WorkspaceCleanupResult
+	if slug == "" {
+		return result, errors.New("project slug is required")
+	}
+	err := c.post(ctx, "/internal/v1/projects/"+url.PathEscape(slug)+"/workspace/cleanup", options, &result)
 	return result, err
 }
 

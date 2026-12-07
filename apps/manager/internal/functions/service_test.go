@@ -127,6 +127,9 @@ func (f *serviceProvisionerFake) FunctionLogs(_ context.Context, _ string, name 
 func (*serviceProvisionerFake) ClearFunctionLogs(context.Context, string) (contracts.FunctionLogCleanupResult, error) {
 	return contracts.FunctionLogCleanupResult{}, nil
 }
+func (*serviceProvisionerFake) CleanWorkspace(context.Context, string, contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error) {
+	return contracts.WorkspaceCleanupResult{}, nil
+}
 func (f *serviceProvisionerFake) RollbackFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error) {
 	return contracts.FunctionDeploymentResult{}, f.err
 }

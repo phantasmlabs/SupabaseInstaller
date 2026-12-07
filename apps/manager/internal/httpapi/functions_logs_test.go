@@ -42,6 +42,10 @@ func (f *logsProvisionerFake) ClearFunctionLogs(_ context.Context, slug string) 
 	f.slug = slug
 	return contracts.FunctionLogCleanupResult{DeletedLogs: 3, DeletedSnapshotFiles: 1}, f.err
 }
+func (f *logsProvisionerFake) CleanWorkspace(_ context.Context, slug string, _ contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error) {
+	f.slug = slug
+	return contracts.WorkspaceCleanupResult{TemporaryDirectories: 3}, f.err
+}
 func (*logsProvisionerFake) RollbackFunction(context.Context, string, string, string) (contracts.FunctionDeploymentResult, error) {
 	return contracts.FunctionDeploymentResult{}, nil
 }

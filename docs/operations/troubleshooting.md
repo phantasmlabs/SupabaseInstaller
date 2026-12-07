@@ -93,11 +93,9 @@ fallback: this preserves exact attribution to functions deployed through the
 Manager. Existing servers must be reconciled once after upgrading so their
 rendered runtime gains the collector and Edge Runtime event-worker wiring.
 
-Use **Overview > Actions > Clear function logs** to permanently delete the
-project's retained Edge Function logs and leftover log snapshot files. The
-collector must be running and continues to accept new events during cleanup.
-After upgrading the Manager and Provisioner, use **Update Supabase runtime**
-to recreate existing collectors with cleanup support.
+**Overview > Actions > Clean project workspace** clears retained Edge Function
+logs and abandoned runtime and function deployment files. See Safe cleanup
+below for the optional cache and Docker log cleanup.
 
 The health value shown with function logs has these meanings:
 
@@ -143,6 +141,14 @@ function-log database; runtime-only deletion retains the Manager-side project
 record according to the selected deletion mode.
 
 ## Safe cleanup
+
+**Clean project workspace** is scoped to one project. It removes abandoned
+runtime candidates and function staging directories while keeping committed
+generations and deployed releases. The optional Deno cache cleanup briefly
+stops a running Functions container before clearing its dependency cache.
+The optional Docker log cleanup recreates existing project containers and
+keeps their volumes and their running or stopped state. Running services
+will be briefly unavailable.
 
 Use the web UI's default “Delete runtime only” action to remove containers and networks while retaining configuration, volumes, encrypted Manager secrets, and the server directory. Data deletion requires typing the exact server name.
 

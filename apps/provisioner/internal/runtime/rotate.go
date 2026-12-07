@@ -50,7 +50,12 @@ func (backend *Backend) RollbackDatabasePassword(ctx context.Context, request co
 	if request.Slug == "" {
 		return contracts.ErrInvalidReconcileRevision
 	}
-	_, err := backend.projectFS.WithProjectMetadataLock(request.Slug, func(metadata *projectfs.Metadata) error {
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = backend.projectFS.WithProjectMetadataLock(request.Slug, func(metadata *projectfs.Metadata) error {
 		return backend.rollbackDatabasePasswordLocked(ctx, request, metadata)
 	})
 	return err
@@ -174,6 +179,11 @@ func (backend *Backend) rollbackDatabasePasswordLocked(ctx context.Context, requ
 // checks every enabled dependent service. A failed health check attempts the
 // inverse role change and dependent restart before reporting rollback status.
 func (backend *Backend) RotateDatabasePassword(ctx context.Context, request contracts.RotateDatabasePasswordRequest) (contracts.RotateDatabasePasswordResponse, error) {
+	release, err := backend.beginRuntimeMutation(request.Slug)
+	if err != nil {
+		return contracts.RotateDatabasePasswordResponse{}, err
+	}
+	defer release()
 	var result contracts.RotateDatabasePasswordResponse
 	var compensation func() error
 	metadata, err := backend.projectFS.UpdateMetadataWithRollback(request.Slug, func(metadata *projectfs.Metadata) (callbackErr error) {

@@ -44,6 +44,9 @@ type functionLogsBackend interface {
 type functionLogCleanupBackend interface {
 	ClearFunctionLogs(context.Context, string) (contracts.FunctionLogCleanupResult, error)
 }
+type workspaceCleanupBackend interface {
+	CleanWorkspace(context.Context, string, contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error)
+}
 type functionRollbackBackend interface {
 	RollbackFunction(context.Context, contracts.FunctionOperationRequest) (contracts.FunctionDeploymentResult, error)
 }
@@ -92,6 +95,7 @@ func New(options Options) http.Handler {
 	private.HandleFunc("GET /internal/v1/projects/{slug}/functions", service.listFunctions)
 	private.HandleFunc("GET /internal/v1/projects/{slug}/functions/{name}/logs", service.functionLogs)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/logs/clear", service.clearFunctionLogs)
+	private.HandleFunc("POST /internal/v1/projects/{slug}/workspace/cleanup", service.cleanWorkspace)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/{name}/rollback", service.rollbackFunction)
 	private.HandleFunc("DELETE /internal/v1/projects/{slug}/functions/{name}", service.deleteFunction)
 	private.HandleFunc("GET /internal/v1/host/resources", service.hostResources)
@@ -147,6 +151,31 @@ func (s *server) clearFunctionLogs(response http.ResponseWriter, request *http.R
 	if err != nil {
 		s.logger.Error("function log cleanup failed", "slug", slug)
 		writeError(response, http.StatusBadGateway, "FUNCTION_LOG_CLEANUP_FAILED", "Unable to finish clearing function logs")
+		return
+	}
+	writeJSON(response, http.StatusOK, result)
+}
+
+func (s *server) cleanWorkspace(response http.ResponseWriter, request *http.Request) {
+	backend, ok := s.backend.(workspaceCleanupBackend)
+	if !ok {
+		writeError(response, http.StatusServiceUnavailable, "WORKSPACE_CLEANUP_FAILED", "Workspace cleanup is unavailable")
+		return
+	}
+	slug := request.PathValue("slug")
+	var options *contracts.WorkspaceCleanupOptions
+	if _, err := s.projectFS.ProjectPath(slug); err != nil || decodeJSONLimit(response, request, &options, 1024) != nil || options == nil {
+		writeError(response, http.StatusBadRequest, "INVALID_REQUEST", "Workspace cleanup settings are invalid")
+		return
+	}
+	result, err := backend.CleanWorkspace(request.Context(), slug, *options)
+	if errors.Is(err, contracts.ErrWorkspaceBusy) {
+		writeError(response, http.StatusConflict, "WORKSPACE_BUSY", "Another operation is modifying this project. Try again when it finishes.")
+		return
+	}
+	if err != nil {
+		s.logger.Error("workspace cleanup failed", "slug", slug)
+		writeError(response, http.StatusBadGateway, "WORKSPACE_CLEANUP_FAILED", "Unable to clean the project workspace")
 		return
 	}
 	writeJSON(response, http.StatusOK, result)

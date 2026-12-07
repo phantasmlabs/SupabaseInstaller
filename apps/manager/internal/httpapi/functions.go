@@ -31,6 +31,7 @@ func RegisterFunctionsRoutes(mux *http.ServeMux, options FunctionsOptions) {
 	mux.HandleFunc("GET /api/projects/{id}/functions", h.list)
 	mux.HandleFunc("GET /api/projects/{id}/functions/{name}/logs", h.logs)
 	mux.HandleFunc("POST /api/projects/{id}/functions/logs/clear", h.clearLogs)
+	mux.HandleFunc("POST /api/projects/{id}/workspace/cleanup", h.cleanWorkspace)
 	mux.HandleFunc("POST /api/projects/{id}/functions/{name}", h.deploy)
 	mux.HandleFunc("POST /api/projects/{id}/functions/{name}/deploy", h.deploy)
 	mux.HandleFunc("POST /api/projects/{id}/functions/{name}/rollback", h.rollback)
@@ -78,6 +79,30 @@ func (h functionHandlers) clearLogs(w http.ResponseWriter, r *http.Request) {
 	result, err := h.service.ClearFunctionLogs(r.Context(), p)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "FUNCTION_LOG_CLEANUP_FAILED", "Unable to finish clearing logs. Make sure the project's function log collector is running and up to date.")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h functionHandlers) cleanWorkspace(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.getProject(w, r)
+	if !ok {
+		return
+	}
+	var options *contracts.WorkspaceCleanupOptions
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := decodeJSON(w, r, &options); err != nil || options == nil {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "Workspace cleanup settings are invalid")
+		return
+	}
+	result, err := h.service.CleanWorkspace(r.Context(), p, *options)
+	var clientErr *provisioner.ClientError
+	if errors.As(err, &clientErr) && clientErr.Status == http.StatusConflict {
+		writeError(w, http.StatusConflict, "WORKSPACE_BUSY", "Another operation is modifying this project. Try again when it finishes.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "WORKSPACE_CLEANUP_FAILED", "Unable to clean the project workspace")
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
