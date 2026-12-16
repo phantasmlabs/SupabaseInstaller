@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const dockerAPIVersion = "v1.41"
+const dockerAPIVersion = "v1.44"
 const dockerRequestTimeout = 15 * time.Second
 
 type DockerSource struct {
@@ -133,6 +133,14 @@ func (source *DockerSource) get(ctx context.Context, path string, output any) er
 		return fmt.Errorf("call Docker API: %w", err)
 	}
 	defer response.Body.Close()
+	// Older engines reject v1.44 with a version-specific 400. Only retry
+	// these read-only probes once, without masking unrelated bad requests.
+	if response.StatusCode == http.StatusBadRequest && strings.HasPrefix(path, "/"+dockerAPIVersion+"/") {
+		var failure struct{ Message string }
+		if json.NewDecoder(response.Body).Decode(&failure) == nil && strings.Contains(failure.Message, "client version 1.44 is too new") {
+			return source.get(ctx, "/v1.41/"+strings.TrimPrefix(path, "/"+dockerAPIVersion+"/"), output)
+		}
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("Docker API returned %s", response.Status)
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -523,6 +524,40 @@ func TestRenderWithoutFunctionsOmitsEventCollector(t *testing.T) {
 	}
 }
 
+func TestCollectorImageReuseIsIndependentOfOtherServices(t *testing.T) {
+	for _, gateway := range []contracts.Gateway{contracts.GatewayEnvoy, contracts.GatewayKong} {
+		for _, image := range []string{"supabase-provisioner:local", "registry.example:5000/control/provisioner:2026.12", "registry.example/control/provisioner@sha256:" + strings.Repeat("a", 64)} {
+			for _, functions := range []bool{false, true} {
+				cfg := testConfiguration()
+				cfg.Network.Gateway = gateway
+				cfg.Services.Functions = functions
+				out, err := Project(Input{ProjectID: "project-123", Slug: "bee", APIPort: 18001, Configuration: cfg, ProvisionerImageRef: image})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var document struct {
+					Services map[string]struct {
+						Image      string `yaml:"image"`
+						PullPolicy string `yaml:"pull_policy"`
+					} `yaml:"services"`
+				}
+				if err := yaml.Unmarshal([]byte(out.Compose), &document); err != nil {
+					t.Fatal(err)
+				}
+				collector, present := document.Services["function-log-collector"]
+				if present != functions || present && (collector.Image != image || collector.PullPolicy != "never") {
+					t.Fatalf("gateway %s, functions %t, image %s: collector = %#v, present = %t", gateway, functions, image, collector, present)
+				}
+				for name, service := range document.Services {
+					if name != "function-log-collector" && (service.Image == image || service.PullPolicy == "never") {
+						t.Fatalf("runtime service %s inherited collector image settings: %#v", name, service)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestRenderFunctionsRequiresConcreteProvisionerImage(t *testing.T) {
 	cfg := testConfiguration()
 	cfg.Services.Functions = true
@@ -815,6 +850,100 @@ func TestRenderRequiresGeneratedRealtimeCredential(t *testing.T) {
 	}
 }
 
+func TestCompactRuntimeOnlyChangesWorkerAndGCDefaults(t *testing.T) {
+	for _, gateway := range []contracts.Gateway{contracts.GatewayEnvoy, contracts.GatewayKong} {
+		for mask := 0; mask < 16; mask++ {
+			cfg := testConfiguration()
+			cfg.Network.Gateway = gateway
+			cfg.Services.Realtime = mask&1 != 0
+			cfg.Services.Storage = mask&2 != 0
+			cfg.Services.Supavisor = mask&4 != 0
+			cfg.Services.Logs = mask&8 != 0
+			cfg.Services.Vector = cfg.Services.Logs
+			input := Input{Slug: "profile", APIPort: 18001, Configuration: cfg,
+				RuntimeSecrets: map[string]string{SecretLogsPublic: "public", SecretLogsPrivate: "private"}}
+			compact, err := Project(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input.UseUpstreamResources = true
+			upstream, err := Project(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decode := func(data string) map[string]any {
+				t.Helper()
+				var doc map[string]any
+				if err := yaml.Unmarshal([]byte(data), &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			doc := decode(compact.Compose)
+			realtime, enabled := doc["services"].(map[string]any)["realtime"].(map[string]any)
+			if enabled != cfg.Services.Realtime {
+				t.Fatalf("Realtime selection changed for gateway=%s mask=%d", gateway, mask)
+			}
+			if enabled {
+				want := map[string]any{"default": map[string]any{"aliases": []any{"realtime-dev.supabase-realtime"}}}
+				if _, globalName := realtime["container_name"]; globalName || !reflect.DeepEqual(realtime["networks"], want) {
+					t.Fatalf("gateway=%s mask=%d: Realtime needs a project-local tenant hostname", gateway, mask)
+				}
+			}
+			for name, raw := range doc["services"].(map[string]any) {
+				service := raw.(map[string]any)
+				env, _ := service["environment"].(map[string]any)
+				switch name {
+				case "api-gw":
+					if gateway == contracts.GatewayEnvoy {
+						delete(service, "command")
+					}
+				case "rest":
+					delete(env, "GHCRTS")
+				case "studio", "meta", "storage":
+					delete(env, "NODE_OPTIONS")
+				case "realtime", "supavisor", "analytics":
+					delete(env, "ERL_FLAGS")
+				}
+			}
+			if !reflect.DeepEqual(doc, decode(upstream.Compose)) || compact.Env != upstream.Env || compact.FunctionsEnv != upstream.FunctionsEnv {
+				t.Fatalf("profile changed other service settings for gateway=%s mask=%d", gateway, mask)
+			}
+		}
+	}
+}
+
+func TestCompactRuntimePreservesTemplateOverrides(t *testing.T) {
+	for _, tc := range []struct{ service, image, key string }{
+		{"studio", "supabase/studio:v1", "NODE_OPTIONS"},
+		{"storage", "supabase/storage-api:v1", "NODE_OPTIONS"},
+		{"rest", "postgrest/postgrest:v14", "GHCRTS"},
+		{"analytics", "supabase/logflare:1", "ERL_FLAGS"},
+		{"realtime", "supabase/realtime:2", "ERL_AFLAGS"},
+		{"supavisor", "supabase/supavisor:2", "ERL_ZFLAGS"},
+	} {
+		for _, value := range []any{nil, "", "custom"} {
+			env := map[string]any{tc.key: value}
+			applyCompactResources(tc.service, tc.image, map[string]any{"environment": env})
+			if len(env) != 1 || env[tc.key] != value {
+				t.Fatalf("%s changed explicit %s=%v: %v", tc.service, tc.key, value, env)
+			}
+		}
+		env := map[string]any{}
+		applyCompactResources(tc.service, "custom/"+tc.image, map[string]any{"environment": env})
+		if len(env) > 0 {
+			t.Fatalf("unknown %s image received %v", tc.service, env)
+		}
+	}
+	for _, entry := range []any{nil, []any{"/bin/sh", "/custom.sh"}, []any{"/bin/sh", "/docker-entrypoint.sh"}} {
+		service := map[string]any{"entrypoint": entry, "command": "custom"}
+		applyCompactResources("api-gw", "envoyproxy/envoy:v1", service)
+		if service["command"] != "custom" {
+			t.Fatal("overwrote gateway command")
+		}
+	}
+}
+
 func TestRenderGoldenFixtures(t *testing.T) {
 	cases := []struct {
 		name, fixture string
@@ -974,7 +1103,7 @@ func TestRenderStorageModesAndR2Endpoint(t *testing.T) {
 			if cfg.Storage.SecretAccessKeySet {
 				secrets[SecretStorageKey] = "secret"
 			}
-			out, err := Project(Input{Slug: "storage", APIPort: 18001, Configuration: cfg, RuntimeSecrets: secrets})
+			out, err := Project(Input{Slug: "storage", APIPort: 18001, Configuration: cfg, RuntimeSecrets: secrets, PreviousFilePrefix: new(string)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -984,6 +1113,9 @@ func TestRenderStorageModesAndR2Endpoint(t *testing.T) {
 			}
 			if !strings.Contains(out.Env, want) {
 				t.Errorf("missing backend mapping %q", want)
+			}
+			if !strings.Contains(out.Env, "GLOBAL_S3_BUCKET=bucket\n") {
+				t.Error("explicit storage bucket changed")
 			}
 			if backend == contracts.StorageBackendR2 && !strings.Contains(out.Env, "GLOBAL_S3_ENDPOINT=https://account.r2.cloudflarestorage.com") {
 				t.Error("missing R2 endpoint")
@@ -1202,5 +1334,29 @@ func TestRenderR2RegionIgnoresLocationHints(t *testing.T) {
 		if got := storageRegion(contracts.StorageConfig{Backend: backend, Region: "ap-southeast-1"}); got != "ap-southeast-1" {
 			t.Errorf("%s region changed to %q", backend, got)
 		}
+	}
+}
+
+func TestFunctionsUseExactlyOneManagedEventWorker(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		command any
+	}{
+		{"older template", []string{"start", "--user-worker-request-idle-timeout", "150000", "--main-service", "/home/deno/functions/main"}},
+		{"v0.8.6", []any{"start", "--user-worker-request-idle-timeout", "150000", "--event-worker", "/home/deno/functions/main/events", "--main-service", "/home/deno/functions/main"}},
+		{"inline option and duplicate", []any{"start", "--event-worker=/existing", "--user-worker-request-idle-timeout", "150000", "--main-service", "/home/deno/functions/main", "--event-worker", "/other"}},
+		{"missing value before next flag", []any{"start", "--user-worker-request-idle-timeout", "150000", "--event-worker", "--main-service", "/home/deno/functions/main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			functions := map[string]any{"command": tc.command}
+			injectFunctionLogCollection(map[string]any{"functions": functions}, Input{})
+			want := []any{"start", "--user-worker-request-idle-timeout", "150000", "--main-service", "/home/deno/functions/main", "--event-worker", "/opt/supabase-manager/event-worker"}
+			if got := functions["command"]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("wrong Functions command: %v", got)
+			}
+			if again := managedEventWorkerCommand(want); !reflect.DeepEqual(again, want) {
+				t.Fatalf("repeated injection changed arguments: %v", again)
+			}
+		})
 	}
 }

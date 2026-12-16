@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"supabase-manager/apps/manager/internal/deployment"
+	"supabase-manager/apps/manager/internal/nodes"
 	"supabase-manager/apps/manager/internal/operation"
 	"supabase-manager/apps/manager/internal/ports"
 	managersecrets "supabase-manager/apps/manager/internal/secrets"
@@ -25,6 +27,7 @@ type SecretGenerator interface {
 }
 
 type Orchestrator struct {
+	Nodes       *nodes.Service
 	store       *store.Store
 	operations  *operation.Service
 	ports       *ports.Allocator
@@ -39,6 +42,10 @@ func NewOrchestrator(store *store.Store, operations *operation.Service, ports *p
 }
 
 func (orchestrator *Orchestrator) CreateOperation(ctx context.Context, projectID string) (operation.Operation, error) {
+	ctx, _, err := deployment.Resolve(ctx, orchestrator.store, orchestrator.Nodes, projectID, "")
+	if err != nil {
+		return operation.Operation{}, err
+	}
 	return orchestrator.operations.Create(ctx, projectID, operation.TypeCreate)
 }
 
@@ -51,10 +58,23 @@ func (orchestrator *Orchestrator) Install(ctx context.Context, project contracts
 }
 
 func (orchestrator *Orchestrator) Run(ctx context.Context, project contracts.Project, current operation.Operation) (operation.Operation, error) {
+	ctx, route, err := deployment.Project(ctx, orchestrator.store, orchestrator.Nodes, project, &current)
+	if err != nil {
+		return deployment.Reject(ctx, orchestrator.operations, current, err)
+	}
+	if route.Client != nil {
+		bound := *orchestrator
+		bound.provisioner = route.Client
+		bound.ports = route.Allocator
+		orchestrator = &bound
+	}
 	if err := orchestrator.operations.Start(ctx, current.ID); err != nil {
 		return current, err
 	}
-	_ = orchestrator.store.UpdateProjectStatus(ctx, project.ID, contracts.ProjectStatusInstalling, contracts.HealthStarting)
+	if err := orchestrator.store.UpdateProjectStatus(ctx, project.ID, contracts.ProjectStatusInstalling, contracts.HealthStarting); err != nil {
+		_ = orchestrator.operations.Fail(ctx, current.ID, "MARK_INSTALLING", err)
+		return current, err
+	}
 
 	snapshot, readErr := orchestrator.store.GetDesiredConfiguration(ctx, project.ID)
 	if readErr != nil {
@@ -118,7 +138,15 @@ func (orchestrator *Orchestrator) Run(ctx context.Context, project contracts.Pro
 		ProjectName: project.Name, Slug: project.Slug, ExpectedRevision: 0, NextRevision: 1,
 		APIPort: apiPort, Configuration: configuration, Secrets: generated, RuntimeSecrets: runtimeSecrets,
 	}
-	if err := orchestrator.step(ctx, current.ID, "RECONCILE_RUNTIME", 35, func() error { _, err := orchestrator.provisioner.Reconcile(ctx, reconcile); return err }); err != nil {
+	if err := orchestrator.step(ctx, current.ID, "RECONCILE_RUNTIME", 35, func() error {
+		if _, err := orchestrator.provisioner.Reconcile(ctx, reconcile); err != nil {
+			return err
+		}
+		if route.Client != nil {
+			return orchestrator.store.RecordNodeInstallation(ctx, project.ID, current.ID)
+		}
+		return nil
+	}); err != nil {
 		return orchestrator.rollback(ctx, project, current.ID, "RECONCILE_RUNTIME", err)
 	}
 	if err := orchestrator.step(ctx, current.ID, "START_RUNTIME", 70, func() error {
@@ -258,12 +286,42 @@ func (orchestrator *Orchestrator) step(ctx context.Context, operationID, name st
 	return orchestrator.operations.CompleteStep(ctx, operationID, name, progress)
 }
 
+// Preflight failures and ambiguous remote outcomes cannot authorize removing
+// an existing runtime. A typed reconcile failure can attest a partial change.
+func canCompensateRemote(step string, cause error) bool {
+	if errors.Is(cause, store.ErrNodeUnavailable) || errors.Is(cause, contracts.ErrDeploymentUnavailable) ||
+		errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		return false
+	}
+	switch step {
+	case "RECONCILE_RUNTIME":
+		var outcome interface {
+			RuntimeOutcomeKnown() bool
+			RuntimeChanged() bool
+			RollbackSucceeded() bool
+		}
+		return errors.As(cause, &outcome) && outcome.RuntimeOutcomeKnown() && outcome.RuntimeChanged() && !outcome.RollbackSucceeded()
+	case "START_AUTH", "FINAL_HEALTH_CHECK", "MARK_RUNNING":
+		return true
+	}
+	return false
+}
+
 func (orchestrator *Orchestrator) rollback(ctx context.Context, project contracts.Project, operationID, step string, cause error) (operation.Operation, error) {
-	_ = orchestrator.operations.Fail(ctx, operationID, step, cause)
-	_ = orchestrator.operations.BeginRollback(ctx, operationID)
-	rollbackErr := orchestrator.provisioner.Lifecycle(ctx, contracts.LifecycleRequest{OperationID: operationID, IdempotencyKey: operationID + ":rollback", ProjectID: project.ID, Slug: project.Slug, Action: contracts.LifecycleDeleteRuntime})
-	if rollbackErr == nil {
-		_ = orchestrator.operations.CompleteRollback(ctx, operationID)
+	remote := project.Deployment.NodeID != "" && project.Deployment.NodeID != contracts.LocalNodeID
+	if err := orchestrator.operations.Fail(ctx, operationID, step, cause); err != nil {
+		return operation.Operation{}, errors.Join(cause, err)
+	}
+	var rollbackErr error
+	if !remote || canCompensateRemote(step, cause) {
+		if rollbackErr = orchestrator.operations.BeginRollback(ctx, operationID); rollbackErr == nil {
+			rollbackErr = orchestrator.provisioner.Lifecycle(ctx, contracts.LifecycleRequest{OperationID: operationID, IdempotencyKey: operationID + ":rollback", ProjectID: project.ID, Slug: project.Slug, Action: contracts.LifecycleDeleteRuntime})
+			if rollbackErr == nil {
+				rollbackErr = orchestrator.operations.CompleteRollback(ctx, operationID)
+			} else {
+				_ = orchestrator.operations.FailRollback(ctx, operationID)
+			}
+		}
 	}
 	_ = orchestrator.store.UpdateProjectStatus(ctx, project.ID, contracts.ProjectStatusFailed, contracts.HealthUnknown)
 	latest, _ := orchestrator.operations.Get(ctx, operationID)

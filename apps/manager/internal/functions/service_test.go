@@ -90,8 +90,7 @@ func TestRunPersistsClientErrorUnchanged(t *testing.T) {
 
 func TestFunctionLogsRemainAvailableWhenFunctionsDisabled(t *testing.T) {
 	fake := &serviceProvisionerFake{logs: contracts.FunctionLogPage{Logs: []contracts.FunctionLogRecord{{ID: "old"}}}}
-	service := NewService(nil, nil, nil, fake, time.Now)
-	p := contracts.Project{Slug: "bee", Services: contracts.Services{Functions: false}}
+	service, p := functionLogsTestService(t, fake)
 	page, err := service.FunctionLogs(context.Background(), p, "demo", contracts.FunctionLogQuery{Limit: 10})
 	if err != nil || len(page.Logs) != 1 || page.Health.Status != "disabled" || fake.name != "demo" {
 		t.Fatalf("page/error/name = %#v/%v/%q", page, err, fake.name)
@@ -100,11 +99,25 @@ func TestFunctionLogsRemainAvailableWhenFunctionsDisabled(t *testing.T) {
 
 func TestFunctionLogsDisabledStillReturnsProvisionerFailure(t *testing.T) {
 	want := errors.New("storage unavailable")
-	service := NewService(nil, nil, nil, &serviceProvisionerFake{err: want}, time.Now)
-	_, err := service.FunctionLogs(context.Background(), contracts.Project{Slug: "bee", Services: contracts.Services{Functions: false}}, "demo", contracts.FunctionLogQuery{Limit: 10})
+	service, p := functionLogsTestService(t, &serviceProvisionerFake{err: want})
+	_, err := service.FunctionLogs(context.Background(), p, "demo", contracts.FunctionLogQuery{Limit: 10})
 	if !errors.Is(err, want) {
 		t.Fatalf("error=%v", err)
 	}
+}
+
+func functionLogsTestService(t *testing.T, client Provisioner) (*Service, contracts.Project) {
+	t.Helper()
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	p := contracts.Project{ID: "bee", Name: "Bee", Slug: "bee", Services: contracts.Services{Functions: false}}
+	if err := database.CreateProject(context.Background(), p, contracts.ProjectConfiguration{Services: p.Services}); err != nil {
+		t.Fatal(err)
+	}
+	return NewService(database, nil, nil, client, time.Now), p
 }
 
 type serviceProvisionerFake struct {

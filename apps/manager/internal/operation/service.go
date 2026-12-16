@@ -99,6 +99,21 @@ func (s *Service) CompleteRollback(ctx context.Context, id string) error {
 	return s.update(ctx, operation, store.OperationUpdate{Status: RolledBack, CurrentStep: operation.CurrentStep, Progress: operation.Progress, ErrorCode: operation.ErrorCode, ErrorMessage: operation.ErrorMessage, StartedAt: operation.StartedAt, FinishedAt: &now, EventType: "ROLLBACK_COMPLETED", EventPayload: json.RawMessage(`{"status":"ROLLED_BACK"}`), EventTime: now})
 }
 
+// FailRollback preserves the original install failure and releases the active
+// operation slot even if the Agent disappeared during compensation.
+func (s *Service) FailRollback(ctx context.Context, id string) error {
+	op, err := s.requireStatus(ctx, id, RollingBack)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	return s.update(ctx, op, store.OperationUpdate{
+		Status: Failed, CurrentStep: op.CurrentStep, Progress: op.Progress, ErrorCode: op.ErrorCode,
+		ErrorMessage: op.ErrorMessage, StartedAt: op.StartedAt, FinishedAt: &now,
+		EventType: "ROLLBACK_FAILED", EventPayload: json.RawMessage(`{"status":"FAILED"}`), EventTime: now,
+	})
+}
+
 func (s *Service) Succeed(ctx context.Context, id string) error {
 	operation, err := s.requireStatus(ctx, id, Running)
 	if err != nil {

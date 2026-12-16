@@ -15,6 +15,7 @@ import (
 
 	"supabase-manager/apps/manager/internal/authadmin"
 	"supabase-manager/apps/manager/internal/configuration"
+
 	"supabase-manager/apps/manager/internal/install"
 	"supabase-manager/apps/manager/internal/lifecycle"
 	"supabase-manager/apps/manager/internal/operation"
@@ -64,6 +65,9 @@ func RegisterProjectRoutes(mux *http.ServeMux, options ProjectOptions) {
 	mux.HandleFunc("POST /api/projects", handlers.create)
 	mux.HandleFunc("GET /api/projects", handlers.list)
 	mux.HandleFunc("GET /api/projects/{id}", handlers.get)
+	mux.HandleFunc("GET /api/projects/{id}/auth/social/{provider}", handlers.social)
+	mux.HandleFunc("PUT /api/projects/{id}/auth/social/{provider}", handlers.social)
+	mux.HandleFunc("GET /api/projects/{id}/auth/login-report", handlers.loginReport)
 	mux.HandleFunc("GET /api/projects/{id}/auth/users", handlers.listUsers)
 	mux.HandleFunc("POST /api/projects/{id}/auth/users", handlers.createUser)
 	mux.HandleFunc("POST /api/projects/{id}/auth/users/invite", handlers.inviteUser)
@@ -78,17 +82,15 @@ func RegisterProjectRoutes(mux *http.ServeMux, options ProjectOptions) {
 }
 
 func (handlers projectHandlers) retry(response http.ResponseWriter, request *http.Request) {
-	found, err := handlers.options.Projects.Get(request.Context(), request.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(response, http.StatusNotFound, "PROJECT_NOT_FOUND", "Server was not found")
-		return
-	}
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "PROJECT_GET_FAILED", "Unable to read server")
+	found, ok := getStandaloneProject(response, request, handlers.options.Projects)
+	if !ok {
 		return
 	}
 	retryOperation, err := handlers.options.Installer.CreateOperation(request.Context(), found.ID)
 	if err != nil {
+		if writeDeploymentError(response, err) {
+			return
+		}
 		writeError(response, http.StatusInternalServerError, "OPERATION_CREATE_FAILED", "Unable to create retry operation")
 		return
 	}
@@ -131,16 +133,14 @@ func (handlers projectHandlers) delete(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusServiceUnavailable, "LIFECYCLE_UNAVAILABLE", "Server lifecycle is unavailable")
 		return
 	}
-	found, err := handlers.options.Projects.Get(request.Context(), request.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(response, http.StatusNotFound, "PROJECT_NOT_FOUND", "Server was not found")
-		return
-	}
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "PROJECT_GET_FAILED", "Unable to read server")
+	found, ok := getStandaloneProject(response, request, handlers.options.Projects)
+	if !ok {
 		return
 	}
 	if err := handlers.options.Lifecycle.ForceDelete(request.Context(), found, action, input.Confirmation); err != nil {
+		if writeDeploymentError(response, err) {
+			return
+		}
 		writeError(response, http.StatusUnprocessableEntity, "DELETE_FAILED", err.Error())
 		return
 	}
@@ -152,17 +152,15 @@ func (handlers projectHandlers) queueLifecycle(response http.ResponseWriter, req
 		writeError(response, http.StatusServiceUnavailable, "LIFECYCLE_UNAVAILABLE", "Server lifecycle is unavailable")
 		return
 	}
-	found, err := handlers.options.Projects.Get(request.Context(), request.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(response, http.StatusNotFound, "PROJECT_NOT_FOUND", "Server was not found")
-		return
-	}
-	if err != nil {
-		writeError(response, http.StatusInternalServerError, "PROJECT_GET_FAILED", "Unable to read server")
+	found, ok := getStandaloneProject(response, request, handlers.options.Projects)
+	if !ok {
 		return
 	}
 	queued, err := handlers.options.Lifecycle.Queue(request.Context(), found, action, confirmation)
 	if err != nil {
+		if writeDeploymentError(response, err) {
+			return
+		}
 		writeError(response, http.StatusUnprocessableEntity, "INVALID_LIFECYCLE", err.Error())
 		return
 	}
@@ -180,31 +178,60 @@ func (handlers projectHandlers) create(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
 		return
 	}
+	var target store.Target
+	stager := handlers.options.ManagedTLS
+	if nodeID := request.PathValue("node"); nodeID != "" {
+		if err := project.ValidateDraft(draft); err != nil {
+			if !writeDeploymentError(response, err) {
+				writeError(response, http.StatusUnprocessableEntity, "INVALID_PROJECT", err.Error())
+			}
+			return
+		}
+		selected, remote, routeErr := handlers.options.Projects.CreationTarget(request.Context(), nodeID, nodeGeneration(request), draft.Slug)
+		if routeErr != nil {
+			if !writeDeploymentError(response, routeErr) {
+				writeError(response, http.StatusServiceUnavailable, "NODE_UNAVAILABLE", "Target node unavailable")
+			}
+			return
+		}
+		target = selected
+		stager = remote.Client
+		if !remote.ManagedTLS && (tlsInput != nil || draft.Configuration.Network.ManagedTLS != nil) {
+			writeDeploymentError(response, contracts.ErrDeploymentUnavailable)
+			return
+		}
+	}
 	if tlsInput != nil {
-		if handlers.options.ManagedTLS == nil {
+		// TLS staging writes host files. Reject the draft first, just as
+		// Service.Create does before persisting an ordinary JSON request.
+		if err := project.ValidateDraft(draft); err != nil {
+			if !writeDeploymentError(response, err) {
+				writeError(response, http.StatusUnprocessableEntity, "INVALID_PROJECT", err.Error())
+			}
+			return
+		}
+		if stager == nil {
 			writeError(response, http.StatusServiceUnavailable, "MANAGED_TLS_UNAVAILABLE", "Managed TLS is unavailable")
 			return
 		}
-		// Validate the complete candidate before creating host-owned files. This
-		// avoids leaving a certificate behind when the draft itself is invalid.
-		candidate := draft
-		if err := project.NormalizeProjectAddress(candidate.Slug, &candidate.Configuration.General); err != nil {
-			writeError(response, http.StatusUnprocessableEntity, "INVALID_PROJECT", err.Error())
-			return
-		}
-		if err := project.ValidateDraft(candidate); err != nil {
-			writeError(response, http.StatusUnprocessableEntity, "INVALID_PROJECT", err.Error())
-			return
-		}
-		draft = candidate
-		staged, stageErr := handlers.options.ManagedTLS.StageManagedTLS(request.Context(), *tlsInput)
+		staged, stageErr := stager.StageManagedTLS(request.Context(), *tlsInput)
 		if stageErr != nil {
 			writeError(response, http.StatusUnprocessableEntity, "TLS_STAGE_FAILED", "Unable to stage the TLS certificate")
 			return
 		}
 		draft.Configuration.Network.ManagedTLS = &staged.ManagedTLSConfig
 	}
-	created, err := handlers.options.Projects.Create(request.Context(), draft)
+	var created contracts.Project
+	if target.NodeGeneration != 0 {
+		created, err = handlers.options.Projects.CreateOnNode(request.Context(), draft, target)
+		target.ProjectID = created.ID
+		request = request.WithContext(store.WithTarget(request.Context(), target))
+	} else {
+		created, err = handlers.options.Projects.Create(request.Context(), draft)
+	}
+	if writeDeploymentError(response, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, project.ErrConflict):
 		writeError(response, http.StatusConflict, "PROJECT_CONFLICT", "Server slug or domain already exists")
@@ -215,6 +242,9 @@ func (handlers projectHandlers) create(response http.ResponseWriter, request *ht
 	}
 	installOperation, err := handlers.options.Installer.CreateOperation(request.Context(), created.ID)
 	if err != nil {
+		if writeDeploymentError(response, err) {
+			return
+		}
 		writeError(response, http.StatusInternalServerError, "OPERATION_CREATE_FAILED", "Unable to create installation operation")
 		return
 	}
@@ -242,7 +272,8 @@ func decodeCreateProject(response http.ResponseWriter, request *http.Request) (c
 		return contracts.ProjectDraft{}, nil, fmt.Errorf("multipart request is invalid or too large")
 	}
 	var draft contracts.ProjectDraft
-	if err := decodeStrictJSON(strings.NewReader(request.FormValue("draft")), &draft); err != nil {
+	drafts := request.MultipartForm.Value["draft"]
+	if len(drafts) != 1 || decodeStrictJSON(strings.NewReader(drafts[0]), &draft) != nil {
 		return contracts.ProjectDraft{}, nil, fmt.Errorf("project draft is invalid")
 	}
 	certificate, certificatePresent, err := multipartFileBytes(request, "certificate")
@@ -310,7 +341,13 @@ func (handlers projectHandlers) list(response http.ResponseWriter, request *http
 		return
 	}
 	for index := range projects {
-		projects[index] = handlers.refreshHealth(request.Context(), projects[index])
+		// Remote health probes can wait on the network. The list uses the last
+		// persisted health and node liveness only. Detail reads inspect the runtime.
+		if projects[index].Deployment.ValidateLocal() == nil {
+			projects[index] = handlers.refreshHealth(request.Context(), projects[index])
+		} else if _, _, err := handlers.options.Projects.Resolve(request.Context(), projects[index]); err != nil {
+			projects[index].Health = contracts.HealthUnknown
+		}
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"projects": projects})
 }
@@ -330,13 +367,28 @@ func (handlers projectHandlers) get(response http.ResponseWriter, request *http.
 }
 
 func (handlers projectHandlers) refreshHealth(ctx context.Context, found contracts.Project) contracts.Project {
-	if handlers.options.Inspector == nil || found.Status == contracts.ProjectStatusDraft || found.Status == contracts.ProjectStatusInstalling {
+	ctx, route, err := handlers.options.Projects.Resolve(ctx, found)
+	if err != nil {
+		found.Health = contracts.HealthUnknown
 		return found
 	}
-	inspection, err := handlers.options.Inspector.Inspect(ctx, contracts.InspectProjectRequest{
+	inspector := handlers.options.Inspector
+	if route.Client != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		inspector = route.Client
+	}
+	if inspector == nil || found.Status == contracts.ProjectStatusDraft || found.Status == contracts.ProjectStatusInstalling {
+		return found
+	}
+	inspection, err := inspector.Inspect(ctx, contracts.InspectProjectRequest{
 		ProjectID: found.ID, Slug: found.Slug, EnabledServices: install.EnabledComposeServices(found.Services),
 	})
 	if err != nil {
+		if route.Client != nil {
+			found.Health = contracts.HealthUnknown
+		}
 		return found
 	}
 	found.Health = inspection.Health

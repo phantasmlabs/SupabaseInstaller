@@ -1,0 +1,215 @@
+{
+  "mode": "three_independent_writers",
+  "synchronous_replicas": 0,
+  "cache": false,
+  "postgrest_pool_per_gateway": 8,
+  "initial_products": 50000,
+  "initial_orders": 100000,
+  "probe_orders": 3,
+  "first": {
+    "stages": [
+      {
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          4637,
+          2940,
+          1856
+        ],
+        "orders_per_s": 618.1217064635019,
+        "p50us": 3514,
+        "p95us": 6728,
+        "p99us": 10640,
+        "rps": 3141.563608335244,
+        "sec": 3.002644917,
+        "success": 9433
+      },
+      {
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          4996,
+          2962,
+          1964
+        ],
+        "orders_per_s": 195.36574503790936,
+        "p50us": 76346,
+        "p95us": 247311,
+        "p99us": 359684,
+        "rps": 986.9750113371368,
+        "sec": 10.052939422,
+        "success": 9922
+      },
+      {
+        "err": {},
+        "failed": 0,
+        "n": 192,
+        "ok": [
+          4743,
+          2836,
+          1868
+        ],
+        "orders_per_s": 183.44190100339213,
+        "p50us": 147289,
+        "p95us": 577070,
+        "p99us": 855590,
+        "rps": 927.7171513806454,
+        "sec": 10.18306063,
+        "success": 9447
+      },
+      {
+        "err": {},
+        "failed": 0,
+        "n": 384,
+        "ok": [
+          6519,
+          3970,
+          2641
+        ],
+        "orders_per_s": 172.02627822202544,
+        "p50us": 310918,
+        "p95us": 1336015,
+        "p99us": 2055744,
+        "rps": 855.246131410524,
+        "sec": 15.352305632,
+        "success": 13130
+      },
+      {
+        "err": {
+          "0/transport": 3,
+          "1/transport": 2,
+          "2/transport": 1
+        },
+        "failed": 6,
+        "n": 768,
+        "ok": [
+          4829,
+          2872,
+          1923
+        ],
+        "orders_per_s": 179.3905917505984,
+        "p50us": 580964,
+        "p95us": 2450332,
+        "p99us": 3689970,
+        "rps": 897.7925403056469,
+        "sec": 10.719625713,
+        "success": 9624
+      },
+      {
+        "err": {
+          "0/transport": 129,
+          "1/transport": 83,
+          "2/transport": 58
+        },
+        "failed": 270,
+        "n": 1536,
+        "ok": [
+          4780,
+          2891,
+          1849
+        ],
+        "orders_per_s": 158.08372366357804,
+        "p50us": 1230184,
+        "p95us": 4414610,
+        "p99us": 5564966,
+        "rps": 813.9302592089036,
+        "sec": 11.696333798,
+        "success": 9520
+      },
+      {
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          9818,
+          6002,
+          4031
+        ],
+        "orders_per_s": 671.645934602595,
+        "p50us": 3526,
+        "p95us": 6449,
+        "p99us": 9204,
+        "rps": 3307.5771391208423,
+        "sec": 6.001674085,
+        "success": 19851
+      }
+    ],
+    "successful_buy_responses": 16132,
+    "unconfirmed_buy_responses": 59,
+    "load_orders_in_database": 16189,
+    "total_stock_debits": 16192,
+    "inventory_or_amount_errors": 0,
+    "acknowledgement_audit": "failed",
+    "receipt_check": "not collected"
+  },
+  "receipt_run": {
+    "stages": [
+      {
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          1066,
+          671,
+          470
+        ],
+        "orders_per_s": 156.39921087853068,
+        "p50us": 7944,
+        "p95us": 47738,
+        "p99us": 117303,
+        "rps": 734.4107625721642,
+        "sec": 3.005130252,
+        "success": 2207
+      },
+      {
+        "err": {
+          "0/transport": 156,
+          "1/transport": 83,
+          "2/transport": 73
+        },
+        "failed": 312,
+        "n": 1536,
+        "ok": [
+          4109,
+          2416,
+          1656
+        ],
+        "orders_per_s": 143.72509602151075,
+        "p50us": 1494330,
+        "p95us": 4627010,
+        "p99us": 5665799,
+        "rps": 710.0332189323547,
+        "sec": 11.521996129,
+        "success": 8181
+      },
+      {
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          4262,
+          2567,
+          1671
+        ],
+        "orders_per_s": 556.3155923716077,
+        "p50us": 4130,
+        "p95us": 7595,
+        "p99us": 10300,
+        "rps": 2829.8519061392376,
+        "sec": 3.003690752,
+        "success": 8500
+      }
+    ],
+    "receipts": {
+      "committed_without_ack": 72,
+      "failed_buy_responses": 73,
+      "not_found": 1,
+      "successful_buy_responses": 3797
+    },
+    "total_stock_debits": 3872,
+    "inventory_or_amount_errors": 0,
+    "receipt_lookup": "GET only; original buyer, SKU and order UUID; no replays; go test possibly concurrent"
+  }
+}

@@ -1,0 +1,1 @@
+ALTER TABLE ha_auth_origins ADD COLUMN egress TEXT NOT NULL DEFAULT '';

@@ -559,6 +559,23 @@ func canonicalProvisionerError(path, code string) (canonical string, acceptsDiag
 		return "Provisioner request is invalid", false
 	}
 	switch {
+	case path == "/internal/v1/backups" || path == "/internal/v1/backups/check":
+		switch code {
+		case "BACKUP_DISABLED":
+			return "The database backup repository is disabled", false
+		case "BACKUP_BUSY":
+			return "Database maintenance is already running", false
+		case "BACKUP_COORDINATION":
+			return "Storage metadata coordination failed. No recovery point was published. Retry or manually drain Storage writes first.", false
+		case "BACKUP_SOURCE":
+			return "Check the running PostgreSQL 17 database, project identity and configuration", false
+		case "BACKUP_REPLICATION":
+			return "Ask the host administrator to check prepare-backup for this database container and verify WAL availability", false
+		case "BACKUP_INVALID":
+			return "Backup verification failed. Check the archive, key and original PostgreSQL image", false
+		case "BACKUP_STORAGE":
+			return "Check backup repository access and available disk space", false
+		}
 	case path == "/internal/v1/projects/reconcile":
 		switch code {
 		case "STALE_CONFIG_REVISION":
@@ -611,4 +628,13 @@ func canonicalProvisionerError(path, code string) (canonical string, acceptsDiag
 		}
 	}
 	return "", false
+}
+
+func (c *Client) LoginReport(ctx context.Context, slug string) (contracts.LoginReport, error) {
+	var report contracts.LoginReport
+	err := c.get(ctx, "/internal/v1/projects/"+url.PathEscape(slug)+"/auth/login-report", &report)
+	if err != nil || !report.Valid() {
+		return contracts.LoginReport{}, errors.New("login report unavailable")
+	}
+	return report, nil
 }

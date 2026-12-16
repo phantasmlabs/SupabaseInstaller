@@ -1,0 +1,103 @@
+{
+  "static_resources": {
+    "listeners": [
+      {
+        "name": "sql",
+        "address": {
+          "socket_address": {
+            "address": "0.0.0.0",
+            "port_value": 5432
+          }
+        },
+        "filter_chains": [
+          {
+            "filters": [
+              {
+                "name": "envoy.filters.network.tcp_proxy",
+                "typed_config": {
+                  "@type": "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy",
+                  "stat_prefix": "sql",
+                  "cluster": "primary"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "clusters": [
+      {
+        "name": "primary",
+        "connect_timeout": "1s",
+        "type": "STRICT_DNS",
+        "dns_lookup_family": "V4_ONLY",
+        "dns_refresh_rate": "1s",
+        "common_lb_config": {
+          "healthy_panic_threshold": {
+            "value": 0
+          }
+        },
+        "close_connections_on_host_health_failure": true,
+        "load_assignment": {
+          "cluster_name": "primary",
+          "endpoints": [
+            {
+              "lb_endpoints": [
+                {
+                  "endpoint": {
+                    "address": {
+                      "socket_address": {
+                        "address": "pg-a",
+                        "port_value": 5432
+                      }
+                    },
+                    "health_check_config": {
+                      "port_value": 8008
+                    }
+                  }
+                },
+                {
+                  "endpoint": {
+                    "address": {
+                      "socket_address": {
+                        "address": "pg-b",
+                        "port_value": 5432
+                      }
+                    },
+                    "health_check_config": {
+                      "port_value": 8008
+                    }
+                  }
+                },
+                {
+                  "endpoint": {
+                    "address": {
+                      "socket_address": {
+                        "address": "pg-c",
+                        "port_value": 5432
+                      }
+                    },
+                    "health_check_config": {
+                      "port_value": 8008
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "health_checks": [
+          {
+            "timeout": "1s",
+            "interval": "1s",
+            "unhealthy_threshold": 1,
+            "healthy_threshold": 1,
+            "http_health_check": {
+              "path": "/primary"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

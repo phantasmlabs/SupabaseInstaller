@@ -53,3 +53,15 @@ func TestLoadRejectsPublishedZeroMasterKey(t *testing.T) {
 		t.Fatal("Load accepted the published all-zero master key")
 	}
 }
+
+func TestManagerMode(t *testing.T) {
+	t.Setenv("MASTER_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	t.Setenv("PROVISIONER_TOKEN", strings.Repeat("b", 32))
+	for input, want := range map[string]string{"": "standalone", "standalone": "standalone", "cluster": "cluster", "ha": "", "Cluster": "", " cluster": ""} {
+		t.Setenv("MANAGER_MODE", input)
+		got, err := Load()
+		if got.Mode != want || (err != nil) != (want == "") {
+			t.Errorf("mode %q: got %q, error %v", input, got.Mode, err)
+		}
+	}
+}

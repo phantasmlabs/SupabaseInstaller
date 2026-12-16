@@ -152,10 +152,10 @@ func TestQueuePatchClosesAbandonedOperationBeforeAdmittingNewValue(t *testing.T)
 
 func TestResumeAfterRestoredPublicationOnlyCompletesRollback(t *testing.T) {
 	orchestrator, database, operations, project, snapshot, lease, op := newRecoveryFixture(t, "UPDATE_CONFIG")
-	if err := database.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, time.Now()); err != nil {
+	if err := operations.Start(context.Background(), op.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := operations.Start(context.Background(), op.ID); err != nil {
+	if err := database.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := orchestrator.Resume(context.Background(), func(context.Context, string) (contracts.Project, error) { return project, nil }); err != nil {
@@ -531,6 +531,177 @@ func TestRunPersistsConcreteProvisionerErrorWithoutRevisionProtocol(t *testing.T
 	}
 }
 
+func TestRunRestoresCanonicalConfigurationAfterKnownRuntimeRollback(t *testing.T) {
+	orchestrator, database, operations, currentProject, snapshot, _, op := newRecoveryFixture(t, "UPDATE_CONFIG")
+	orchestrator.provisioner = staticErrorProvisioner{err: &provisioner.ClientError{
+		Code:                "RECONCILE_FAILED",
+		Message:             "runtime health is unhealthy",
+		Status:              422,
+		RollbackComplete:    true,
+		RuntimeStateKnown:   true,
+		RuntimeStateChanged: true,
+	}}
+
+	_, err := orchestrator.Run(context.Background(), currentProject, op, snapshot)
+	if err == nil {
+		t.Fatal("Run() succeeded after a known runtime rollback")
+	}
+	stored, err := operations.Get(context.Background(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != operation.RolledBack {
+		t.Fatalf("operation status = %s, want ROLLED_BACK", stored.Status)
+	}
+	restored, err := database.GetConfiguration(context.Background(), currentProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Revision != 1 || restored.LastGoodRevision != 1 || restored.Configuration.General.SiteURL != currentProject.SiteURL {
+		t.Fatalf("restored canonical configuration = revision %d/last-good %d/site %q, want 1/1/%q", restored.Revision, restored.LastGoodRevision, restored.Configuration.General.SiteURL, currentProject.SiteURL)
+	}
+}
+
+func TestRunReloadsDurableFenceForCanonicalRollback(t *testing.T) {
+	orchestrator, database, operations, currentProject, snapshot, _, op := newRecoveryFixture(t, "UPDATE_CONFIG")
+	orchestrator.provisioner = staticErrorProvisioner{err: &provisioner.ClientError{
+		Code:                "RECONCILE_FAILED",
+		Message:             "runtime health is unhealthy",
+		Status:              422,
+		RollbackComplete:    true,
+		RuntimeStateKnown:   true,
+		RuntimeStateChanged: true,
+	}}
+	snapshot.Fence = 0
+
+	_, err := orchestrator.Run(context.Background(), currentProject, op, snapshot)
+	if err == nil {
+		t.Fatal("Run() succeeded after a known runtime rollback")
+	}
+	stored, err := operations.Get(context.Background(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != operation.RolledBack {
+		t.Fatalf("operation status = %s, want ROLLED_BACK", stored.Status)
+	}
+	restored, err := database.GetConfiguration(context.Background(), currentProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Revision != 1 || restored.LastGoodRevision != 1 {
+		t.Fatalf("restored revisions = %d/%d, want 1/1", restored.Revision, restored.LastGoodRevision)
+	}
+}
+
+func TestRunRetainsRecoverableStateForUnknownRuntimeOutcome(t *testing.T) {
+	orchestrator, database, operations, currentProject, snapshot, lease, op := newRecoveryFixture(t, "UPDATE_CONFIG")
+	orchestrator.provisioner = staticErrorProvisioner{err: &provisioner.ClientError{
+		Code:                "RECONCILE_FAILED",
+		Message:             "runtime outcome unavailable",
+		Status:              422,
+		RuntimeStateKnown:   false,
+		RuntimeStateChanged: true,
+	}}
+
+	_, err := orchestrator.Run(context.Background(), currentProject, op, snapshot)
+	if err == nil {
+		t.Fatal("Run() succeeded for an unknown runtime outcome")
+	}
+	stored, err := operations.Get(context.Background(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != operation.Running {
+		t.Fatalf("operation status = %s, want RUNNING for recovery", stored.Status)
+	}
+	current, err := database.GetConfiguration(context.Background(), currentProject.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Revision != snapshot.Revision || current.LastGoodRevision != 1 || current.Configuration.General.SiteURL != snapshot.Configuration.General.SiteURL {
+		t.Fatalf("recoverable canonical configuration = revision %d/last-good %d/site %q, want %d/1/%q", current.Revision, current.LastGoodRevision, current.Configuration.General.SiteURL, snapshot.Revision, snapshot.Configuration.General.SiteURL)
+	}
+	owned, err := database.OwnsConfigurationLease(context.Background(), currentProject.ID, op.ID, lease.Fence, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !owned {
+		t.Fatal("unknown runtime outcome released its recovery lease")
+	}
+}
+
+func TestRunRetainsRecoverableStateWhenCanonicalRestoreFails(t *testing.T) {
+	orchestrator, database, operations, currentProject, snapshot, lease, op := newRecoveryFixture(t, "UPDATE_CONFIG")
+	orchestrator.provisioner = staticErrorProvisioner{err: &provisioner.ClientError{
+		Code:                "RECONCILE_FAILED",
+		Message:             "runtime health is unhealthy",
+		Status:              422,
+		RollbackComplete:    true,
+		RuntimeStateKnown:   true,
+		RuntimeStateChanged: true,
+	}}
+	if _, err := database.DB().Exec(`CREATE TRIGGER fail_canonical_restore BEFORE UPDATE ON project_configuration BEGIN SELECT RAISE(ABORT, 'injected canonical restore failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := orchestrator.Run(context.Background(), currentProject, op, snapshot)
+	if err == nil || !strings.Contains(err.Error(), "injected canonical restore failure") {
+		t.Fatalf("Run() error = %v, want canonical restore failure", err)
+	}
+	stored, err := operations.Get(context.Background(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != operation.Running {
+		t.Fatalf("operation status = %s, want RUNNING for compensation recovery", stored.Status)
+	}
+	owned, err := database.OwnsConfigurationLease(context.Background(), currentProject.ID, op.ID, lease.Fence, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !owned {
+		t.Fatal("failed canonical restore released its recovery lease")
+	}
+}
+
+func TestResumeRetainsLeaseForUnknownRuntimeOutcome(t *testing.T) {
+	orchestrator, database, operations, currentProject, _, _, op := newRecoveryFixture(t, "UPDATE_CONFIG")
+	if _, err := database.DB().Exec(`UPDATE project_configuration_leases SET expires_at=? WHERE project_id=?`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), currentProject.ID); err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{})
+	orchestrator.provisioner = notifyingErrorProvisioner{
+		err:    &provisioner.ClientError{Code: "RECONCILE_FAILED", Message: "runtime outcome unavailable", Status: 422, RuntimeStateChanged: true},
+		called: called,
+	}
+	if err := orchestrator.Resume(context.Background(), func(context.Context, string) (contracts.Project, error) {
+		return currentProject, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+	case <-time.After(3 * time.Second):
+		t.Fatal("resumed reconcile was not called")
+	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		stored, err := operations.Get(context.Background(), op.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var leases int
+		if err := database.DB().QueryRow(`SELECT COUNT(*) FROM project_configuration_leases WHERE project_id=? AND owner=?`, currentProject.ID, op.ID).Scan(&leases); err != nil {
+			t.Fatal(err)
+		}
+		if stored.Status != operation.Running || leases != 1 {
+			t.Fatalf("resumed recoverable state = status %s/leases %d, want RUNNING/1", stored.Status, leases)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestRunDoesNotRestoreOrCompareLegacyCandidateRevision(t *testing.T) {
 	orchestrator, database, operations, currentProject, snapshot, _, op := newRecoveryFixture(t, "UPDATE_CONFIG")
 	orchestrator.provisioner = staticErrorProvisioner{err: contracts.ErrStaleConfigRevision}
@@ -617,6 +788,16 @@ func (s rotationFailureProvisioner) RotateDatabasePassword(context.Context, cont
 
 type staticErrorProvisioner struct{ err error }
 
+type notifyingErrorProvisioner struct {
+	err    error
+	called chan struct{}
+}
+
+func (p notifyingErrorProvisioner) Reconcile(context.Context, contracts.ReconcileProjectRequest) (contracts.ReconcileProjectResponse, error) {
+	close(p.called)
+	return contracts.ReconcileProjectResponse{}, p.err
+}
+
 func (s staticErrorProvisioner) Reconcile(context.Context, contracts.ReconcileProjectRequest) (contracts.ReconcileProjectResponse, error) {
 	return contracts.ReconcileProjectResponse{}, s.err
 }
@@ -634,5 +815,8 @@ func TestPreRuntimeFailureRestoresAdmittedConfigurationState(t *testing.T) {
 	}
 	if !shouldRestoreConfiguration(&contracts.ReconcileFailure{RuntimeChanged: true, RollbackSucceeded: true}) {
 		t.Fatal("confirmed runtime rollback must restore the admitted snapshot")
+	}
+	if runtimeOutcomeKnown(&contracts.ReconcileFailure{RuntimeChanged: true, RuntimeOutcomeUnknown: true}) {
+		t.Fatal("typed unknown runtime outcome must remain recoverable")
 	}
 }

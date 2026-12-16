@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,5 +197,55 @@ func validDraft() Draft {
 			cfg.General = contracts.GeneralConfig{Domain: "bee.example.com", SiteURL: "https://example.com", SupabaseVersion: "self-hosted/v0.8.0"}
 			return cfg
 		}(),
+	}
+}
+
+func TestSocialDraftEncryptedWithProject(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	cipher, err := managersecrets.NewCipher(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewServiceWithCipher(db, func() string { return "project-1" }, time.Now, cipher)
+	draft := validDraft()
+	draft.Social = map[string]contracts.SocialCredentials{"wechat": {AppID: "wx12345678", AppSecret: "sample-draft-secret"}, "weibo": {AppID: "1234"}}
+	if _, err = service.Create(ctx, draft); err == nil {
+		t.Fatal("incomplete credentials accepted")
+	}
+	delete(draft.Social, "weibo")
+	p, err := service.Create(ctx, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := db.SocialLogin(ctx, p.ID, "social:wechat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := cipher.Decrypt(p.ID, "social:wechat", encrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		AppSecret, Generation string
+		Enabled, Registered   bool
+	}
+	if json.Unmarshal(raw, &saved) != nil || saved.AppSecret != "sample-draft-secret" || saved.Generation == "" || saved.Enabled || saved.Registered {
+		t.Fatal("invalid social draft")
+	}
+	snap, err := db.GetConfiguration(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(snap)
+	if bytes.Contains(data, []byte("sample-draft-secret")) || bytes.Contains(encrypted.Ciphertext, []byte("sample-draft-secret")) {
+		t.Fatal("plaintext credentials persisted")
+	}
+	if _, err = db.GetSecret(ctx, p.ID, "social:wechat"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("social secret exposed to runtime")
 	}
 }

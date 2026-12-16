@@ -1,0 +1,148 @@
+{
+  "name": "Bee",
+  "slug": "bee",
+  "preset": "LIGHTWEIGHT",
+  "deployment": {
+    "mode": "standalone"
+  },
+  "configuration": {
+    "general": {
+      "siteUrl": "https://example.com",
+      "supabaseVersion": "self-hosted/latest",
+      "studioUsername": "supabase"
+    },
+    "services": {
+      "database": true,
+      "gateway": true,
+      "auth": true,
+      "rest": true,
+      "studio": true,
+      "postgresMeta": true
+    },
+    "auth": {
+      "enabled": true,
+      "jwtExpiry": 3600,
+      "email": {
+        "enabled": true,
+        "allowSignup": true,
+        "minimumPasswordLength": 6,
+        "emailOtpExpiration": 3600,
+        "emailOtpLength": 8
+      },
+      "smtp": {
+        "port": 587
+      },
+      "mailer": {
+        "templates": {
+          "confirmation": {
+            "subject": "Confirm your signup",
+            "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Confirm your signup</h2>\n  </body>\n</html>"
+          },
+          "invite": {
+            "subject": "You have been invited",
+            "body": "<!doctype html>\n<html>\n  <body>\n    <h2>You have been invited</h2>\n  </body>\n</html>"
+          },
+          "magicLink": {
+            "subject": "Your magic link",
+            "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Your magic link</h2>\n  </body>\n</html>"
+          },
+          "emailChange": {
+            "subject": "Confirm email change",
+            "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Confirm email change</h2>\n  </body>\n</html>"
+          },
+          "recovery": {
+            "subject": "Reset password",
+            "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Reset password</h2>\n  </body>\n</html>"
+          },
+          "reauthentication": {
+            "subject": "Confirm reauthentication",
+            "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Confirm reauthentication</h2>\n  </body>\n</html>"
+          }
+        },
+        "notifications": {
+          "passwordChanged": {
+            "template": {
+              "subject": "Your password was changed",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Your password was changed</h2>\n  </body>\n</html>"
+            }
+          },
+          "emailChanged": {
+            "template": {
+              "subject": "Your email address was changed",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Your email address was changed</h2>\n  </body>\n</html>"
+            }
+          },
+          "phoneChanged": {
+            "template": {
+              "subject": "Your phone number was changed",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>Your phone number was changed</h2>\n  </body>\n</html>"
+            }
+          },
+          "identityLinked": {
+            "template": {
+              "subject": "A sign-in method was linked",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>A sign-in method was linked</h2>\n  </body>\n</html>"
+            }
+          },
+          "identityUnlinked": {
+            "template": {
+              "subject": "A sign-in method was removed",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>A sign-in method was removed</h2>\n  </body>\n</html>"
+            }
+          },
+          "mfaFactorEnrolled": {
+            "template": {
+              "subject": "An MFA method was added",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>An MFA method was added</h2>\n  </body>\n</html>"
+            }
+          },
+          "mfaFactorUnenrolled": {
+            "template": {
+              "subject": "An MFA method was removed",
+              "body": "<!doctype html>\n<html>\n  <body>\n    <h2>An MFA method was removed</h2>\n  </body>\n</html>"
+            }
+          }
+        }
+      },
+      "rateLimits": {
+        "emailSent": 30,
+        "smsSent": 30,
+        "tokenRefresh": 150,
+        "tokenVerification": 30,
+        "anonymousUsers": 30,
+        "signupsAndSignins": 30
+      },
+      "mfa": {
+        "totpEnrollEnabled": true,
+        "totpVerifyEnabled": true,
+        "maxEnrolledFactors": 10,
+        "phoneOtpLength": 6
+      }
+    },
+    "storage": {
+      "backend": "local",
+      "uploadFileSizeLimit": 52428800
+    },
+    "realtime": {
+      "maxConnections": 100,
+      "databasePoolSize": 5,
+      "logLevel": "info"
+    },
+    "functions": {
+      "defaultJwtVerification": true
+    },
+    "database": {
+      "version": "17",
+      "maxConnections": 100
+    },
+    "pooler": {
+      "poolSize": 20,
+      "internalDbPoolSize": 5,
+      "maxClientConnections": 100
+    },
+    "network": {
+      "gateway": "envoy",
+      "httpsMode": "external"
+    }
+  }
+}

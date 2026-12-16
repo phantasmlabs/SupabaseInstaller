@@ -243,33 +243,35 @@ func TestUpDatabaseIncludesDatabaseLogsBeforeRollback(t *testing.T) {
 	}
 }
 
-func TestResetDatabaseConfigRemovesOnlyScopedVolume(t *testing.T) {
-	executor := &sequenceExecutor{results: []executorResult{
-		{output: []byte("supabase-manager-bee_db-config\n")},
-		{},
-	}}
-	runner := NewRunner(executor)
-	if err := runner.ResetDatabaseConfig(context.Background(), ProjectRef{Slug: "bee", Dir: "/projects/bee"}); err != nil {
-		t.Fatalf("ResetDatabaseConfig() error = %v", err)
-	}
-	if len(executor.calls) != 2 {
-		t.Fatalf("calls = %#v, want scoped lookup and removal", executor.calls)
-	}
-	wantLookup := []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=supabase-manager-bee", "--filter", "label=com.docker.compose.volume=db-config"}
-	if !reflect.DeepEqual(executor.calls[0], wantLookup) {
-		t.Fatalf("volume lookup args = %#v, want %#v", executor.calls[0], wantLookup)
-	}
-	wantRemove := []string{"volume", "rm", "supabase-manager-bee_db-config"}
-	if !reflect.DeepEqual(executor.calls[1], wantRemove) {
-		t.Fatalf("volume removal args = %#v, want %#v", executor.calls[1], wantRemove)
+func TestDeleteDatabaseConfigRequiresMatchingNameAndIdentity(t *testing.T) {
+	const correct = `"com.docker.compose.project":"supabase-manager-bee","com.docker.compose.volume":"db-config"`
+	for _, tc := range []struct {
+		name, labels string
+		ok           bool
+	}{
+		{"owned", `{` + correct + `,"io.supabase-manager.project-id":"p"}`, true},
+		{"legacy compose", `{` + correct + `,"com.docker.compose.version":"2.41.1"}`, true},
+		{"different project", `{` + correct + `,"io.supabase-manager.project-id":"other","com.docker.compose.version":"2.41.1"}`, false},
+		{"ambiguous", `{` + correct + `}`, false}, {"unrelated", `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := &sequenceExecutor{results: []executorResult{{output: []byte("supabase-manager-bee_db-config\nother-supabase-manager-bee_db-config\n")}, {output: []byte(tc.labels)}, {}}}
+			err := NewRunner(executor).DeleteDatabaseConfig(t.Context(), ProjectRef{Slug: "bee"}, "p")
+			if (err == nil) != tc.ok || (len(executor.calls) == 3) != tc.ok {
+				t.Fatalf("delete: %v calls: %v", err, executor.calls)
+			}
+			if tc.ok && !reflect.DeepEqual(executor.calls[2], []string{"volume", "rm", "supabase-manager-bee_db-config"}) {
+				t.Fatalf("removed unexpected resources: %v", executor.calls)
+			}
+		})
 	}
 }
 
-func TestResetDatabaseConfigUsesServerTerminologyForVolumeFailures(t *testing.T) {
+func TestDeleteDatabaseConfigUsesServerTerminologyForVolumeFailures(t *testing.T) {
 	executor := &sequenceExecutor{results: []executorResult{{err: errors.New("docker unavailable")}}}
-	err := NewRunner(executor).ResetDatabaseConfig(context.Background(), ProjectRef{Slug: "bee", Dir: "/projects/bee"})
+	err := NewRunner(executor).DeleteDatabaseConfig(t.Context(), ProjectRef{Slug: "bee", Dir: "/projects/bee"}, "p")
 	if err == nil || !strings.Contains(err.Error(), "list server database configuration volume") {
-		t.Fatalf("ResetDatabaseConfig() error = %v, want server terminology", err)
+		t.Fatalf("DeleteDatabaseConfig() error = %v, want server terminology", err)
 	}
 }
 

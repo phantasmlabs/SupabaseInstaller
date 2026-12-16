@@ -14,6 +14,12 @@ services:
       - /tmp:size=64m,mode=1777
     environment:
       MANAGER_LISTEN_ADDR: 0.0.0.0:8080
+      HA_AUTO_PREPARE_TRUST: ${HA_AUTO_PREPARE_TRUST:-0}
+      HA_APP_SERVICES: ${HA_APP_SERVICES:-}
+      HA_STORAGE_S3_ENDPOINT: ${HA_STORAGE_S3_ENDPOINT:-}
+      HA_STORAGE_S3_BUCKET: ${HA_STORAGE_S3_BUCKET:-}
+      HA_STORAGE_S3_REGION: ${HA_STORAGE_S3_REGION:-}
+      MANAGER_MODE: ${MANAGER_MODE:-standalone}
       MANAGER_DATABASE_PATH: /var/lib/supabase-manager/manager.db
       FUNCTION_UPLOAD_SPOOL_DIR: /var/lib/supabase-manager/function-uploads
       MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:?set MASTER_ENCRYPTION_KEY in deploy/.env}
@@ -67,6 +73,7 @@ services:
       NGINX_PROXY_SOCKET: ${NGINX_PROXY_SOCKET:-/run/supabase-manager/nginx-proxy-agent.sock}
       NGINX_PROXY_TOKEN: ${NGINX_PROXY_TOKEN:-}
       PROVISIONER_IMAGE_REF: supabase-provisioner:${MANAGER_IMAGE_TAG:-local}
+      SUPABASE_RUNTIME_PROFILE: ${SUPABASE_RUNTIME_PROFILE:-compact}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${PROJECT_ROOT:-/opt/supabase-manager/projects}:${PROJECT_ROOT:-/opt/supabase-manager/projects}

@@ -9,6 +9,7 @@ import (
 )
 
 func (backend *Backend) renderStoredTemplate(slug string, input render.Input) (render.OutputFiles, error) {
+	input.UseUpstreamResources = backend.useUpstreamResources
 	if input.ProvisionerImageRef == "" {
 		input.ProvisionerImageRef = backend.provisionerImageRef
 	}
@@ -25,5 +26,8 @@ func (backend *Backend) renderStoredTemplate(slug string, input render.Input) (r
 		return render.OutputFiles{}, fmt.Errorf("encode official template snapshot: %w", err)
 	}
 	input.TemplateEnv, input.TemplateFiles = files[".env.example"], files
+	if _, err := backend.prepareStoragePrefix(&input); err != nil {
+		return render.OutputFiles{}, err
+	}
 	return render.Project(input)
 }

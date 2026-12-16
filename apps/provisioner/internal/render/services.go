@@ -2,9 +2,55 @@ package render
 
 import (
 	"fmt"
+	"strings"
 
 	"supabase-manager/internal/contracts"
 )
+
+// A shared Docker host exposes all its CPUs to every service. Avoid allocating
+// a full host's worth of workers and per-worker GC space for each project.
+func applyCompactResources(name, image string, service map[string]any) {
+	repository, _, _ := strings.Cut(strings.TrimPrefix(image, "docker.io/"), "@")
+	repository, _, _ = strings.Cut(repository, ":")
+	if repository == "envoyproxy/envoy" && isGateway(name) {
+		// The official wrapper forwards arguments to Envoy. Kong and custom
+		// entrypoints have different command contracts.
+		entry, _ := service["entrypoint"].([]any)
+		_, hasCommand := service["command"]
+		if !hasCommand && len(entry) == 2 && entry[0] == "/bin/sh" && entry[1] == "/docker-entrypoint.sh" {
+			service["command"] = []string{"--concurrency", "2"}
+		}
+		return
+	}
+	env, ok := service["environment"].(map[string]any)
+	if !ok {
+		return
+	}
+	var key, value string
+	switch {
+	case name == "rest" && repository == "postgrest/postgrest":
+		key, value = "GHCRTS", "-N2 -A2m"
+	case name == "realtime" && repository == "supabase/realtime",
+		name == "supavisor" && repository == "supabase/supavisor",
+		name == "analytics" && repository == "supabase/logflare":
+		if flags, exists := env["ERL_AFLAGS"]; exists && flags != "-proto_dist inet_tcp" {
+			return
+		}
+		if _, exists := env["ERL_ZFLAGS"]; exists {
+			return
+		}
+		key, value = "ERL_FLAGS", "+S 2:2"
+	case name == "storage" && repository == "supabase/storage-api",
+		name == "studio" && repository == "supabase/studio",
+		name == "meta" && repository == "supabase/postgres-meta":
+		key, value = "NODE_OPTIONS", "--max-semi-space-size=2"
+	default:
+		return
+	}
+	if _, exists := env[key]; !exists {
+		env[key] = value
+	}
+}
 
 func validateServiceConfiguration(config contracts.ProjectConfiguration) error {
 	s := config.Services

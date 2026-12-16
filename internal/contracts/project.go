@@ -52,24 +52,27 @@ type Services struct {
 }
 
 type ProjectDraft struct {
-	Name          string               `json:"name"`
-	Slug          string               `json:"slug"`
-	Preset        Preset               `json:"preset"`
-	Configuration ProjectConfiguration `json:"configuration"`
+	Social        map[string]SocialCredentials `json:"social,omitempty"`
+	Name          string                       `json:"name"`
+	Slug          string                       `json:"slug"`
+	Preset        Preset                       `json:"preset"`
+	Deployment    DeploymentDraft              `json:"deployment,omitzero"`
+	Configuration ProjectConfiguration         `json:"configuration"`
 }
 
 type Project struct {
-	ID                    string        `json:"id"`
-	Name                  string        `json:"name"`
-	Slug                  string        `json:"slug"`
-	Domain                string        `json:"domain"`
-	SiteURL               string        `json:"siteUrl"`
-	Status                ProjectStatus `json:"status"`
-	Health                HealthStatus  `json:"health"`
-	SupabaseVersion       string        `json:"supabaseVersion"`
-	Preset                Preset        `json:"preset"`
-	ConfigurationRevision int64         `json:"configurationRevision"`
-	Services              Services      `json:"services"`
-	CreatedAt             time.Time     `json:"createdAt"`
-	UpdatedAt             time.Time     `json:"updatedAt"`
+	ID                    string            `json:"id"`
+	Name                  string            `json:"name"`
+	Slug                  string            `json:"slug"`
+	Domain                string            `json:"domain"`
+	SiteURL               string            `json:"siteUrl"`
+	Status                ProjectStatus     `json:"status"`
+	Health                HealthStatus      `json:"health"`
+	SupabaseVersion       string            `json:"supabaseVersion"`
+	Preset                Preset            `json:"preset"`
+	Deployment            ProjectDeployment `json:"deployment,omitzero"`
+	ConfigurationRevision int64             `json:"configurationRevision"`
+	Services              Services          `json:"services"`
+	CreatedAt             time.Time         `json:"createdAt"`
+	UpdatedAt             time.Time         `json:"updatedAt"`
 }

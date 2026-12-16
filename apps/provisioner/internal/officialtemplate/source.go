@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -61,6 +62,7 @@ func (s Snapshot) EnvExample() []byte { return append([]byte(nil), s.Files[".env
 // host-mounted project volume. The cache is an audit/recovery artifact, not a
 // bundled fallback template.
 type Source struct {
+	cacheMu    sync.RWMutex
 	cacheRoot  string
 	client     *http.Client
 	repository string
@@ -331,9 +333,24 @@ func (s *Source) path(ref string) string {
 }
 
 func (s *Source) store(snapshot Snapshot) error {
-	destination := s.path(snapshot.Ref)
-	if err := os.MkdirAll(destination, 0o700); err != nil {
+	if err := os.MkdirAll(s.cacheRoot, 0o700); err != nil {
 		return fmt.Errorf("create official template cache: %w", err)
+	}
+	// Build a complete replacement first. Updating individual files would
+	// expose mixed snapshots to readers and retain stale files on refresh.
+	stage, err := os.MkdirTemp(s.cacheRoot, ".snapshot-")
+	if err != nil {
+		return err
+	}
+	keepPrevious := false
+	defer func() {
+		if !keepPrevious {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	destination := filepath.Join(stage, "new")
+	if err := os.Mkdir(destination, 0o700); err != nil {
+		return err
 	}
 	manifest, err := json.Marshal(struct {
 		Ref       string    `json:"ref"`
@@ -358,10 +375,30 @@ func (s *Source) store(snapshot Snapshot) error {
 			return fmt.Errorf("cache official template file: %w", err)
 		}
 	}
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	current, previous := s.path(snapshot.Ref), filepath.Join(stage, "old")
+	moved := true
+	if err := os.Rename(current, previous); errors.Is(err, os.ErrNotExist) {
+		moved = false
+	} else if err != nil {
+		return err
+	}
+	if err := os.Rename(destination, current); err != nil {
+		if moved {
+			if restoreErr := os.Rename(previous, current); restoreErr != nil {
+				keepPrevious = true
+				return fmt.Errorf("previous template retained at %s: %w", previous, errors.Join(err, restoreErr))
+			}
+		}
+		return err
+	}
 	return nil
 }
 
 func (s *Source) load(ref string) (Snapshot, error) {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
 	manifest, err := os.ReadFile(filepath.Join(s.path(ref), "manifest.json"))
 	if err != nil {
 		return Snapshot{}, err
@@ -372,6 +409,7 @@ func (s *Source) load(ref string) (Snapshot, error) {
 	}
 	root := filepath.Join(s.path(ref), "files")
 	files := map[string][]byte{}
+	var total int64
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -379,6 +417,14 @@ func (s *Source) load(ref string) (Snapshot, error) {
 		if entry.IsDir() {
 			return nil
 		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || len(files) >= maxTemplateFiles || info.Size() > maxExtractedBytes-total {
+			return errors.New("official template cache contains an invalid file")
+		}
+		total += info.Size()
 		relative, err := filepath.Rel(root, path)
 		if err != nil || !safeName(filepath.ToSlash(relative)) {
 			return errors.New("official template cache contains an unsafe path")
@@ -396,6 +442,9 @@ func (s *Source) load(ref string) (Snapshot, error) {
 	snapshot.Files = files
 	if len(snapshot.Compose()) == 0 || len(snapshot.EnvExample()) == 0 || len(files["volumes/db/_supabase.sql"]) == 0 {
 		return Snapshot{}, errors.New("official template cache is incomplete")
+	}
+	if filesDigest(files) != snapshot.SHA256 {
+		return Snapshot{}, errors.New("official template cache checksum mismatch")
 	}
 	return snapshot, nil
 }

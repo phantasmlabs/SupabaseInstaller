@@ -36,6 +36,9 @@ func NewCipher(key []byte) (*Cipher, error) {
 }
 
 func (c *Cipher) Encrypt(projectID, kind string, plaintext []byte) (Envelope, error) {
+	if c == nil || c.aead == nil {
+		return Envelope{}, fmt.Errorf("secret cipher is unavailable")
+	}
 	if projectID == "" || kind == "" {
 		return Envelope{}, fmt.Errorf("project ID and secret kind are required")
 	}
@@ -48,8 +51,16 @@ func (c *Cipher) Encrypt(projectID, kind string, plaintext []byte) (Envelope, er
 }
 
 func (c *Cipher) Decrypt(projectID, kind string, envelope Envelope) ([]byte, error) {
+	if c == nil || c.aead == nil {
+		return nil, fmt.Errorf("secret cipher is unavailable")
+	}
 	if envelope.Version != envelopeVersion {
 		return nil, fmt.Errorf("unsupported secret envelope version %d", envelope.Version)
+	}
+	// AEAD.Open panics on the wrong nonce size. Treat corrupt stored envelopes
+	// as errors before handing their bytes to the cipher.
+	if len(envelope.Nonce) != c.aead.NonceSize() || len(envelope.Ciphertext) < c.aead.Overhead() {
+		return nil, fmt.Errorf("invalid secret envelope")
 	}
 	plaintext, err := c.aead.Open(nil, envelope.Nonce, envelope.Ciphertext, additionalData(projectID, kind))
 	if err != nil {

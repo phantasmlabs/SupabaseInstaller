@@ -15,6 +15,7 @@ type Config struct {
 	NginxProxySocket            string
 	NginxProxyToken             string
 	ProvisionerImageRef         string
+	UseUpstreamResources        bool
 	AcceptanceInspectorFailOnce bool
 }
 
@@ -27,6 +28,10 @@ func Load() (Config, error) {
 	if nginxProxyMode != "disabled" && nginxProxyMode != "managed" {
 		return Config{}, fmt.Errorf("NGINX_PROXY_MODE must be disabled or managed")
 	}
+	profile := envOr("SUPABASE_RUNTIME_PROFILE", "compact")
+	if profile != "compact" && profile != "upstream" {
+		return Config{}, fmt.Errorf("SUPABASE_RUNTIME_PROFILE must be compact or upstream")
+	}
 	config := Config{
 		ListenAddr:                  envOr("PROVISIONER_LISTEN_ADDR", "0.0.0.0:9090"),
 		ProjectRoot:                 envOr("PROJECT_ROOT", "/opt/supabase-manager/projects"),
@@ -36,6 +41,7 @@ func Load() (Config, error) {
 		NginxProxySocket:            os.Getenv("NGINX_PROXY_SOCKET"),
 		NginxProxyToken:             os.Getenv("NGINX_PROXY_TOKEN"),
 		ProvisionerImageRef:         strings.TrimSpace(os.Getenv("PROVISIONER_IMAGE_REF")),
+		UseUpstreamResources:        profile == "upstream",
 		AcceptanceInspectorFailOnce: os.Getenv("ACCEPTANCE_INSPECTOR_FAIL_ONCE") == "1",
 	}
 	if strings.Contains(config.ProvisionerImageRef, "${") {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -66,6 +68,56 @@ func TestResolveLatestUsesGreatestOfficialSelfHostedTag(t *testing.T) {
 	}
 	if snapshot.Ref != "self-hosted/v0.8.0" {
 		t.Fatalf("ref = %q", snapshot.Ref)
+	}
+}
+
+func TestResolveVerifiesCachedFilesAndRefreshReplacesTheWholeSnapshot(t *testing.T) {
+	for _, change := range []string{"changed", "missing", "extra", "symlink"} {
+		t.Run(change, func(t *testing.T) {
+			files := fixtureDockerFiles()
+			files["docker/example.txt"] = []byte("original")
+			server, calls := newOfficialGitServer(t, files, nil)
+			defer server.Close()
+			source, err := New(t.TempDir(), server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.repository, source.rawBase = server.URL, server.URL+"/raw"
+			const ref = "self-hosted/v9.8.7"
+			first, err := source.Resolve(t.Context(), ref, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(source.path(ref), "files", "example.txt")
+			switch change {
+			case "changed":
+				err = os.WriteFile(path, []byte("modified"), 0o600)
+			case "missing":
+				err = os.Remove(path)
+			case "extra":
+				err = os.WriteFile(path+".extra", nil, 0o600)
+			case "symlink":
+				if err = os.Rename(path, path+".original"); err == nil {
+					err = os.Symlink(path+".original", path)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := source.Resolve(t.Context(), ref, false); err == nil {
+				t.Fatal("accepted a different cached file set")
+			}
+			if calls["/git/ref/tags/"+ref] != 1 {
+				t.Fatal("unexpected network fallback for a corrupt cache")
+			}
+			if _, err := source.Resolve(t.Context(), ref, true); err != nil {
+				t.Fatal(err)
+			}
+			repaired, err := source.Resolve(t.Context(), ref, false)
+			if err != nil || repaired.SHA256 != first.SHA256 {
+				t.Fatalf("refresh did not repair the cache: %v", err)
+			}
+		})
 	}
 }
 

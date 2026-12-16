@@ -14,17 +14,24 @@ import (
 
 // Input is the complete desired state plus private values needed to render it.
 type Input struct {
-	ProjectID           string
-	ProjectName         string
-	Slug                string
-	APIPort             int
-	Configuration       contracts.ProjectConfiguration
-	Secrets             provisionersecrets.ProjectSecrets
-	RuntimeSecrets      map[string]string
-	TemplateCompose     []byte
-	TemplateEnv         []byte
-	TemplateFiles       map[string][]byte
-	ProvisionerImageRef string
+	ProjectID            string
+	ProjectName          string
+	Slug                 string
+	APIPort              int
+	Configuration        contracts.ProjectConfiguration
+	Secrets              provisionersecrets.ProjectSecrets
+	RuntimeSecrets       map[string]string
+	TemplateCompose      []byte
+	TemplateEnv          []byte
+	TemplateFiles        map[string][]byte
+	ProvisionerImageRef  string
+	UseUpstreamResources bool
+	// A selected runtime may already own files under an empty prefix.
+	// This hint comes from the Provisioner and never selects a host path.
+	PreviousFilePrefix *string
+	// FunctionsViaPool selects the tenant session pool for cluster Functions only.
+	FunctionsViaPool bool
+	ClusterPools     map[string]int
 }
 
 type OutputFiles struct {
@@ -43,6 +50,10 @@ var testTemplateEnv []byte
 var testTemplateFiles map[string][]byte
 
 func Project(input Input) (OutputFiles, error) {
+	return renderProject(input, nil)
+}
+
+func renderProject(input Input, writer *contracts.HAWriterEndpoint) (OutputFiles, error) {
 	if input.Configuration.Services.Functions && input.ProvisionerImageRef == "" && testTemplateCompose != nil {
 		input.ProvisionerImageRef = "supabase-provisioner:test"
 		if input.ProjectID == "" {
@@ -168,8 +179,19 @@ func Project(input Input) (OutputFiles, error) {
 		if err := validatePinnedImage(name, image); err != nil {
 			return OutputFiles{}, err
 		}
+		// Both official gateways use this hostname to select the Realtime
+		// tenant. Keep it local to this project when dropping global names.
+		if name == "realtime" && service["container_name"] == "realtime-dev.supabase-realtime" &&
+			service["networks"] == nil && service["network_mode"] == nil {
+			service["networks"] = map[string]any{
+				"default": map[string]any{"aliases": []any{service["container_name"]}},
+			}
+		}
 		delete(service, "container_name")
 		pruneDependencies(service, selected)
+		if !input.UseUpstreamResources {
+			applyCompactResources(name, image, service)
+		}
 		if isGateway(name) && input.Configuration.Network.HTTPSMode != contracts.HTTPSModeCaddy {
 			service["ports"] = []string{fmt.Sprintf("127.0.0.1:%d:8000", input.APIPort)}
 		}
@@ -210,11 +232,20 @@ func Project(input Input) (OutputFiles, error) {
 	if input.Configuration.Services.Functions {
 		injectFunctionLogCollection(filtered, input)
 	}
+	if writer != nil {
+		compose["name"] = "supabase-ha-app-" + input.Slug
+		if err := bindClusterWriter(compose, filtered, *writer, input.FunctionsViaPool, input.ClusterPools); err != nil {
+			return OutputFiles{}, err
+		}
+	}
+	if err := applyCapacity(filtered, input, writer != nil); err != nil {
+		return OutputFiles{}, err
+	}
 	encoded, err := yaml.Marshal(compose)
 	if err != nil {
 		return OutputFiles{}, fmt.Errorf("encode Compose: %w", err)
 	}
-	env, functionsEnv, err := renderEnvironment(input)
+	env, functionsEnv, err := renderEnvironment(input, writer)
 	if err != nil {
 		return OutputFiles{}, err
 	}
@@ -223,7 +254,7 @@ func Project(input Input) (OutputFiles, error) {
 		enabled = append(enabled, name)
 	}
 	sort.Strings(enabled)
-	return OutputFiles{Env: env, FunctionsEnv: functionsEnv, Compose: string(encoded), MailerTemplates: mailerTemplateFiles(input.Configuration.Auth.Mailer), ComposeProjectName: "supabase-manager-" + input.Slug, EnabledComposeServices: enabled}, nil
+	return OutputFiles{Env: env, FunctionsEnv: functionsEnv, Compose: string(encoded), MailerTemplates: mailerTemplateFiles(input.Configuration.Auth.Mailer), ComposeProjectName: compose["name"].(string), EnabledComposeServices: enabled}, nil
 }
 
 func injectFunctionLogCollection(services map[string]any, input Input) {
@@ -267,8 +298,7 @@ func injectFunctionLogCollection(services map[string]any, input Input) {
 			}
 		}
 	}
-	command = append(command, "--event-worker", "/opt/supabase-manager/event-worker")
-	functions["command"] = command
+	functions["command"] = managedEventWorkerCommand(command)
 	volumes, _ := functions["volumes"].([]any)
 	if volumes == nil {
 		if stringVolumes, ok := functions["volumes"].([]string); ok {
@@ -287,6 +317,28 @@ func injectFunctionLogCollection(services map[string]any, input Input) {
 	// on the best-effort collector becoming healthy.
 	dependencies[collector] = map[string]any{"condition": "service_started"}
 	functions["depends_on"] = dependencies
+}
+
+// Recent self-hosted templates supply their own event worker. Edge Runtime
+// accepts this option only once. Preserve all other upstream arguments.
+func managedEventWorkerCommand(command []any) []any {
+	result := make([]any, 0, len(command)+2)
+	for i := 0; i < len(command); i++ {
+		arg, _ := command[i].(string)
+		switch {
+		case arg == "--event-worker":
+			if i+1 < len(command) {
+				if value, ok := command[i+1].(string); ok && !strings.HasPrefix(value, "-") {
+					i++
+				}
+			}
+		case strings.HasPrefix(arg, "--event-worker="):
+			// The value is part of this argument.
+		default:
+			result = append(result, command[i])
+		}
+	}
+	return append(result, "--event-worker", "/opt/supabase-manager/event-worker")
 }
 
 func validateAuthConfiguration(auth contracts.AuthConfig) error {

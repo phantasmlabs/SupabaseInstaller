@@ -25,7 +25,8 @@ type LifecycleRunner interface {
 	StorageObjectCount(ctx context.Context, project compose.ProjectRef) (int64, error)
 	VerifyDatabaseBootstrap(ctx context.Context, project compose.ProjectRef) error
 	SynchronizeDatabaseRolePasswords(ctx context.Context, project compose.ProjectRef) error
-	ResetDatabaseConfig(ctx context.Context, project compose.ProjectRef) error
+	ReserveDatabaseConfig(ctx context.Context, project compose.ProjectRef, projectID string) (func(context.Context) error, error)
+	DeleteDatabaseConfig(ctx context.Context, project compose.ProjectRef, projectID string) error
 	UpServices(ctx context.Context, project compose.ProjectRef, services ...string) error
 	Stop(ctx context.Context, project compose.ProjectRef) error
 	Restart(ctx context.Context, project compose.ProjectRef, services ...string) error
@@ -58,6 +59,7 @@ type Backend struct {
 	functions                   *FunctionService
 	templates                   templateSource
 	provisionerImageRef         string
+	useUpstreamResources        bool
 	workspaceLocks              sync.Map
 }
 
@@ -66,6 +68,11 @@ type Backend struct {
 // user-controlled project value.
 func (backend *Backend) SetProvisionerImageRef(image string) {
 	backend.provisionerImageRef = image
+}
+
+// SetUseUpstreamResources selects the deployment-wide defaults before serving requests.
+func (backend *Backend) SetUseUpstreamResources(enabled bool) {
+	backend.useUpstreamResources = enabled
 }
 
 const (
@@ -325,6 +332,9 @@ func (backend *Backend) Lifecycle(ctx context.Context, request contracts.Lifecyc
 	case contracts.LifecycleDeleteRuntime:
 		return backend.runner.DownRuntime(ctx, project)
 	case contracts.LifecycleDeleteData:
+		if err := backend.projectFS.CheckReconcileProjectPath(request.Slug); err != nil {
+			return err
+		}
 		metadata, err := backend.projectFS.Metadata(request.Slug)
 		metadataMissing := errors.Is(err, projectfs.ErrNotFound)
 		if err != nil && !metadataMissing {
@@ -344,11 +354,21 @@ func (backend *Backend) Lifecycle(ctx context.Context, request contracts.Lifecyc
 		if request.ConfirmProjectName == "" || request.ConfirmProjectName != expectedName {
 			return fmt.Errorf("exact server name confirmation is required")
 		}
+		if metadata.ProjectID != "" && request.ProjectID != metadata.ProjectID {
+			return fmt.Errorf("server identity does not match deletion request")
+		}
 		if err := backend.runner.DownRuntime(ctx, project); err != nil {
 			return err
 		}
 		if err := backend.proxy.Remove(ctx, request.Slug); err != nil {
 			return fmt.Errorf("remove managed nginx site: %w", err)
+		}
+		// Down preserves volumes. Release the matching installed volume only
+		// for confirmed data deletion, so the slug can be safely reused.
+		if metadata.Revision > 0 && metadata.ProjectID != "" && metadata.Slug == request.Slug {
+			if err := backend.runner.DeleteDatabaseConfig(ctx, project, metadata.ProjectID); err != nil {
+				return err
+			}
 		}
 		return backend.projectFS.DeleteProjectData(request.Slug)
 	default:
@@ -390,4 +410,20 @@ func (backend *Backend) HostPortAvailable(ctx context.Context, port int) (bool, 
 		return false, fmt.Errorf("host port inspection is unavailable")
 	}
 	return inspector.HostPortAvailable(ctx, port)
+}
+
+func (backend *Backend) LoginReport(ctx context.Context, slug string) (contracts.LoginReport, error) {
+	files, err := backend.projectFS.CurrentRuntimeFiles(slug)
+	if err != nil {
+		return contracts.LoginReport{}, err
+	}
+	runner, ok := backend.runner.(interface {
+		LoginReport(context.Context, compose.ProjectRef) (contracts.LoginReport, error)
+	})
+	if !ok {
+		return contracts.LoginReport{}, errors.New("login reporting unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	return runner.LoginReport(ctx, compose.ProjectRef{Slug: slug, Dir: files.ProjectDir, ComposeFile: files.ComposeFile, EnvFile: files.EnvFile})
 }

@@ -13,6 +13,12 @@ import (
 
 func (s *Store) CreateOperation(ctx context.Context, operation contracts.Operation, eventType string, payload json.RawMessage) error {
 	return s.InTx(ctx, func(tx *sql.Tx) error {
+		if err := checkBoundTarget(ctx, tx, operation.ProjectID, ""); err != nil {
+			return err
+		}
+		if err := checkBackupIdle(ctx, tx, operation.ProjectID); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO operations(id, project_id, type, status, progress, created_at)
 VALUES (?, ?, ?, ?, ?, ?)`, operation.ID, operation.ProjectID, operation.Type, operation.Status, operation.Progress, formatTime(operation.CreatedAt))
@@ -28,7 +34,7 @@ func (s *Store) GetOperation(ctx context.Context, id string) (contracts.Operatio
 	var startedAt, finishedAt sql.NullString
 	var createdAt string
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, project_id, type, status, COALESCE(current_step, ''), progress,
+SELECT id, COALESCE(project_id, ''), type, status, COALESCE(current_step, ''), progress,
        COALESCE(error_code, ''), COALESCE(error_message, ''), started_at, finished_at, created_at
 FROM operations WHERE id = ?`, id).Scan(
 		&operation.ID, &operation.ProjectID, &operation.Type, &operation.Status, &operation.CurrentStep,

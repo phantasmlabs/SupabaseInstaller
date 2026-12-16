@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"supabase-manager/apps/manager/internal/deployment"
+	"supabase-manager/apps/manager/internal/nodes"
 	"supabase-manager/apps/manager/internal/operation"
 	"supabase-manager/apps/manager/internal/ports"
 	"supabase-manager/apps/manager/internal/project"
@@ -47,6 +49,7 @@ type PasswordRotationPublicationProvisioner interface {
 }
 
 type Orchestrator struct {
+	Nodes       *nodes.Service
 	store       *store.Store
 	operations  *operation.Service
 	configs     *project.ConfigurationService
@@ -59,6 +62,10 @@ type Orchestrator struct {
 	locks       map[string]chan struct{}
 	leaseMu     sync.Mutex
 	leases      map[string]store.ConfigurationLease
+}
+
+func (o *Orchestrator) Resolve(ctx context.Context, projectID string) (context.Context, deployment.Binding, error) {
+	return deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
 }
 
 func (o *Orchestrator) Get(ctx context.Context, projectID string) (store.ConfigurationSnapshot, error) {
@@ -112,6 +119,10 @@ func randomID() string {
 // runtime operation is started. A per-project lock plus the durable active
 // operation check serializes concurrent edits without client revision guards.
 func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch contracts.ConfigurationPatch) (operation.Operation, store.ConfigurationSnapshot, error) {
+	ctx, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
+	if err != nil {
+		return operation.Operation{}, store.ConfigurationSnapshot{}, err
+	}
 	if o.configs == nil || o.operations == nil {
 		return operation.Operation{}, store.ConfigurationSnapshot{}, errors.New("configuration orchestrator is unavailable")
 	}
@@ -155,6 +166,10 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
 	}
+	if route.Client != nil && cfg.Network.ManagedTLS != nil && !route.ManagedTLS {
+		o.release(projectID)
+		return operation.Operation{}, store.ConfigurationSnapshot{}, contracts.ErrDeploymentUnavailable
+	}
 	if err := o.allocateUpdatePorts(ctx, projectID, &cfg); err != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
@@ -170,7 +185,7 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
 	}
 	owner = queued.ID
-	snapshot, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{Operation: queued, ProjectID: projectID, Owner: owner, ExpectedRevision: patch.ExpectedRevision, Configuration: cfg, OperationKind: "UPDATE_CONFIG", Mutations: mutations, Now: o.now()})
+	snapshot, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{ExpectedDeployment: route.Target.Deployment, Operation: queued, ProjectID: projectID, Owner: owner, ExpectedRevision: patch.ExpectedRevision, Configuration: cfg, OperationKind: "UPDATE_CONFIG", Mutations: mutations, Now: o.now()})
 	if err != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
@@ -185,6 +200,10 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 // historical configuration as new user input. This keeps old, valid projects
 // deployable when a later Manager release introduces a defaulted field.
 func (o *Orchestrator) QueueOfficialRuntimeSync(ctx context.Context, projectID string) (operation.Operation, store.ConfigurationSnapshot, error) {
+	ctx, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
+	if err != nil {
+		return operation.Operation{}, store.ConfigurationSnapshot{}, err
+	}
 	if o.configs == nil || o.operations == nil {
 		return operation.Operation{}, store.ConfigurationSnapshot{}, errors.New("configuration orchestrator is unavailable")
 	}
@@ -220,7 +239,7 @@ func (o *Orchestrator) QueueOfficialRuntimeSync(ctx context.Context, projectID s
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
 	}
-	snapshot, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{Operation: queued, ProjectID: projectID, Owner: queued.ID, ExpectedRevision: canonical.Revision, Configuration: cfg, OperationKind: "SYNC_OFFICIAL_RUNTIME", Now: o.now()})
+	snapshot, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{ExpectedDeployment: route.Target.Deployment, Operation: queued, ProjectID: projectID, Owner: queued.ID, ExpectedRevision: canonical.Revision, Configuration: cfg, OperationKind: "SYNC_OFFICIAL_RUNTIME", Now: o.now()})
 	if err != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
@@ -336,6 +355,10 @@ func (o *Orchestrator) Queue(ctx context.Context, projectID string, patch contra
 }
 
 func (o *Orchestrator) QueueDatabasePasswordRotation(ctx context.Context, projectID string) (operation.Operation, store.ConfigurationSnapshot, string, error) {
+	ctx, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
+	if err != nil {
+		return operation.Operation{}, store.ConfigurationSnapshot{}, "", err
+	}
 	if o.configs == nil || o.operations == nil || o.cipher == nil {
 		return operation.Operation{}, store.ConfigurationSnapshot{}, "", errors.New("configuration orchestrator is unavailable")
 	}
@@ -362,7 +385,7 @@ func (o *Orchestrator) QueueDatabasePasswordRotation(ctx context.Context, projec
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, "", err
 	}
-	next, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{Operation: queued, ProjectID: projectID, Owner: queued.ID, ExpectedRevision: current.Revision, Configuration: current.Configuration, OperationKind: "ROTATE_DATABASE_PASSWORD", OperationSecrets: map[string]managersecrets.Envelope{"database-password": envelope}, Now: o.now()})
+	next, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{ExpectedDeployment: route.Target.Deployment, Operation: queued, ProjectID: projectID, Owner: queued.ID, ExpectedRevision: current.Revision, Configuration: current.Configuration, OperationKind: "ROTATE_DATABASE_PASSWORD", OperationSecrets: map[string]managersecrets.Envelope{"database-password": envelope}, Now: o.now()})
 	if err != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, "", err
@@ -385,6 +408,10 @@ func randomSecret() (string, error) {
 // active encrypted bundle. The candidate is encrypted in operation_secrets and
 // is published only after Provisioner reconciliation succeeds.
 func (o *Orchestrator) QueueAuthKeysOperation(ctx context.Context, projectID, kind string) (operation.Operation, store.ConfigurationSnapshot, contracts.AuthKeysCandidate, error) {
+	ctx, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
+	if err != nil {
+		return operation.Operation{}, store.ConfigurationSnapshot{}, contracts.AuthKeysCandidate{}, err
+	}
 	if o.configs == nil || o.operations == nil || o.cipher == nil {
 		return operation.Operation{}, store.ConfigurationSnapshot{}, contracts.AuthKeysCandidate{}, errors.New("configuration orchestrator is unavailable")
 	}
@@ -444,7 +471,7 @@ func (o *Orchestrator) QueueAuthKeysOperation(ctx context.Context, projectID, ki
 		}
 		ops[field] = env
 	}
-	next, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{Operation: op, ProjectID: projectID, Owner: op.ID, ExpectedRevision: current.Revision, Configuration: current.Configuration, OperationKind: kind, OperationSecrets: ops, Now: o.now()})
+	next, lease, err := o.store.AdmitConfiguration(ctx, store.ConfigurationAdmission{ExpectedDeployment: route.Target.Deployment, Operation: op, ProjectID: projectID, Owner: op.ID, ExpectedRevision: current.Revision, Configuration: current.Configuration, OperationKind: kind, OperationSecrets: ops, Now: o.now()})
 	if err != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, contracts.AuthKeysCandidate{}, err
@@ -456,6 +483,14 @@ func (o *Orchestrator) QueueAuthKeysOperation(ctx context.Context, projectID, ki
 }
 
 func (o *Orchestrator) RunAuthKeys(ctx context.Context, p contracts.Project, op operation.Operation, snapshot store.ConfigurationSnapshot, candidate contracts.AuthKeysCandidate) (operation.Operation, error) {
+	ctx, route, err := deployment.Project(ctx, o.store, o.Nodes, p, &op)
+	if err != nil {
+		return o.rejectDeployment(ctx, op, err)
+	}
+	client := o.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
 	retainDurableLease := false
 	defer func() {
 		o.release(p.ID)
@@ -478,7 +513,7 @@ func (o *Orchestrator) RunAuthKeys(ctx context.Context, p contracts.Project, op 
 		return o.fail(ctx, op, "RENDER_RUNTIME", err, false)
 	}
 	req := contracts.ReconcileProjectRequest{OperationID: op.ID, IdempotencyKey: op.ID + ":auth-keys", ProjectID: p.ID, ProjectName: p.Name, Slug: p.Slug, APIPort: snapshot.Configuration.Network.APIPort, Configuration: snapshot.Configuration, Secrets: legacy, RuntimeSecrets: runtime}
-	if auth, ok := o.provisioner.(AuthKeysProvisioner); ok {
+	if auth, ok := client.(AuthKeysProvisioner); ok {
 		result, e := auth.ReconcileAuthKeys(ctx, contracts.AuthKeysReconcileRequest{Request: req, Candidate: candidate})
 		if e != nil {
 			if shouldRestoreConfiguration(e) {
@@ -540,7 +575,15 @@ func (o *Orchestrator) RunAuthKeys(ctx context.Context, p contracts.Project, op 
 // transaction as the desired revision; a failed render therefore cannot
 // change the last-good runtime's ports.
 func (o *Orchestrator) allocateUpdatePorts(ctx context.Context, projectID string, cfg *contracts.ProjectConfiguration) error {
-	if o.allocator == nil {
+	_, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
+	if err != nil {
+		return err
+	}
+	allocator := o.allocator
+	if route.Client != nil {
+		allocator = route.Allocator
+	}
+	if allocator == nil {
 		return nil
 	}
 	if !cfg.Services.Studio {
@@ -563,7 +606,7 @@ func (o *Orchestrator) allocateUpdatePorts(ctx context.Context, projectID string
 	if cfg.Services.Supavisor {
 		kinds = append(kinds, ports.KindPoolerTxn, ports.KindPoolerSes)
 	}
-	allocated, err := o.allocator.CandidateMany(ctx, projectID, kinds)
+	allocated, err := allocator.CandidateMany(ctx, projectID, kinds)
 	if err != nil {
 		return err
 	}
@@ -585,6 +628,14 @@ func (o *Orchestrator) allocateUpdatePorts(ctx context.Context, projectID string
 }
 
 func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentProject contracts.Project, queued operation.Operation, snapshot store.ConfigurationSnapshot, newPassword string) (operation.Operation, error) {
+	ctx, route, err := deployment.Project(ctx, o.store, o.Nodes, currentProject, &queued)
+	if err != nil {
+		return o.rejectDeployment(ctx, queued, err)
+	}
+	client := o.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
 	defer o.release(currentProject.ID)
 	defer o.releaseLeaseToken(context.Background(), currentProject.ID, queued.ID, snapshot.Fence)
 	workCtx, cancelWork := context.WithCancel(ctx)
@@ -634,7 +685,7 @@ func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentP
 		if old, oldErr := o.rotationOldPassword(ctx, currentProject.ID, snapshot.Revision-1); oldErr == nil {
 			request, requestErr := o.rotationRequestForRecovery(ctx, currentProject, queued, snapshot, old, newPassword)
 			if requestErr == nil {
-				if compensator, ok := o.provisioner.(PasswordRotationRollbackProvisioner); ok {
+				if compensator, ok := client.(PasswordRotationRollbackProvisioner); ok {
 					request.OperationKind = "ROLLBACK_DATABASE_PASSWORD"
 					request.IdempotencyKey = compensation.Key
 					if request.IdempotencyKey == "" {
@@ -689,7 +740,7 @@ func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentP
 			if err != nil {
 				return o.fail(ctx, queued, step, fmt.Errorf("database password rotation preparation failed: %w", err), false)
 			}
-			rotator, ok := o.provisioner.(PasswordRotationProvisioner)
+			rotator, ok := client.(PasswordRotationProvisioner)
 			if !ok {
 				return o.fail(ctx, queued, step, errors.New("database password rotation unavailable"), false)
 			}
@@ -735,7 +786,7 @@ func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentP
 			envelope, err := o.cipher.Encrypt(currentProject.ID, "database-password", []byte(newPassword))
 			if err != nil {
 				rollback := false
-				if compensator, ok := o.provisioner.(PasswordRotationRollbackProvisioner); ok {
+				if compensator, ok := client.(PasswordRotationRollbackProvisioner); ok {
 					if err := o.store.SetOperationCompensation(ctx, queued.ID, "ROLLBACK_PENDING", queued.ID+":rollback"); err != nil {
 						return queued, err
 					}
@@ -761,7 +812,7 @@ func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentP
 			}
 			if err := o.store.PublishConfigurationSecret(ctx, currentProject.ID, snapshot.Revision, "database-password", envelope, o.now()); err != nil {
 				rollback := false
-				if compensator, ok := o.provisioner.(PasswordRotationRollbackProvisioner); ok {
+				if compensator, ok := client.(PasswordRotationRollbackProvisioner); ok {
 					if err := o.store.SetOperationCompensation(ctx, queued.ID, "ROLLBACK_PENDING", queued.ID+":rollback"); err != nil {
 						return queued, err
 					}
@@ -785,11 +836,11 @@ func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentP
 				}
 				return o.fail(ctx, queued, step, err, rollback)
 			}
-			if confirmer, ok := o.provisioner.(PasswordRotationPublicationProvisioner); ok {
+			if confirmer, ok := client.(PasswordRotationPublicationProvisioner); ok {
 				confirmation := contracts.ConfirmDatabasePasswordRotationRequest{OperationID: queued.ID, IdempotencyKey: queued.ID + ":confirm", ProjectID: currentProject.ID, Slug: currentProject.Slug, ExpectedRevision: snapshot.Revision - 1, NextRevision: snapshot.Revision, Fence: snapshot.Fence}
 				if err := confirmer.ConfirmDatabasePasswordRotation(ctx, confirmation); err != nil {
 					rollback := false
-					if compensator, ok := o.provisioner.(PasswordRotationRollbackProvisioner); ok {
+					if compensator, ok := client.(PasswordRotationRollbackProvisioner); ok {
 						if err := o.store.SetOperationCompensation(ctx, queued.ID, "ROLLBACK_PENDING", queued.ID+":rollback"); err != nil {
 							return queued, err
 						}
@@ -816,7 +867,7 @@ func (o *Orchestrator) RunDatabasePasswordRotation(ctx context.Context, currentP
 			}
 			if err := o.store.MarkConfigurationGoodOwned(ctx, currentProject.ID, snapshot.Revision, queued.ID, snapshot.Fence, "COMMITTED", o.now()); err != nil {
 				rollback := false
-				if compensator, ok := o.provisioner.(PasswordRotationRollbackProvisioner); ok {
+				if compensator, ok := client.(PasswordRotationRollbackProvisioner); ok {
 					if err := o.store.SetOperationCompensation(ctx, queued.ID, "ROLLBACK_PENDING", queued.ID+":rollback"); err != nil {
 						return queued, err
 					}
@@ -866,7 +917,7 @@ func reconcileRollback(err error) bool {
 func shouldRestoreConfiguration(err error) bool {
 	var failure *contracts.ReconcileFailure
 	if errors.As(err, &failure) {
-		return !failure.RuntimeChanged || failure.RollbackSucceeded
+		return !failure.RuntimeOutcomeUnknown && (!failure.RuntimeChanged || failure.RollbackSucceeded)
 	}
 	var outcome interface {
 		RuntimeOutcomeKnown() bool
@@ -882,7 +933,7 @@ func shouldRestoreConfiguration(err error) bool {
 func runtimeOutcomeKnown(err error) bool {
 	var failure *contracts.ReconcileFailure
 	if errors.As(err, &failure) {
-		return true
+		return !failure.RuntimeOutcomeUnknown
 	}
 	var outcome interface{ RuntimeOutcomeKnown() bool }
 	return errors.As(err, &outcome) && outcome.RuntimeOutcomeKnown()
@@ -910,32 +961,68 @@ func (o *Orchestrator) failRejectedRuntimeRevision(ctx context.Context, queued o
 // Run applies the canonical configuration directly. The legacy revisioned
 // implementation remains below only as an isolated compatibility helper for
 // password-rotation recovery; normal Dashboard updates never enter it.
-func (o *Orchestrator) Run(ctx context.Context, currentProject contracts.Project, queued operation.Operation, _ store.ConfigurationSnapshot) (operation.Operation, error) {
-	return o.run(ctx, currentProject, queued, false)
+func (o *Orchestrator) Run(ctx context.Context, currentProject contracts.Project, queued operation.Operation, admission store.ConfigurationSnapshot) (operation.Operation, error) {
+	return o.run(ctx, currentProject, queued, admission.Fence, false)
 }
 
 // RunOfficialRuntimeSync re-applies the complete server configuration through
 // the current official template. It explicitly pulls the template's pinned
 // images and recreates every enabled service; ordinary settings changes stay
 // narrow and do neither.
-func (o *Orchestrator) RunOfficialRuntimeSync(ctx context.Context, currentProject contracts.Project, queued operation.Operation, _ store.ConfigurationSnapshot) (operation.Operation, error) {
-	return o.run(ctx, currentProject, queued, true)
+func (o *Orchestrator) RunOfficialRuntimeSync(ctx context.Context, currentProject contracts.Project, queued operation.Operation, admission store.ConfigurationSnapshot) (operation.Operation, error) {
+	return o.run(ctx, currentProject, queued, admission.Fence, true)
 }
 
-func (o *Orchestrator) run(ctx context.Context, currentProject contracts.Project, queued operation.Operation, officialRuntimeSync bool) (operation.Operation, error) {
+func (o *Orchestrator) run(ctx context.Context, currentProject contracts.Project, queued operation.Operation, fence int64, officialRuntimeSync bool) (operation.Operation, error) {
+	ctx, route, err := deployment.Project(ctx, o.store, o.Nodes, currentProject, &queued)
+	if err != nil {
+		return o.rejectDeployment(ctx, queued, err)
+	}
+	client := o.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
+	// A replacement may already own the same project after recovery.
+	defer func() {
+		o.leaseMu.Lock()
+		defer o.leaseMu.Unlock()
+		held, ok := o.leases[currentProject.ID]
+		if !ok || (held.Owner == queued.ID && (fence == 0 || held.Fence == fence)) {
+			o.release(currentProject.ID)
+		}
+	}()
 	if o.configs == nil {
 		return queued, errors.New("configuration orchestrator is unavailable")
+	}
+	admitted, err := o.store.GetOperationConfiguration(ctx, queued.ID)
+	if err != nil {
+		return queued, err
+	}
+	if admitted.ProjectID != currentProject.ID || (fence != 0 && fence != admitted.Fence) {
+		return queued, store.ErrStaleConfiguration
+	}
+	owned, err := o.store.OwnsConfigurationLease(ctx, currentProject.ID, queued.ID, admitted.Fence, o.now())
+	if err != nil {
+		return queued, err
+	}
+	if !owned {
+		return queued, store.ErrStaleConfiguration
 	}
 	snapshot, err := o.configs.Get(ctx, currentProject.ID)
 	if err != nil {
 		return queued, err
 	}
-	defer o.release(currentProject.ID)
+	retainDurableLease := false
+	defer func() {
+		if !retainDurableLease {
+			_ = o.releaseLeaseToken(context.Background(), currentProject.ID, queued.ID, admitted.Fence)
+		}
+	}()
 	// QueuePatch keeps the lease in the orchestrator's in-memory registry. The
-	// canonical snapshot intentionally omits fencing metadata, so releasing by
-	// snapshot.Fence would leak the durable lease after every successful update.
-	defer o.releaseLease(context.Background(), currentProject.ID)
-	if o.provisioner == nil {
+	// canonical snapshot intentionally omits fencing metadata. The admitted
+	// snapshot preserves the exact operation/fence binding needed for release or
+	// compensation.
+	if client == nil {
 		return queued, errors.New("configuration provisioner is unavailable")
 	}
 	if queued.Status == operation.Queued {
@@ -983,9 +1070,23 @@ func (o *Orchestrator) run(ctx context.Context, currentProject contracts.Project
 		request.APIPort, _ = o.store.ReservedPort(ctx, currentProject.ID, string(ports.KindAPI))
 		request.Configuration.Network.APIPort = request.APIPort
 	}
-	result, reconcileErr := o.provisioner.Reconcile(ctx, request)
+	result, reconcileErr := client.Reconcile(ctx, request)
 	if reconcileErr != nil {
-		return o.fail(ctx, queued, "COMPOSE_UP", reconcileErr, reconcileRollback(reconcileErr))
+		if isRejectedRuntimeRevision(reconcileErr) {
+			return o.fail(ctx, queued, "COMPOSE_UP", reconcileErr, false)
+		}
+		if !runtimeOutcomeKnown(reconcileErr) {
+			retainDurableLease = true
+			return queued, reconcileErr
+		}
+		rolledBack := reconcileRollback(reconcileErr)
+		if shouldRestoreConfiguration(reconcileErr) {
+			if restoreErr := o.restoreConfigurationState(ctx, currentProject.ID, queued.ID, admitted); restoreErr != nil {
+				retainDurableLease = true
+				return queued, fmt.Errorf("restore canonical configuration after runtime rollback: %w", restoreErr)
+			}
+		}
+		return o.fail(ctx, queued, "COMPOSE_UP", reconcileErr, rolledBack)
 	}
 	if err := o.operations.CompleteStep(ctx, queued.ID, "COMPOSE_UP", 70); err != nil {
 		return queued, err
@@ -1003,7 +1104,10 @@ func (o *Orchestrator) run(ctx context.Context, currentProject contracts.Project
 	if err := o.operations.CompleteStep(ctx, queued.ID, "VERIFY_SERVICES", 90); err != nil {
 		return queued, err
 	}
-	if err := o.store.CommitCanonicalConfiguration(ctx, currentProject.ID, o.now()); err != nil {
+	if err := o.store.CommitCanonicalConfigurationOwned(ctx, currentProject.ID, queued.ID, admitted.Fence, o.now()); err != nil {
+		if errors.Is(err, store.ErrStaleConfiguration) {
+			return queued, err
+		}
 		return o.fail(ctx, queued, "VERIFY_SERVICES", err, false)
 	}
 	if err := o.operations.Succeed(ctx, queued.ID); err != nil {
@@ -1016,6 +1120,14 @@ func (o *Orchestrator) run(ctx context.Context, currentProject contracts.Project
 // rotation recovery while existing installations migrate. It is not called
 // by normal configuration PATCH operations.
 func (o *Orchestrator) runLegacy(ctx context.Context, currentProject contracts.Project, queued operation.Operation, snapshot store.ConfigurationSnapshot) (operation.Operation, error) {
+	ctx, route, err := deployment.Project(ctx, o.store, o.Nodes, currentProject, &queued)
+	if err != nil {
+		return o.rejectDeployment(ctx, queued, err)
+	}
+	client := o.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
 	defer o.release(currentProject.ID)
 	defer o.releaseLeaseToken(context.Background(), currentProject.ID, queued.ID, snapshot.Fence)
 	workCtx, cancelWork := context.WithCancel(ctx)
@@ -1030,7 +1142,7 @@ func (o *Orchestrator) runLegacy(ctx context.Context, currentProject contracts.P
 		case <-workCtx.Done():
 		}
 	}()
-	if o.provisioner == nil {
+	if client == nil {
 		return queued, errors.New("configuration provisioner is unavailable")
 	}
 	if queued.Status == operation.Queued {
@@ -1091,7 +1203,7 @@ func (o *Orchestrator) runLegacy(ctx context.Context, currentProject contracts.P
 		return queued, err
 	}
 	slog.Info("configuration reconciliation requested", "project_id", currentProject.ID, "slug", currentProject.Slug, "operation_id", queued.ID, "revision", snapshot.Revision)
-	result, reconcileErr := o.provisioner.Reconcile(workCtx, request)
+	result, reconcileErr := client.Reconcile(workCtx, request)
 	if reconcileErr != nil {
 		slog.Error("configuration reconciliation returned an error", "project_id", currentProject.ID, "slug", currentProject.Slug, "operation_id", queued.ID, "error", reconcileErr)
 		if isRejectedRuntimeRevision(reconcileErr) {
@@ -1154,6 +1266,15 @@ func (o *Orchestrator) Resume(ctx context.Context, lookup func(context.Context, 
 		return err
 	}
 	for _, queued := range active {
+		if _, _, deploymentErr := deployment.Resolve(ctx, o.store, o.Nodes, queued.ProjectID, queued.ID); deploymentErr != nil {
+			if errors.Is(deploymentErr, store.ErrNodeUnavailable) {
+				continue
+			}
+			if _, err := o.rejectDeployment(ctx, queued, deploymentErr); !errors.Is(err, contracts.ErrDeploymentUnavailable) {
+				return err
+			}
+			continue
+		}
 		p, err := lookup(ctx, queued.ProjectID)
 		if err != nil {
 			if queued.Status == operation.Queued {
@@ -1194,7 +1315,7 @@ func (o *Orchestrator) Resume(ctx context.Context, lookup func(context.Context, 
 			// Resume owns the admission resources before payload decoding. Keep a
 			// single scope around every exit, including corrupt/missing payloads.
 			defer o.release(project.ID)
-			if commandKind != "MIGRATE_AUTH_KEYS" && commandKind != "ROTATE_API_KEYS" && commandKind != "ROTATE_SIGNING_KEYS" {
+			if commandKind != "UPDATE_CONFIG" && commandKind != "MIGRATE_AUTH_KEYS" && commandKind != "ROTATE_API_KEYS" && commandKind != "ROTATE_SIGNING_KEYS" {
 				defer o.releaseLeaseToken(context.Background(), project.ID, op.ID, leaseFence)
 			}
 			if commandKind != "UPDATE_CONFIG" && commandKind != "ROTATE_DATABASE_PASSWORD" && commandKind != "MIGRATE_AUTH_KEYS" && commandKind != "ROTATE_API_KEYS" && commandKind != "ROTATE_SIGNING_KEYS" {
@@ -1248,6 +1369,38 @@ func (o *Orchestrator) Resume(ctx context.Context, lookup func(context.Context, 
 		}(queued, p, snapshot, kind, lease.Fence)
 	}
 	return nil
+}
+
+func (o *Orchestrator) rejectDeployment(ctx context.Context, queued operation.Operation, cause error) (operation.Operation, error) {
+	latest, err := deployment.Reject(ctx, o.operations, queued, cause)
+	// A recovery scan can reject an operation before acquiring a local lock.
+	// Never unlock a different worker that has since acquired the same project.
+	o.leaseMu.Lock()
+	lease, held := o.leases[queued.ProjectID]
+	owned := held && lease.Owner == queued.ID
+	if owned {
+		delete(o.leases, queued.ProjectID)
+	}
+	o.leaseMu.Unlock()
+	if owned {
+		o.release(queued.ProjectID)
+	}
+	// Cancellation or a transient read failure must leave the durable lease
+	// available for recovery even though this worker has stopped.
+	if latest.Status != operation.Failed || !errors.Is(err, contracts.ErrDeploymentUnavailable) {
+		return latest, err
+	}
+	if !owned {
+		snapshot, readErr := o.store.GetOperationConfiguration(ctx, queued.ID)
+		if readErr != nil {
+			return latest, readErr
+		}
+		lease.Fence = snapshot.Fence
+	}
+	if releaseErr := o.store.ReleaseConfigurationLeaseOwned(ctx, queued.ProjectID, queued.ID, lease.Fence); releaseErr != nil {
+		return latest, releaseErr
+	}
+	return latest, err
 }
 
 func enabledServices(cfg contracts.ProjectConfiguration) []string {

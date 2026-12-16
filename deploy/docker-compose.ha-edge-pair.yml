@@ -1,0 +1,59 @@
+# Layer on top of docker-compose.yml and docker-compose.ha-edge.yml.
+services:
+  manager:
+    environment:
+      HA_EDGE_SECOND_DIR: /run/ha-edge-second
+    volumes:
+      - type: bind
+        source: ${HA_EDGE_SECOND_STATE:?provide a separate private directory}
+        target: /run/ha-edge-second
+        read_only: true
+        bind:
+          create_host_path: false
+  ha-edge:
+    environment:
+      HA_EDGE_PROJECT_SLOT: first
+    networks:
+      ha-edge-private:
+        aliases: [ha-edge-pool]
+  ha-edge-second:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.ha-edge
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/ha-edge", "-ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HA_EDGE_SERVER: ${HA_EDGE_SERVER:?provide the HA server ID}
+      HA_EDGE_SEATS: ${HA_EDGE_SEATS:-ABC}
+      HA_EDGE_PROJECT_SLOT: second
+      HA_EDGE_PROJECT_MAX_RPS: "${HA_EDGE_PROJECT_MAX_RPS:-0}"
+      HA_EDGE_PROJECT_MAX_INFLIGHT: "${HA_EDGE_PROJECT_MAX_INFLIGHT:-0}"
+      HA_EDGE_PROJECT_MAX_PER_SEAT: "${HA_EDGE_PROJECT_MAX_PER_SEAT:-0}"
+      HA_EDGE_MAX_INFLIGHT: "${HA_EDGE_MAX_INFLIGHT:-0}"
+      HA_EDGE_MAX_PER_SEAT: "${HA_EDGE_MAX_PER_SEAT:-0}"
+      HA_EDGE_MAX_QUEUE: "${HA_EDGE_MAX_QUEUE:-0}"
+      HA_EDGE_QUEUE_TIMEOUT_MS: "${HA_EDGE_QUEUE_TIMEOUT_MS:-0}"
+      HA_EDGE_AFFINITY: "${HA_EDGE_AFFINITY:-off}"
+      HA_EDGE_COMMERCE: "${HA_EDGE_COMMERCE:-off}"
+      HA_EDGE_CACHE_RELATION: "${HA_EDGE_CACHE_RELATION:-}"
+      HA_EDGE_REALTIME_ANON_KEY: "${HA_EDGE_REALTIME_ANON_KEY:-}"
+      HA_EDGE_WRITER_GATES: "${HA_EDGE_WRITER_GATES:-}"
+      HA_EDGE_PG_CA_DER: "${HA_EDGE_PG_CA_DER:-}"
+      HA_EDGE_PROBE_SERVICES: "${HA_EDGE_PROBE_SERVICES:-}"
+      HA_EDGE_DIR: /run/ha-edge
+    volumes:
+      - type: bind
+        source: ${HA_EDGE_SECOND_STATE:?provide a separate private directory}
+        target: /run/ha-edge
+        bind:
+          create_host_path: false
+    networks:
+      ha-edge-private:
+        aliases: [ha-edge-pool]

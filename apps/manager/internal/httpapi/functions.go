@@ -60,6 +60,9 @@ func (h functionHandlers) logs(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := h.service.FunctionLogs(r.Context(), p, name, query)
 	if err != nil {
+		if writeDeploymentError(w, err) {
+			return
+		}
 		var clientErr *provisioner.ClientError
 		if errors.As(err, &clientErr) && (clientErr.Status == http.StatusNotFound || clientErr.Code == "FUNCTION_NOT_FOUND") {
 			writeError(w, http.StatusNotFound, "FUNCTION_NOT_FOUND", "Function was not found")
@@ -77,6 +80,9 @@ func (h functionHandlers) clearLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.service.ClearFunctionLogs(r.Context(), p)
+	if writeDeploymentError(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "FUNCTION_LOG_CLEANUP_FAILED", "Unable to finish clearing logs. Make sure the project's function log collector is running and up to date.")
 		return
@@ -96,6 +102,9 @@ func (h functionHandlers) cleanWorkspace(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	result, err := h.service.CleanWorkspace(r.Context(), p, *options)
+	if writeDeploymentError(w, err) {
+		return
+	}
 	var clientErr *provisioner.ClientError
 	if errors.As(err, &clientErr) && clientErr.Status == http.StatusConflict {
 		writeError(w, http.StatusConflict, "WORKSPACE_BUSY", "Another operation is modifying this project. Try again when it finishes.")
@@ -114,16 +123,7 @@ type functionHandlers struct {
 }
 
 func (h functionHandlers) getProject(w http.ResponseWriter, r *http.Request) (contracts.Project, bool) {
-	p, err := h.projects.Get(r.Context(), r.PathValue("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "Server was not found")
-		return contracts.Project{}, false
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "PROJECT_GET_FAILED", "Unable to read server")
-		return contracts.Project{}, false
-	}
-	return p, true
+	return getStandaloneProject(w, r, h.projects)
 }
 
 func (h functionHandlers) list(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +133,9 @@ func (h functionHandlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := h.service.List(r.Context(), p)
 	if err != nil {
+		if writeDeploymentError(w, err) {
+			return
+		}
 		writeError(w, http.StatusBadGateway, "FUNCTIONS_LIST_FAILED", "Unable to list functions")
 		return
 	}
@@ -237,6 +240,9 @@ func (h functionHandlers) runAsync(p contracts.Project, queued operation.Operati
 }
 
 func writeFunctionQueueError(w http.ResponseWriter, err error) {
+	if writeDeploymentError(w, err) {
+		return
+	}
 	if errors.Is(err, store.ErrConfigurationBusy) {
 		writeError(w, http.StatusConflict, "FUNCTIONS_BUSY", "Another operation is active for this server")
 		return

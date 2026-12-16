@@ -2,7 +2,6 @@ package projectfs
 
 import (
 	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -195,14 +194,32 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 	if !operationIDPattern.MatchString(operationID) {
 		return FunctionReleaseStage{}, fmt.Errorf("invalid function operation id")
 	}
-	contents, err := io.ReadAll(io.LimitReader(archive, contracts.MaxFunctionArchiveBytes+1))
+	// ZIP needs random access. Keep the upload on the project filesystem
+	// instead of the heap or the Provisioner's RAM-backed /tmp.
+	spool, err := os.CreateTemp(r.base, ".function-upload-")
 	if err != nil {
+		return FunctionReleaseStage{}, archivePathFilesystemError("open archive spool", err)
+	}
+	defer spool.Close()
+	// Supported hosts are Unix. The open file stays readable even when the
+	// name is removed, and a crash releases it with the file descriptor.
+	if err := os.Remove(spool.Name()); err != nil {
+		return FunctionReleaseStage{}, archivePathFilesystemError("unlink archive spool", err)
+	}
+	hash := sha256.New()
+	buffer := make([]byte, 32<<10)
+	size, err := io.CopyBuffer(io.MultiWriter(spool, hash), io.LimitReader(archive, contracts.MaxFunctionArchiveBytes+1), buffer)
+	if err != nil {
+		var pathError *os.PathError
+		if errors.As(err, &pathError) && pathError.Op == "write" {
+			return FunctionReleaseStage{}, archivePathFilesystemError("write archive spool", err)
+		}
 		return FunctionReleaseStage{}, archiveIngestionError(fmt.Errorf("read function archive: %w", err))
 	}
-	if len(contents) > contracts.MaxFunctionArchiveBytes {
+	if size > contracts.MaxFunctionArchiveBytes {
 		return FunctionReleaseStage{}, archiveIngestionError(fmt.Errorf("function archive exceeds %d MiB", contracts.MaxFunctionArchiveMiB))
 	}
-	reader, err := zip.NewReader(bytes.NewReader(contents), int64(len(contents)))
+	reader, err := zip.NewReader(spool, size)
 	if err != nil {
 		return FunctionReleaseStage{}, archiveIngestionError(fmt.Errorf("open function ZIP: %w", err))
 	}
@@ -227,7 +244,7 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 		_ = os.RemoveAll(stage)
 		return FunctionReleaseStage{}, cause
 	}
-	var extracted int64
+	var extracted uint64
 	hasIndex := false
 	stripPrefix := functionArchivePrefix(reader.File, name)
 	paths := make(map[string]struct{}, len(reader.File))
@@ -274,7 +291,11 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 		if item.UncompressedSize64 > maxFunctionFileBytes {
 			return fail(archiveIngestionError(fmt.Errorf("function archive file exceeds %d MiB", maxFunctionFileBytes>>20)))
 		}
-		if !isDirectory && clean == "index.ts" {
+		// zip.File.Open checks the decoded length while copying to EOF.
+		if item.UncompressedSize64 > maxFunctionExtractedBytes-extracted {
+			return fail(archiveIngestionError(fmt.Errorf("function archive exceeds 100 MiB when extracted")))
+		}
+		if clean == "index.ts" {
 			hasIndex = true
 		}
 		output := filepath.Join(stage, filepath.FromSlash(clean))
@@ -285,25 +306,15 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 		if err != nil {
 			return fail(archiveIngestionError(fmt.Errorf("open function archive entry: %w", err)))
 		}
-		contents, readErr := io.ReadAll(io.LimitReader(source, maxFunctionFileBytes+1))
+		copyErr := r.writeFunctionArchiveEntry(output, source, buffer)
 		sourceCloseErr := source.Close()
-		if readErr != nil {
-			return fail(archiveIngestionError(fmt.Errorf("read function archive entry: %w", readErr)))
+		if copyErr != nil {
+			return fail(copyErr)
 		}
 		if sourceCloseErr != nil {
 			return fail(archiveIngestionError(fmt.Errorf("close function archive entry: %w", sourceCloseErr)))
 		}
-		if len(contents) > maxFunctionFileBytes {
-			return fail(archiveIngestionError(fmt.Errorf("function archive file exceeds %d MiB", maxFunctionFileBytes>>20)))
-		}
-		copied := int64(len(contents))
-		if err := r.writeFunctionArchiveEntry(output, contents); err != nil {
-			return fail(archivePathFilesystemError("write archive entry", err))
-		}
-		extracted += copied
-		if extracted > maxFunctionExtractedBytes {
-			return fail(archiveIngestionError(fmt.Errorf("function archive exceeds 100 MiB when extracted")))
-		}
+		extracted += item.UncompressedSize64
 	}
 	if !hasIndex {
 		message := "function archive requires index.ts at root or under the requested function directory"
@@ -315,26 +326,34 @@ func (r *Root) StageFunctionRelease(slug, name, operationID string, archive io.R
 	if err := syncDirectory(stage); err != nil {
 		return fail(err)
 	}
-	hash := sha256.Sum256(contents)
-	return FunctionReleaseStage{SHA256: hex.EncodeToString(hash[:]), OperationID: operationID, Name: name, path: stage}, nil
+	return FunctionReleaseStage{SHA256: hex.EncodeToString(hash.Sum(nil)), OperationID: operationID, Name: name, path: stage}, nil
 }
 
-func (r *Root) writeFunctionArchiveEntry(destination string, contents []byte) error {
+func (r *Root) writeFunctionArchiveEntry(destination string, source io.Reader, buffer []byte) error {
 	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return archivePathFilesystemError("write archive entry", err)
 	}
-	var writeErr error
 	if r.hooks.writeFunctionArchiveEntry != nil {
-		writeErr = r.hooks.writeFunctionArchiveEntry(file.Name(), contents)
-	} else {
-		_, writeErr = file.Write(contents)
+		if err := r.hooks.writeFunctionArchiveEntry(file.Name()); err != nil {
+			_ = file.Close()
+			return archivePathFilesystemError("write archive entry", err)
+		}
 	}
+	// Use Writer only so CopyBuffer uses the shared buffer for every entry.
+	_, err = io.CopyBuffer(struct{ io.Writer }{file}, source, buffer)
 	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
+	if err != nil {
+		var pathError *os.PathError
+		if errors.As(err, &pathError) {
+			return archivePathFilesystemError("write archive entry", err)
+		}
+		return archiveIngestionError(fmt.Errorf("read function archive entry: %w", err))
 	}
-	return closeErr
+	if closeErr != nil {
+		return archivePathFilesystemError("write archive entry", closeErr)
+	}
+	return nil
 }
 
 // ActivateFunctionRelease publishes a complete stage through a materialized

@@ -33,6 +33,49 @@ func TestInstallFailureRollsBackRuntimeAndPreservesData(t *testing.T) {
 	}
 }
 
+func TestRemoteInstallDoesNotGuessAtRuntimeState(t *testing.T) {
+	for _, tc := range []struct {
+		name, step       string
+		cause            error
+		cleanup, offline bool
+	}{
+		{"preflight", "VALIDATE_PORTS", errors.New("busy"), false, false},
+		{"transport", "RECONCILE_RUNTIME", errors.New("lost response"), false, false},
+		{"unchanged", "RECONCILE_RUNTIME", &provisioner.ClientError{RuntimeStateKnown: true}, false, false},
+		{"agent compensated", "RECONCILE_RUNTIME", &provisioner.ClientError{RuntimeStateKnown: true, RuntimeStateChanged: true, RollbackComplete: true}, false, false},
+		{"changed", "RECONCILE_RUNTIME", &provisioner.ClientError{RuntimeStateKnown: true, RuntimeStateChanged: true}, true, false},
+		{"revoked", "START_AUTH", contracts.ErrDeploymentUnavailable, false, false},
+		{"offline", "FINAL_HEALTH_CHECK", fmt.Errorf("inspect: %w", store.ErrNodeUnavailable), false, false},
+		{"failed compensation", "FINAL_HEALTH_CHECK", errors.New("unhealthy"), true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			o, fake, p := newTestOrchestrator(t)
+			op, err := o.CreateOperation(ctx, p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := o.operations.Start(ctx, op.ID); err != nil {
+				t.Fatal(err)
+			}
+			p.Deployment = contracts.LocalDeployment()
+			p.Deployment.NodeID = "remote"
+			if tc.offline {
+				fake.failRollback = store.ErrNodeUnavailable
+			}
+			got, err := o.rollback(ctx, p, op.ID, tc.step, tc.cause)
+			want := operation.Failed
+			if tc.cleanup && !tc.offline {
+				want = operation.RolledBack
+			}
+			if !errors.Is(err, tc.cause) || got.Status != want || got.FinishedAt == nil ||
+				fake.runtimeRemoved != tc.cleanup || fake.dataRemoved || got.ErrorMessage != tc.cause.Error() {
+				t.Fatalf("status=%v cleanup=%v error=%v diagnostic=%s", got.Status, fake.runtimeRemoved, err, got.ErrorMessage)
+			}
+		})
+	}
+}
+
 func TestInstallPersistsClientErrorUnchanged(t *testing.T) {
 	orchestrator, fake, project := newTestOrchestrator(t)
 	clientErr := &provisioner.ClientError{Code: "RECONCILE_FAILED", Message: "runtime health is unhealthy; services: auth", Status: 422, RuntimeStateKnown: true, RuntimeStateChanged: true}
@@ -275,6 +318,7 @@ type fakeProvisioner struct {
 	reconcile      contracts.ReconcileProjectRequest
 	failReconcile  error
 	failStart      error
+	failRollback   error
 	runtimeRemoved bool
 	dataRemoved    bool
 }
@@ -293,6 +337,7 @@ func (fake *fakeProvisioner) Lifecycle(_ context.Context, request contracts.Life
 		return fake.failStart
 	case contracts.LifecycleDeleteRuntime:
 		fake.runtimeRemoved = true
+		return fake.failRollback
 	case contracts.LifecycleDeleteData:
 		fake.dataRemoved = true
 	}

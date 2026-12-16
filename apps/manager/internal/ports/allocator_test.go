@@ -75,7 +75,7 @@ func TestAllocatorInstallCannotStealPendingConfigurationPort(t *testing.T) {
 	if _, err := database.DB().Exec(`INSERT INTO operations(id, project_id, type, status, progress, created_at) VALUES (?, ?, ?, ?, 0, ?)`, "pending-op", "nomo", "UPDATE_CONFIG", "QUEUED", "2026-01-01T00:00:00Z"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.DB().Exec(`INSERT INTO configuration_reservations(resource_kind, resource_key, project_id, operation_id, revision, created_at) VALUES (?, ?, ?, ?, ?, ?)`, "port:18001", "18001", "nomo", "pending-op", 2, "2026-01-01T00:00:00Z"); err != nil {
+	if _, err := database.DB().Exec(`INSERT INTO configuration_reservations(node_id, generation, resource_kind, resource_key, project_id, operation_id, revision, created_at) VALUES ('local', 1, ?, ?, ?, ?, ?, ?)`, "port:18001", "18001", "nomo", "pending-op", 2, "2026-01-01T00:00:00Z"); err != nil {
 		t.Fatal(err)
 	}
 	allocator := NewAllocator(database, 18001, 18001, fakeProbe{})

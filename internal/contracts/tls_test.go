@@ -1,6 +1,9 @@
 package contracts
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestManagedTLSPathsUseBaseDomainLabel(t *testing.T) {
 	got, err := ManagedTLSPaths("cloudflare-origin", "https://beegame.studio")
@@ -40,5 +43,29 @@ func TestManagedTLSPathsRejectUnsafeName(t *testing.T) {
 func TestManagedTLSPathsRejectNonBaseDomainURL(t *testing.T) {
 	if _, err := ManagedTLSPaths("cloudflare-origin", "https://localhost"); err == nil {
 		t.Fatal("ManagedTLSPaths accepted a hostname without a base domain")
+	}
+}
+
+func TestManagedTLSPathsNormalizeAndApplyTheDomainSuffixOnce(t *testing.T) {
+	for _, name := range []string{"origin", "edge-origin", "custom42"} {
+		for _, label := range []string{"bee", "my-project", "server42"} {
+			for _, scheme := range []string{"http", "https"} {
+				site := scheme + "://" + label + ".example.test"
+				want := ManagedTLSConfig{
+					CertificateName: name,
+					CertificateFile: "/etc/nginx/ssl/" + name + "-" + label + ".pem",
+					PrivateKeyFile:  "/etc/nginx/ssl/" + name + "-" + label + ".key",
+				}
+				got, err := ManagedTLSPaths(" "+strings.ToUpper(name)+" ", site)
+				if err != nil || got != want {
+					t.Fatalf("from %q under %q = %#v, %v, want %#v", name, site, got, err, want)
+				}
+				want.CertificateName += "-" + label
+				got, err = ManagedTLSPaths(want.CertificateName, site)
+				if err != nil || got != want {
+					t.Fatalf("from explicit %q under %q = %#v, %v, want %#v", want.CertificateName, site, got, err, want)
+				}
+			}
+		}
 	}
 }

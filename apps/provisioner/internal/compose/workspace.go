@@ -16,7 +16,7 @@ type WorkspaceContainer struct {
 
 func (r *Runner) WorkspaceContainers(ctx context.Context, project ProjectRef) (map[string]WorkspaceContainer, error) {
 	format := `{{.ID}} {{.State}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.oneoff"}}`
-	args := []string{"ps", "--all", "--no-trunc", "--filter", "label=com.docker.compose.project=supabase-manager-" + project.Slug, "--format", format}
+	args := []string{"ps", "--all", "--no-trunc", "--filter", "label=com.docker.compose.project=" + project.composeName(), "--format", format}
 	output, err := r.executor.Run(ctx, "docker", args, nil)
 	if err != nil {
 		return nil, err
@@ -102,7 +102,7 @@ func (r *Runner) RecycleWorkspaceContainers(ctx context.Context, project Project
 }
 
 func (r *Runner) ClearDenoCache(ctx context.Context, project ProjectRef, image string, functions WorkspaceContainer) (cleared bool, resultErr error) {
-	projectName := "supabase-manager-" + project.Slug
+	projectName := project.composeName()
 	volume := projectName + "_deno-cache"
 	volumes, err := r.executor.Run(ctx, "docker", []string{"volume", "ls", "--quiet",
 		"--filter", "label=com.docker.compose.project=" + projectName,

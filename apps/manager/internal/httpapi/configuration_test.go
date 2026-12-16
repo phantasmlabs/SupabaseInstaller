@@ -27,6 +27,10 @@ func TestConfigurationHTTPGetRedactsSecretLeaves(t *testing.T) {
 	}
 	defer database.Close()
 	cfg := projectservice.DefaultConfiguration(contracts.PresetLightweight)
+	plain := contracts.ServiceCapacity{Replicas: 1}
+	pooled := contracts.ServiceCapacity{Replicas: 2, Pool: 2, Surge: 1}
+	cfg.Database.Capacity = &contracts.ProjectCapacity{Gateway: plain, Supavisor: plain, REST: pooled, Auth: pooled, Storage: pooled, Functions: pooled, Operations: 11, Reconnect: 7}
+	cfg.Database.MaxConnections = 500
 	cfg.General = contracts.GeneralConfig{Domain: "bee.example.com", SiteURL: "https://example.com", SupabaseVersion: "self-hosted/v0.8.0"}
 	project := contracts.Project{ID: "bee", Name: "Bee", Slug: "bee", Domain: cfg.General.Domain, SiteURL: cfg.General.SiteURL, SupabaseVersion: cfg.General.SupabaseVersion, Services: cfg.Services, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := database.CreateProject(context.Background(), project, cfg); err != nil {
@@ -43,6 +47,12 @@ func TestConfigurationHTTPGetRedactsSecretLeaves(t *testing.T) {
 	var payload map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
+	}
+	var result struct {
+		Budget contracts.HAConnections `json:"connectionBudget"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Budget != cfg.ConnectionBudget() {
+		t.Fatalf("stored budget mismatch: %+v %v", result.Budget, err)
 	}
 	if _, ok := payload["anonKey"]; ok || strings.Contains(response.Body.String(), "service_role") || strings.Contains(response.Body.String(), "jwt_secret") {
 		t.Fatalf("configuration response leaked secret material: %s", response.Body.String())

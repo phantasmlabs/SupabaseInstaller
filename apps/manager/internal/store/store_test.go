@@ -73,13 +73,24 @@ func TestCommitCanonicalConfigurationAdvancesAppliedProjection(t *testing.T) {
 	}
 	pending := base
 	pending.General.Domain = "pending.example.com"
+	pending.Services.Functions = !base.Services.Functions
 	now := time.Now().UTC()
 	op := contracts.Operation{ID: "op-canonical-commit", ProjectID: project.ID, Type: contracts.OperationUpdateConfig, Status: contracts.OperationQueued, CreatedAt: now}
 	if _, _, err := s.AdmitConfiguration(context.Background(), ConfigurationAdmission{Operation: op, ProjectID: project.ID, Owner: op.ID, ExpectedRevision: 1, Configuration: pending, OperationKind: "UPDATE_CONFIG", Now: now}); err != nil {
 		t.Fatal(err)
 	}
+	if before, err := s.GetProject(t.Context(), project.ID); err != nil || before.Services.Functions != base.Services.Functions {
+		t.Fatalf("candidate visible before publication: %v", err)
+	}
 	if err := s.CommitCanonicalConfiguration(context.Background(), project.ID, now); err != nil {
 		t.Fatal(err)
+	}
+	if after, err := s.GetProject(t.Context(), project.ID); err != nil || after.Services.Functions != pending.Services.Functions {
+		t.Fatalf("applied functions setting missing from project: %v", err)
+	}
+	var enabled bool
+	if err := s.DB().QueryRow("SELECT enabled FROM project_services WHERE project_id=? AND service='functions'", project.ID).Scan(&enabled); err != nil || enabled != pending.Services.Functions {
+		t.Fatalf("applied functions setting missing from service list: %v", err)
 	}
 	got, err := s.GetConfiguration(context.Background(), project.ID)
 	if err != nil {
@@ -115,7 +126,7 @@ func TestAdmitConfigurationIgnoresPortsOwnedByDisabledServices(t *testing.T) {
 	// Project one owns the pooler ports, while project two carries the same
 	// values in its disabled-owner aggregate. They must not participate in
 	// admission conflict checks until Supavisor is enabled.
-	if _, err := s.DB().Exec(`INSERT INTO port_allocations(port,project_id,kind,created_at) VALUES(6543,?,?,?), (6544,?,?,?)`, first.ID, "POOLER_TRANSACTION", formatTime(time.Now()), first.ID, "POOLER_SESSION", formatTime(time.Now())); err != nil {
+	if _, err := s.DB().Exec(`INSERT INTO port_allocations(node_id,port,project_id,kind,created_at) VALUES('local',6543,?,?,?), ('local',6544,?,?,?)`, first.ID, "POOLER_TRANSACTION", formatTime(time.Now()), first.ID, "POOLER_SESSION", formatTime(time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	candidate := secondCfg
@@ -285,6 +296,7 @@ func TestRestoreConfigurationStateOwnedDoesNotEraseSuccessor(t *testing.T) {
 	if _, err := s.DB().Exec(`INSERT INTO project_secrets(project_id,kind,envelope_version,nonce,ciphertext,updated_at) VALUES(?,?,?,?,?,?)`, project.ID, "successor", 1, []byte("n"), []byte("successor-ciphertext"), formatTime(time.Now())); err != nil {
 		t.Fatal(err)
 	}
+	startStoredOperation(t, s, queued.ID, time.Now())
 	if err := s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, queued.ID, lease.Fence, time.Now()); !errors.Is(err, ErrStaleConfiguration) {
 		t.Fatalf("stale restore = %v, want ErrStaleConfiguration", err)
 	}
@@ -308,6 +320,7 @@ func TestRestoreConfigurationStateOwnedCleansFailedRevisionForNextAdmission(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
+	startStoredOperation(t, s, op.ID, now)
 	if err := s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, now); err != nil {
 		t.Fatal(err)
 	}
@@ -330,6 +343,7 @@ func TestRestoreConfigurationStateOwnedAllowsExpiredOriginalFence(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	startStoredOperation(t, s, op.ID, now)
 	if err := s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, now.Add(2*time.Hour)); err != nil {
 		t.Fatalf("expired original owner restore = %v", err)
 	}
@@ -413,11 +427,145 @@ func TestRestoreConfigurationStateOwnedIsIdempotentAfterStateRestored(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	startStoredOperation(t, s, op.ID, now)
 	if err := s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, now); err != nil {
 		t.Fatalf("second restore = %v, want idempotent success", err)
+	}
+}
+
+func TestRestoreConfigurationStateOwnedRejectsCancelledOwner(t *testing.T) {
+	s := openTestStore(t)
+	baseline := configurationFixture()
+	project := projectFixture()
+	if err := s.CreateProject(context.Background(), project, baseline); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	candidate := baseline
+	candidate.General.Domain = "cancelled-candidate.example.com"
+	op := contracts.Operation{ID: "restore-cancelled-op", ProjectID: project.ID, Type: contracts.OperationUpdateConfig, Status: contracts.OperationQueued, CreatedAt: now}
+	snapshot, lease, err := s.AdmitConfiguration(context.Background(), ConfigurationAdmission{Operation: op, ProjectID: project.ID, Owner: op.ID, ExpectedRevision: 1, Configuration: candidate, OperationKind: "UPDATE_CONFIG", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startStoredOperation(t, s, op.ID, now)
+	if err := s.UpdateOperation(context.Background(), op.ID, OperationUpdate{Status: contracts.OperationCancelled, CurrentStep: "cancelled", EventType: "OPERATION_CANCELLED", EventPayload: json.RawMessage(`{"status":"CANCELLED"}`), EventTime: now.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, now.Add(2*time.Second))
+	if !errors.Is(err, ErrStaleConfiguration) {
+		t.Fatalf("cancelled owner restore = %v, want ErrStaleConfiguration", err)
+	}
+	current, err := s.GetConfiguration(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Revision != snapshot.Revision || current.LastGoodRevision != 1 || current.Configuration.General.Domain != candidate.General.Domain {
+		t.Fatalf("canonical state after rejected restore = revision %d/last-good %d/domain %q, want %d/1/%q", current.Revision, current.LastGoodRevision, current.Configuration.General.Domain, snapshot.Revision, candidate.General.Domain)
+	}
+	var snapshotCount, leaseCount int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM project_configs WHERE project_id=? AND section='aggregate' AND revision=?`, project.ID, snapshot.Revision).Scan(&snapshotCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM project_configuration_leases WHERE project_id=? AND owner=? AND fence=?`, project.ID, op.ID, lease.Fence).Scan(&leaseCount); err != nil {
+		t.Fatal(err)
+	}
+	if snapshotCount != 1 || leaseCount != 1 {
+		t.Fatalf("state after rejected restore = snapshot %d/lease %d, want 1/1", snapshotCount, leaseCount)
+	}
+}
+
+func TestRestoreConfigurationStateOwnedRejectsMismatchedOperationIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testing.T, *Store, contracts.Project, string)
+	}{
+		{
+			name: "wrong operation type",
+			mutate: func(t *testing.T, s *Store, _ contracts.Project, operationID string) {
+				t.Helper()
+				if _, err := s.DB().Exec(`UPDATE operations SET type=? WHERE id=?`, contracts.OperationStart, operationID); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "wrong project",
+			mutate: func(t *testing.T, s *Store, project contracts.Project, operationID string) {
+				t.Helper()
+				other := project
+				other.ID = "project-other"
+				other.Slug = "other"
+				other.Domain = "other.example.com"
+				other.Name = "Other"
+				otherConfiguration := configurationFixture()
+				otherConfiguration.General.Domain = other.Domain
+				if err := s.CreateProject(context.Background(), other, otherConfiguration); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.DB().Exec(`UPDATE operations SET project_id=? WHERE id=?`, other.ID, operationID); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestStore(t)
+			baseline := configurationFixture()
+			project := projectFixture()
+			if err := s.CreateProject(context.Background(), project, baseline); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			candidate := baseline
+			candidate.General.Domain = "identity-candidate.example.com"
+			op := contracts.Operation{ID: "restore-identity-op", ProjectID: project.ID, Type: contracts.OperationUpdateConfig, Status: contracts.OperationQueued, CreatedAt: now}
+			snapshot, lease, err := s.AdmitConfiguration(context.Background(), ConfigurationAdmission{Operation: op, ProjectID: project.ID, Owner: op.ID, ExpectedRevision: 1, Configuration: candidate, OperationKind: "UPDATE_CONFIG", Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			startStoredOperation(t, s, op.ID, now)
+			tc.mutate(t, s, project, op.ID)
+
+			err = s.RestoreConfigurationStateOwned(context.Background(), project.ID, snapshot.Revision, op.ID, lease.Fence, now.Add(time.Second))
+			if !errors.Is(err, ErrStaleConfiguration) {
+				t.Fatalf("restore with mismatched identity = %v, want ErrStaleConfiguration", err)
+			}
+			current, err := s.GetConfiguration(context.Background(), project.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current.Revision != snapshot.Revision || current.LastGoodRevision != 1 || current.Configuration.General.Domain != candidate.General.Domain {
+				t.Fatalf("canonical state after rejected restore = revision %d/last-good %d/domain %q, want %d/1/%q", current.Revision, current.LastGoodRevision, current.Configuration.General.Domain, snapshot.Revision, candidate.General.Domain)
+			}
+			var snapshotCount, leaseCount int
+			if err := s.DB().QueryRow(`SELECT COUNT(*) FROM project_configs WHERE project_id=? AND section='aggregate' AND revision=?`, project.ID, snapshot.Revision).Scan(&snapshotCount); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DB().QueryRow(`SELECT COUNT(*) FROM project_configuration_leases WHERE project_id=? AND owner=? AND fence=?`, project.ID, op.ID, lease.Fence).Scan(&leaseCount); err != nil {
+				t.Fatal(err)
+			}
+			if snapshotCount != 1 || leaseCount != 1 {
+				t.Fatalf("state after rejected restore = snapshot %d/lease %d, want 1/1", snapshotCount, leaseCount)
+			}
+		})
+	}
+}
+
+func startStoredOperation(t *testing.T, s *Store, operationID string, now time.Time) {
+	t.Helper()
+	if err := s.UpdateOperation(context.Background(), operationID, OperationUpdate{
+		Status:       contracts.OperationRunning,
+		StartedAt:    &now,
+		EventType:    "OPERATION_STARTED",
+		EventPayload: json.RawMessage(`{"status":"RUNNING"}`),
+		EventTime:    now,
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -16,6 +16,35 @@ import (
 	"supabase-manager/internal/contracts"
 )
 
+type roundTripCounter struct{ calls int }
+
+func (r *roundTripCounter) RoundTrip(*http.Request) (*http.Response, error) {
+	r.calls++
+	return nil, errors.New("unexpected outbound request")
+}
+
+func TestHAAuthAdminRejectsBeforeOutboundHTTP(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	cipher, err := managersecrets.NewCipher(bytes.Repeat([]byte{4}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := contracts.ProjectConfiguration{Services: contracts.Services{Auth: true}, Network: contracts.NetworkConfig{APIPort: 8001}}
+	p := contracts.Project{ID: "ha-auth", Name: "HA", Slug: "ha", Deployment: contracts.ProjectDeployment{Mode: contracts.DeploymentModeHA, NodeID: contracts.LocalNodeID, Generation: 2}}
+	if err := database.CreateProject(context.Background(), p, cfg); err != nil {
+		t.Fatal(err)
+	}
+	transport := &roundTripCounter{}
+	_, err = New(database, cipher, &http.Client{Transport: transport}, func(contracts.NetworkConfig) string { return "http://127.0.0.1:1/auth/v1" }).ListUsers(context.Background(), p.ID, "")
+	if !errors.Is(err, contracts.ErrDeploymentUnavailable) || transport.calls != 0 {
+		t.Fatalf("error=%v outbound calls=%d", err, transport.calls)
+	}
+}
+
 func TestListUsersForMissingProjectReturnsServerTerminology(t *testing.T) {
 	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
 	if err != nil {

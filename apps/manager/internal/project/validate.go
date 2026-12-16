@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"supabase-manager/internal/contracts"
+	"supabase-manager/internal/social"
 )
-
-var slugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type FieldError struct {
 	Field   string
@@ -25,10 +23,26 @@ func (e FieldError) Error() string {
 func ValidateDraft(draft Draft) error {
 	var errs []error
 	cfg := draft.Configuration
+	if len(draft.Social) > 0 && !cfg.Services.Auth {
+		return FieldError{Field: "social", Message: "requires the Auth service"}
+	}
+	for provider, credentials := range draft.Social {
+		name := contracts.SocialProviderName(provider)
+		if name == "" {
+			return FieldError{Field: "social", Message: "unknown login provider"}
+		}
+		var c social.Config
+		if !c.Apply(provider, credentials) {
+			return FieldError{Field: "social." + provider, Message: "check " + name + " credentials and certificate chain"}
+		}
+	}
+	if err := draft.Deployment.ValidateCreate(); err != nil {
+		errs = append(errs, fmt.Errorf("deployment.mode: %w", err))
+	}
 	if name := strings.TrimSpace(draft.Name); name == "" || len(name) > 80 {
 		errs = append(errs, FieldError{Field: "name", Message: "must contain 1 to 80 characters"})
 	}
-	if !slugPattern.MatchString(draft.Slug) {
+	if !contracts.ValidServerSlug(draft.Slug) {
 		errs = append(errs, FieldError{Field: "slug", Message: "must match [a-z0-9-] and be a valid DNS label"})
 	}
 	if err := NormalizeProjectAddress(draft.Slug, &cfg.General); err != nil {
@@ -53,7 +67,7 @@ func ValidateDraft(draft Draft) error {
 // project slug and the administrator-supplied base hostname. Domain is a
 // server-owned projection: callers must never be able to select it directly.
 func NormalizeProjectAddress(slug string, general *contracts.GeneralConfig) error {
-	if !slugPattern.MatchString(slug) {
+	if !contracts.ValidServerSlug(slug) {
 		return FieldError{Field: "slug", Message: "must match [a-z0-9-] and be a valid DNS label"}
 	}
 	if general == nil {
@@ -108,7 +122,7 @@ func validDomain(value string) bool {
 		return false
 	}
 	for _, label := range strings.Split(host, ".") {
-		if !slugPattern.MatchString(label) {
+		if !contracts.ValidServerSlug(label) {
 			return false
 		}
 	}

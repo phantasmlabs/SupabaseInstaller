@@ -103,12 +103,18 @@ type ConfigurationAdmission struct {
 	ProjectID        string
 	Owner            string
 	ExpectedRevision int64
-	Configuration    contracts.ProjectConfiguration
-	OperationKind    string
-	Mutations        []SecretMutation
-	OperationSecrets map[string]secrets.Envelope
-	Now              time.Time
-	LeaseTTL         time.Duration
+	// ExpectedDeployment binds admission to the target used for probing.
+	// An explicit target must always match, even with no ports. Legacy calls
+	// that omit the target may reserve ports only on the original local
+	// deployment. A portless storage-only edit still requires a valid mapping
+	// and cannot replace existing port claims on a non-local deployment.
+	ExpectedDeployment contracts.ProjectDeployment
+	Configuration      contracts.ProjectConfiguration
+	OperationKind      string
+	Mutations          []SecretMutation
+	OperationSecrets   map[string]secrets.Envelope
+	Now                time.Time
+	LeaseTTL           time.Duration
 }
 
 func (s *Store) AdmitConfiguration(ctx context.Context, input ConfigurationAdmission) (ConfigurationSnapshot, ConfigurationLease, error) {
@@ -140,26 +146,44 @@ func (s *Store) AdmitConfiguration(ctx context.Context, input ConfigurationAdmis
 	var lease ConfigurationLease
 	err = s.InTx(ctx, func(tx *sql.Tx) error {
 		expires := input.Now.Add(input.LeaseTTL)
+		if err := checkBackupIdle(ctx, tx, input.ProjectID); err != nil {
+			return err
+		}
 		// Admission owns the complete conflict check and reservation. Keeping
 		// both in this write transaction prevents a racing project from passing
 		// while the candidate is still pending (before owned publication).
-		resources := configurationResources(input.Configuration)
-		for kind, key := range resources {
-			var conflictID string
-			err := tx.QueryRowContext(ctx, `SELECT project_id FROM configuration_reservations WHERE resource_kind=? AND resource_key=? AND project_id<>? LIMIT 1`, kind, key, input.ProjectID).Scan(&conflictID)
-			if errors.Is(err, sql.ErrNoRows) {
-				if kind == "domain" {
-					err = tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE domain=? AND id<>? LIMIT 1`, key, input.ProjectID).Scan(&conflictID)
-				} else {
-					err = tx.QueryRowContext(ctx, `SELECT project_id FROM port_allocations WHERE port=? AND project_id<>? LIMIT 1`, key, input.ProjectID).Scan(&conflictID)
-				}
+		d, err := portDeployment(ctx, tx, input.ProjectID)
+		if err != nil {
+			return err
+		}
+		ports := configurationPorts(input.Configuration)
+		expected := input.ExpectedDeployment
+		if target, bound := boundTarget(ctx); bound {
+			if input.Operation.ProjectID != "" && input.Operation.ProjectID != target.ProjectID {
+				return contracts.ErrDeploymentUnavailable
 			}
-			if err == nil {
-				return fmt.Errorf("%w: %s", ErrConfigurationConflict, conflictID)
+			if expected == (contracts.ProjectDeployment{}) {
+				expected = target.Deployment
 			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("check configuration conflicts: %w", err)
+		}
+		if expected != (contracts.ProjectDeployment{}) && d != expected {
+			return contracts.ErrDeploymentUnavailable
+		}
+		if expected == (contracts.ProjectDeployment{}) && d != contracts.LocalDeployment() {
+			var hasClaims bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+				SELECT 1 FROM port_allocations WHERE project_id=?
+				UNION ALL
+				SELECT 1 FROM configuration_reservations WHERE project_id=? AND resource_kind<>'domain'
+			)`, input.ProjectID, input.ProjectID).Scan(&hasClaims); err != nil {
+				return err
 			}
+			if len(ports) > 0 || hasClaims {
+				return contracts.ErrDeploymentUnavailable
+			}
+		}
+		if err := checkConfigurationResources(ctx, tx, input.ProjectID, d.NodeID, input.Configuration.General.Domain, ports); err != nil {
+			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO project_configuration_leases(project_id, owner, fence, acquired_at, expires_at) VALUES (?, ?, 1, ?, ?) ON CONFLICT(project_id) DO UPDATE SET owner=excluded.owner, fence=project_configuration_leases.fence+1, acquired_at=excluded.acquired_at, expires_at=excluded.expires_at WHERE project_configuration_leases.expires_at <= excluded.acquired_at`, input.ProjectID, input.Owner, formatTime(input.Now), formatTime(expires))
 		if err != nil {
@@ -173,8 +197,8 @@ func (s *Store) AdmitConfiguration(ctx context.Context, input ConfigurationAdmis
 			return err
 		}
 		lease.Owner = input.Owner
-		var current int64
-		if err := tx.QueryRowContext(ctx, `SELECT config_revision FROM projects WHERE id=?`, input.ProjectID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+		var current, lastGood int64
+		if err := tx.QueryRowContext(ctx, `SELECT config_revision,last_good_revision FROM projects WHERE id=?`, input.ProjectID).Scan(&current, &lastGood); errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return err
@@ -233,15 +257,23 @@ LIMIT 1`, input.ProjectID, next).Scan(&existingOperationID, &existingStatus)
 		if _, err := tx.ExecContext(ctx, `DELETE FROM configuration_reservations WHERE project_id=?`, input.ProjectID); err != nil {
 			return fmt.Errorf("replace prior server configuration reservations: %w", err)
 		}
+		resources := make(map[string]string, len(ports)+1)
+		if domain := input.Configuration.General.Domain; domain != "" {
+			resources["domain"] = domain
+		}
+		for _, port := range ports {
+			key := strconv.Itoa(port)
+			resources["port:"+key] = key
+		}
 		for kind, key := range resources {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO configuration_reservations(resource_kind,resource_key,project_id,operation_id,revision,created_at) VALUES(?,?,?,?,?,?)`, kind, key, input.ProjectID, input.Operation.ID, input.ExpectedRevision+1, formatTime(input.Now)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO configuration_reservations(node_id,generation,resource_kind,resource_key,project_id,operation_id,revision,created_at) VALUES(?,?,?,?,?,?,?,?)`, d.NodeID, d.Generation, kind, key, input.ProjectID, input.Operation.ID, next, formatTime(input.Now)); err != nil {
 				if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "primary key") {
 					return fmt.Errorf("%w: pending %s %s", ErrConfigurationConflict, kind, key)
 				}
 				return fmt.Errorf("reserve configuration %s %s: %w", kind, key, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET config_revision=?, updated_at=? WHERE id=? AND config_revision=?`, next, formatTime(input.Now), input.ProjectID, input.ExpectedRevision); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET config_revision=?, updated_at=? WHERE id=? AND config_revision=?`, next, formatTime(input.Now), input.ProjectID, current); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_configs(project_id,section,revision,config_json,created_at) VALUES(?, 'aggregate', ?, ?, ?)`, input.ProjectID, next, string(payload), formatTime(input.Now)); err != nil {
@@ -275,39 +307,13 @@ LIMIT 1`, input.ProjectID, next).Scan(&existingOperationID, &existingStatus)
 				return err
 			}
 		}
-		snapshot = ConfigurationSnapshot{ProjectID: input.ProjectID, Revision: next, LastGoodRevision: input.ExpectedRevision, Configuration: redacted, Fence: lease.Fence}
+		snapshot = ConfigurationSnapshot{ProjectID: input.ProjectID, Revision: next, LastGoodRevision: lastGood, Configuration: redacted, Fence: lease.Fence}
 		return nil
 	})
 	if err != nil {
 		return ConfigurationSnapshot{}, ConfigurationLease{}, err
 	}
 	return snapshot, lease, nil
-}
-
-// configurationResources is the authority for globally unique admission
-// resources. Disabled service owners contribute no port reservation.
-func configurationResources(cfg contracts.ProjectConfiguration) map[string]string {
-	resources := make(map[string]string, 7)
-	if cfg.General.Domain != "" {
-		resources["domain"] = cfg.General.Domain
-	}
-	ports := []struct {
-		port    int
-		enabled bool
-	}{
-		{cfg.Network.APIPort, true},
-		{cfg.Network.StudioPort, cfg.Services.Studio},
-		{cfg.Network.DirectDatabasePort, cfg.Services.DirectDB},
-		{cfg.Network.PoolerPort, cfg.Services.Supavisor},
-		{cfg.Pooler.TransactionPort, cfg.Services.Supavisor},
-		{cfg.Pooler.SessionPort, cfg.Services.Supavisor},
-	}
-	for _, candidate := range ports {
-		if candidate.enabled && candidate.port > 0 {
-			resources["port:"+strconv.Itoa(candidate.port)] = strconv.Itoa(candidate.port)
-		}
-	}
-	return resources
 }
 
 func (s *Store) RenewConfigurationLease(ctx context.Context, projectID, owner string, fence int64, now time.Time, ttl time.Duration) (bool, error) {
@@ -351,6 +357,9 @@ func (s *Store) AcquireConfigurationLeaseForOperation(ctx context.Context, proje
 	}
 	var lease ConfigurationLease
 	err := s.InTx(ctx, func(tx *sql.Tx) error {
+		if err := checkBoundTarget(ctx, tx, projectID, operationID); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO project_configuration_leases(project_id,owner,fence,acquired_at,expires_at) VALUES(?,?,1,?,?) ON CONFLICT(project_id) DO UPDATE SET owner=excluded.owner,fence=project_configuration_leases.fence+1,acquired_at=excluded.acquired_at,expires_at=excluded.expires_at WHERE project_configuration_leases.expires_at <= excluded.acquired_at`, projectID, owner, formatTime(now), formatTime(now.Add(ttl)))
 		if err != nil {
 			return err
@@ -436,10 +445,38 @@ func (s *Store) GetDesiredConfiguration(ctx context.Context, projectID string) (
 // remain one revision behind the single source of truth or block the next
 // dashboard edit with a stale/candidate conflict.
 func (s *Store) CommitCanonicalConfiguration(ctx context.Context, projectID string, now time.Time) error {
+	return s.commitCanonicalConfiguration(ctx, projectID, ConfigurationLease{}, now)
+}
+
+// CommitCanonicalConfigurationOwned binds a worker's successful response to
+// the exact admission that reserved its ports. A delayed response must not
+// publish or clear a replacement worker's candidate.
+func (s *Store) CommitCanonicalConfigurationOwned(ctx context.Context, projectID, owner string, fence int64, now time.Time) error {
+	if err := validateConfigurationOwner(owner, fence); err != nil {
+		return err
+	}
+	return s.commitCanonicalConfiguration(ctx, projectID, ConfigurationLease{Owner: owner, Fence: fence}, now)
+}
+
+func (s *Store) commitCanonicalConfiguration(ctx context.Context, projectID string, lease ConfigurationLease, now time.Time) error {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return s.InTx(ctx, func(tx *sql.Tx) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
+		if lease.Owner != "" {
+			var owned bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM project_configuration_leases l
+				JOIN operation_configurations c ON c.project_id=l.project_id AND c.operation_id=l.owner AND c.fence=l.fence
+				JOIN operations o ON o.id=c.operation_id AND o.project_id=c.project_id
+				WHERE l.project_id=? AND l.owner=? AND l.fence=? AND l.expires_at>? AND o.status=?
+			)`, projectID, lease.Owner, lease.Fence, formatTime(now), string(contracts.OperationRunning)).Scan(&owned); err != nil {
+				return fmt.Errorf("verify configuration publication owner: %w", err)
+			}
+			if !owned {
+				return ErrStaleConfiguration
+			}
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE projects SET last_good_revision=config_revision, updated_at=? WHERE id=?`, formatTime(now), projectID)
 		if err != nil {
 			return fmt.Errorf("commit canonical configuration: %w", err)
@@ -448,6 +485,9 @@ func (s *Store) CommitCanonicalConfiguration(ctx context.Context, projectID stri
 			return err
 		} else if count != 1 {
 			return ErrNotFound
+		}
+		if err := publishCanonicalResourcesTx(ctx, tx, projectID, now); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM configuration_reservations WHERE project_id=?`, projectID); err != nil {
 			return fmt.Errorf("release canonical configuration reservations: %w", err)
@@ -615,7 +655,7 @@ func hasMailerTemplateBodies(mailer contracts.MailerConfig) bool {
 // the first desired revision is rendered, so the immutable create revision
 // must contain the exact ports that were reserved.
 func (s *Store) PersistAllocatedConfiguration(ctx context.Context, projectID string, cfg contracts.ProjectConfiguration, now time.Time) error {
-	return s.InTx(ctx, func(tx *sql.Tx) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT config_revision FROM projects WHERE id=?`, projectID).Scan(&revision); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -672,7 +712,7 @@ func (s *Store) RestoreConfigurationStateOwned(ctx context.Context, projectID st
 	if err := validateConfigurationOwner(owner, fence); err != nil {
 		return err
 	}
-	return s.InTx(ctx, func(tx *sql.Tx) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
 		var current, lastGood int64
 		if err := tx.QueryRowContext(ctx, `SELECT config_revision,last_good_revision FROM projects WHERE id=?`, projectID).Scan(&current, &lastGood); err != nil {
 			return err
@@ -680,11 +720,21 @@ func (s *Store) RestoreConfigurationStateOwned(ctx context.Context, projectID st
 		if current != failedRevision {
 			if current == lastGood {
 				var phase string
-				if err := tx.QueryRowContext(ctx, `SELECT compensation_phase FROM operations WHERE id=?`, owner).Scan(&phase); err == nil && phase == "STATE_RESTORED" {
+				if err := tx.QueryRowContext(ctx, `SELECT compensation_phase FROM operations WHERE id=? AND project_id=? AND type=?`, owner, projectID, contracts.OperationUpdateConfig).Scan(&phase); err == nil && phase == "STATE_RESTORED" {
 					return nil
 				}
 			}
 			return fmt.Errorf("%w: expected failed revision %d, current %d", ErrStaleConfiguration, failedRevision, current)
+		}
+		var operationStatus contracts.OperationStatus
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=? AND project_id=? AND type=?`, owner, projectID, contracts.OperationUpdateConfig).Scan(&operationStatus); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: configuration operation identity changed", ErrStaleConfiguration)
+			}
+			return err
+		}
+		if operationStatus != contracts.OperationRunning {
+			return fmt.Errorf("%w: configuration operation is no longer running", ErrStaleConfiguration)
 		}
 		var leaseOwner string
 		var leaseFence int64
@@ -753,8 +803,14 @@ func (s *Store) RestoreConfigurationStateOwned(ctx context.Context, projectID st
 		if _, err := tx.ExecContext(ctx, `DELETE FROM project_configuration_leases WHERE project_id=? AND owner=? AND fence=?`, projectID, owner, fence); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE operations SET compensation_phase='STATE_RESTORED' WHERE id=?`, owner); err != nil {
+		result, err := tx.ExecContext(ctx, `UPDATE operations SET compensation_phase='STATE_RESTORED' WHERE id=? AND project_id=? AND type=? AND status=?`, owner, projectID, contracts.OperationUpdateConfig, contracts.OperationRunning)
+		if err != nil {
 			return err
+		}
+		if count, err := result.RowsAffected(); err != nil {
+			return err
+		} else if count != 1 {
+			return fmt.Errorf("%w: configuration operation is no longer running", ErrStaleConfiguration)
 		}
 		return nil
 	})
@@ -824,7 +880,7 @@ func (s *Store) MarkConfigurationGoodOwned(ctx context.Context, projectID string
 	if strings.TrimSpace(phase) == "" {
 		return fmt.Errorf("configuration publication phase is required")
 	}
-	return s.InTx(ctx, func(tx *sql.Tx) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
 		var current, lastGood int64
 		if err := tx.QueryRowContext(ctx, `SELECT config_revision, last_good_revision FROM projects WHERE id = ?`, projectID).Scan(&current, &lastGood); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -893,7 +949,7 @@ func (s *Store) PublishSecretsAndMarkConfigurationGoodOwned(ctx context.Context,
 	if err := validateConfigurationOwner(owner, fence); err != nil {
 		return err
 	}
-	return s.InTx(ctx, func(tx *sql.Tx) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
 		var current int64
 		if err := tx.QueryRowContext(ctx, `SELECT config_revision FROM projects WHERE id=?`, projectID).Scan(&current); err != nil {
 			return err
@@ -924,6 +980,9 @@ func (s *Store) PublishSecretsAndMarkConfigurationGoodOwned(ctx context.Context,
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET last_good_revision=?,updated_at=? WHERE id=?`, revision, formatTime(now), projectID); err != nil {
 			return err
 		}
+		if err := publishCanonicalResourcesTx(ctx, tx, projectID, now); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM configuration_reservations WHERE project_id=? AND revision=?`, projectID, revision); err != nil {
 			return err
 		}
@@ -942,11 +1001,17 @@ func updateCanonicalProjectionTx(ctx context.Context, tx *sql.Tx, projectID stri
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_configuration(project_id,config_json,updated_at) VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET config_json=excluded.config_json,updated_at=excluded.updated_at`, projectID, string(payload), formatTime(now)); err != nil {
 		return err
 	}
+	return publishProjectProjectionTx(ctx, tx, projectID, cfg, now)
+}
+
+// Publish the service switches and resource bindings together. Subsequent
+// workers read the applied services from projects, not the pending snapshot.
+func publishProjectProjectionTx(ctx context.Context, tx *sql.Tx, projectID string, cfg contracts.ProjectConfiguration, now time.Time) error {
 	servicesJSON, err := json.Marshal(cfg.Services)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE projects SET domain=?, site_url=?, supabase_version=?, services_json=?, updated_at=? WHERE id=?`, cfg.General.Domain, cfg.General.SiteURL, cfg.General.SupabaseVersion, string(servicesJSON), formatTime(now), projectID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE projects SET site_url=?, supabase_version=?, services_json=?, updated_at=? WHERE id=?`, cfg.General.SiteURL, cfg.General.SupabaseVersion, string(servicesJSON), formatTime(now), projectID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM project_services WHERE project_id=?`, projectID); err != nil {
@@ -957,26 +1022,11 @@ func updateCanonicalProjectionTx(ctx context.Context, tx *sql.Tx, projectID stri
 			return err
 		}
 	}
-	for _, port := range []struct {
-		kind    string
-		port    int
-		enabled bool
-	}{{"API", cfg.Network.APIPort, true}, {"STUDIO", cfg.Network.StudioPort, cfg.Services.Studio}, {"DATABASE", cfg.Network.DirectDatabasePort, cfg.Services.DirectDB}, {"POOLER", cfg.Network.PoolerPort, cfg.Services.Supavisor}, {"POOLER_TRANSACTION", cfg.Pooler.TransactionPort, cfg.Services.Supavisor}, {"POOLER_SESSION", cfg.Pooler.SessionPort, cfg.Services.Supavisor}} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM port_allocations WHERE project_id=? AND kind=?`, projectID, port.kind); err != nil {
-			return err
-		}
-		if !port.enabled || port.port == 0 {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO port_allocations(port,project_id,kind,created_at) VALUES(?,?,?,?)`, port.port, projectID, port.kind, formatTime(now)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return syncConfigurationResourcesTx(ctx, tx, projectID, cfg, now)
 }
 
 func (s *Store) PublishConfigurationSecret(ctx context.Context, projectID string, revision int64, kind string, envelope secrets.Envelope, now time.Time) error {
-	return s.InTx(ctx, func(tx *sql.Tx) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
 		var current int64
 		if err := tx.QueryRowContext(ctx, `SELECT config_revision FROM projects WHERE id=?`, projectID).Scan(&current); err != nil {
 			return err

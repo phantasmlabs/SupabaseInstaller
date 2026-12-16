@@ -36,12 +36,12 @@ func TestFunctionLogs(t *testing.T) {
 	csrf, cookie := loginAcceptance(t, client, baseURL, username, password)
 	created := createCustomSMTPFunctionsProject(t, client, baseURL, cookie, csrf)
 	projectID := created["projectId"].(string)
+	recordRuntimeProject(t, created["_runtimeProject"].(string))
 	defer cleanupRuntimeProject(t, client, baseURL, projectID, cookie, csrf)
 	waitOperation(t, client, baseURL, created["operationId"].(string), cookie, csrf)
 
 	project := getJSON(t, client, baseURL+"/api/projects/"+projectID, cookie, csrf)
 	slug := project["slug"].(string)
-	recordRuntimeProject(t, "supabase-manager-"+slug)
 	configuration := getJSON(t, client, baseURL+"/api/projects/"+projectID+"/configuration", cookie, csrf)
 	canonical := configuration["configuration"].(map[string]any)
 	services := canonical["services"].(map[string]any)
@@ -57,9 +57,20 @@ func TestFunctionLogs(t *testing.T) {
 	deployFunctionLogFixture(t, client, baseURL, projectID, "api", apiMarker, true, cookie, csrf)
 	deployFunctionLogFixture(t, client, baseURL, projectID, "deliver-push", pushMarker, false, cookie, csrf)
 
-	completed := invokeFunctionsConcurrently(t, client, supabaseURL, anon, apiMarker, pushMarker)
-	apiPage, pushPage := settledFunctionPages(t, client, baseURL, projectID, apiMarker, pushMarker, cookie, csrf, completed, 60*time.Second)
+	// Each deployment restarts Edge Runtime. Wait for its health check
+	// before sending the non-idempotent requests, which must run once.
+	waitForFunctionRuntime(t, slug)
+	invokeFunctionsConcurrently(t, client, supabaseURL, anon, apiMarker, pushMarker)
+	// An uncaught worker exception can abort its HTTP response. Trigger it
+	// separately so both ordinary concurrent requests must still succeed.
+	status, _, err := postFunction(client, supabaseURL, anon, "api", "trigger-exception")
+	if err != nil || status < 500 || status >= 600 {
+		t.Fatalf("expected an aborted worker response, got status=%d err=%v", status, err)
+	}
 	exceptionMarker := "UNCAUGHT_" + apiMarker
+	completed := time.Now()
+	pollFunctionLogs(t, client, baseURL, projectID, "api", exceptionMarker, cookie, csrf, 60*time.Second)
+	apiPage, pushPage := settledFunctionPages(t, client, baseURL, projectID, apiMarker, pushMarker, cookie, csrf, completed, 60*time.Second)
 	assertFunctionLogIsolation(t, apiPage, "api", apiMarker, pushMarker, exceptionMarker, true)
 	assertFunctionLogIsolation(t, pushPage, "deliver-push", pushMarker, apiMarker, exceptionMarker, false)
 	assertNewestFirstAndCursors(t, client, baseURL, projectID, supabaseURL, anon, "api", cookie, csrf, apiPage)
@@ -92,9 +103,20 @@ func TestFunctionLogs(t *testing.T) {
 			t.Fatalf("restart function-log-collector: %v", err)
 		}
 		restarted = true
-		pollFunctionLogHealth(t, client, baseURL, projectID, "deliver-push", cookie, csrf, 60*time.Second,
-			func(status string) bool { return status == "healthy" })
+		// The collector intentionally preserves dropped-event evidence across
+		// restarts. Prove recovery by ingesting a new event exactly once.
+		recoveryMarker := fmt.Sprintf("PUSH_AFTER_RECOVERY_%d", time.Now().UnixNano())
+		if err := invokeFunction(client, supabaseURL, anon, "deliver-push", recoveryMarker); err != nil {
+			t.Fatalf("function failed after collector restart: %v", err)
+		}
+		pollFunctionLogPage(t, client, baseURL, projectID, "deliver-push", cookie, csrf, 60*time.Second, func(page map[string]any) bool {
+			health, _ := page["health"].(map[string]any)
+			dropped, _ := health["dropped"].(float64)
+			return health["status"] == "dropped" && dropped >= 1 && pageContains(page, recoveryMarker)
+		})
 		settledAPI, settledPush := stablePagesAfterSnapshot(t, client, baseURL, projectID, cookie, csrf, time.Now(), 60*time.Second)
+		assertMarkerOnce(t, settledPush, recoveryMarker)
+		assertNoMessage(t, settledAPI, recoveryMarker)
 		assertNoMessage(t, settledAPI, failureMarker)
 		assertNoMessage(t, settledPush, failureMarker)
 		assertNoMessage(t, settledPush, apiMarker)
@@ -108,8 +130,7 @@ func TestFunctionLogs(t *testing.T) {
 		value := current["configuration"].(map[string]any)["services"].(map[string]any)
 		value["logs"] = true
 		operation := patchJSON(t, client, baseURL+"/api/projects/"+projectID+"/configuration/services", map[string]any{
-			"expectedRevision": int64(current["revision"].(float64)),
-			"value":            value,
+			"value": value,
 		}, cookie, csrf)
 		waitOperation(t, client, baseURL, operation["operationId"].(string), cookie, csrf)
 
@@ -155,6 +176,28 @@ type invocationResult struct {
 	err       error
 }
 
+func waitForFunctionRuntime(t *testing.T, slug string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	for {
+		out, err := exec.CommandContext(ctx, "docker", "ps", "-q",
+			"--filter", "label=com.docker.compose.project=supabase-manager-"+slug,
+			"--filter", "label=com.docker.compose.service=functions", "--filter", "health=healthy").Output()
+		if err != nil {
+			t.Fatalf("check functions health: %v", err)
+		}
+		if len(bytes.TrimSpace(out)) > 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("functions did not become healthy after deployment")
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func invokeFunctionsConcurrently(t *testing.T, client *http.Client, supabaseURL, anon, apiMarker, pushMarker string) time.Time {
 	t.Helper()
 	var wg sync.WaitGroup
@@ -196,13 +239,15 @@ func deployFunctionLogFixture(t *testing.T, client *http.Client, baseURL, projec
 	t.Helper()
 	throwLine := ""
 	if throw {
-		throwLine = `queueMicrotask(() => { throw new Error("UNCAUGHT_` + marker + `") })`
+		throwLine = `if (body === "trigger-exception") {
+    queueMicrotask(() => { throw new Error("UNCAUGHT_` + marker + `") })
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }`
 	}
-	source := `let emitted = false
-Deno.serve(async (request) => {
+	source := `Deno.serve(async (request) => {
   const body = await request.text()
+  ` + throwLine + `
   console.log("` + marker + `", body)
-  if (!emitted) { emitted = true; ` + throwLine + ` }
   return new Response("ok:" + body, { status: 200 })
 })
 `
@@ -270,22 +315,30 @@ func multipartFunctionRequest(t *testing.T, client *http.Client, rawURL, filenam
 }
 
 func invokeFunction(client *http.Client, baseURL, anon, name, marker string) error {
+	status, body, err := postFunction(client, baseURL, anon, name, marker)
+	if err != nil {
+		return fmt.Errorf("invoke %s: %w", name, err)
+	}
+	if status != http.StatusOK || !strings.Contains(body, marker) {
+		return fmt.Errorf("invoke %s status=%d returned unexpected response", name, status)
+	}
+	return nil
+}
+
+func postFunction(client *http.Client, baseURL, anon, name, marker string) (int, string, error) {
 	request, err := http.NewRequest(http.MethodPost, baseURL+"/functions/v1/"+url.PathEscape(name), strings.NewReader(marker))
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	request.Header.Set("apikey", anon)
 	request.Header.Set("Authorization", "Bearer "+anon)
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("invoke %s: %w", name, err)
+		return 0, "", err
 	}
 	defer response.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
-	if response.StatusCode != http.StatusOK || !strings.Contains(string(body), marker) {
-		return fmt.Errorf("invoke %s status=%d returned unexpected response", name, response.StatusCode)
-	}
-	return nil
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1024))
+	return response.StatusCode, string(body), err
 }
 
 func pollFunctionLogs(t *testing.T, client *http.Client, baseURL, projectID, name, marker, cookie, csrf string, timeout time.Duration) map[string]any {
@@ -653,8 +706,12 @@ func runtimeComposeCommand(t *testing.T, slug string) []string {
 	if root == "" {
 		t.Fatal("SUPABASE_MANAGER_E2E_PROJECT_ROOT is required for collector acceptance")
 	}
-	dir := filepath.Join(root, slug, ".manager-runtime", "current")
-	return []string{"compose", "--file", filepath.Join(dir, "docker-compose.yml"), "--project-directory", dir, "--project-name", "supabase-manager-" + slug}
+	// Match Provisioner's RuntimeRef. The Compose file lives in the current
+	// generation, but relative bind mounts resolve from the Server directory.
+	dir := filepath.Join(root, slug)
+	current := filepath.Join(dir, ".manager-runtime", "current")
+	return []string{"compose", "--file", filepath.Join(current, "docker-compose.yml"),
+		"--env-file", filepath.Join(current, ".env"), "--project-directory", dir, "--project-name", "supabase-manager-" + slug}
 }
 
 type composeRunner func(context.Context, string, ...string) ([]byte, error)

@@ -22,7 +22,20 @@ type ProjectRef struct {
 	Dir         string
 	ComposeFile string
 	EnvFile     string
+	// Writer is provided only by the cluster renderer. A malformed endpoint
+	// must never fall back to a local database.
+	Writer *contracts.HAWriterEndpoint
 }
+
+func (p ProjectRef) composeName() string {
+	if p.Writer != nil {
+		return "supabase-ha-app-" + p.Slug
+	}
+	return "supabase-manager-" + p.Slug
+}
+
+var errLocalDatabase = errors.New("local database operation is unavailable for HA applications")
+var errInvalidWriter = errors.New("invalid HA writer endpoint")
 
 type Executor interface {
 	Run(ctx context.Context, command string, args, env []string) ([]byte, error)
@@ -80,6 +93,10 @@ var requiredBootstrapObjects = map[string]string{
 // POSTGRES_PASSWORD, so leaving their roles on the old credential makes a
 // seemingly successful rotation break the runtime on its next restart.
 func (r *Runner) RotateDatabasePassword(ctx context.Context, project ProjectRef, oldPassword, newPassword string) error {
+	// A single application node cannot coordinate a cluster-wide rotation.
+	if project.Writer != nil {
+		return errLocalDatabase
+	}
 	if oldPassword == "" || newPassword == "" {
 		return fmt.Errorf("database password values are required")
 	}
@@ -93,11 +110,48 @@ func (r *Runner) RotateDatabasePassword(ctx context.Context, project ProjectRef,
 // previously failed bootstrap. Once db is healthy, set every service role from
 // the rendered runtime environment before any dependent service is started.
 func (r *Runner) SynchronizeDatabaseRolePasswords(ctx context.Context, project ProjectRef) error {
+	if project.Writer != nil {
+		// Use the credential actually authenticated by libpq. Never send
+		// the password over the command line or interpolate it into SQL.
+		args, err := r.psqlArgs(project)
+		if err != nil {
+			return err
+		}
+		statement := `\getenv service_password PGPASSWORD
+` + rolePasswordSQL(":'service_password'")
+		return r.runPasswordSQL(ctx, append(args, "-1", "-f", "-"), statement)
+	}
 	password, err := requiredDotEnvValue(project.EnvFile, "POSTGRES_PASSWORD")
 	if err != nil {
 		return err
 	}
 	return r.setInternalDatabaseRolePasswords(ctx, project, password)
+}
+
+// Pin every connection to a writable server, including read-only inspections.
+// A separate health check could become stale during a primary change.
+func (r *Runner) psqlArgs(project ProjectRef) ([]string, error) {
+	args := append(r.baseArgs(project), "exec", "-T")
+	if project.Writer == nil {
+		return append(args, "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "-d", "postgres"), nil
+	}
+	w := *project.Writer
+	if !w.Valid() {
+		return nil, errInvalidWriter
+	}
+	return append(args, "ha-admin", "psql", "-X", "-w", "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "-h", w.Host, "-p", strconv.Itoa(w.Port), "-d", "dbname=postgres target_session_attrs=read-write connect_timeout=5"), nil
+}
+
+func (r *Runner) databaseQuery(ctx context.Context, project ProjectRef, query string) ([]byte, error) {
+	args, err := r.psqlArgs(project)
+	if err != nil {
+		return nil, err
+	}
+	output, err := r.executor.Run(ctx, "docker", append(args, "-At", "-c", query), nil)
+	if err != nil && project.Writer != nil {
+		return nil, errors.New("HA writer query failed")
+	}
+	return output, err
 }
 
 // VerifyDatabaseBootstrap verifies the authoritative result of the pinned
@@ -117,8 +171,7 @@ WHERE n.nspname = 'auth'
   AND p.proname IN ('uid', 'role', 'email')
   AND pg_get_function_identity_arguments(p.oid) = '';
 `
-	args := append(r.baseArgs(project), "exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "-d", "postgres", "-At", "-c", query)
-	output, err := r.executor.Run(ctx, "docker", args, nil)
+	output, err := r.databaseQuery(ctx, project, query)
 	if err != nil {
 		return fmt.Errorf("inspect official database bootstrap: %w", err)
 	}
@@ -138,6 +191,9 @@ WHERE n.nspname = 'auth'
 		}
 	}
 	if len(violations) > 0 {
+		if project.Writer != nil {
+			return errors.New("HA writer bootstrap is incomplete")
+		}
 		sort.Strings(violations)
 		bootstrapErr := fmt.Errorf("official PostgreSQL bootstrap is incomplete: %s", strings.Join(violations, "; "))
 		// The database is still running at this point. Capture its initialization
@@ -161,9 +217,18 @@ func (r *Runner) setInternalDatabaseRolePasswords(ctx context.Context, project P
 	// In the official PG17 image `postgres` intentionally is not a superuser.
 	// The protected Supabase service roles can only be changed by
 	// `supabase_admin` over the local container socket.
-	args := append(r.baseArgs(project), "exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "-d", "postgres")
+	if project.Writer != nil {
+		return errLocalDatabase
+	}
+	args, err := r.psqlArgs(project)
+	if err != nil {
+		return err
+	}
+	return r.runPasswordSQL(ctx, args, internalRolePasswordStatement(password))
+}
+
+func (r *Runner) runPasswordSQL(ctx context.Context, args []string, statement string) error {
 	if inputRunner, ok := r.executor.(InputExecutor); ok {
-		statement := internalRolePasswordStatement(password)
 		if output, err := inputRunner.RunInput(ctx, "docker", args, nil, []byte(statement)); err != nil {
 			return fmt.Errorf("database role password synchronization failed; output length=%d", len(output))
 		}
@@ -174,6 +239,10 @@ func (r *Runner) setInternalDatabaseRolePasswords(ctx context.Context, project P
 
 func internalRolePasswordStatement(password string) string {
 	quotedPassword := "'" + strings.ReplaceAll(password, "'", "''") + "'"
+	return rolePasswordSQL(quotedPassword)
+}
+
+func rolePasswordSQL(quotedPassword string) string {
 	roles := make([]string, 0, len(internalDatabaseRoles))
 	for _, role := range internalDatabaseRoles {
 		roles = append(roles, "'"+strings.ReplaceAll(role, "'", "''")+"'")
@@ -246,6 +315,9 @@ func (r *Runner) ClearFunctionLogs(ctx context.Context, project ProjectRef) (con
 }
 
 func (r *Runner) UpDatabase(ctx context.Context, project ProjectRef) error {
+	if project.Writer != nil {
+		return r.run(ctx, project, "up", "-d", "--no-deps", "--wait", "ha-admin")
+	}
 	if err := r.run(ctx, project, "up", "-d", "--wait", "db"); err != nil {
 		// A failed `up --wait db` leaves the database container available just
 		// long enough to inspect it. Reconcile removes that candidate during
@@ -267,8 +339,7 @@ func (r *Runner) UpDatabase(ctx context.Context, project ProjectRef) error {
 // malformed result fails closed so a storage location cannot be changed
 // without positively establishing that it is empty.
 func (r *Runner) StorageObjectCount(ctx context.Context, project ProjectRef) (int64, error) {
-	args := append(r.baseArgs(project), "exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "-d", "postgres", "-At", "-c", "SELECT count(*) FROM storage.objects;")
-	output, err := r.executor.Run(ctx, "docker", args, nil)
+	output, err := r.databaseQuery(ctx, project, "SELECT count(*) FROM storage.objects;")
 	if err != nil {
 		return 0, fmt.Errorf("inspect storage object count: %w", err)
 	}
@@ -283,32 +354,15 @@ func (r *Runner) StorageObjectCount(ctx context.Context, project ProjectRef) (in
 	return count, nil
 }
 
-// ResetDatabaseConfig removes only the Compose-managed configuration volume
-// before a revision-zero bootstrap. Postgres 15 and 17 store incompatible
-// generated configuration in this volume, so resetting only PGDATA is not
-// sufficient after a failed PG15-to-PG17 first installation.
-func (r *Runner) ResetDatabaseConfig(ctx context.Context, project ProjectRef) error {
-	projectName := "supabase-manager-" + project.Slug
-	filters := []string{
-		"volume", "ls", "-q",
-		"--filter", "label=com.docker.compose.project=" + projectName,
-		"--filter", "label=com.docker.compose.volume=db-config",
-	}
-	output, err := r.executor.Run(ctx, "docker", filters, nil)
-	if err != nil {
-		return fmt.Errorf("list server database configuration volume: %w", err)
-	}
-	volumes := strings.Fields(string(output))
-	if len(volumes) == 0 {
-		return nil
-	}
-	if _, err := r.executor.Run(ctx, "docker", append([]string{"volume", "rm"}, volumes...), nil); err != nil {
-		return fmt.Errorf("remove server database configuration volume: %w", err)
-	}
-	return nil
-}
-
 func (r *Runner) UpServices(ctx context.Context, project ProjectRef, services ...string) error {
+	if project.Writer != nil {
+		if len(services) == 0 {
+			return errors.New("explicit HA application services required")
+		}
+		if err := project.validateServices(services); err != nil {
+			return err
+		}
+	}
 	args := append([]string{"up", "-d", "--wait"}, services...)
 	return r.run(ctx, project, args...)
 }
@@ -318,12 +372,20 @@ func (r *Runner) Stop(ctx context.Context, project ProjectRef) error {
 }
 
 func (r *Runner) Restart(ctx context.Context, project ProjectRef, services ...string) error {
+	if project.Writer != nil {
+		if len(services) == 0 {
+			return errors.New("explicit HA application services required")
+		}
+		if err := project.validateServices(services); err != nil {
+			return err
+		}
+	}
 	args := append([]string{"restart"}, services...)
 	return r.run(ctx, project, args...)
 }
 
 func (r *Runner) Recreate(ctx context.Context, project ProjectRef, services ...string) error {
-	if err := validateServices(services); err != nil {
+	if err := project.validateServices(services); err != nil {
 		return err
 	}
 	if len(services) == 0 {
@@ -347,7 +409,7 @@ func (r *Runner) Validate(ctx context.Context, project ProjectRef) error {
 
 // UpSelected starts only renderer-selected services.
 func (r *Runner) UpSelected(ctx context.Context, project ProjectRef, services ...string) error {
-	if err := validateServices(services); err != nil {
+	if err := project.validateServices(services); err != nil {
 		return err
 	}
 	if len(services) == 0 {
@@ -359,7 +421,7 @@ func (r *Runner) UpSelected(ctx context.Context, project ProjectRef, services ..
 
 // RemoveStopped removes disabled containers while preserving all volumes.
 func (r *Runner) RemoveStopped(ctx context.Context, project ProjectRef, services ...string) error {
-	if err := validateServices(services); err != nil {
+	if err := project.validateServices(services); err != nil {
 		return err
 	}
 	if len(services) == 0 {
@@ -370,6 +432,10 @@ func (r *Runner) RemoveStopped(ctx context.Context, project ProjectRef, services
 }
 
 func (r *Runner) DownRuntime(ctx context.Context, project ProjectRef) error {
+	if project.Writer != nil {
+		// A failed application shutdown must not trigger label-based cleanup.
+		return r.run(ctx, project, "down")
+	}
 	if err := r.run(ctx, project, "down", "--remove-orphans"); err == nil {
 		return nil
 	} else if fallbackErr := r.removeProjectResources(ctx, project); fallbackErr == nil {
@@ -388,6 +454,16 @@ func (r *Runner) RemoveTemporary(ctx context.Context, project ProjectRef) error 
 }
 
 func (r *Runner) Logs(ctx context.Context, project ProjectRef, service string, lines int) ([]byte, error) {
+	if project.Writer != nil {
+		if !project.Writer.Valid() {
+			return nil, errInvalidWriter
+		}
+		if service != "" {
+			if err := project.validateServices([]string{service}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	args := r.baseArgs(project)
 	args = append(args, "logs", "--no-color", "--tail", fmt.Sprintf("%d", lines))
 	if service != "" {
@@ -397,9 +473,15 @@ func (r *Runner) Logs(ctx context.Context, project ProjectRef, service string, l
 }
 
 func (r *Runner) run(ctx context.Context, project ProjectRef, action ...string) error {
+	if project.Writer != nil && !project.Writer.Valid() {
+		return errInvalidWriter
+	}
 	args := append(r.baseArgs(project), action...)
 	output, err := r.executor.Run(ctx, "docker", args, nil)
 	if err != nil {
+		if project.Writer != nil {
+			return errors.New("HA application Compose action failed")
+		}
 		detail := boundedComposeDetail(output)
 		if detail != "" {
 			return fmt.Errorf("compose action failed: %w; output=%s", err, detail)
@@ -458,11 +540,19 @@ func (r *Runner) baseArgs(project ProjectRef) []string {
 	if project.EnvFile != "" {
 		args = append(args, "--env-file", project.EnvFile)
 	}
-	return append(args, "--project-directory", project.Dir, "--project-name", "supabase-manager-"+project.Slug)
+	return append(args, "--project-directory", project.Dir, "--project-name", project.composeName())
 }
 
-func validateServices(services []string) error {
+func (p ProjectRef) validateServices(services []string) error {
 	for _, service := range services {
+		if p.Writer != nil {
+			switch service {
+			case "db", "db-config":
+				return errLocalDatabase
+			case "ha-admin":
+				continue
+			}
+		}
 		if _, ok := composeServices[service]; !ok {
 			return fmt.Errorf("unsupported compose service %q", service)
 		}

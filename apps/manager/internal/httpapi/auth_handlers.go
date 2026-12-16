@@ -17,6 +17,7 @@ type AuthOptions struct {
 	Service       *auth.Service
 	PublicOrigin  string
 	SecureCookies bool
+	haPreflight   bool
 }
 
 type authHandlers struct {
@@ -96,7 +97,13 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 		writeError(response, http.StatusInternalServerError, "SESSION_FAILED", "Unable to refresh session")
 		return
 	}
-	writeJSON(response, http.StatusOK, contracts.SessionResponse{Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf})
+	writeJSON(response, http.StatusOK, struct {
+		contracts.SessionResponse
+		HAPreflight bool `json:"haPreflight,omitempty"`
+	}{
+		SessionResponse: contracts.SessionResponse{Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
+		HAPreflight:     h.options.haPreflight,
+	})
 }
 
 func (h authHandlers) logout(response http.ResponseWriter, request *http.Request) {

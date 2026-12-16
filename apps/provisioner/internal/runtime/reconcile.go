@@ -32,6 +32,14 @@ import (
 // are accepted for wire compatibility but are deliberately ignored: the
 // Manager serializes writes and the runtime always applies the supplied state.
 func (backend *Backend) Reconcile(ctx context.Context, request contracts.ReconcileProjectRequest) (contracts.ReconcileProjectResponse, error) {
+	// Gate the workflow before claiming a lock, replaying an operation, writing
+	// any metadata or resolving a template. Recovery must never enter bootstrap.
+	if err := request.InitializationMode.Validate(); err != nil {
+		return contracts.ReconcileProjectResponse{}, err
+	}
+	if err := backend.projectFS.CheckReconcileProjectPath(request.Slug); err != nil {
+		return contracts.ReconcileProjectResponse{}, err
+	}
 	release, err := backend.beginRuntimeMutation(request.Slug)
 	if err != nil {
 		return contracts.ReconcileProjectResponse{}, err
@@ -41,7 +49,17 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 	var result contracts.ReconcileProjectResponse
 	var runtimeRollback func() error
 	var runtimeRollbackSucceeded bool
+	// Keep the directory pinned through metadata publication and its rollback.
+	var initialDB *projectfs.InitialDatabase
+	defer func() {
+		if initialDB != nil {
+			initialDB.Close()
+		}
+	}()
 	metadata, err := backend.projectFS.UpdateMetadataWithRollback(request.Slug, func(metadata *projectfs.Metadata) error {
+		if request.ProjectID == "" || metadata.ProjectID != "" && metadata.ProjectID != request.ProjectID || metadata.Slug != request.Slug {
+			return errors.New("database target does not match project identity")
+		}
 		if stored, ok := metadata.Idempotency[request.IdempotencyKey]; ok {
 			if err := json.Unmarshal(stored, &result); err != nil {
 				return err
@@ -50,6 +68,20 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return &contracts.ReconcileFailure{Response: result, RollbackSucceeded: result.RolledBack, RuntimeChanged: result.RuntimeChanged}
 			}
 			return nil
+		}
+		initial := metadata.Revision == 0
+		if metadata.Revision < 0 || !initial && request.InitializationMode == contracts.InitializationFresh {
+			return errors.New("fresh initialization requires an unused project")
+		}
+		if initial {
+			// A template tag alone can be pinned before the first installation.
+			// A recorded applied digest, project identity or runtime cannot.
+			if metadata.ProjectID != "" || metadata.TemplateSHA256 != "" || metadata.Rotation != nil || len(metadata.EnabledServices) > 0 || metadata.Configuration.Revision != 0 {
+				return errors.New("fresh initialization refused for inconsistent project metadata")
+			}
+			if err := backend.projectFS.CheckFreshDatabase(request.Slug); err != nil {
+				return err
+			}
 		}
 		// Revisions/fences belonged to the removed desired-vs-last-good protocol.
 		// Keep a monotonic diagnostic value in metadata for operators, but never
@@ -136,14 +168,25 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 			return fail(fmt.Errorf("encode official Supabase template: %w", templateErr))
 		}
 		slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "render", "template_ref", snapshot.Ref, "template_sha256", snapshot.SHA256)
-		rendered, err := render.Project(render.Input{
+		renderInput := render.Input{
 			ProjectID: request.ProjectID, ProjectName: request.ProjectName, Slug: request.Slug, APIPort: request.APIPort,
 			Configuration: request.Configuration, Secrets: request.Secrets, RuntimeSecrets: request.RuntimeSecrets,
 			TemplateCompose: composeBytes, TemplateEnv: snapshot.EnvExample(), TemplateFiles: snapshot.Files,
-			ProvisionerImageRef: backend.provisionerImageRef,
-		})
+			ProvisionerImageRef:  backend.provisionerImageRef,
+			UseUpstreamResources: backend.useUpstreamResources,
+		}
+		prefixChanged, err := backend.prepareStoragePrefix(&renderInput)
+		if err != nil {
+			return fail(err)
+		}
+		rendered, err := render.Project(renderInput)
 		if err != nil {
 			return fail(reconcileFailure(err, false))
+		}
+		if initial {
+			if err := checkInitialDatabaseMounts(rendered.Compose); err != nil {
+				return fail(err)
+			}
 		}
 		if request.ForceRecreate && metadata.Revision > 0 && previousConfig.Services.Database && request.Configuration.Services.Database {
 			if previousRefErr != nil {
@@ -162,7 +205,13 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		}
 		candidateProject := compose.ProjectRef{Slug: request.Slug, Dir: candidateRef.ProjectDir, ComposeFile: candidateRef.ComposeFile, EnvFile: candidateRef.EnvFile}
 		newServices := append([]string(nil), rendered.EnabledComposeServices...)
+		recreated := servicesToRecreate(previousConfig, request.Configuration, newServices, request.ForceRecreate)
+		if prefixChanged && contains(newServices, "storage") && !contains(recreated, "storage") {
+			recreated = append(recreated, "storage")
+		}
 		var proxyChanged bool
+		var releaseConfig func(context.Context) error
+		var databaseStarted bool
 		disabled := difference(previousServices, newServices)
 		added := difference(newServices, previousServices)
 		rollback := func(cause error) error {
@@ -174,24 +223,25 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return fn(actionCtx)
 			}
 			var cleanupErr error
-			if published && len(previousServices) == 0 {
-				// A first reconcile has no prior generation to restore. Remove the
-				// entire scoped Compose runtime and its uncommitted database state
-				// while the candidate env/compose files are still selected. A retry
-				// must run PostgreSQL's official initialization from an empty PGDATA.
-				cleanupErr = action(func(actionCtx context.Context) error {
-					return backend.runner.DownRuntime(actionCtx, currentProject)
-				})
+			if initialDB != nil {
+				// Only resources exclusively reserved by this invocation can be
+				// removed. Keep both if shutdown or ownership checks fail.
+				if databaseStarted {
+					cleanupErr = action(func(actionCtx context.Context) error {
+						return backend.runner.DownRuntime(actionCtx, currentProject)
+					})
+				}
+				if cleanupErr == nil {
+					cleanupErr = initialDB.Verify()
+				}
+				if cleanupErr == nil && releaseConfig != nil {
+					cleanupErr = action(releaseConfig)
+				}
+				if cleanupErr == nil {
+					cleanupErr = initialDB.Remove(databaseStarted)
+				}
 				if cleanupErr != nil {
-					cleanupErr = fmt.Errorf("remove candidate runtime during rollback: %w", cleanupErr)
-				}
-				if resetErr := backend.projectFS.ResetInitialDatabase(request.Slug); resetErr != nil {
-					cleanupErr = errors.Join(cleanupErr, fmt.Errorf("reset initial database during rollback: %w", resetErr))
-				}
-				if resetErr := action(func(actionCtx context.Context) error {
-					return backend.runner.ResetDatabaseConfig(actionCtx, currentProject)
-				}); resetErr != nil {
-					cleanupErr = errors.Join(cleanupErr, fmt.Errorf("reset database configuration during rollback: %w", resetErr))
+					cleanupErr = fmt.Errorf("clean up reserved initial database during rollback: %w", cleanupErr)
 				}
 			} else if published && len(added) > 0 {
 				// The current candidate is still selected while newly added
@@ -212,6 +262,9 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return &contracts.ReconcileFailure{Cause: errors.Join(cause, cleanupErr), RollbackSucceeded: cleanupErr == nil}
 			}
 			rollbackServices := append(affectedServices(previousConfig, request.Configuration), disabled...)
+			if prefixChanged {
+				rollbackServices = append(rollbackServices, "storage")
+			}
 			rollbackServices = intersect(unique(rollbackServices), previousServices)
 			if previousConfig.Services.Functions && contains(previousServices, "function-log-collector") && !contains(rollbackServices, "function-log-collector") {
 				rollbackServices = append(rollbackServices, "function-log-collector")
@@ -274,6 +327,27 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		if err := writeCandidateCompose(candidateRef.ComposeFile, []byte(rendered.Compose)); err != nil {
 			return fail(rollback(err))
 		}
+		if initial {
+
+			initialDB, err = backend.projectFS.ReserveInitialDatabase(request.Slug)
+			if err != nil {
+				return fail(rollback(err))
+			}
+			releaseConfig, err = backend.runner.ReserveDatabaseConfig(ctx, currentProject, request.ProjectID)
+			if err != nil {
+				return fail(rollback(err))
+			}
+			if releaseConfig == nil {
+				return fail(rollback(errors.New("missing db-config reservation")))
+			}
+		}
+		if prefixChanged {
+			// Pulling images can take minutes. Refuse to switch roots if
+			// the original directory gained content during preparation.
+			if stillEmpty, checkErr := backend.prepareStoragePrefix(&renderInput); checkErr != nil || !stillEmpty {
+				return fail(rollback(errStoragePrefix))
+			}
+		}
 		if err := commit(); err != nil {
 			return fail(rollback(err))
 		}
@@ -281,20 +355,12 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		if err := backend.runner.RemoveStopped(ctx, previousProject, disabled...); err != nil {
 			return fail(rollback(err))
 		}
-		if metadata.Revision == 0 && len(previousServices) == 0 {
-			// A project with no published revision has never completed its first
-			// bootstrap. Stop any orphaned attempt, remove its partial PGDATA,
-			// and let the pinned Postgres image run its full official init path.
+		if initial {
 			slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "bootstrap_database")
-			if err := backend.runner.DownRuntime(ctx, currentProject); err != nil {
+			if err := initialDB.VerifyEmpty(); err != nil {
 				return fail(rollback(err))
 			}
-			if err := backend.projectFS.ResetInitialDatabase(request.Slug); err != nil {
-				return fail(rollback(err))
-			}
-			if err := backend.runner.ResetDatabaseConfig(ctx, currentProject); err != nil {
-				return fail(rollback(err))
-			}
+			databaseStarted = true
 			if err := backend.runner.UpDatabase(ctx, currentProject); err != nil {
 				return fail(rollback(err))
 			}
@@ -309,13 +375,12 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return fail(rollback(err))
 			}
 		} else {
-			affected := servicesToRecreate(previousConfig, request.Configuration, newServices, request.ForceRecreate)
-			slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "recreate_services", "services", affected)
+			slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "recreate_services", "services", recreated)
 			if request.ForceRecreate {
 				if err := backend.runner.RecreateRuntime(ctx, currentProject); err != nil {
 					return fail(rollback(err))
 				}
-			} else if err := backend.runner.Recreate(ctx, currentProject, affected...); err != nil {
+			} else if err := backend.runner.Recreate(ctx, currentProject, recreated...); err != nil {
 				return fail(rollback(err))
 			}
 			if err := backend.runner.UpSelected(ctx, currentProject, added...); err != nil {
@@ -349,7 +414,7 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 			}
 			proxyChanged = true
 		}
-		result = contracts.ReconcileProjectResponse{OperationID: request.OperationID, ProjectID: request.ProjectID, Revision: applyRevision, EnabledServices: newServices, RecreatedServices: servicesToRecreate(previousConfig, request.Configuration, newServices, request.ForceRecreate)}
+		result = contracts.ReconcileProjectResponse{OperationID: request.OperationID, ProjectID: request.ProjectID, Revision: applyRevision, EnabledServices: newServices, RecreatedServices: recreated}
 		encoded, _ := json.Marshal(result)
 		metadata.ProjectID, metadata.ProjectName, metadata.Revision = request.ProjectID, request.ProjectName, applyRevision
 		if request.Fence > 0 {
@@ -715,6 +780,10 @@ func affectedServices(before, after contracts.ProjectConfiguration) []string {
 	if before.Services.Imgproxy != after.Services.Imgproxy && before.Services.Storage && after.Services.Storage {
 		set["storage"] = true
 	}
+	// Capacity belongs to the database settings in the API but does not
+	// change PostgreSQL itself. Recreate only containers with new limits.
+	oldCapacity, newCapacity := before.Database.Capacity, after.Database.Capacity
+	before.Database.Capacity, after.Database.Capacity = nil, nil
 	if !reflect.DeepEqual(before.Database, after.Database) {
 		set["db"] = true
 	}
@@ -773,10 +842,10 @@ func affectedServices(before, after contracts.ProjectConfiguration) []string {
 	if before.Services.Logs != after.Services.Logs && before.Services.Vector && after.Services.Vector {
 		set["vector"] = true
 	}
-	order := []string{"db", "auth", "rest", "meta", "studio", "api-gw", "realtime", "storage", "imgproxy", "functions", "supavisor", "analytics", "logflare", "vector"}
+	order := []string{"db", "auth", "rest", "meta", "studio", "api-gw", "envoy", "kong", "realtime", "storage", "imgproxy", "functions", "supavisor", "analytics", "logflare", "vector"}
 	result := make([]string, 0, len(set))
 	for _, name := range order {
-		if set[name] {
+		if set[name] || render.CapacityChanged(name, oldCapacity, newCapacity) {
 			result = append(result, name)
 		}
 	}

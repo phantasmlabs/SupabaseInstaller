@@ -2,20 +2,25 @@ package project
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"supabase-manager/apps/manager/internal/deployment"
+	"supabase-manager/apps/manager/internal/nodes"
 	managersecrets "supabase-manager/apps/manager/internal/secrets"
 	"supabase-manager/apps/manager/internal/store"
 	"supabase-manager/internal/contracts"
+	"supabase-manager/internal/social"
 )
 
 var ErrConflict = errors.New("project conflicts with an existing project")
 
 type Service struct {
+	Nodes  *nodes.Service
 	store  *store.Store
 	id     func() string
 	now    func() time.Time
@@ -31,6 +36,42 @@ func NewServiceWithCipher(store *store.Store, id func() string, now func() time.
 }
 
 func (s *Service) Create(ctx context.Context, draft Draft) (Project, error) {
+	return s.create(ctx, draft, store.Target{Deployment: contracts.LocalDeployment()})
+}
+
+// CreationTarget is only used by the node-specific administrator endpoint.
+// Ordinary project drafts do not carry physical placement information.
+func (s *Service) CreationTarget(ctx context.Context, nodeID string, generation int64, slug string) (store.Target, nodes.Runtime, error) {
+	t := store.Target{Slug: slug, Deployment: contracts.ProjectDeployment{Mode: contracts.DeploymentModeStandalone, NodeID: nodeID, Generation: 1}, NodeGeneration: generation}
+	if s.Nodes == nil || nodeID == "" || nodeID == contracts.LocalNodeID || generation < 1 {
+		return t, nodes.Runtime{}, contracts.ErrDeploymentUnavailable
+	}
+	if err := s.Nodes.Heartbeat(ctx, nodeID, generation); err != nil {
+		return t, nodes.Runtime{}, store.ErrNodeUnavailable
+	}
+	remote, err := s.Nodes.Runtime(ctx, t, "")
+	return t, remote, err
+}
+
+func (s *Service) CreateOnNode(ctx context.Context, draft Draft, t store.Target) (Project, error) {
+	if t.ProjectID != "" || t.Slug != draft.Slug || t.Deployment.NodeID == contracts.LocalNodeID {
+		return Project{}, contracts.ErrDeploymentUnavailable
+	}
+	runtime, err := s.Nodes.Runtime(ctx, t, "")
+	if err != nil {
+		return Project{}, err
+	}
+	if draft.Configuration.Network.ManagedTLS != nil && !runtime.ManagedTLS {
+		return Project{}, contracts.ErrDeploymentUnavailable
+	}
+	return s.create(ctx, draft, t)
+}
+
+func (s *Service) Resolve(ctx context.Context, p contracts.Project) (context.Context, deployment.Binding, error) {
+	return deployment.Project(ctx, s.store, s.Nodes, p, nil)
+}
+
+func (s *Service) create(ctx context.Context, draft Draft, target store.Target) (Project, error) {
 	configuration := draft.Configuration
 	if err := NormalizeProjectAddress(draft.Slug, &configuration.General); err != nil {
 		return Project{}, err
@@ -41,7 +82,8 @@ func (s *Service) Create(ctx context.Context, draft Draft) (Project, error) {
 	}
 	now := s.now()
 	project := contracts.Project{
-		ID: s.id(), Name: strings.TrimSpace(draft.Name), Slug: draft.Slug, Domain: configuration.General.Domain,
+		Deployment: target.Deployment,
+		ID:         s.id(), Name: strings.TrimSpace(draft.Name), Slug: draft.Slug, Domain: configuration.General.Domain,
 		SiteURL: configuration.General.SiteURL, Status: contracts.ProjectStatusDraft, Health: contracts.HealthUnknown,
 		SupabaseVersion: configuration.General.SupabaseVersion, Preset: draft.Preset, Services: configuration.Services, ConfigurationRevision: 1,
 		CreatedAt: now, UpdatedAt: now,
@@ -57,8 +99,29 @@ func (s *Service) Create(ctx context.Context, draft Draft) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
+	// The project ID only exists now. Store drafts in the same transaction
+	// as the project and enable only after platform callback registration.
+	for provider, input := range draft.Social {
+		var config social.Config
+		if !config.Apply(provider, input) || s.cipher == nil {
+			return Project{}, errors.New("cannot prepare social credentials")
+		}
+		config.Generation = rand.Text()
+		data, err := json.Marshal(config)
+		if err != nil {
+			return Project{}, err
+		}
+		kind := "social:" + provider
+		envelope, err := s.cipher.Encrypt(project.ID, kind, data)
+		if err != nil {
+			return Project{}, err
+		}
+		mutations = append(mutations, store.SecretMutation{Kind: kind, Envelope: envelope})
+	}
+	target.ProjectID, target.Slug = project.ID, project.Slug
+	ctx = store.WithTarget(ctx, target)
 	if err := s.store.CreateProjectWithSecrets(ctx, project, persistedConfiguration, mutations); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		if errors.Is(err, store.ErrConfigurationConflict) || strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return Project{}, ErrConflict
 		}
 		return Project{}, err

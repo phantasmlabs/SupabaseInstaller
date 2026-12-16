@@ -148,16 +148,16 @@ func TestLifecycleEndpointReturnsDurableOperation(t *testing.T) {
 	defer database.Close()
 	projects := project.NewService(database, func() string { return "project-1" }, time.Now)
 	created, _ := projects.Create(context.Background(), projectDraftFixture())
-	lifecycleManager := &fakeLifecycle{}
-	mux := http.NewServeMux()
-	RegisterProjectRoutes(mux, ProjectOptions{Projects: projects, Installer: &fakeInstaller{}, Lifecycle: lifecycleManager})
-	request := httptest.NewRequest(http.MethodPost, "/api/projects/"+created.ID+"/stop", nil)
-	response := httptest.NewRecorder()
-
-	mux.ServeHTTP(response, request)
-
-	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), "lifecycle-op-1") || lifecycleManager.action != lifecycle.ActionStop {
-		t.Fatalf("status=%d body=%s action=%s", response.Code, response.Body.String(), lifecycleManager.action)
+	for _, action := range []lifecycle.Action{lifecycle.ActionStart, lifecycle.ActionStop, lifecycle.ActionRestart} {
+		lifecycleManager := &fakeLifecycle{}
+		mux := http.NewServeMux()
+		RegisterProjectRoutes(mux, ProjectOptions{Projects: projects, Installer: &fakeInstaller{}, Lifecycle: lifecycleManager})
+		request := httptest.NewRequest(http.MethodPost, "/api/projects/"+created.ID+"/"+strings.ToLower(string(action)), nil)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), "lifecycle-op-1") || lifecycleManager.action != action {
+			t.Fatalf("status=%d body=%s action=%s", response.Code, response.Body.String(), lifecycleManager.action)
+		}
 	}
 }
 

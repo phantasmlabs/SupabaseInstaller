@@ -14,6 +14,7 @@ import (
 const minimumTokenLength = 32
 
 type Config struct {
+	Mode                   string
 	ListenAddr             string
 	DatabasePath           string
 	MasterEncryptionKey    []byte
@@ -25,9 +26,14 @@ type Config struct {
 	PortRangeStart         int
 	PortRangeEnd           int
 	FunctionUploadSpoolDir string
+	BackupSchedule         *BackupSchedule
 }
 
 func Load() (Config, error) {
+	mode := envOr("MANAGER_MODE", "standalone")
+	if mode != "standalone" && mode != "cluster" {
+		return Config{}, errors.New("MANAGER_MODE must be standalone or cluster")
+	}
 	keyText := os.Getenv("MASTER_ENCRYPTION_KEY")
 	if keyText == "" || isExampleSecret(keyText) {
 		return Config{}, errors.New("MASTER_ENCRYPTION_KEY is required")
@@ -58,7 +64,13 @@ func Load() (Config, error) {
 	if !filepath.IsAbs(spoolDir) {
 		return Config{}, errors.New("FUNCTION_UPLOAD_SPOOL_DIR must be an absolute path")
 	}
+	schedule, err := parseBackupSchedule(os.Getenv("MANAGER_BACKUP_SCHEDULE"))
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
+		BackupSchedule:         schedule,
+		Mode:                   mode,
 		ListenAddr:             envOr("MANAGER_LISTEN_ADDR", "0.0.0.0:8080"),
 		DatabasePath:           envOr("MANAGER_DATABASE_PATH", "/var/lib/supabase-manager/manager.db"),
 		MasterEncryptionKey:    key,

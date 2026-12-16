@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"supabase-manager/apps/manager/internal/secrets"
@@ -40,6 +41,13 @@ func configurationHasReplacement(cfg contracts.ProjectConfiguration) bool {
 }
 
 func (s *Store) CreateProjectWithSecrets(ctx context.Context, project contracts.Project, configuration contracts.ProjectConfiguration, mutations []SecretMutation) error {
+	// Only creation accepts an omitted deployment from pre-topology callers.
+	if project.Deployment == (contracts.ProjectDeployment{}) {
+		project.Deployment = contracts.LocalDeployment()
+	}
+	if !validDeployment(project.Deployment) {
+		return contracts.ErrDeploymentUnavailable
+	}
 	// The aggregate is authoritative; SQL projections are derived from it.
 	project.Domain = configuration.General.Domain
 	project.SiteURL = configuration.General.SiteURL
@@ -55,6 +63,13 @@ func (s *Store) CreateProjectWithSecrets(ctx context.Context, project contracts.
 		return fmt.Errorf("encode configuration: %w", err)
 	}
 	err = s.InTx(ctx, func(tx *sql.Tx) error {
+		if err := checkCreationTarget(ctx, tx, project); err != nil {
+			return err
+		}
+		// Pending edits and HA manifests hold names outside projects.
+		if err := checkReservedNames(ctx, tx, project.ID, project.Slug, project.Domain); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO projects (
   id, name, slug, domain, site_url, status, health, supabase_version,
@@ -82,6 +97,15 @@ INSERT INTO projects (
 			if mutation.Delete {
 				continue
 			}
+			if provider, ok := strings.CutPrefix(mutation.Kind, "social:"); ok {
+				if contracts.SocialProviderName(provider) == "" {
+					return errors.New("invalid social provider")
+				}
+				if err := saveSocialLogin(ctx, tx, project.ID, mutation.Kind, mutation.Envelope); err != nil {
+					return err
+				}
+				continue
+			}
 			if mutation.Kind == "" {
 				return errors.New("encrypted secret kind is required")
 			}
@@ -98,28 +122,79 @@ INSERT INTO projects (
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_secret_snapshot_markers(project_id, revision, present) VALUES (?, 1, CASE WHEN EXISTS (SELECT 1 FROM project_secrets WHERE project_id = ?) THEN 1 ELSE 0 END)`, project.ID, project.ID); err != nil {
 			return fmt.Errorf("create initial secret snapshot marker: %w", err)
 		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO project_deployments(project_id, mode, node_id, generation) VALUES (?, ?, ?, ?)`,
+			project.ID, project.Deployment.Mode, project.Deployment.NodeID, project.Deployment.Generation); err != nil {
+			return fmt.Errorf("create project deployment: %w", err)
+		}
 		return nil
 	})
 	return err
 }
 
-func (s *Store) GetProject(ctx context.Context, id string) (contracts.Project, error) {
+// The store enforces structural validity. The deployment strategy decides
+// which valid targets can actually receive operations.
+func validDeployment(d contracts.ProjectDeployment) bool {
+	return (d.Mode == contracts.DeploymentModeStandalone || d.Mode == contracts.DeploymentModeHA) &&
+		strings.TrimSpace(d.NodeID) != "" && d.Generation > 0
+}
+
+// LEFT JOIN keeps a project with a missing mapping visible. SQLite permits
+// non-integer values in an INTEGER column. Project those as invalid too, so
+// one corrupted mapping cannot break the entire list or appear routable.
+const deploymentProjection = `
+       CASE WHEN typeof(d.mode) = 'text' THEN d.mode ELSE '' END,
+       CASE WHEN typeof(d.node_id) = 'text' THEN d.node_id ELSE '' END,
+       CASE WHEN typeof(d.generation) = 'integer' THEN d.generation ELSE 0 END
+FROM projects p LEFT JOIN project_deployments d ON d.project_id = p.id`
+
+func (s *Store) GetProjectDeployment(ctx context.Context, projectID string) (contracts.ProjectDeployment, error) {
+	return getProjectDeployment(ctx, s.db, projectID)
+}
+
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func getProjectDeployment(ctx context.Context, db rowQuerier, projectID string) (contracts.ProjectDeployment, error) {
+	var d contracts.ProjectDeployment
+	err := db.QueryRowContext(ctx, "SELECT "+deploymentProjection+" WHERE p.id = ?", projectID).
+		Scan(&d.Mode, &d.NodeID, &d.Generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return contracts.ProjectDeployment{}, ErrNotFound
+	}
+	if err != nil {
+		// A read error is retryable. Only a successfully read but unusable
+		// mapping should permanently fail a queued operation.
+		return contracts.ProjectDeployment{}, fmt.Errorf("read deployment: %w", err)
+	}
+	if !validDeployment(d) {
+		return contracts.ProjectDeployment{}, contracts.ErrDeploymentUnavailable
+	}
+	return d, nil
+}
+
+const projectQuery = `
+SELECT p.id, p.name, p.slug, p.domain, p.site_url, p.status, p.health, p.supabase_version,
+       p.config_revision, p.preset, p.services_json, p.created_at, p.updated_at,` + deploymentProjection
+
+func scanProject(row interface{ Scan(...any) error }) (contracts.Project, error) {
 	var project contracts.Project
 	var servicesJSON, createdAt, updatedAt string
-	err := s.db.QueryRowContext(ctx, `
-	SELECT id, name, slug, domain, site_url, status, health, supabase_version,
-	       config_revision,
-       preset, services_json, created_at, updated_at
-FROM projects WHERE id = ?`, id).Scan(
+	err := row.Scan(
 		&project.ID, &project.Name, &project.Slug, &project.Domain, &project.SiteURL,
 		&project.Status, &project.Health, &project.SupabaseVersion, &project.ConfigurationRevision, &project.Preset,
 		&servicesJSON, &createdAt, &updatedAt,
+		&project.Deployment.Mode, &project.Deployment.NodeID, &project.Deployment.Generation,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return contracts.Project{}, ErrNotFound
 	}
 	if err != nil {
 		return contracts.Project{}, fmt.Errorf("get project: %w", err)
+	}
+	if !validDeployment(project.Deployment) {
+		project.Deployment = contracts.ProjectDeployment{}
+		project.Health = contracts.HealthUnknown
 	}
 	if err := json.Unmarshal([]byte(servicesJSON), &project.Services); err != nil {
 		return contracts.Project{}, fmt.Errorf("decode services: %w", err)
@@ -135,23 +210,19 @@ FROM projects WHERE id = ?`, id).Scan(
 	return project, nil
 }
 
+func (s *Store) GetProject(ctx context.Context, id string) (contracts.Project, error) {
+	return scanProject(s.db.QueryRowContext(ctx, projectQuery+" WHERE p.id = ?", id))
+}
+
 func (s *Store) ListProjects(ctx context.Context) ([]contracts.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM projects ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, projectQuery+" ORDER BY p.created_at, p.id")
 	if err != nil {
-		return nil, fmt.Errorf("list project IDs: %w", err)
+		return nil, fmt.Errorf("list projects: %w", err)
 	}
 	defer rows.Close()
-	var ids []string
+	projects := make([]contracts.Project, 0)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan project ID: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	projects := make([]contracts.Project, 0, len(ids))
-	for _, id := range ids {
-		project, err := s.GetProject(ctx, id)
+		project, err := scanProject(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -161,34 +232,44 @@ func (s *Store) ListProjects(ctx context.Context) ([]contracts.Project, error) {
 }
 
 func (s *Store) UpdateProjectStatus(ctx context.Context, id string, status contracts.ProjectStatus, health contracts.HealthStatus) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE projects SET status = ?, health = ?, updated_at = ? WHERE id = ?`, status, health, formatTime(time.Now()), id)
-	if err != nil {
-		return fmt.Errorf("update server status: %w", err)
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read update result: %w", err)
-	}
-	if count == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.inTargetTx(ctx, id, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE projects SET status = ?, health = ?, updated_at = ? WHERE id = ?`, status, health, formatTime(time.Now()), id)
+		if err != nil {
+			return fmt.Errorf("update server status: %w", err)
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read update result: %w", err)
+		}
+		if count == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (s *Store) DeleteProject(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("delete server metadata: %w", err)
-	}
-	count, _ := result.RowsAffected()
-	if count == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.inTargetTx(ctx, id, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("delete server metadata: %w", err)
+		}
+		count, _ := result.RowsAffected()
+		if count == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (s *Store) PutSecret(ctx context.Context, projectID, kind string, envelope secrets.Envelope) error {
-	_, err := s.db.ExecContext(ctx, `
+	return s.PutSecretsAtomic(ctx, projectID, map[string]secrets.Envelope{kind: envelope})
+}
+
+func (s *Store) PutSecretsAtomic(ctx context.Context, projectID string, values map[string]secrets.Envelope) error {
+	return s.inTargetTx(ctx, projectID, func(tx *sql.Tx) error {
+		for kind, envelope := range values {
+			_, err := tx.ExecContext(ctx, `
 INSERT INTO project_secrets(project_id, kind, envelope_version, nonce, ciphertext, updated_at)
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(project_id, kind) DO UPDATE SET
@@ -196,29 +277,14 @@ ON CONFLICT(project_id, kind) DO UPDATE SET
   nonce = excluded.nonce,
   ciphertext = excluded.ciphertext,
   updated_at = excluded.updated_at`,
-		projectID, kind, envelope.Version, envelope.Nonce, envelope.Ciphertext, formatTime(time.Now()),
-	)
-	if err != nil {
-		return fmt.Errorf("store encrypted secret: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) PutSecretsAtomic(ctx context.Context, projectID string, values map[string]secrets.Envelope) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store encrypted secrets: %w", err)
-	}
-	for kind, envelope := range values {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO project_secrets(project_id, kind, envelope_version, nonce, ciphertext, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, kind) DO UPDATE SET envelope_version=excluded.envelope_version, nonce=excluded.nonce, ciphertext=excluded.ciphertext, updated_at=excluded.updated_at`, projectID, kind, envelope.Version, envelope.Nonce, envelope.Ciphertext, formatTime(time.Now())); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("store encrypted secret: %w", err)
+				projectID, kind, envelope.Version, envelope.Nonce, envelope.Ciphertext, formatTime(time.Now()),
+			)
+			if err != nil {
+				return fmt.Errorf("store encrypted secret: %w", err)
+			}
 		}
-	}
-	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("store encrypted secrets: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *Store) GetSecret(ctx context.Context, projectID, kind string) (secrets.Envelope, error) {

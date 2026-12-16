@@ -89,6 +89,8 @@ func (r *Root) DeleteProjectData(slug string) error {
 }
 
 type RuntimeFiles struct {
+	HAPoolerScript         []byte
+	HAPoolerVerify         []byte
 	Compose                []byte
 	Env                    []byte
 	FunctionsEnv           []byte
@@ -179,44 +181,6 @@ func (r *Root) OfficialTemplateFiles(slug string) (map[string][]byte, error) {
 		return nil, errors.New("official template snapshot is incomplete")
 	}
 	return files, nil
-}
-
-// ResetInitialDatabase replaces the complete database bootstrap directory for
-// an installation that has not yet published a runtime revision. PostgreSQL
-// executes its official initialization exactly once, and its mounted SQL files
-// are part of that initialization contract; a retry must not reuse either
-// partial PGDATA or stale database bootstrap scripts. Callers are responsible
-// for restricting this operation to revision zero; successful project data is
-// not eligible.
-func (r *Root) ResetInitialDatabase(slug string) error {
-	r.runtimeMu.Lock()
-	defer r.runtimeMu.Unlock()
-	projectPath, err := r.ProjectPath(slug)
-	if err != nil {
-		return err
-	}
-	dbDirectory := filepath.Join(projectPath, "volumes", "db")
-	dbInfo, err := os.Lstat(dbDirectory)
-	if errors.Is(err, os.ErrNotExist) {
-		return copyOfficialDatabaseTemplate(projectPath)
-	} else if err != nil {
-		return fmt.Errorf("inspect initial database bootstrap directory: %w", err)
-	} else if dbInfo.Mode()&os.ModeSymlink != 0 || !dbInfo.IsDir() {
-		return errors.New("initial database bootstrap path must be a directory, not a symlink")
-	}
-	if err := os.RemoveAll(dbDirectory); err != nil {
-		return fmt.Errorf("reset initial database bootstrap: %w", err)
-	}
-	if err := copyOfficialDatabaseTemplate(projectPath); err != nil {
-		return err
-	}
-	if err := syncDirectory(dbDirectory); err != nil {
-		return fmt.Errorf("sync initial database reset: %w", err)
-	}
-	if err := syncDirectory(filepath.Dir(dbDirectory)); err != nil {
-		return fmt.Errorf("sync initial database volume root: %w", err)
-	}
-	return nil
 }
 
 func (r *Root) CurrentRuntimeFiles(slug string) (RuntimeRef, error) {
@@ -391,7 +355,12 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 		workerSource = eventworker.Source()
 	}
 	candidateFiles := RuntimeFiles{Compose: append([]byte(nil), files.Compose...), Env: append([]byte(nil), files.Env...), FunctionsEnv: append([]byte(nil), files.FunctionsEnv...), MailerTemplates: files.MailerTemplates, FunctionLogEventWorker: append([]byte(nil), workerSource...)}
-	for name, data := range map[string][]byte{"docker-compose.yml": candidateFiles.Compose, ".env": candidateFiles.Env, ".env.functions": candidateFiles.FunctionsEnv} {
+	generationFiles := map[string][]byte{"docker-compose.yml": candidateFiles.Compose, ".env": candidateFiles.Env, ".env.functions": candidateFiles.FunctionsEnv}
+	if len(files.HAPoolerScript) > 0 {
+		generationFiles["ha-pooler.exs"] = files.HAPoolerScript
+		generationFiles["ha-pooler-verify.exs"] = files.HAPoolerVerify
+	}
+	for name, data := range generationFiles {
 		if err := writeAtomic(candidateDir, name, data, 0o600); err != nil {
 			_ = os.RemoveAll(candidateDir)
 			return RuntimeRef{}, nil, nil, err
@@ -651,7 +620,7 @@ func copyOfficialTemplate(destination string, files map[string][]byte) error {
 	if len(files) == 0 {
 		// StageRuntimeFiles is also used by narrowly scoped recovery tests and
 		// legacy migration tooling. Reconciliation always supplies a snapshot;
-		// a caller without one may stage runtime files but cannot reset/bootstrap
+		// a caller without one may stage runtime files but cannot bootstrap
 		// a database until a normal official-template reconcile occurs.
 		return nil
 	}
@@ -703,48 +672,6 @@ func copyOfficialTemplate(destination string, files map[string][]byte) error {
 		}
 	}
 	return nil
-}
-
-func copyOfficialDatabaseTemplate(destination string) error {
-	root := filepath.Join(destination, ".manager-template", "files", "volumes", "db")
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("official database bootstrap snapshot is unavailable")
-		}
-		return err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		_ = entry
-	}
-	return copyTemplateTree(root, filepath.Join(destination, "volumes", "db"))
-}
-
-func copyTemplateTree(source, destination string) error {
-	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		relative, err := filepath.Rel(source, path)
-		if err != nil || (relative != "." && !safeTemplatePath(filepath.ToSlash(relative))) {
-			return errors.New("unsafe official database snapshot path")
-		}
-		if entry.IsDir() {
-			return os.MkdirAll(filepath.Join(destination, relative), 0o755)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(destination, relative)
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return writeAtomic(filepath.Dir(target), filepath.Base(target), data, 0o644)
-	})
 }
 
 func safeTemplatePath(path string) bool {
@@ -1110,7 +1037,7 @@ type runtimeHooks struct {
 	moveLegacy                func(string, string) error
 	removeAll                 func(string) error
 	writeMetadata             func(string, Metadata) error
-	writeFunctionArchiveEntry func(string, []byte) error
+	writeFunctionArchiveEntry func(string) error
 	operation                 func(string)
 }
 
@@ -1122,7 +1049,7 @@ func (r *Root) SetMetadataWriteHookForTest(hook func(string, Metadata) error) {
 
 // SetFunctionArchiveWriteHookForTest injects a failure after a function
 // archive output file is opened. Production callers never set this hook.
-func (r *Root) SetFunctionArchiveWriteHookForTest(hook func(string, []byte) error) {
+func (r *Root) SetFunctionArchiveWriteHookForTest(hook func(string) error) {
 	r.hooks.writeFunctionArchiveEntry = hook
 }
 

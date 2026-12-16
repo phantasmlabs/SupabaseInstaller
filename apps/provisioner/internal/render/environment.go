@@ -56,7 +56,7 @@ func effectiveJWTExpiry(value int) int {
 	return value
 }
 
-func renderEnvironment(input Input) (string, string, error) {
+func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string, string, error) {
 	cfg := input.Configuration
 	internalDBPoolSize := cfg.Pooler.InternalDBPoolSize
 	if internalDBPoolSize == 0 {
@@ -84,6 +84,15 @@ func renderEnvironment(input Input) (string, string, error) {
 	}
 	domain := cfg.General.Domain
 	authSiteURL := effectiveAuthSiteURL(cfg.General)
+	storageMode, bucket := storageBackend(cfg.Storage.Backend), cfg.Storage.Bucket
+	if storageMode == "file" && bucket == "" {
+		// The file backend joins this directory name with the tenant ID.
+		// An empty first component produces an invalid leading slash.
+		bucket = "stub"
+		if input.PreviousFilePrefix != nil {
+			bucket = *input.PreviousFilePrefix
+		}
+	}
 	values := map[string]string{
 		"ANON_KEY": input.Secrets.AnonKey, "API_EXTERNAL_URL": "https://" + domain + "/auth/v1",
 		"SUPABASE_PUBLISHABLE_KEY": input.Secrets.SupabasePublishableKey, "SUPABASE_SECRET_KEY": input.Secrets.SupabaseSecretKey,
@@ -127,7 +136,7 @@ func renderEnvironment(input Input) (string, string, error) {
 		"MFA_PHONE_VERIFY_ENABLED":       boolString(cfg.Auth.MFA.PhoneVerifyEnabled),
 		"MFA_MAX_ENROLLED_FACTORS":       strconv.Itoa(rateLimitOrDefault(cfg.Auth.MFA.MaxEnrolledFactors, 10)),
 		"MFA_PHONE_OTP_LENGTH":           strconv.Itoa(rateLimitOrDefault(cfg.Auth.MFA.PhoneOTPLength, 6)),
-		"STORAGE_BACKEND":                storageBackend(cfg.Storage.Backend), "GLOBAL_S3_BUCKET": cfg.Storage.Bucket,
+		"STORAGE_BACKEND":                storageMode, "GLOBAL_S3_BUCKET": bucket,
 		"GLOBAL_S3_ENDPOINT": cfg.Storage.Endpoint, "GLOBAL_S3_FORCE_PATH_STYLE": boolString(cfg.Storage.ForcePathStyle),
 		"GLOBAL_S3_PROTOCOL": storageProtocol(cfg.Storage.Endpoint),
 		"AWS_ACCESS_KEY_ID":  "", "AWS_SECRET_ACCESS_KEY": "",
@@ -230,6 +239,10 @@ func renderEnvironment(input Input) (string, string, error) {
 	}
 	for key, value := range mailerEnvironmentValues(cfg.Auth.Mailer) {
 		values[key] = value
+	}
+	if writer != nil {
+		values["POSTGRES_HOST"] = writer.Host
+		values["POSTGRES_PORT"] = strconv.Itoa(writer.Port)
 	}
 	if err := validateDotEnvValues(values); err != nil {
 		return "", "", err

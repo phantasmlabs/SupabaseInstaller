@@ -39,6 +39,9 @@ func (e *ReconcileFailure) Unwrap() error { return e.Cause }
 
 type ReconcileProjectRequest struct {
 	OperationID string `json:"operationId"`
+	// Omission preserves the original standalone reconcile protocol. A fresh
+	// request still needs independent evidence that the target is unused.
+	InitializationMode InitializationMode `json:"initializationMode,omitempty"`
 	// Reconcile is keyed by the durable operation ID. These fields remain
 	// in-memory only so older callers compile while the wire contract no longer
 	// carries the retired revision/fence protocol.

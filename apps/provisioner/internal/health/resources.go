@@ -22,13 +22,22 @@ const cpuSampleInterval = 100 * time.Millisecond
 // Linux namespace. The project root is used for disk capacity because it is
 // the volume that stores all managed runtimes.
 func (source *DockerSource) HostResources(ctx context.Context, projectRoot string) (contracts.HostResources, error) {
-	_ = source
+	return hostResources(ctx, projectRoot, false)
+}
+
+// StrictHostResources is used for HA admission. Dashboard fallbacks such as
+// zero CPU usage on a host without procfs cannot establish free capacity.
+func (source *DockerSource) StrictHostResources(ctx context.Context, projectRoot string) (contracts.HostResources, error) {
+	return hostResources(ctx, projectRoot, true)
+}
+
+func hostResources(ctx context.Context, projectRoot string, strict bool) (contracts.HostResources, error) {
 	if err := ctx.Err(); err != nil {
 		return contracts.HostResources{}, err
 	}
 	cpuPercent := 0.0
 	firstIdle, firstTotal, err := readCPUStat()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && (strict || !errors.Is(err, fs.ErrNotExist)) {
 		return contracts.HostResources{}, err
 	}
 	if err == nil {
@@ -43,14 +52,13 @@ func (source *DockerSource) HostResources(ctx context.Context, projectRoot strin
 		}
 		secondIdle, secondTotal, secondErr := readCPUStat()
 		if secondErr != nil {
-			if !errors.Is(secondErr, fs.ErrNotExist) {
+			if strict || !errors.Is(secondErr, fs.ErrNotExist) {
 				return contracts.HostResources{}, secondErr
 			}
+		} else if strict && !validCPUInterval(firstIdle, firstTotal, secondIdle, secondTotal) {
+			return contracts.HostResources{}, errors.New("CPU sample interval is unavailable")
 		} else if totalDelta := secondTotal - firstTotal; totalDelta > 0 {
 			idleDelta := secondIdle - firstIdle
-			if idleDelta < 0 {
-				idleDelta = 0
-			}
 			cpuPercent = (1 - float64(idleDelta)/float64(totalDelta)) * 100
 			if cpuPercent < 0 {
 				cpuPercent = 0
@@ -60,11 +68,11 @@ func (source *DockerSource) HostResources(ctx context.Context, projectRoot strin
 		}
 	}
 
-	memoryUsed, memoryTotal, memoryErr := readMemory()
-	if memoryErr != nil && !errors.Is(memoryErr, fs.ErrNotExist) {
+	memoryUsed, memoryTotal, memoryErr := readMemory(strict)
+	if memoryErr != nil && (strict || !errors.Is(memoryErr, fs.ErrNotExist)) {
 		return contracts.HostResources{}, memoryErr
 	}
-	diskUsed, diskTotal, err := readDisk(projectRoot)
+	diskUsed, diskTotal, err := readDisk(projectRoot, strict)
 	if err != nil {
 		return contracts.HostResources{}, err
 	}
@@ -77,6 +85,11 @@ func (source *DockerSource) HostResources(ctx context.Context, projectRoot strin
 		DiskTotalBytes:   diskTotal,
 		CollectedAt:      time.Now(),
 	}, nil
+}
+
+func validCPUInterval(firstIdle, firstTotal, secondIdle, secondTotal uint64) bool {
+	return firstIdle <= firstTotal && secondIdle >= firstIdle && secondTotal > firstTotal &&
+		secondIdle-firstIdle <= secondTotal-firstTotal
 }
 
 func readCPUStat() (idle, total uint64, err error) {
@@ -109,7 +122,7 @@ func readCPUStat() (idle, total uint64, err error) {
 	return idle, total, nil
 }
 
-func readMemory() (used, total uint64, err error) {
+func readMemory(strict bool) (used, total uint64, err error) {
 	file, err := os.Open("/proc/meminfo")
 	if err != nil {
 		return 0, 0, fmt.Errorf("open memory stats: %w", err)
@@ -136,14 +149,17 @@ func readMemory() (used, total uint64, err error) {
 	if !ok || total == 0 {
 		return 0, 0, fmt.Errorf("memory total is unavailable")
 	}
-	available := values["MemAvailable"]
+	available, ok := values["MemAvailable"]
+	if strict && (!ok || available > total) {
+		return 0, 0, errors.New("available memory is unknown")
+	}
 	if available > total {
 		available = total
 	}
 	return total - available, total, nil
 }
 
-func readDisk(path string) (used, total uint64, err error) {
+func readDisk(path string, strict bool) (used, total uint64, err error) {
 	if path == "" {
 		return 0, 0, fmt.Errorf("project root is required for disk stats")
 	}
@@ -152,6 +168,9 @@ func readDisk(path string) (used, total uint64, err error) {
 		return 0, 0, fmt.Errorf("read disk stats: %w", err)
 	}
 	blockSize := uint64(stat.Bsize)
+	if strict && (stat.Bsize <= 0 || stat.Blocks == 0 || stat.Bavail > stat.Blocks || stat.Blocks > ^uint64(0)/blockSize) {
+		return 0, 0, errors.New("available disk space is unknown")
+	}
 	total = stat.Blocks * blockSize
 	available := stat.Bavail * blockSize
 	if available > total {

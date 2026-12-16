@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"supabase-manager/apps/manager/internal/deployment"
+	"supabase-manager/apps/manager/internal/nodes"
 	"supabase-manager/apps/manager/internal/operation"
 	"supabase-manager/apps/manager/internal/provisioner"
 	"supabase-manager/apps/manager/internal/store"
@@ -19,6 +21,7 @@ type Provisioner interface {
 }
 
 type Service struct {
+	Nodes       *nodes.Service
 	store       *store.Store
 	operations  *operation.Service
 	spool       *Spool
@@ -35,6 +38,10 @@ func NewService(database *store.Store, operations *operation.Service, spool *Spo
 }
 
 func (s *Service) QueueDeploy(ctx context.Context, p contracts.Project, name string, archive io.Reader) (operation.Operation, error) {
+	ctx, _, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return operation.Operation{}, err
+	}
 	if err := contracts.ValidateFunctionName(name); err != nil {
 		return operation.Operation{}, err
 	}
@@ -66,6 +73,10 @@ func (s *Service) QueueDeploy(ctx context.Context, p contracts.Project, name str
 }
 
 func (s *Service) QueueRollback(ctx context.Context, p contracts.Project, name string) (operation.Operation, error) {
+	ctx, _, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return operation.Operation{}, err
+	}
 	if !p.Services.Functions {
 		return operation.Operation{}, errors.New("functions service is disabled")
 	}
@@ -73,6 +84,10 @@ func (s *Service) QueueRollback(ctx context.Context, p contracts.Project, name s
 }
 
 func (s *Service) QueueDelete(ctx context.Context, p contracts.Project, name, confirmation string) (operation.Operation, error) {
+	ctx, _, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return operation.Operation{}, err
+	}
 	if !p.Services.Functions {
 		return operation.Operation{}, errors.New("functions service is disabled")
 	}
@@ -83,14 +98,30 @@ func (s *Service) QueueDelete(ctx context.Context, p contracts.Project, name, co
 }
 
 func (s *Service) List(ctx context.Context, p contracts.Project) ([]contracts.FunctionSummary, error) {
-	if s.provisioner == nil {
+	ctx, route, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return nil, err
+	}
+	client := s.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
+	if client == nil {
 		return nil, errors.New("functions service is unavailable")
 	}
-	return s.provisioner.ListFunctions(ctx, p.Slug)
+	return client.ListFunctions(ctx, p.Slug)
 }
 
 func (s *Service) FunctionLogs(ctx context.Context, p contracts.Project, name string, query contracts.FunctionLogQuery) (contracts.FunctionLogPage, error) {
-	if s.provisioner == nil {
+	ctx, route, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return contracts.FunctionLogPage{}, err
+	}
+	client := s.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
+	if client == nil {
 		return contracts.FunctionLogPage{}, errors.New("functions service is unavailable")
 	}
 	if err := contracts.ValidateFunctionName(name); err != nil {
@@ -99,7 +130,7 @@ func (s *Service) FunctionLogs(ctx context.Context, p contracts.Project, name st
 	if err := contracts.ValidateFunctionLogQuery(query); err != nil {
 		return contracts.FunctionLogPage{}, err
 	}
-	page, err := s.provisioner.FunctionLogs(ctx, p.Slug, name, query)
+	page, err := client.FunctionLogs(ctx, p.Slug, name, query)
 	if err != nil {
 		return contracts.FunctionLogPage{}, err
 	}
@@ -110,17 +141,33 @@ func (s *Service) FunctionLogs(ctx context.Context, p contracts.Project, name st
 }
 
 func (s *Service) ClearFunctionLogs(ctx context.Context, p contracts.Project) (contracts.FunctionLogCleanupResult, error) {
-	if s.provisioner == nil {
+	ctx, route, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return contracts.FunctionLogCleanupResult{}, err
+	}
+	client := s.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
+	if client == nil {
 		return contracts.FunctionLogCleanupResult{}, errors.New("functions service is unavailable")
 	}
-	return s.provisioner.ClearFunctionLogs(ctx, p.Slug)
+	return client.ClearFunctionLogs(ctx, p.Slug)
 }
 
 func (s *Service) CleanWorkspace(ctx context.Context, p contracts.Project, options contracts.WorkspaceCleanupOptions) (contracts.WorkspaceCleanupResult, error) {
-	if s.provisioner == nil {
+	ctx, route, err := deployment.Project(ctx, s.store, s.Nodes, p, nil)
+	if err != nil {
+		return contracts.WorkspaceCleanupResult{}, err
+	}
+	client := s.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
+	if client == nil {
 		return contracts.WorkspaceCleanupResult{}, errors.New("workspace cleanup is unavailable")
 	}
-	return s.provisioner.CleanWorkspace(ctx, p.Slug, options)
+	return client.CleanWorkspace(ctx, p.Slug, options)
 }
 
 func (s *Service) queueAction(ctx context.Context, p contracts.Project, name string, typ contracts.OperationType) (operation.Operation, error) {
@@ -142,7 +189,15 @@ func (s *Service) queueAction(ctx context.Context, p contracts.Project, name str
 }
 
 func (s *Service) Run(ctx context.Context, p contracts.Project, queued operation.Operation) (operation.Operation, error) {
-	if s.operations == nil || s.provisioner == nil || s.spool == nil {
+	ctx, route, err := deployment.Project(ctx, s.store, s.Nodes, p, &queued)
+	if err != nil {
+		return s.rejectDeployment(ctx, queued, err)
+	}
+	client := s.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
+	if s.operations == nil || client == nil || s.spool == nil {
 		return queued, errors.New("functions service is unavailable")
 	}
 	command, err := s.store.GetFunctionCommand(ctx, queued.ID)
@@ -167,7 +222,7 @@ func (s *Service) Run(ctx context.Context, p contracts.Project, queued operation
 		} else {
 			_ = s.operations.CompleteStep(ctx, queued.ID, "STAGING_RELEASE", 45)
 			_ = s.operations.StartStep(ctx, queued.ID, "ACTIVATING_RELEASE", 70)
-			_, runErr = s.provisioner.DeployFunction(ctx, p.Slug, command.Name, queued.ID, file)
+			_, runErr = client.DeployFunction(ctx, p.Slug, command.Name, queued.ID, file)
 			_ = file.Close()
 			if runErr == nil {
 				_ = s.operations.CompleteStep(ctx, queued.ID, "ACTIVATING_RELEASE", 70)
@@ -177,11 +232,11 @@ func (s *Service) Run(ctx context.Context, p contracts.Project, queued operation
 	case operation.Type(contracts.OperationRollbackFunction):
 		_ = s.operations.CompleteStep(ctx, queued.ID, "STAGING_RELEASE", 45)
 		_ = s.operations.StartStep(ctx, queued.ID, "RESTARTING_FUNCTIONS", 90)
-		_, runErr = s.provisioner.RollbackFunction(ctx, p.Slug, command.Name, queued.ID)
+		_, runErr = client.RollbackFunction(ctx, p.Slug, command.Name, queued.ID)
 	case operation.Type(contracts.OperationDeleteFunction):
 		_ = s.operations.CompleteStep(ctx, queued.ID, "STAGING_RELEASE", 45)
 		_ = s.operations.StartStep(ctx, queued.ID, "RESTARTING_FUNCTIONS", 90)
-		_, runErr = s.provisioner.DeleteFunction(ctx, p.Slug, command.Name, queued.ID)
+		_, runErr = client.DeleteFunction(ctx, p.Slug, command.Name, queued.ID)
 	default:
 		runErr = fmt.Errorf("unsupported function operation %q", queued.Type)
 	}
@@ -220,6 +275,15 @@ func (s *Service) Resume(ctx context.Context, getProject func(context.Context, s
 			return err
 		}
 		for _, item := range items {
+			if _, _, err := deployment.Resolve(ctx, s.store, s.Nodes, item.ProjectID, item.ID); err != nil {
+				if errors.Is(err, store.ErrNodeUnavailable) {
+					continue
+				}
+				if _, rejectErr := s.rejectDeployment(ctx, item, err); rejectErr != nil && !errors.Is(rejectErr, contracts.ErrDeploymentUnavailable) {
+					return rejectErr
+				}
+				continue
+			}
 			p, err := getProject(ctx, item.ProjectID)
 			if err != nil {
 				continue
@@ -229,4 +293,12 @@ func (s *Service) Resume(ctx context.Context, getProject func(context.Context, s
 		}
 	}
 	return nil
+}
+
+func (s *Service) rejectDeployment(ctx context.Context, queued operation.Operation, cause error) (operation.Operation, error) {
+	latest, err := deployment.Reject(ctx, s.operations, queued, cause)
+	if latest.Status == operation.Failed && s.spool != nil {
+		_ = s.spool.Remove(queued.ID)
+	}
+	return latest, err
 }

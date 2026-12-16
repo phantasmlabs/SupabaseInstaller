@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
@@ -18,7 +19,8 @@ import (
 var migrationFiles embed.FS
 
 type Store struct {
-	db *sql.DB
+	db       *sql.DB
+	deleting sync.Map
 }
 
 type migrationSpec struct {
@@ -48,7 +50,12 @@ func parseMigrationNames(names []string) ([]migrationSpec, error) {
 	return migrations, nil
 }
 
-func Open(path string) (*Store, error) {
+func Open(path string) (*Store, error) { return openCatalog(path, false) }
+
+// OpenRelocatable requires the caller to authenticate the volume first.
+func OpenRelocatable(path string) (*Store, error) { return openCatalog(path, true) }
+
+func openCatalog(path string, relocatable bool) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("database path is required")
 	}
@@ -69,6 +76,22 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	var sealed bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='manager_volume_identity')").Scan(&sealed); err != nil || sealed != relocatable {
+		_ = db.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("Manager volume mode mismatch")
+	}
+	var isolated bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='region_recovery_isolation')").Scan(&isolated); err != nil || isolated {
+		_ = db.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("isolated region recovery database cannot run Manager workers")
+	}
 	for _, pragma := range []string{
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA foreign_keys=ON",
@@ -100,6 +123,20 @@ func applyMigrations(db *sql.DB) error {
 	migrations, err := parseMigrationNames(names)
 	if err != nil {
 		return err
+	}
+	// A downgraded worker must not write a database upgraded by a newer leader.
+	var tracked bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='schema_migrations')").Scan(&tracked); err != nil {
+		return err
+	}
+	if tracked {
+		var newest int
+		if err := db.QueryRow("SELECT COALESCE(MAX(version),0) FROM schema_migrations").Scan(&newest); err != nil {
+			return err
+		}
+		if len(migrations) == 0 || newest > migrations[len(migrations)-1].version {
+			return fmt.Errorf("manager database schema is newer than this binary")
+		}
 	}
 	for _, migration := range migrations {
 		name, version := migration.name, migration.version

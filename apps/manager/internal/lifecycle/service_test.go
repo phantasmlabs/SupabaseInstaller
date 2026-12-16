@@ -14,6 +14,58 @@ import (
 	"supabase-manager/internal/contracts"
 )
 
+func TestHARejectsLifecycleAdmissionBeforeProvisionerCall(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	p := contracts.Project{ID: "ha", Name: "HA", Slug: "ha", Deployment: contracts.ProjectDeployment{Mode: contracts.DeploymentModeHA, NodeID: contracts.LocalNodeID, Generation: 1}}
+	if err := database.CreateProject(context.Background(), p, contracts.ProjectConfiguration{}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeProvisioner{}
+	svc := NewService(database, operation.NewService(database, func() string { return "op-ha" }, time.Now), fake)
+	if _, err := svc.Queue(context.Background(), p, ActionStart, ""); !errors.Is(err, contracts.ErrDeploymentUnavailable) {
+		t.Fatalf("Queue() error = %v", err)
+	}
+	if fake.lastAction != "" {
+		t.Fatalf("provisioner called with %q", fake.lastAction)
+	}
+	if active, found, err := database.FindActiveOperation(context.Background(), p.ID, operation.TypeStart); err != nil || found {
+		t.Fatalf("active=%#v found=%v err=%v", active, found, err)
+	}
+}
+
+func TestHARunTerminalizesQueuedOperationWithoutProvisionerCall(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	p := contracts.Project{ID: "ha-run", Name: "HA", Slug: "ha", Deployment: contracts.ProjectDeployment{Mode: contracts.DeploymentModeHA, NodeID: contracts.LocalNodeID, Generation: 2}}
+	if err := database.CreateProject(context.Background(), p, contracts.ProjectConfiguration{}); err != nil {
+		t.Fatal(err)
+	}
+	ops := operation.NewService(database, func() string { return "queued-before-mode-change" }, time.Now)
+	queued, err := ops.Create(context.Background(), p.ID, operation.TypeStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeProvisioner{}
+	_, err = NewService(database, ops, fake).Run(context.Background(), p, ActionStart, queued)
+	if !errors.Is(err, contracts.ErrDeploymentUnavailable) {
+		t.Fatalf("Run() error = %v", err)
+	}
+	stored, getErr := ops.Get(context.Background(), queued.ID)
+	if getErr != nil || stored.Status != operation.Failed {
+		t.Fatalf("stored=%#v err=%v", stored, getErr)
+	}
+	if fake.lastAction != "" {
+		t.Fatalf("provisioner called with %q", fake.lastAction)
+	}
+}
+
 func TestStopCompletesOperationAndMarksProjectStopped(t *testing.T) {
 	service, database, provisioner := newLifecycleService(t)
 	project, _ := database.GetProject(context.Background(), "bee")
@@ -43,6 +95,22 @@ func TestDeleteDataRequiresExactProjectName(t *testing.T) {
 	}
 	if provisioner.lastAction != "" {
 		t.Fatalf("Provisioner action = %s, want none", provisioner.lastAction)
+	}
+}
+
+func TestRuntimeDeletionPreservesProjectAndDeployment(t *testing.T) {
+	service, database, provisioner := newLifecycleService(t)
+	project, err := database.GetProject(t.Context(), "bee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ForceDelete(t.Context(), project, ActionDeleteRuntime, ""); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := database.GetProject(t.Context(), project.ID)
+	if err != nil || kept.Status != contracts.ProjectStatusStopped || kept.Deployment != contracts.LocalDeployment() ||
+		kept.Name != project.Name || kept.Slug != project.Slug || provisioner.lastAction != contracts.LifecycleDeleteRuntime {
+		t.Fatalf("runtime removal lost project or targeted data: %+v, %v", kept, err)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"supabase-manager/apps/manager/internal/store"
+	"supabase-manager/internal/contracts"
 )
 
 type Kind string
@@ -34,6 +35,13 @@ type ContextProbe interface {
 	AvailableContext(context.Context, int) (bool, error)
 }
 
+// NodeProbe identifies the specific host it checks. A local listener probe
+// or the existing single-host provisioner client cannot be used in its place.
+type NodeProbe interface {
+	ContextProbe
+	NodeID() string
+}
+
 type NetworkProbe struct{}
 
 func (NetworkProbe) Available(port int) bool {
@@ -49,169 +57,166 @@ type Allocator struct {
 	store  *store.Store
 	min    int
 	max    int
+	nodeID string
 	probe  Probe
-	remote ContextProbe
+	host   ContextProbe
+	node   NodeProbe
 	now    func() time.Time
 }
 
 func NewAllocator(store *store.Store, minPort, maxPort int, probe Probe) *Allocator {
-	return &Allocator{store: store, min: minPort, max: maxPort, probe: probe, now: time.Now}
+	return NewAllocatorWithContextProbe(store, minPort, maxPort, probe, nil)
 }
 
-// NewAllocatorWithContextProbe retains the local probe as a fast fallback for
-// native listeners and adds a provisioner-backed check for Docker-published
-// host ports.
-func NewAllocatorWithContextProbe(store *store.Store, minPort, maxPort int, probe Probe, remote ContextProbe) *Allocator {
-	return &Allocator{store: store, min: minPort, max: maxPort, probe: probe, remote: remote, now: time.Now}
+// NewAllocatorWithContextProbe checks native listeners and Docker-published
+// ports on the original standalone host only.
+func NewAllocatorWithContextProbe(store *store.Store, minPort, maxPort int, probe Probe, host ContextProbe) *Allocator {
+	return &Allocator{store: store, min: minPort, max: maxPort, nodeID: contracts.LocalNodeID, probe: probe, host: host, now: time.Now}
+}
+
+// NewNodeAllocator is for a single non-local host. The configured node,
+// stored deployment and probe identity must agree before any port is used.
+// It is deliberately independent of Manager's local network namespace.
+func NewNodeAllocator(store *store.Store, minPort, maxPort int, nodeID string, probe NodeProbe) *Allocator {
+	return &Allocator{store: store, min: minPort, max: maxPort, nodeID: nodeID, node: probe, now: time.Now}
+}
+
+func (a *Allocator) validateTarget(d contracts.ProjectDeployment) error {
+	if d.NodeID != a.nodeID || d.Mode != contracts.DeploymentModeStandalone {
+		return contracts.ErrDeploymentUnavailable
+	}
+	if a.nodeID == contracts.LocalNodeID {
+		if a.probe == nil {
+			return contracts.ErrDeploymentUnavailable
+		}
+		if host, ok := a.host.(NodeProbe); ok && host.NodeID() != contracts.LocalNodeID {
+			return contracts.ErrDeploymentUnavailable
+		}
+		return d.ValidateLocal()
+	}
+	if a.node == nil || a.node.NodeID() != d.NodeID {
+		return contracts.ErrDeploymentUnavailable
+	}
+	return nil
 }
 
 func (a *Allocator) available(ctx context.Context, port int) (bool, error) {
+	if a.node != nil {
+		return a.node.AvailableContext(ctx, port)
+	}
 	if !a.probe.Available(port) {
 		return false, nil
 	}
-	if a.remote == nil {
+	if a.host == nil {
 		return true, nil
 	}
-	return a.remote.AvailableContext(ctx, port)
+	return a.host.AvailableContext(ctx, port)
 }
 
-// ReserveMany allocates all requested server-owned ports as one atomic set.
-// Existing reservations are reused; newly selected candidates are committed
-// together, so a failed multi-service allocation cannot leak a partial set.
+// ReserveMany reuses existing service bindings and claims the missing ones
+// together. Re-read after a conflict because a competing install may have
+// claimed some of the same services, or a candidate may now own a port.
 func (a *Allocator) ReserveMany(ctx context.Context, projectID string, kinds []Kind) (map[Kind]int, error) {
-	allocated := make(map[Kind]int, len(kinds))
-	missing := make([]Kind, 0, len(kinds))
-	for _, kind := range kinds {
-		if _, seen := allocated[kind]; seen {
-			continue
-		}
-		port, err := a.store.ReservedPort(ctx, projectID, string(kind))
-		if err == nil {
-			allocated[kind] = port
-			continue
-		}
-		if !errors.Is(err, store.ErrNotFound) {
+	return a.allocate(ctx, projectID, kinds, true)
+}
+
+// CandidateMany only selects a hint. Configuration admission binds it to
+// the expected deployment and repeats the conflict check transactionally.
+func (a *Allocator) CandidateMany(ctx context.Context, projectID string, kinds []Kind) (map[Kind]int, error) {
+	return a.allocate(ctx, projectID, kinds, false)
+}
+
+func (a *Allocator) allocate(ctx context.Context, projectID string, kinds []Kind, reserve bool) (map[Kind]int, error) {
+	var target contracts.ProjectDeployment
+	for attempt := 0; ; attempt++ {
+		d, existing, err := a.store.ProjectPortReservations(ctx, projectID)
+		if err != nil {
 			return nil, err
 		}
-		missing = append(missing, kind)
-	}
-	if len(missing) == 0 {
-		return allocated, nil
-	}
-	rangeSize := a.max - a.min + 1
-	for cursor := 0; cursor < rangeSize; cursor++ {
-		selected := make(map[string]int, len(missing))
-		used := make(map[int]bool, len(allocated))
-		for _, port := range allocated {
-			used[port] = true
+		if err := a.validateTarget(d); err != nil {
+			return nil, err
 		}
-		for _, kind := range missing {
-			for offset := 0; offset < rangeSize; offset++ {
-				port := a.min + (cursor+offset)%rangeSize
-				if used[port] {
-					continue
-				}
-				available, probeErr := a.available(ctx, port)
-				if probeErr != nil {
-					return nil, fmt.Errorf("check host port %d: %w", port, probeErr)
-				}
-				if !available {
-					continue
-				}
-				selected[string(kind)] = port
-				used[port] = true
-				break
+		if attempt > 0 && target != d {
+			return nil, contracts.ErrDeploymentUnavailable
+		}
+		target = d
+		allocated := make(map[Kind]int, len(kinds))
+		missing := make([]Kind, 0, len(kinds))
+		for _, kind := range kinds {
+			if _, seen := allocated[kind]; seen {
+				continue
+			}
+			port, ok := existing[string(kind)]
+			allocated[kind] = port
+			if !ok {
+				missing = append(missing, kind)
 			}
 		}
-		if len(selected) != len(missing) {
+		if len(missing) == 0 {
+			return allocated, nil
+		}
+		selected := make(map[string]int, len(missing))
+		for port := a.min; port <= a.max && len(missing) > 0; port++ {
+			inUse, err := a.store.PortInUseOnNode(ctx, d.NodeID, port)
+			if err != nil {
+				return nil, err
+			}
+			if inUse {
+				continue
+			}
+			available, err := a.available(ctx, port)
+			if err != nil {
+				return nil, fmt.Errorf("check host port %d: %w", port, err)
+			}
+			if !available {
+				continue
+			}
+			kind := missing[0]
+			missing = missing[1:]
+			allocated[kind] = port
+			selected[string(kind)] = port
+		}
+		if len(missing) > 0 {
 			return nil, ErrExhausted
 		}
-		reserved, err := a.store.TryReservePorts(ctx, projectID, selected, a.now())
+		if !reserve {
+			current, err := a.store.GetProjectDeployment(ctx, projectID)
+			if err != nil {
+				return nil, err
+			}
+			if current != d {
+				return nil, contracts.ErrDeploymentUnavailable
+			}
+			return allocated, nil
+		}
+		ok, err := a.store.TryReservePortsForDeployment(ctx, projectID, d, selected, a.now())
 		if err != nil {
 			return nil, fmt.Errorf("reserve server-owned ports: %w", err)
 		}
-		if reserved {
-			for kind, port := range selected {
-				allocated[Kind(kind)] = port
-			}
+		if ok {
 			return allocated, nil
 		}
-		for index := 0; index < len(missing); index++ {
-			port, readErr := a.store.ReservedPort(ctx, projectID, string(missing[index]))
-			if readErr == nil {
-				allocated[missing[index]] = port
-				missing = append(missing[:index], missing[index+1:]...)
-				index--
-			}
-		}
-		if len(missing) == 0 {
-			return allocated, nil
+		if attempt >= a.max-a.min+1 {
+			return nil, ErrExhausted
 		}
 	}
-	return nil, ErrExhausted
-}
-
-// CandidateMany chooses the ports an update would need without changing the
-// canonical allocation table. The selected values are protected by the
-// configuration admission transaction; this method is deliberately only a
-// read/allocate hint so a render failure cannot steal a last-good port.
-func (a *Allocator) CandidateMany(ctx context.Context, projectID string, kinds []Kind) (map[Kind]int, error) {
-	allocated := make(map[Kind]int, len(kinds))
-	missing := make([]Kind, 0, len(kinds))
-	used := make(map[int]bool, len(kinds))
-	for _, kind := range kinds {
-		if _, seen := allocated[kind]; seen {
-			continue
-		}
-		port, err := a.store.ReservedPort(ctx, projectID, string(kind))
-		if err == nil {
-			allocated[kind] = port
-			used[port] = true
-			continue
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
-		missing = append(missing, kind)
-	}
-	if len(missing) == 0 {
-		return allocated, nil
-	}
-	rangeSize := a.max - a.min + 1
-	for offset := 0; offset < rangeSize; offset++ {
-		port := a.min + offset
-		if used[port] {
-			continue
-		}
-		available, probeErr := a.available(ctx, port)
-		if probeErr != nil {
-			return nil, fmt.Errorf("check host port %d: %w", port, probeErr)
-		}
-		if !available {
-			continue
-		}
-		inUse, err := a.store.PortInUse(ctx, port)
-		if err != nil {
-			return nil, err
-		}
-		if inUse {
-			continue
-		}
-		kind := missing[0]
-		allocated[kind] = port
-		used[port] = true
-		missing = missing[1:]
-		if len(missing) == 0 {
-			return allocated, nil
-		}
-	}
-	return nil, ErrExhausted
 }
 
 func (a *Allocator) ReleaseProject(ctx context.Context, projectID string) error {
-	return a.store.ReleaseProjectPorts(ctx, projectID)
+	return a.release(ctx, projectID)
 }
 
 func (a *Allocator) Release(ctx context.Context, projectID string, kind Kind) error {
-	return a.store.ReleasePort(ctx, projectID, string(kind))
+	return a.release(ctx, projectID, string(kind))
+}
+
+func (a *Allocator) release(ctx context.Context, projectID string, kinds ...string) error {
+	d, err := a.store.GetProjectDeployment(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if err := a.validateTarget(d); err != nil {
+		return err
+	}
+	return a.store.ReleasePortsForDeployment(ctx, projectID, d, kinds...)
 }

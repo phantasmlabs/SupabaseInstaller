@@ -212,12 +212,13 @@ type FunctionsConfig struct {
 }
 
 type DatabaseConfig struct {
-	Version          string   `json:"version"`
-	DirectPort       bool     `json:"directPort"`
-	DirectPortNumber int      `json:"directPortNumber"`
-	MaxConnections   int      `json:"maxConnections"`
-	SharedBuffers    string   `json:"sharedBuffers"`
-	Extensions       []string `json:"extensions,omitempty"`
+	Capacity         *ProjectCapacity `json:"capacity,omitempty"`
+	Version          string           `json:"version"`
+	DirectPort       bool             `json:"directPort"`
+	DirectPortNumber int              `json:"directPortNumber"`
+	MaxConnections   int              `json:"maxConnections"`
+	SharedBuffers    string           `json:"sharedBuffers"`
+	Extensions       []string         `json:"extensions,omitempty"`
 }
 
 type PoolerConfig struct {

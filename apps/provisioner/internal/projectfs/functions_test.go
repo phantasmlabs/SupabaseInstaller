@@ -3,11 +3,16 @@ package projectfs
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"supabase-manager/internal/contracts"
 )
 
 func TestStageFunctionReleaseClassifiesInvalidZIPAsArchiveIngestion(t *testing.T) {
@@ -369,4 +374,207 @@ func zipFixture(t *testing.T, files map[string]string) []byte {
 		t.Fatal(err)
 	}
 	return buffer.Bytes()
+}
+
+func TestFunctionArchiveLayoutsProduceTheSameRelease(t *testing.T) {
+	for _, name := range []string{"demo", "deliver-events", "fn2026"} {
+		for _, prefix := range []string{"", name + "/", "supabase/functions/" + name + "/", "workspace/supabase/functions/" + name + "/"} {
+			t.Run(name+"/"+prefix, func(t *testing.T) {
+				root, err := New(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload := map[string]string{
+					"index.ts":    "export const entry = 'fixture'",
+					"lib/util.ts": "export const value = 42",
+				}
+				for _, metadata := range []bool{false, true} {
+					archive := make(map[string]string)
+					for path, body := range payload {
+						archive[prefix+path] = body
+					}
+					op := "plain"
+					if metadata {
+						op = "with-metadata"
+						archive["__MACOSX/._metadata"] = "AppleDouble"
+						archive[prefix+".DS_Store"] = "Finder"
+					}
+					stage, err := root.StageFunctionRelease("bee", name, op, bytes.NewReader(zipFixture(t, archive)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					files := make(map[string]string)
+					if err := filepath.WalkDir(stage.path, func(path string, entry os.DirEntry, err error) error {
+						if err != nil || entry.IsDir() {
+							return err
+						}
+						rel, err := filepath.Rel(stage.path, path)
+						if err != nil {
+							return err
+						}
+						body, err := os.ReadFile(path)
+						if err == nil {
+							files[filepath.ToSlash(rel)] = string(body)
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+					if len(files) != len(payload) {
+						t.Fatalf("extracted files = %v, want %v", files, payload)
+					}
+					for path, body := range payload {
+						if files[path] != body {
+							t.Errorf("%s = %q, want %q", path, files[path], body)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestFunctionArchiveDiagnosticsIdentifyMissingEntry(t *testing.T) {
+	for _, file := range []string{"main.ts", "src/server.ts", "docs/README.md"} {
+		root, err := New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = root.StageFunctionRelease("bee", "demo", "diagnostic", bytes.NewReader(zipFixture(t, map[string]string{
+			file: "fixture content",
+		})))
+		var ingestion *ArchiveIngestionError
+		if !errors.As(err, &ingestion) || !strings.Contains(err.Error(), file) {
+			t.Fatalf("error for %q = %v, want a classified archive error naming the entry", file, err)
+		}
+	}
+}
+
+func FuzzFunctionArchiveStreamPreservesBytesAndRejectsCorruption(f *testing.F) {
+	f.Add([]byte("Deno.serve(() => new Response('ok'))"), uint16(1))
+	f.Add([]byte{0, 1, 255}, uint16(32768))
+	f.Fuzz(func(t *testing.T, entry []byte, chunk uint16) {
+		if len(entry) == 0 || len(entry) > 64<<10 {
+			return
+		}
+		root, err := New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		var archive bytes.Buffer
+		writer := zip.NewWriter(&archive)
+		index, err := writer.CreateHeader(&zip.FileHeader{Name: "supabase/functions/demo/index.ts", Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := index.Write(entry); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		chunks := func() io.Reader {
+			return archiveChunkReader{reader: bytes.NewReader(archive.Bytes()), size: 1 + int(chunk)}
+		}
+		stage, err := root.StageFunctionRelease("bee", "demo", "valid", chunks())
+		if err != nil || stage.SHA256 != fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())) {
+			t.Fatalf("stage = %#v, error = %v", stage, err)
+		}
+		if contents, err := os.ReadFile(filepath.Join(stage.path, "index.ts")); err != nil || !bytes.Equal(contents, entry) {
+			t.Fatalf("staged content differs or is unreadable: %v", err)
+		}
+		reader, err := zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		offset, err := reader.File[0].DataOffset()
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive.Bytes()[offset+int64(int(chunk)%len(entry))] ^= 1
+		_, err = root.StageFunctionRelease("bee", "demo", "corrupt", chunks())
+		var ingestion *ArchiveIngestionError
+		if !errors.As(err, &ingestion) || !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("corrupt archive error = %v, want classified checksum error", err)
+		}
+		if staged, err := os.ReadDir(filepath.Dir(stage.path)); err != nil || len(staged) != 1 || staged[0].Name() != filepath.Base(stage.path) {
+			t.Fatalf("stages after failed upload = %v, %v", staged, err)
+		}
+		if _, err := root.FunctionCurrentPath("bee", "demo"); !os.IsNotExist(err) {
+			t.Fatalf("live path after staging = %v, want missing", err)
+		}
+		if files, err := filepath.Glob(filepath.Join(root.BasePath(), ".function-upload-*")); err != nil || len(files) != 0 {
+			t.Fatalf("archive spool leaked: %v, %v", files, err)
+		}
+	})
+}
+
+type archiveChunkReader struct {
+	reader io.Reader
+	size   int
+}
+
+func (r archiveChunkReader) Read(p []byte) (int, error) {
+	return r.reader.Read(p[:min(len(p), r.size)])
+}
+
+func TestFunctionArchiveStreamEnforcesSizeLimits(t *testing.T) {
+	root, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, extra := range []int64{0, 1} {
+		_, err := root.StageFunctionRelease("bee", "demo", "raw-limit", io.LimitReader(archiveZeros{}, contracts.MaxFunctionArchiveBytes+extra))
+		if extra == 0 && !errors.Is(err, zip.ErrFormat) || extra == 1 && (err == nil || !strings.Contains(err.Error(), "function archive exceeds 25 MiB")) {
+			t.Fatalf("raw limit plus %d: %v", extra, err)
+		}
+	}
+	for _, perEntry := range []bool{false, true} {
+		var archive bytes.Buffer
+		writer := zip.NewWriter(&archive)
+		for i := range 5 {
+			name := fmt.Sprintf("file%d.bin", i)
+			size := int64(maxFunctionFileBytes)
+			if i == 0 {
+				name = "index.ts"
+				if perEntry {
+					size++
+				}
+			}
+			if i == 4 {
+				size = 1
+			}
+			entry, err := writer.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.CopyN(entry, archiveZeros{}, size); err != nil {
+				t.Fatal(err)
+			}
+			if perEntry {
+				break
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err := root.StageFunctionRelease("bee", "demo", "extract-limit", &archive)
+		var ingestion *ArchiveIngestionError
+		want := "function archive exceeds 100 MiB when extracted"
+		if perEntry {
+			want = "function archive file exceeds 25 MiB"
+		}
+		if !errors.As(err, &ingestion) || err.Error() != want {
+			t.Fatalf("limit error = %v, want classified %q", err, want)
+		}
+	}
+}
+
+type archiveZeros struct{}
+
+func (archiveZeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }

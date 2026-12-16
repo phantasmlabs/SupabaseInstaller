@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"supabase-manager/apps/manager/internal/deployment"
+	"supabase-manager/apps/manager/internal/nodes"
 	"supabase-manager/apps/manager/internal/operation"
 	"supabase-manager/apps/manager/internal/store"
 	"supabase-manager/internal/contracts"
@@ -26,6 +28,7 @@ type Provisioner interface {
 }
 
 type Service struct {
+	Nodes       *nodes.Service
 	store       *store.Store
 	operations  *operation.Service
 	provisioner Provisioner
@@ -36,6 +39,10 @@ func NewService(store *store.Store, operations *operation.Service, provisioner P
 }
 
 func (service *Service) Queue(ctx context.Context, project contracts.Project, action Action, confirmation string) (operation.Operation, error) {
+	ctx, _, err := deployment.Project(ctx, service.store, service.Nodes, project, nil)
+	if err != nil {
+		return operation.Operation{}, err
+	}
 	if action == ActionDeleteData && confirmation != project.Name {
 		return operation.Operation{}, fmt.Errorf("exact server name confirmation is required")
 	}
@@ -61,18 +68,31 @@ func (service *Service) Queue(ctx context.Context, project contracts.Project, ac
 // provisioner has removed the runtime/data and the Manager has removed the
 // project record.
 func (service *Service) ForceDelete(ctx context.Context, project contracts.Project, action Action, confirmation string) error {
+	ctx, route, err := deployment.Project(ctx, service.store, service.Nodes, project, nil)
+	if err != nil {
+		return err
+	}
 	if action != ActionDeleteRuntime && action != ActionDeleteData {
 		return fmt.Errorf("unsupported delete action %q", action)
 	}
 	if action == ActionDeleteData && confirmation != project.Name {
 		return fmt.Errorf("exact server name confirmation is required")
 	}
+	release, err := service.store.BeginInlineDelete(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	operationID := fmt.Sprintf("force-delete-%s-%d", project.ID, time.Now().UnixNano())
+	client := service.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
 	request := contracts.LifecycleRequest{
 		OperationID: operationID, IdempotencyKey: operationID + ":" + string(action), ProjectID: project.ID,
 		ProjectName: project.Name, Slug: project.Slug, Action: provisionerAction(action), ConfirmProjectName: confirmation,
 	}
-	if err := service.provisioner.Lifecycle(ctx, request); err != nil {
+	if err := client.Lifecycle(ctx, request); err != nil {
 		return err
 	}
 	if action == ActionDeleteData {
@@ -82,15 +102,23 @@ func (service *Service) ForceDelete(ctx context.Context, project contracts.Proje
 }
 
 func (service *Service) Run(ctx context.Context, project contracts.Project, action Action, queued operation.Operation) (operation.Operation, error) {
+	ctx, route, err := deployment.Project(ctx, service.store, service.Nodes, project, &queued)
+	if err != nil {
+		return deployment.Reject(ctx, service.operations, queued, err)
+	}
 	if err := service.operations.Start(ctx, queued.ID); err != nil {
 		return queued, err
 	}
 	_ = service.operations.StartStep(ctx, queued.ID, string(action), 25)
+	client := service.provisioner
+	if route.Client != nil {
+		client = route.Client
+	}
 	request := contracts.LifecycleRequest{
 		OperationID: queued.ID, IdempotencyKey: queued.ID + ":" + string(action), ProjectID: project.ID,
 		ProjectName: project.Name, Slug: project.Slug, Action: provisionerAction(action), ConfirmProjectName: project.Name,
 	}
-	if err := service.provisioner.Lifecycle(ctx, request); err != nil {
+	if err := client.Lifecycle(ctx, request); err != nil {
 		_ = service.operations.Fail(ctx, queued.ID, string(action), err)
 		latest, _ := service.operations.Get(ctx, queued.ID)
 		return latest, err
@@ -108,7 +136,7 @@ func (service *Service) Run(ctx context.Context, project contracts.Project, acti
 			return queued, err
 		}
 	default:
-		inspection, err := service.provisioner.Inspect(ctx, contracts.InspectProjectRequest{ProjectID: project.ID, Slug: project.Slug})
+		inspection, err := client.Inspect(ctx, contracts.InspectProjectRequest{ProjectID: project.ID, Slug: project.Slug})
 		if err != nil {
 			_ = service.operations.Fail(ctx, queued.ID, "HEALTH_CHECK", err)
 			return queued, err

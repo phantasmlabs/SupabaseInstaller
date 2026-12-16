@@ -69,7 +69,7 @@ func logsHandler(t *testing.T, fake *logsProvisionerFake) http.Handler {
 		t.Fatal(err)
 	}
 	projects := project.NewService(database, func() string { return "unused" }, time.Now)
-	service := managerfunctions.NewService(nil, nil, nil, fake, time.Now)
+	service := managerfunctions.NewService(database, nil, nil, fake, time.Now)
 	mux := http.NewServeMux()
 	RegisterFunctionsRoutes(mux, FunctionsOptions{Service: service, Projects: projects})
 	return mux

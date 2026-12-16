@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	provisionerauth "supabase-manager/apps/provisioner/internal/auth"
+	"supabase-manager/apps/provisioner/internal/dbbackup"
 	"supabase-manager/apps/provisioner/internal/projectfs"
 	"supabase-manager/internal/contracts"
 	"supabase-manager/internal/diagnostic"
@@ -62,6 +63,7 @@ type certificateStager interface {
 }
 
 type Options struct {
+	Backups           *dbbackup.Repository
 	ManagerToken      string
 	ProjectFS         *projectfs.Root
 	Backend           Backend
@@ -76,7 +78,7 @@ type server struct {
 	logger       *slog.Logger
 }
 
-func New(options Options) http.Handler {
+func projectRoutes(options Options) (*server, *http.ServeMux) {
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -93,11 +95,18 @@ func New(options Options) http.Handler {
 	private.HandleFunc("POST /internal/v1/projects/confirm-database-password-rotation", service.confirmDatabasePasswordRotation)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/{name}/deploy", service.deployFunction)
 	private.HandleFunc("GET /internal/v1/projects/{slug}/functions", service.listFunctions)
+	private.HandleFunc("GET /internal/v1/projects/{slug}/auth/login-report", service.loginReport)
 	private.HandleFunc("GET /internal/v1/projects/{slug}/functions/{name}/logs", service.functionLogs)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/logs/clear", service.clearFunctionLogs)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/workspace/cleanup", service.cleanWorkspace)
 	private.HandleFunc("POST /internal/v1/projects/{slug}/functions/{name}/rollback", service.rollbackFunction)
 	private.HandleFunc("DELETE /internal/v1/projects/{slug}/functions/{name}", service.deleteFunction)
+	return service, private
+}
+
+func New(options Options) http.Handler {
+	service, private := projectRoutes(options)
+	registerBackups(private, options)
 	private.HandleFunc("GET /internal/v1/host/resources", service.hostResources)
 	private.HandleFunc("GET /internal/v1/host/ports/{port}", service.hostPortAvailable)
 	root := http.NewServeMux()
@@ -356,11 +365,23 @@ func (s *server) lifecycle(response http.ResponseWriter, request *http.Request) 
 		writeError(response, http.StatusBadRequest, "INVALID_REQUEST", "A typed lifecycle request is required")
 		return
 	}
+	claim := claimFrom(request)
+	if claim != nil && claim.owner.Deleted && input.Action == contracts.LifecycleDeleteData {
+		response.WriteHeader(http.StatusAccepted)
+		return
+	}
 	if err := s.backend.Lifecycle(request.Context(), input); err != nil {
 		failure := operationalErrorEnvelope("LIFECYCLE_FAILED", "Project lifecycle action failed", err, nil)
 		s.logger.Error("project lifecycle failed", "project_id", input.ProjectID, "slug", input.Slug, "action", input.Action, "error", failure.Diagnostic)
 		writeJSON(response, http.StatusUnprocessableEntity, failure)
 		return
+	}
+	if claim != nil && input.Action == contracts.LifecycleDeleteData {
+		claim.owner.Deleted = true
+		if err := claim.persist(); err != nil {
+			writeError(response, 500, "TARGET_NOT_SAVED", "Unable to record deletion")
+			return
+		}
 	}
 	response.WriteHeader(http.StatusAccepted)
 }
@@ -427,6 +448,13 @@ func (s *server) reconcile(response http.ResponseWriter, request *http.Request) 
 		s.logReconcileFailure(input, failureEnvelope.Diagnostic)
 		writeJSON(response, http.StatusUnprocessableEntity, failureEnvelope)
 		return
+	}
+	if claim := claimFrom(request); claim != nil && !claim.owner.Installed {
+		claim.owner.Installed = true
+		if err := claim.persist(); err != nil {
+			writeError(response, 500, "TARGET_NOT_SAVED", "Unable to record installation")
+			return
+		}
 	}
 	s.logger.Info("project runtime reconciliation completed", "project_id", input.ProjectID, "slug", input.Slug, "operation_id", input.OperationID, "revision", result.Revision, "recreated_services", result.RecreatedServices)
 	writeJSON(response, http.StatusOK, result)
@@ -655,7 +683,19 @@ func decodeJSONLimit(response http.ResponseWriter, request *http.Request, target
 		}
 		return err
 	}
-	return nil
+	// Do not let an unsupported bootstrap mode create even a pending
+	// remote ownership record, or reach a legacy backend.
+	switch input := target.(type) {
+	case *contracts.ReconcileProjectRequest:
+		if err := input.InitializationMode.Validate(); err != nil {
+			return err
+		}
+	case *contracts.AuthKeysReconcileRequest:
+		if err := input.Request.InitializationMode.Validate(); err != nil {
+			return err
+		}
+	}
+	return bindProjectInput(request, target)
 }
 
 func writeJSON(response http.ResponseWriter, status int, payload any) {
@@ -666,4 +706,18 @@ func writeJSON(response http.ResponseWriter, status int, payload any) {
 
 func writeError(response http.ResponseWriter, status int, code, message string) {
 	writeJSON(response, status, contracts.ErrorEnvelope{Error: contracts.APIError{Code: code, Message: message}})
+}
+
+func (s *server) loginReport(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.backend.(interface {
+		LoginReport(context.Context, string) (contracts.LoginReport, error)
+	})
+	if ok {
+		result, err := b.LoginReport(r.Context(), r.PathValue("slug"))
+		if err == nil && result.Valid() {
+			writeJSON(w, 200, result)
+			return
+		}
+	}
+	writeError(w, 503, "LOGIN_REPORT_UNAVAILABLE", "Login report unavailable")
 }

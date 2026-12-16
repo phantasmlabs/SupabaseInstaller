@@ -651,18 +651,16 @@ func validatePooler(pooler contracts.PoolerConfig, validation *ValidationError) 
 	}
 }
 
-const fixedDatabaseConnectionReserve = 10
-
 func validateDatabaseConnectionBudget(cfg contracts.ProjectConfiguration, validation *ValidationError) {
-	required := fixedDatabaseConnectionReserve
-	if cfg.Services.Realtime {
-		required += cfg.Realtime.DatabasePoolSize
+	if cfg.Database.Capacity != nil {
+		for field, message := range cfg.CapacityErrors() {
+			validation.add(field, message)
+		}
+		return
 	}
-	if cfg.Services.Supavisor {
-		required += cfg.Pooler.PoolSize + cfg.Pooler.InternalDBPoolSize
-	}
-	if required >= cfg.Database.MaxConnections {
-		validation.add("database.maxConnections", fmt.Sprintf("must exceed reserved service connection budget: fixed reserve is %d connections; requires %d connections", fixedDatabaseConnectionReserve, required))
+	b := cfg.ConnectionBudget()
+	if b.Headroom <= 0 {
+		validation.add("database.maxConnections", fmt.Sprintf("must exceed reserved service connection budget: fixed reserve is %d connections; requires %d connections", b.Operations, b.Steady+b.Operations))
 	}
 }
 

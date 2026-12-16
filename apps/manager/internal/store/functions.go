@@ -24,12 +24,18 @@ type FunctionCommand struct {
 func (s *Store) AdmitFunctionOperation(ctx context.Context, op contracts.Operation, name, archiveSHA256 string) (contracts.Operation, error) {
 	var existing contracts.Operation
 	err := s.InTx(ctx, func(tx *sql.Tx) error {
+		if err := checkBoundTarget(ctx, tx, op.ProjectID, ""); err != nil {
+			return err
+		}
 		var id, typ, status, created string
 		err := tx.QueryRowContext(ctx, `SELECT id,type,status,created_at FROM operations WHERE project_id=? AND status IN (?,?,?) ORDER BY created_at DESC,id DESC LIMIT 1`, op.ProjectID, contracts.OperationQueued, contracts.OperationRunning, contracts.OperationRollingBack).Scan(&id, &typ, &status, &created)
 		if err == nil {
 			if typ == string(op.Type) {
 				var existingName string
 				if e := tx.QueryRowContext(ctx, `SELECT function_name FROM function_operations WHERE operation_id=?`, id).Scan(&existingName); e == nil && existingName == name {
+					if err := checkBoundTarget(ctx, tx, op.ProjectID, id); err != nil {
+						return err
+					}
 					existing = contracts.Operation{ID: id, ProjectID: op.ProjectID, Type: contracts.OperationType(typ), Status: contracts.OperationStatus(status)}
 					existing.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 					return nil

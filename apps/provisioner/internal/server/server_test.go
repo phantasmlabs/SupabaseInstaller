@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -399,7 +400,7 @@ func TestFunctionDeployEndpointRedactsArchiveDerivedWritePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	const entrySentinel = "archive-write-sentinel"
-	root.SetFunctionArchiveWriteHookForTest(func(destination string, _ []byte) error {
+	root.SetFunctionArchiveWriteHookForTest(func(destination string) error {
 		if strings.Contains(destination, entrySentinel) {
 			return &os.PathError{Op: "write", Path: destination, Err: errors.New("injected write failure")}
 		}
@@ -586,6 +587,7 @@ func TestReconcileEndpointInvokesProductionBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedReconcileTemplate(t, root, "bee")
 	executor := &serverCaptureExecutor{}
 	source := &serverSequenceSource{}
 	backend := provisionerruntime.NewBackend(root, compose.NewRunner(executor), health.NewInspector(source))
@@ -630,6 +632,7 @@ func TestReconcileReplayDoesNotLogCachedConfigurationSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedReconcileTemplate(t, root, "bee")
 	executor := &serverCaptureExecutor{}
 	backend := provisionerruntime.NewBackend(root, compose.NewRunner(executor), health.NewInspector(&serverSequenceSource{}))
 	var logs bytes.Buffer
@@ -834,12 +837,25 @@ func TestInspectionEndpointsReturnCanonicalRedactedDiagnostics(t *testing.T) {
 }
 
 type serverCaptureExecutor struct {
-	calls     [][]string
-	configErr error
+	calls          [][]string
+	configErr      error
+	bootstrapOwner string
 }
 
 func (e *serverCaptureExecutor) Run(_ context.Context, _ string, args, _ []string) ([]byte, error) {
 	e.calls = append(e.calls, append([]string(nil), args...))
+	if len(args) >= 2 && args[0] == "volume" {
+		if args[1] == "inspect" {
+			return []byte(e.bootstrapOwner), nil
+		}
+		if args[1] == "create" {
+			for _, arg := range args {
+				if owner, ok := strings.CutPrefix(arg, "io.supabase-manager.bootstrap-owner="); ok {
+					e.bootstrapOwner = owner
+				}
+			}
+		}
+	}
 	if e.configErr != nil && strings.Contains(strings.Join(args, " "), "config --quiet") {
 		return nil, e.configErr
 	}
@@ -852,6 +868,25 @@ func (e *serverCaptureExecutor) Run(_ context.Context, _ string, args, _ []strin
 func (e *serverCaptureExecutor) RunInput(_ context.Context, _ string, args, _ []string, _ []byte) ([]byte, error) {
 	e.calls = append(e.calls, append([]string(nil), args...))
 	return nil, nil
+}
+
+func seedReconcileTemplate(t *testing.T, root *projectfs.Root, slug string) {
+	t.Helper()
+	fixture := os.DirFS(filepath.Join("..", "..", "..", "..", "internal", "templates", "self-hosted-v0.8.0"))
+	cache := filepath.Join(root.BasePath(), ".manager-template-cache", "self-hosted_v0.8.0")
+	if err := os.CopyFS(filepath.Join(cache, "files"), fixture); err != nil {
+		t.Fatal(err)
+	}
+	const manifest = `{"ref":"self-hosted/v0.8.0","sha256":"352fe4fcb2ee055dc5cbbc41fe2ff19087546006b7684626c26a93d2e3100037"}`
+	if err := os.WriteFile(filepath.Join(cache, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.UpdateMetadata(slug, func(metadata *projectfs.Metadata) error {
+		metadata.TemplateRef = "self-hosted/v0.8.0"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type serverSequenceSource struct{ calls int }

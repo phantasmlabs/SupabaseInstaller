@@ -1,0 +1,58 @@
+# Optional single-project private upstream. Do not publish its port.
+services:
+  manager:
+    environment:
+      HA_AUTOSCALE_SERVER: "${HA_EDGE_SERVER:?provide the HA server ID}"
+      HA_AUTOSCALE_REST_RPS: "${HA_AUTOSCALE_REST_RPS:-0}"
+      HA_AUTOSCALE_FUNCTIONS_RPS: "${HA_AUTOSCALE_FUNCTIONS_RPS:-0}"
+      HA_EDGE_DIR: /run/ha-edge
+    volumes:
+      - type: bind
+        source: ${HA_EDGE_STATE:?provide a private persistent edge directory}
+        target: /run/ha-edge
+        read_only: true
+        bind:
+          create_host_path: false
+  ha-edge:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.ha-edge
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/ha-edge", "-ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 2
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HA_EDGE_SERVER: ${HA_EDGE_SERVER:?provide the HA server ID}
+      HA_EDGE_SEATS: ${HA_EDGE_SEATS:-ABC}
+      HA_EDGE_PROJECT_SLOT: single
+      HA_EDGE_PROJECT_MAX_RPS: "${HA_EDGE_PROJECT_MAX_RPS:-0}"
+      HA_EDGE_PROJECT_MAX_INFLIGHT: "${HA_EDGE_PROJECT_MAX_INFLIGHT:-0}"
+      HA_EDGE_PROJECT_MAX_PER_SEAT: "${HA_EDGE_PROJECT_MAX_PER_SEAT:-0}"
+      HA_EDGE_MAX_INFLIGHT: "${HA_EDGE_MAX_INFLIGHT:-0}"
+      HA_EDGE_MAX_PER_SEAT: "${HA_EDGE_MAX_PER_SEAT:-0}"
+      HA_EDGE_MAX_QUEUE: "${HA_EDGE_MAX_QUEUE:-0}"
+      HA_EDGE_QUEUE_TIMEOUT_MS: "${HA_EDGE_QUEUE_TIMEOUT_MS:-0}"
+      HA_EDGE_AFFINITY: "${HA_EDGE_AFFINITY:-off}"
+      HA_EDGE_COMMERCE: "${HA_EDGE_COMMERCE:-off}"
+      HA_EDGE_CACHE_RELATION: "${HA_EDGE_CACHE_RELATION:-}"
+      HA_EDGE_REALTIME_ANON_KEY: "${HA_EDGE_REALTIME_ANON_KEY:-}"
+      HA_EDGE_WRITER_GATES: "${HA_EDGE_WRITER_GATES:-}"
+      HA_EDGE_PG_CA_DER: "${HA_EDGE_PG_CA_DER:-}"
+      HA_EDGE_PROBE_SERVICES: "${HA_EDGE_PROBE_SERVICES:-}"
+      HA_EDGE_DIR: /run/ha-edge
+    volumes:
+      - type: bind
+        source: ${HA_EDGE_STATE:?provide a private persistent edge directory}
+        target: /run/ha-edge
+        bind:
+          create_host_path: false
+    networks: [ha-edge-private]
+networks:
+  ha-edge-private:
+    external: true
+    name: sbi-ha-${HA_EDGE_SERVER:?provide the HA server ID}

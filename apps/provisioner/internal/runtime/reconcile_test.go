@@ -91,6 +91,41 @@ func TestReconcileRecreatesOnlyAffectedService(t *testing.T) {
 	}
 }
 
+func TestRuntimeProfileAppliesToNewAndStoredTemplates(t *testing.T) {
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	backend := NewBackend(root, &fakeReconcileRunner{}, &sequenceInspector{})
+	for i, upstream := range []bool{false, true, false} {
+		backend.SetUseUpstreamResources(upstream)
+		request := reconcileRequest(baseConfig(), int64(i), int64(i+1))
+		request.ForceRecreate = i > 0
+		if _, err := backend.Reconcile(context.Background(), request); err != nil {
+			t.Fatal(err)
+		}
+		current, err := root.CurrentRuntimeFiles(request.Slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		published, err := os.ReadFile(current.ComposeFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, err := backend.renderStoredTemplate(request.Slug, render.Input{
+			ProjectID: request.ProjectID, ProjectName: request.ProjectName, Slug: request.Slug, APIPort: request.APIPort,
+			Configuration: request.Configuration, Secrets: request.Secrets, RuntimeSecrets: request.RuntimeSecrets,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(published) != stored.Compose || strings.Contains(stored.Compose, "GHCRTS:") == upstream {
+			t.Fatalf("runtime and stored template must both honor upstream=%t", upstream)
+		}
+	}
+}
+
 func TestOfficialRuntimeSyncPullsImagesAndRecreatesEveryEnabledService(t *testing.T) {
 	root, err := projectfs.New(t.TempDir())
 	if err != nil {
@@ -749,8 +784,8 @@ func TestInitialReconcileFailureRemovesRuntimeBeforeClearingGeneration(t *testin
 	if _, err := backend.Reconcile(context.Background(), reconcileRequest(baseConfig(), 0, 1)); err == nil {
 		t.Fatal("initial reconcile unexpectedly succeeded")
 	}
-	if len(runner.down) != 2 {
-		t.Fatalf("down calls = %d, want startup cleanup and rollback", len(runner.down))
+	if len(runner.down) != 1 {
+		t.Fatalf("down calls = %d, want only this attempt's rollback", len(runner.down))
 	}
 	if len(runner.removed) != 0 {
 		t.Fatalf("remove-stopped calls = %#v, want none for initial failure", runner.removed)
@@ -793,12 +828,12 @@ func TestInitialReconcileStartsDatabaseBeforeDependents(t *testing.T) {
 	if _, err := backend.Reconcile(context.Background(), reconcileRequest(baseConfig(), 0, 1)); err != nil {
 		t.Fatalf("initial reconcile: %v", err)
 	}
-	if !equalStrings(runner.calls, []string{"down", "reset-db-config", "db", "verify-bootstrap", "sync-db-roles", "selected"}) {
+	if !equalStrings(runner.calls, []string{"reserve-db-config", "db", "verify-bootstrap", "sync-db-roles", "selected"}) {
 		t.Fatalf("runtime calls = %#v, want clean database configuration and start before dependents", runner.calls)
 	}
 }
 
-func TestInitialRetryRemovesPartialDatabaseBeforeBootstrap(t *testing.T) {
+func TestInitialRetryPreservesUnownedDatabaseBeforeBootstrap(t *testing.T) {
 	root, err := projectfs.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -828,14 +863,14 @@ func TestInitialRetryRemovesPartialDatabaseBeforeBootstrap(t *testing.T) {
 
 	runner := &fakeReconcileRunner{}
 	backend := NewBackend(root, runner, &sequenceInspector{})
-	if _, err := backend.Reconcile(context.Background(), reconcileRequest(baseConfig(), 0, 1)); err != nil {
-		t.Fatalf("initial retry reconcile: %v", err)
+	if _, err := backend.Reconcile(context.Background(), reconcileRequest(baseConfig(), 0, 1)); err == nil {
+		t.Fatal("retry adopted an existing runtime and PGDATA without ownership")
 	}
-	if !equalStrings(runner.calls, []string{"down", "reset-db-config", "db", "verify-bootstrap", "sync-db-roles", "selected"}) {
-		t.Fatalf("runtime calls = %#v, want stop/reset bootstrap and database configuration before db", runner.calls)
+	if len(runner.calls) != 0 || runner.validated != 0 {
+		t.Fatalf("runtime touched before ownership check: %#v", runner)
 	}
-	if _, err := os.Lstat(dataDirectory); !os.IsNotExist(err) {
-		t.Fatalf("incomplete live data remains: %v", err)
+	if version, err := os.ReadFile(filepath.Join(dataDirectory, "PG_VERSION")); err != nil || string(version) != "15" {
+		t.Fatalf("unowned PGDATA changed: %q, %v", version, err)
 	}
 	backups, err := filepath.Glob(filepath.Join(project, "volumes", "db", "data.failed-bootstrap-*"))
 	if err != nil || len(backups) != 0 {
@@ -857,7 +892,7 @@ func TestInitialReconcileRollsBackIncompleteDatabaseBootstrapBeforeStartingDepen
 	if _, err := backend.Reconcile(context.Background(), reconcileRequest(baseConfig(), 0, 1)); err == nil || !strings.Contains(errors.Unwrap(err).Error(), "official PostgreSQL bootstrap is incomplete") {
 		t.Fatalf("initial reconcile error = %v, want bootstrap contract violation", err)
 	}
-	if !equalStrings(runner.calls, []string{"down", "reset-db-config", "db", "verify-bootstrap", "down", "reset-db-config"}) {
+	if !equalStrings(runner.calls, []string{"reserve-db-config", "db", "verify-bootstrap", "down", "release-db-config"}) {
 		t.Fatalf("runtime calls = %#v, want rollback before dependent services", runner.calls)
 	}
 	if len(runner.up) != 0 {
@@ -1375,10 +1410,25 @@ func (p *recordingProxy) Remove(_ context.Context, slug string) error {
 	return nil
 }
 
-type captureComposeExecutor struct{ calls [][]string }
+type captureComposeExecutor struct {
+	calls       [][]string
+	volumeOwner string
+}
 
 func (e *captureComposeExecutor) Run(_ context.Context, _ string, args, _ []string) ([]byte, error) {
 	e.calls = append(e.calls, append([]string(nil), args...))
+	if len(args) >= 2 && args[0] == "volume" {
+		switch args[1] {
+		case "create":
+			for _, arg := range args {
+				if owner, ok := strings.CutPrefix(arg, "io.supabase-manager.bootstrap-owner="); ok {
+					e.volumeOwner = owner
+				}
+			}
+		case "inspect":
+			return []byte(e.volumeOwner), nil
+		}
+	}
 	if strings.Contains(strings.Join(args, " "), "exec -T db psql") {
 		return []byte("schema:auth:supabase_admin\nschema:graphql_public:supabase_admin\nfunction:auth.email:supabase_auth_admin\nfunction:auth.role:supabase_auth_admin\nfunction:auth.uid:supabase_auth_admin\n"), nil
 	}
@@ -1424,9 +1474,16 @@ func (r *fakeReconcileRunner) SynchronizeDatabaseRolePasswords(context.Context, 
 	r.calls = append(r.calls, "sync-db-roles")
 	return nil
 }
-func (r *fakeReconcileRunner) ResetDatabaseConfig(context.Context, compose.ProjectRef) error {
-	r.calls = append(r.calls, "reset-db-config")
+func (r *fakeReconcileRunner) DeleteDatabaseConfig(context.Context, compose.ProjectRef, string) error {
+	r.calls = append(r.calls, "delete-db-config")
 	return nil
+}
+func (r *fakeReconcileRunner) ReserveDatabaseConfig(context.Context, compose.ProjectRef, string) (func(context.Context) error, error) {
+	r.calls = append(r.calls, "reserve-db-config")
+	return func(context.Context) error {
+		r.calls = append(r.calls, "release-db-config")
+		return nil
+	}, nil
 }
 func (r *fakeReconcileRunner) UpServices(_ context.Context, _ compose.ProjectRef, services ...string) error {
 	r.up = append(r.up, append([]string(nil), services...))

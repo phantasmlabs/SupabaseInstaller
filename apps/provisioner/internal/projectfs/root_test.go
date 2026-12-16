@@ -378,7 +378,7 @@ func TestStageRuntimeFilesMakesDatabaseBootstrapAssetsReadable(t *testing.T) {
 	}
 }
 
-func TestResetInitialDatabaseRemovesOnlyDatabaseDataDirectory(t *testing.T) {
+func TestInitialDatabasePreservesUnownedDataDirectory(t *testing.T) {
 	root, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -400,22 +400,18 @@ func TestResetInitialDatabaseRemovesOnlyDatabaseDataDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(data, "sentinel"), []byte("partial database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := root.ResetInitialDatabase("bee"); err != nil {
-		t.Fatal(err)
+	if _, err := root.ReserveInitialDatabase("bee"); err == nil {
+		t.Fatal("adopted unknown PGDATA")
 	}
-	if _, err := os.Lstat(data); !os.IsNotExist(err) {
-		t.Fatalf("live database directory remains: %v", err)
-	}
-	backups, err := filepath.Glob(filepath.Join(project, "volumes", "db", "data.failed-bootstrap-*"))
-	if err != nil || len(backups) != 0 {
-		t.Fatalf("bootstrap backups = %v, err=%v; want none", backups, err)
+	if got, err := os.ReadFile(filepath.Join(data, "sentinel")); err != nil || string(got) != "partial database" {
+		t.Fatal("changed existing PGDATA")
 	}
 	if _, err := os.Stat(filepath.Join(project, "volumes", "db", "_supabase.sql")); err != nil {
 		t.Fatalf("template migration was moved with database data: %v", err)
 	}
 }
 
-func TestResetInitialDatabaseAllowsMissingOrEmptyDatabaseDirectory(t *testing.T) {
+func TestInitialDatabaseMakesBootstrapAssetsReadableToPostgres(t *testing.T) {
 	root, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -423,22 +419,11 @@ func TestResetInitialDatabaseAllowsMissingOrEmptyDatabaseDirectory(t *testing.T)
 	if _, _, err := root.StageRuntimeFiles("bee", RuntimeFiles{Compose: []byte("compose"), Env: []byte("env"), FunctionsEnv: []byte("functions")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := root.ResetInitialDatabase("bee"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestResetInitialDatabaseMakesBootstrapAssetsReadableToPostgres(t *testing.T) {
-	root, err := New(t.TempDir())
+	reserved, err := root.ReserveInitialDatabase("bee")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := root.StageRuntimeFiles("bee", RuntimeFiles{Compose: []byte("compose"), Env: []byte("env"), FunctionsEnv: []byte("functions")}); err != nil {
-		t.Fatal(err)
-	}
-	if err := root.ResetInitialDatabase("bee"); err != nil {
-		t.Fatal(err)
-	}
+	defer reserved.Close()
 	project, err := root.ProjectPath("bee")
 	if err != nil {
 		t.Fatal(err)

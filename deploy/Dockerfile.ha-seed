@@ -1,0 +1,8 @@
+# Build with the pinned template's volumes/db as the only context.
+FROM public.ecr.aws/supabase/postgres:17.6.1.156
+COPY --chmod=0644 realtime.sql /docker-entrypoint-initdb.d/migrations/99-realtime.sql
+COPY --chmod=0644 webhooks.sql /docker-entrypoint-initdb.d/init-scripts/98-webhooks.sql
+COPY --chmod=0644 jwt.sql /docker-entrypoint-initdb.d/init-scripts/99-jwt.sql
+COPY --chmod=0644 _supabase.sql /docker-entrypoint-initdb.d/migrations/97-_supabase.sql
+COPY --chmod=0644 logs.sql /docker-entrypoint-initdb.d/migrations/99-logs.sql
+COPY --chmod=0644 pooler.sql /docker-entrypoint-initdb.d/migrations/99-pooler.sql

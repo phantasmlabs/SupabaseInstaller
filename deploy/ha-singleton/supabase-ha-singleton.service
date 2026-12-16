@@ -1,0 +1,20 @@
+[Unit]
+Description=Supabase HA singleton on the authorized writer
+After=docker.service network-online.target
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/supabase/ha-singleton.conf
+ExecStart=/usr/bin/python3 -I -B /opt/supabase-ha-workloads/singleton/scripts/run-ha-singleton.py --bridge ${BRIDGE} --relay-image ${RELAY_IMAGE} --task-image ${TASK_IMAGE} --pg-name ${PG_NAME} --s3-name ${S3_NAME} --env-file /etc/supabase/ha-task.env --pg-ca /etc/supabase/pg-ca.crt --scheduler-file /etc/supabase/ha-scheduler.json --schedule ${JOB_NAME} $RUN_ARGUMENT
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=77 78
+TimeoutStopSec=120s
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

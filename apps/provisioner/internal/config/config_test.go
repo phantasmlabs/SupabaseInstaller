@@ -40,6 +40,17 @@ func TestLoadAllowsMissingProvisionerImageReference(t *testing.T) {
 	}
 }
 
+func TestRuntimeProfile(t *testing.T) {
+	t.Setenv("MANAGER_TOKEN", strings.Repeat("a", 32))
+	for _, profile := range []string{"", "compact", "upstream", "typo"} {
+		t.Setenv("SUPABASE_RUNTIME_PROFILE", profile)
+		cfg, err := Load()
+		if (err != nil) != (profile == "typo") || cfg.UseUpstreamResources != (profile == "upstream") {
+			t.Fatalf("profile %q: upstream = %t, error = %v", profile, cfg.UseUpstreamResources, err)
+		}
+	}
+}
+
 func TestLoadRejectsInterpolatedProvisionerImageReference(t *testing.T) {
 	t.Setenv("MANAGER_TOKEN", strings.Repeat("a", 32))
 	t.Setenv("PROVISIONER_IMAGE_REF", "supabase-provisioner:${MANAGER_IMAGE_TAG}")

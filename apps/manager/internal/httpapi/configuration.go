@@ -80,8 +80,13 @@ func (h configurationHandlers) get(w http.ResponseWriter, r *http.Request) {
 	// including anon key, remains behind recent-auth reveal.
 	response := struct {
 		store.ConfigurationSnapshot
-		ProjectURL string `json:"projectUrl"`
+		ConnectionBudget *contracts.HAConnections `json:"connectionBudget,omitempty"`
+		ProjectURL       string                   `json:"projectUrl"`
 	}{ConfigurationSnapshot: snapshot, ProjectURL: "https://" + snapshot.Configuration.General.Domain}
+	if snapshot.Configuration.Database.Capacity != nil {
+		b := snapshot.Configuration.ConnectionBudget()
+		response.ConnectionBudget = &b
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -97,6 +102,20 @@ func (h configurationHandlers) patchNetworkTLS(w http.ResponseWriter, r *http.Re
 	if h.options.Orchestrator == nil {
 		writeError(w, http.StatusServiceUnavailable, "CONFIGURATION_UNAVAILABLE", "Server configuration is unavailable")
 		return
+	}
+	ctx, route, err := h.options.Orchestrator.Resolve(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.handleConfigError(w, err)
+		return
+	}
+	r = r.WithContext(ctx)
+	stager := h.options.ManagedTLS
+	if route.Client != nil {
+		if !route.ManagedTLS {
+			writeDeploymentError(w, contracts.ErrDeploymentUnavailable)
+			return
+		}
+		stager = route.Client
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxManagedTLSUploadBytes)
 	if err := r.ParseMultipartForm(maxManagedTLSUploadBytes); err != nil {
@@ -133,7 +152,7 @@ func (h configurationHandlers) patchNetworkTLS(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if certificatePresent {
-		if h.options.ManagedTLS == nil {
+		if stager == nil {
 			writeError(w, http.StatusServiceUnavailable, "MANAGED_TLS_UNAVAILABLE", "Managed TLS is unavailable")
 			return
 		}
@@ -142,7 +161,7 @@ func (h configurationHandlers) patchNetworkTLS(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusUnprocessableEntity, "INVALID_TLS_CONFIGURATION", "Site URL is required before uploading TLS")
 			return
 		}
-		staged, err := h.options.ManagedTLS.StageManagedTLS(r.Context(), contracts.StageManagedTLSRequest{
+		staged, err := stager.StageManagedTLS(r.Context(), contracts.StageManagedTLSRequest{
 			CertificateName: name,
 			BaseDomain:      parsed.Hostname(),
 			CertificatePEM:  certificate,
@@ -400,6 +419,9 @@ func (h configurationHandlers) queueConfigurationReconcile(w http.ResponseWriter
 }
 
 func (h configurationHandlers) handleConfigError(w http.ResponseWriter, err error) {
+	if writeDeploymentError(w, err) {
+		return
+	}
 	if errors.Is(err, store.ErrConfigurationBusy) {
 		writeError(w, http.StatusConflict, "CONFIGURATION_BUSY", "Another configuration operation is active")
 		return

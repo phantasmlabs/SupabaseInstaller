@@ -1,0 +1,18 @@
+[Unit]
+Description=Supabase HA Realtime on the authorized writer
+After=docker.service network-online.target
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B /opt/supabase-ha-workloads/realtime/scripts/run-ha-realtime.py --config /etc/supabase/realtime.json
+Restart=always
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=120s
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

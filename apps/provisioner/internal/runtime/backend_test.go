@@ -73,6 +73,35 @@ func TestDeleteDataUsesServerTerminologyWhenMetadataAndNameAreMissing(t *testing
 	}
 }
 
+func TestOnlyConfirmedInstalledProjectReleasesDatabaseConfiguration(t *testing.T) {
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := root.UpdateMetadata("bee", func(m *projectfs.Metadata) error {
+		m.ProjectID, m.ProjectName, m.Revision = "p", "Bee", 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{}
+	backend := NewBackend(root, runner, staticInspector{})
+	request := contracts.LifecycleRequest{Action: contracts.LifecycleDeleteData, Slug: "bee", ProjectID: "other", ProjectName: "Bee", ConfirmProjectName: "Bee"}
+	if err := backend.Lifecycle(t.Context(), request); err == nil {
+		t.Fatal("accepted mismatched project identity")
+	}
+	request.ProjectID = "p"
+	request.Action = contracts.LifecycleDeleteRuntime
+	if err := backend.Lifecycle(t.Context(), request); err != nil || len(runner.calls) != 0 {
+		t.Fatalf("runtime removal affected configuration: %v", err)
+	}
+	request.Action = contracts.LifecycleDeleteData
+	if err := backend.Lifecycle(t.Context(), request); err != nil || !reflect.DeepEqual(runner.calls, []string{"delete-db-config"}) {
+		t.Fatalf("delete data: %v, calls %v", err, runner.calls)
+	}
+}
+
 func TestDeleteDataRemovesOnlyConfirmedContainedProject(t *testing.T) {
 	base := t.TempDir()
 	root, _ := projectfs.New(base)
@@ -174,8 +203,11 @@ func (runner *recordingRunner) SynchronizeDatabaseRolePasswords(context.Context,
 	runner.calls = append(runner.calls, "sync-db-roles")
 	return nil
 }
-func (runner *recordingRunner) ResetDatabaseConfig(context.Context, compose.ProjectRef) error {
-	runner.calls = append(runner.calls, "reset-db-config")
+func (runner *recordingRunner) ReserveDatabaseConfig(context.Context, compose.ProjectRef, string) (func(context.Context) error, error) {
+	return func(context.Context) error { return nil }, nil
+}
+func (runner *recordingRunner) DeleteDatabaseConfig(context.Context, compose.ProjectRef, string) error {
+	runner.calls = append(runner.calls, "delete-db-config")
 	return nil
 }
 func (runner *recordingRunner) UpServices(_ context.Context, _ compose.ProjectRef, services ...string) error {
