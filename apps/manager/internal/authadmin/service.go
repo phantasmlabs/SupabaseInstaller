@@ -67,16 +67,18 @@ type CreateOAuthClientInput struct {
 type GatewayURL func(contracts.NetworkConfig) string
 
 type Service struct {
-	Reporter     LoginReporter
-	SocialOrigin string
-	SocialHA     *HAConnection
-	SocialReady  func(context.Context) int
-	socialWrite  sync.Mutex
-	Nodes        *nodes.Service
-	store        *store.Store
-	cipher       *managersecrets.Cipher
-	http         *http.Client
-	gateway      GatewayURL
+	Reporter         LoginReporter
+	SocialOrigin     string
+	SocialHA         *HAConnection
+	K3sSingleGateway bool
+	k3s              *k3sConnection
+	SocialReady      func(context.Context) int
+	socialWrite      sync.Mutex
+	Nodes            *nodes.Service
+	store            *store.Store
+	cipher           *managersecrets.Cipher
+	http             *http.Client
+	gateway          GatewayURL
 }
 
 func New(database *store.Store, cipher *managersecrets.Cipher, client *http.Client, gateway GatewayURL) *Service {
@@ -157,6 +159,12 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 func (s *Service) request(ctx context.Context, projectID, method, path string, input, output any) error {
+	if strings.HasPrefix(projectID, "ha.") {
+		if path == "/admin/invite" {
+			path = "/invite"
+		}
+		return s.socialRequest(ctx, projectID, method, path, input, output)
+	}
 	if s.store == nil || s.cipher == nil {
 		return &Error{Status: http.StatusServiceUnavailable, Code: "AUTH_ADMIN_UNAVAILABLE", Message: "Authentication administration is unavailable"}
 	}

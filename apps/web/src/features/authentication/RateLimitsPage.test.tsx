@@ -48,7 +48,7 @@ describe('RateLimitsPage', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     window.history.pushState({}, '', '/projects/bee/authentication/rate-limits')
-    const router = createAppRouter(new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+    const router = createAppRouter()
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
     const email = await screen.findByLabelText('Rate limit for sending emails')
     await user.clear(email)
@@ -74,7 +74,7 @@ describe('RateLimitsPage', () => {
     vi.stubGlobal('fetch', fetchMock)
     vi.stubGlobal('EventSource', class { close() {} addEventListener() {} } as unknown as typeof EventSource)
     window.history.pushState({}, '', '/projects/bee/authentication/rate-limits')
-    const router = createAppRouter(new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+    const router = createAppRouter()
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>)
 
     const email = await screen.findByLabelText('Rate limit for sending emails')

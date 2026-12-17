@@ -113,3 +113,127 @@ describe('configuration projection normalization', () => {
     expect(sectionImpact('pooler', { poolSize: 20 }, disabled)).toBe('none')
   })
 })
+
+it('normalizes every combination of omitted legacy fields without mutating the snapshot', () => {
+  const full = omittedConfiguration()
+  full.general.authSiteUrl = 'https://login.example.com'
+  full.auth.redirectUrls = ['https://app.example.com/ready']
+  full.auth.phone.provider = 'messagebird'
+  full.auth.phone.fields = { originator: 'Origin' }
+  full.auth.oauth!.google.fields = { skipNonceChecks: 'true' }
+  full.database.extensions = ['vector']
+  full.pooler.internalDbPoolSize = 9
+  const fields = [
+    ['general', 'authSiteUrl'], ['auth', 'redirectUrls'], ['auth', 'phone', 'provider'],
+    ['auth', 'phone', 'fields'], ['auth', 'oauth', 'google', 'fields'],
+    ['database', 'extensions'], ['pooler', 'internalDbPoolSize'],
+  ] as const
+  for (let mask = 0; mask < 2 ** fields.length; mask++) {
+    const snapshot = structuredClone(full)
+    const expected = structuredClone(full)
+    const fallback = ['', [], '', {}, {}, [], 5]
+    fields.forEach((path, bit) => {
+      if (!(mask & (1 << bit))) return
+      const parentOf = (object: object) => path.slice(0, -1).reduce(
+        (parent, key) => parent[key] as Record<string, unknown>, object as Record<string, unknown>,
+      )
+      const field = path[path.length - 1]
+      delete parentOf(snapshot)[field]
+      parentOf(expected)[field] = fallback[bit]
+    })
+    const before = structuredClone(snapshot)
+    const normalized = normalizeRedactedConfiguration(snapshot)
+    expect(normalized).toEqual(expected)
+    expect(normalizeRedactedConfiguration(normalized)).toEqual(normalized)
+    expect(snapshot).toEqual(before)
+  }
+})
+
+it('retains configured redacted markers and strips stale plaintext from every non-replace action', () => {
+  const slots = [
+    ['passwordSet', 'password'], ['secretSet', 'secret'],
+    ['secretAccessKeySet', 'secretAccessKey'], ['valueSet', 'value'],
+  ] as const
+  for (const [presence, slot] of slots) {
+    for (const configured of [false, true]) {
+      for (const action of ['', 'retain', 'remove', 'replace']) {
+        for (const value of ['', ' spaces ', '钥匙🔥\nsecond line']) {
+          const input = [{ wrapper: { [presence]: configured, [slot]: { action, value } } }]
+          const expectedAction = !action && configured ? 'retain' : action
+          const command = action === 'replace' ? { action, value } : { action: expectedAction }
+          const normalized = normalizeConfigurationValue(input)
+          expect(normalized).toEqual([{ wrapper: { [presence]: configured, [slot]: command } }])
+          expect(normalizeConfigurationValue(normalized)).toEqual(normalized)
+          expect(input[0].wrapper[slot]).toEqual({ action, value })
+        }
+      }
+    }
+  }
+})
+
+it('previews runtime changes only for enabled service owners', () => {
+  const cases = [
+    ['general', ['gateway', 'auth', 'studio'], ['Gateway', 'Auth', 'Studio']],
+    ['network', ['gateway'], ['Gateway']],
+    ['pooler', ['supavisor'], ['Supavisor']],
+    ['smtp', ['auth'], ['Auth']],
+    ['oauth', ['auth'], ['Auth']],
+    ['storage', ['storage'], ['Storage']],
+    ['realtime', ['realtime'], ['Realtime']],
+    ['functions', ['functions'], ['Edge Functions']],
+  ] as const
+  for (const [section, owners, labels] of cases) {
+    for (let mask = 0; mask < 2 ** owners.length; mask++) {
+      const services = Object.fromEntries(owners.map((owner, bit) => [owner, Boolean(mask & (1 << bit))])) as unknown as Services
+      const expected = labels.filter((_, bit) => Boolean(mask & (1 << bit)))
+      expect(affectedServices(section, { setting: true }, {}, services)).toEqual(expected)
+      expect(sectionImpact(section, { setting: true }, services)).toBe(expected.length ? 'recreate' : 'none')
+    }
+  }
+  for (const section of ['auth', 'smtp', 'oauth'] as const) {
+    for (const wasEnabled of [false, true]) {
+      expect(sectionImpact(section, { enabled: false }, { auth: true } as Services, { enabled: wasEnabled }))
+        .toBe(wasEnabled ? 'recreate' : 'none')
+    }
+  }
+})
+
+it('accepts configured update secrets only where edit intent and service state allow them', () => {
+  for (const enabled of [false, true]) {
+    for (const secretSet of [false, true]) {
+      for (const command of [{ action: '' }, { action: 'retain' }, { action: 'remove' }, { action: 'replace', value: 'fixture' }] as const) {
+        const allowed = !enabled || (secretSet ? command.action !== 'remove' : command.action === 'replace')
+        const smtp = {
+          enabled, host: 'smtp.example.test', port: 587, username: 'sender',
+          passwordSet: secretSet, password: command, senderEmail: 'sender@example.test', senderName: 'Sender',
+        }
+        const oauth = { enabled, clientId: 'fixture', secretSet, secret: command, fields: {} }
+        const phone = { enabled, provider: 'twilio', secretSet, secret: command, fields: { accountSid: 'account', messageServiceSid: 'service' } }
+        const auth = { ...defaultConfiguration().auth, phone }
+        expect(smtpSchema.safeParse(smtp).success).toBe(allowed)
+        expect(oauthProviderSchema('google').safeParse(oauth).success).toBe(allowed)
+        expect(authSchema.safeParse(auth).success).toBe(allowed)
+      }
+    }
+  }
+})
+
+it('isolates mutable request containers without altering frozen form data', () => {
+  for (const configured of [true, false]) {
+    for (const action of ['', 'retain', 'replace', 'remove']) {
+      const command = Object.freeze({ action, value: 'fixture' })
+      const storage = Object.freeze({ secretAccessKeySet: configured, secretAccessKey: command })
+      const input = Object.freeze({ patches: Object.freeze([storage, null]) })
+      const output = normalizeConfigurationValue(input) as { patches: Array<{ secretAccessKeySet: boolean; secretAccessKey: { action: string; value?: string } } | null> }
+      expect(output).not.toBe(input)
+      expect(output.patches).not.toBe(input.patches)
+      expect(output.patches[0]).not.toBe(storage)
+      expect(output.patches[0]?.secretAccessKey).not.toBe(command)
+      expect(output.patches[1]).toBeNull()
+      output.patches[0]!.secretAccessKey.action = 'replace'
+      output.patches.push(null)
+      expect(command).toEqual({ action, value: 'fixture' })
+      expect(input.patches).toHaveLength(2)
+    }
+  }
+})

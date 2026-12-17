@@ -1,0 +1,12 @@
+services:
+  manager:
+    environment:
+      SOCIAL_ETCD_ENDPOINTS: ${SOCIAL_ETCD_ENDPOINTS:?three private HTTPS endpoints}
+      SOCIAL_GRANT_EPOCH: ${SOCIAL_GRANT_EPOCH:?unique 32 hex namespace}
+    volumes:
+      - type: bind
+        source: ${SOCIAL_ETCD_TLS_DIR:?dedicated grant client credentials}
+        target: /run/grant-tls
+        read_only: true
+        bind:
+          create_host_path: false

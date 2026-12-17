@@ -1,0 +1,63 @@
+sync.log
+pg-ab16-b
+43 5.295ms
+pg-ab16-b
+42 400.650542ms
+42 4.15775ms
+a orders,debit 1|1
+b orders,debit 1|1
+c orders,debit 1|1
+pg-ab16-e
+42 4.254875ms
+pg-ab16-e
+43 403.099333ms
+43 12.269834ms
+d orders,debit 1|1
+e orders,debit 1|1
+f orders,debit 1|1
+read.log
+sbi_orders?order=placed_at.desc&limit=10 10
+sbi_products?category=eq.42&order=id&limit=12&offset=0 12
+sbi_products?category=eq.43&order=id&limit=12&offset=0 12
+107 11
+215 5 -> 108 11
+216 5
+sbi_orders?order=placed_at.desc&limit=10 10
+sbi_products?category=eq.42&order=id&limit=12&offset=0 12
+sbi_products?category=eq.43&order=id&limit=12&offset=0 12
+108 11
+216 5
+dup.log
+6 receipts, both orders visible once on all seats, distinct subject isolated 17.653208ms
+a orders,debit 1|1
+b orders,debit 1|1
+c orders,debit 1|1
+d orders,debit 1|1
+e orders,debit 1|1
+f orders,debit 1|1
+dbsettings.log
+FIRST 1 (b)|on|on|on|128MB
+FIRST 1 (e)|on|on|on|128MB
+routing.before
+131098|0
+131098|0
+b|streaming|sync|0
+c|streaming|async|0
+130668|0
+130668|0
+e|streaming|sync|0
+f|streaming|async|0
+routing.jsonl
+{"cpu":88.12166050143856,"err":{},"failed":0,"n":1536,"ok":[102852,62582,41495],"orders_per_s":4133.403886654467,"p50us":49072,"p95_by_type_us":[237269,185820,250736],"p95us":222770,"p99us":480554,"rps":20612.63122934142,"seat":"route-off","sec":10.038941545,"split":true,"start":0,"success":206929}
+{"cpu":88.2844314503498,"err":{"0/503-empty":1142,"0/503-replica":6,"1/503-other":55},"failed":1203,"n":1536,"ok":[81072,48816,32889],"orders_per_s":3269.123558318436,"p50us":54446,"p95_by_type_us":[284008,291894,314805],"p95us":296133,"p99us":642916,"rps":16179.820774496036,"seat":"route-on","sec":10.060494629,"split":true,"start":0,"success":162777}
+{"cpu":87.03032812338267,"err":{},"failed":0,"n":1536,"ok":[109669,65288,44134],"orders_per_s":4399.991993717383,"p50us":52555,"p95_by_type_us":[164747,179551,262252],"p95us":199065,"p99us":300288,"rps":21842.539672260278,"seat":"route-on","sec":10.030472797,"split":true,"start":0,"success":219091}
+{"cpu":88.13074565883555,"err":{},"failed":0,"n":1536,"ok":[116387,69961,46423],"orders_per_s":4610.364121605631,"p50us":47750,"p95_by_type_us":[157117,169690,250360],"p95us":193613,"p99us":285401,"rps":23116.96932447848,"seat":"route-off","sec":10.069269753,"split":true,"start":0,"success":232771}
+routing.after
+213287|0
+213287|0
+b|streaming|sync|0
+c|streaming|async|0
+213420|0
+213420|0
+e|streaming|sync|48
+f|streaming|async|48

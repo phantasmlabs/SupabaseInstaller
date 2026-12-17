@@ -49,7 +49,7 @@ func (b *Bridge) waitForProbes(ctx context.Context, id string, c Config, interva
 	// consecutive successes before handing a one-use code to the browser.
 	previousReady := true
 	for {
-		req, err := http.NewRequestWithContext(ctx, "GET", "http://manager/callback-ready/"+c.Provider+"/"+url.PathEscape(id), nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", b.origin+"/callback-ready/"+c.Provider+"/"+url.PathEscape(id), nil)
 		if err != nil {
 			return false
 		}

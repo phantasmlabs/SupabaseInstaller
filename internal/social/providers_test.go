@@ -98,3 +98,30 @@ func TestAlipaySignedExchange(t *testing.T) {
 		t.Fatal("tampered response accepted")
 	}
 }
+
+func TestVideoPlatformLogin(t *testing.T) {
+	for _, tc := range []struct{ name, authorize, scope, token, body, invalid string }{
+		{"douyin", "https://open.douyin.com/platform/oauth/connect", "user_info", "https://open.douyin.com/oauth/access_token/", `{"data":{"error_code":0,"access_token":"token","open_id":"user"}}`, `{"data":{"error_code":1,"access_token":"token","open_id":"user"}}`},
+		{"tiktok", "https://www.tiktok.com/v2/auth/authorize/", "user.info.basic", "https://open.tiktokapis.com/v2/oauth/token/", `{"access_token":"token","open_id":"user"}`, `{"error":"denied","access_token":"token","open_id":"user"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{Provider: tc.name, AppID: "test_client", AppSecret: "private", Base: "https://login.example.test/" + tc.name + "/project"}
+			u, err := url.Parse(c.authorize("nonce"))
+			if err != nil || !c.Valid() || u.Scheme+"://"+u.Host+u.Path != tc.authorize || u.Query().Get("client_key") != c.AppID || u.Query().Get("scope") != tc.scope || u.Query().Get("state") != "nonce" || u.Query().Get("redirect_uri") != c.Base+"/callback" {
+				t.Fatal("authorize")
+			}
+			g := New(nil, nil)
+			for _, test := range []struct{ body, want string }{{tc.body, "test_client:user"}, {tc.invalid, ""}, {"{}", ""}} {
+				g.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+					if r.Method != "POST" || r.URL.String() != tc.token || r.PostFormValue("client_secret") != c.AppSecret || r.PostFormValue("code") != "fixture" || r.PostFormValue("client_key") != c.AppID || tc.name == "tiktok" && r.PostFormValue("redirect_uri") != c.Base+"/callback" {
+						t.Fatal("token exchange")
+					}
+					return mockJSON(test.body), nil
+				})
+				if got := g.exchange(context.Background(), c, "fixture"); got != test.want {
+					t.Fatalf("got %q", got)
+				}
+			}
+		})
+	}
+}

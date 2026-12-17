@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { ConfigurationPage } from "./ConfigurationPage";
+import { ConfigurationPage } from "./configuration/ConfigurationPage";
 import { defaultConfiguration } from "../projects/projectSchema";
 import {
   AuthenticationWorkspace,
@@ -310,7 +310,7 @@ it("keeps dirty input when preview is dismissed with Keep editing", async () => 
   );
 });
 
-it("preserves dirty fields on 409 and only Reload resets to new server data", async () => {
+it.each(["edited", "draft-42", "production"])("preserves a dirty %s domain on 409 and only Reload resets it", async (label) => {
   const user = userEvent.setup();
   let getCount = 0;
   vi.stubGlobal(
@@ -338,7 +338,7 @@ it("preserves dirty fields on 409 and only Reload resets to new server data", as
   renderConfiguration();
   const siteUrl = await screen.findByLabelText("Server base domain");
   await user.clear(siteUrl);
-  await user.type(siteUrl, "https://edited.example.com");
+  await user.type(siteUrl, `https://${label}.example.com`);
   await user.click(screen.getByRole("button", { name: "Save General" }));
   await user.click(screen.getByRole("button", { name: "Confirm and apply" }));
   expect(
@@ -347,7 +347,7 @@ it("preserves dirty fields on 409 and only Reload resets to new server data", as
     ),
   ).toBeVisible();
   expect(screen.getByLabelText("Server base domain")).toHaveValue(
-    "https://edited.example.com",
+    `https://${label}.example.com`,
   );
   await user.click(screen.getByRole("button", { name: "Reload" }));
   await waitFor(() =>
@@ -632,3 +632,19 @@ it.each([
     expect(screen.getByText("No runtime restart expected")).toBeVisible();
   },
 );
+
+it.each([
+  ["general", "General"], ["secrets", "API & Secrets"], ["services", "Services"],
+  ["database", "Database"], ["storage", "Storage"], ["realtime", "Realtime"],
+  ["functions", "Functions"], ["pooler", "Connection Pooler"], ["network", "Gateway & Network"],
+] as const)("isolates the active configuration section for %s", async (section, label) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(redactedSnapshot())));
+  renderConfiguration(section);
+  const navigation = await screen.findByRole("navigation", { name: "Project settings navigation" });
+  expect(navigation.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  const current = within(navigation).getByRole("link", { name: label });
+  expect(current).toHaveAttribute("aria-current", "page");
+  expect(current).toHaveAttribute("href", `/projects/bee/configuration${section === "general" ? "" : `?section=${section}`}`);
+  const forms = document.querySelectorAll('form[id^="configuration-"]');
+  expect([...forms].map((form) => form.id)).toEqual(section === "secrets" ? [] : [`configuration-${section}-form`]);
+});

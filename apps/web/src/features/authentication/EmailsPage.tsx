@@ -24,7 +24,9 @@ import {
   errorAt,
   useResetOnServerRevision,
 } from "../project/configuration/fields";
-import { mailerSchema, smtpSchema } from "../project/configuration/schema";
+import { smtpSchema } from "../project/configuration/schema";
+import { mailerSchema } from "../project/configuration/sharedSchema";
+import { resolveMailer } from "./mailer";
 import {
   useAuthenticationWorkspace,
   type AuthenticationWorkspaceContext,
@@ -200,7 +202,7 @@ function TemplateList({
 }: {
   context: AuthenticationWorkspaceContext;
 }) {
-  const initial = context.auth.mailer;
+  const initial = resolveMailer(context.auth.mailer);
   const form = useForm<MailerConfig>({
     resolver: zodResolver(mailerSchema) as Resolver<MailerConfig>,
     defaultValues: initial,

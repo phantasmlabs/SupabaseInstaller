@@ -42,7 +42,7 @@ it('associates every setup field with a description and its validation error', a
   }
 })
 
-it('explains the minimum password length instead of showing a generic error', async () => {
+it.each([1, 4, 8, 11])('explains the minimum for a %s-character password and avoids the request', async (length) => {
   const fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)
   const user = userEvent.setup()
@@ -53,8 +53,8 @@ it('explains the minimum password length instead of showing a generic error', as
   )
 
   await user.type(screen.getByLabelText('Username'), 'admin')
-  await user.type(screen.getByLabelText('Password'), '12345678')
-  await user.type(screen.getByLabelText('Confirm password'), '12345678')
+  await user.type(screen.getByLabelText('Password'), 'x'.repeat(length))
+  await user.type(screen.getByLabelText('Confirm password'), 'x'.repeat(length))
   await user.click(screen.getByRole('button', { name: 'Create administrator' }))
 
   expect(await screen.findByText('Password must contain at least 12 characters')).toBeVisible()

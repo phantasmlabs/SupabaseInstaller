@@ -18,6 +18,9 @@ type AuthOptions struct {
 	PublicOrigin  string
 	SecureCookies bool
 	haPreflight   bool
+	elastic       bool
+	compute       bool
+	k3sSocial     map[string]string
 }
 
 type authHandlers struct {
@@ -99,10 +102,14 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 	}
 	writeJSON(response, http.StatusOK, struct {
 		contracts.SessionResponse
-		HAPreflight bool `json:"haPreflight,omitempty"`
+		Compute     bool              `json:"compute,omitempty"`
+		K3sSocial   map[string]string `json:"k3sSocial,omitempty"`
+		Elastic     bool              `json:"elastic,omitempty"`
+		HAPreflight bool              `json:"haPreflight,omitempty"`
 	}{
 		SessionResponse: contracts.SessionResponse{Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
-		HAPreflight:     h.options.haPreflight,
+		K3sSocial:       h.options.k3sSocial,
+		HAPreflight:     h.options.haPreflight, Elastic: h.options.elastic, Compute: h.options.compute,
 	})
 }
 

@@ -61,7 +61,14 @@ func SingleHeader(header http.Header, key, want string) bool {
 	return len(values) == 1 && values[0] == want
 }
 
-func haEndpoint(id string, generation int64, capabilities []string, host Host, root string) http.HandlerFunc {
+// Select both implementations at handler construction. Requests never choose
+// a runtime, and factories resolve node-local flags at execution time.
+type workloadRuntimes struct {
+	app     func(string) appRuntime
+	gateway func() gatewayRuntime
+}
+
+func (runtimes workloadRuntimes) haEndpoint(id string, generation int64, capabilities []string, host Host, root string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		challenge := r.Header.Get(HAChallengeHeader)
 		if !SingleHeader(r.Header, IDHeader, id) || !SingleHeader(r.Header, GenerationHeader, strconv.FormatInt(generation, 10)) ||
@@ -99,13 +106,13 @@ func haEndpoint(id string, generation int64, capabilities []string, host Host, r
 			rotationEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities)
 			return
 		case HAGatewayPath:
-			gatewayEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities)
+			gatewayEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities, runtimes.gateway)
 			return
 		case HALoginPath:
 			loginEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities)
 			return
 		case HAAppPath, HAAppLogPath:
-			appEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities, r.URL.Path == HAAppLogPath, r.Header.Get(HAAppEventsHeader) == "1")
+			appEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities, r.URL.Path == HAAppLogPath, r.Header.Get(HAAppEventsHeader) == "1", runtimes.app)
 			return
 		case HAWriterPath:
 			writerEndpoint(r.Context(), w, body, root, id, generation, challenge, capabilities)

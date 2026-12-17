@@ -1,7 +1,8 @@
+import { useSearchParams } from 'react-router-dom'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useState, type ReactNode } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
-import { ChevronRight, CircleCheck, KeyRound, Mail, Smartphone } from 'lucide-react'
+import { ProviderRow } from './ProviderRow'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -9,6 +10,7 @@ import type { AuthConfig, OAuthProviderConfig } from '../../api/types'
 import { OAUTH_PROVIDERS } from '../projects/projectSchema'
 import { errorAt, SectionSaveButton, Toggle } from '../project/configuration/fields'
 import { authSchema } from '../project/configuration/schema'
+import { SocialProviders } from './SocialProviders'
 import { ProviderSheet, providerLabel } from './ProviderSheet'
 import { useAuthenticationWorkspace } from './AuthenticationWorkspace'
 
@@ -16,7 +18,9 @@ type Provider = 'email' | 'phone' | (typeof OAUTH_PROVIDERS)[number]
 const emptyProvider = (): OAuthProviderConfig => ({ enabled: false, clientId: '', secretSet: false, secret: { action: '' }, fields: {} })
 
 export function SignInProvidersPage() {
-  const { auth, revision, general, requestSave } = useAuthenticationWorkspace()
+  const [params] = useSearchParams()
+  const initial = params.get('social')
+  const { projectId, auth, revision, general, requestSave } = useAuthenticationWorkspace()
   const [provider, setProvider] = useState<Provider>()
   const form = useForm<AuthConfig>({ resolver: zodResolver(authSchema) as Resolver<AuthConfig>, defaultValues: auth })
   const policy = form.watch()
@@ -24,7 +28,7 @@ export function SignInProvidersPage() {
 
   return <main className="page auth-page auth-providers-page">
     <header className="page-heading"><div><h1>Sign In / Providers</h1><p className="muted">Configure authentication providers and login methods for your users.</p></div></header>
-    <Tabs defaultValue="supabase" className="auth-provider-tabs gap-10">
+    <Tabs defaultValue={initial ? 'third-party' : 'supabase'} className="auth-provider-tabs gap-10">
       <TabsList aria-label="Authentication provider source" variant="line" className="auth-tabs-list border-b border-border">
         <TabsTrigger value="supabase">Supabase Auth</TabsTrigger>
         <TabsTrigger value="third-party">Third-Party Auth</TabsTrigger>
@@ -47,24 +51,16 @@ export function SignInProvidersPage() {
         <section className="dashboard-section">
           <div><h2>Auth Providers</h2><p className="muted mt-1">Authenticate your users through a suite of providers and login methods.</p></div>
           <div className="auth-settings-card auth-provider-list">
-            {(['email', 'phone', ...OAUTH_PROVIDERS] as Provider[]).map((item) => <ProviderRow key={item} item={item} enabled={status(item)} onClick={() => setProvider(item)} />)}
+            {(['email', 'phone', ...OAUTH_PROVIDERS] as Provider[]).map((item) => <ProviderRow key={item} item={item} label={providerLabel(item)} enabled={status(item)} onClick={() => setProvider(item)} />)}
           </div>
         </section>
       </TabsContent>
-      <TabsContent value="third-party" className="auth-third-party-empty">
-        <h2>Third-Party Auth</h2><p className="muted">This Manager version currently exposes the GoTrue providers in Supabase Auth. No separate third-party provider configuration is available.</p>
+      <TabsContent value="third-party" className="dashboard-stack">
+        <SocialProviders k3s={projectId.startsWith('ha.k3s-')} projectId={projectId} initial={initial} />
       </TabsContent>
     </Tabs>
     <ProviderSheet key={provider ?? 'closed'} provider={provider} auth={auth} revision={revision} general={general} onClose={() => setProvider(undefined)} onSave={requestSave} />
   </main>
-}
-
-function ProviderRow({ item, enabled, onClick }: { item: Provider; enabled: boolean; onClick: () => void }) {
-  const Icon = item === 'email' ? Mail : item === 'phone' ? Smartphone : KeyRound
-  return <button type="button" className="auth-provider-row" data-density="dashboard-compact-row" onClick={onClick}>
-    <span className="auth-provider-name"><Icon aria-hidden="true" />{providerLabel(item)}</span>
-    <span className="auth-provider-action"><span className={enabled ? 'auth-provider-status is-enabled' : 'auth-provider-status'}>{enabled && <CircleCheck aria-hidden="true" />}{enabled ? 'Enabled' : 'Disabled'}</span><ChevronRight aria-hidden="true" /></span>
-  </button>
 }
 
 function SettingsToggleRow({ children }: { children: ReactNode }) {

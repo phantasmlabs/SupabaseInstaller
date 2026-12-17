@@ -1,3 +1,4 @@
+import { FunctionVersions } from '../ha/FunctionVersions'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Archive, Check, ChevronDown, Code2, FileArchive, LoaderCircle, RotateCcw, ScrollText, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
@@ -26,11 +27,14 @@ const functionStepLabels: Record<string, string> = {
   RESTARTING_FUNCTIONS: 'Restarting Functions service',
   DEPLOY_FUNCTION: 'Finalizing function deployment',
 }
-const maxArchiveMiB = 25
-const maxArchiveBytes = maxArchiveMiB * 1024 * 1024
+
+type FunctionResult = {operationId: string} | {applied: true; restartRequired: boolean}
 
 export function FunctionsPage() {
   const { projectId = '' } = useParams()
+  const cluster = projectId.startsWith('ha.')
+  const maxArchiveMiB = cluster ? 1 : 25
+  const maxArchiveBytes = maxArchiveMiB * 1024 * 1024
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
@@ -56,6 +60,14 @@ export function FunctionsPage() {
     handledTerminalOperation.current = activeOperationId
     if (current.status === 'SUCCEEDED') void queryClient.invalidateQueries({ queryKey: ['project-functions', projectId] })
   }, [activeOperationId, operation.data, projectId, queryClient])
+  const accepted = (result: FunctionResult): result is Extract<FunctionResult, {applied: true}> => {
+    if (!('applied' in result)) return false
+    void functions.refetch()
+    if (result.restartRequired) void queryClient.invalidateQueries({ queryKey: ['ha-preflight', 'function-versions', projectId.slice(3)] })
+    setDeployDialogOpen(false)
+    toast.success(result.restartRequired ? 'Selection saved for the next cluster startup' : 'Rollout submitted')
+    return true
+  }
   const trackOperation = (operationId: string, surface: 'dialog' | 'page' = 'page') => {
     handledTerminalOperation.current = null
     setOperationSurface(surface)
@@ -73,19 +85,19 @@ export function FunctionsPage() {
     mutationFn: async () => {
       if (!name.trim() || !archive) throw new Error('Enter a function name and choose a ZIP archive')
       const form = new FormData(); form.append('archive', archive)
-      return apiFetch<{ operationId: string }>(`/api/projects/${projectId}/functions/${encodeURIComponent(name.trim())}/deploy`, { method: 'POST', body: form })
+      return apiFetch<FunctionResult>(`/api/projects/${projectId}/functions/${encodeURIComponent(name.trim())}/deploy`, { method: 'POST', body: form })
     },
-    onSuccess: (result) => { trackOperation(result.operationId, 'dialog'); toast.success(`Deployment queued (${result.operationId})`); setArchive(null); setName('') },
+    onSuccess: (result) => { if (!accepted(result)) { trackOperation(result.operationId, 'dialog'); toast.success(`Deployment queued (${result.operationId})`) }; setArchive(null); setName('') },
     onError: (error) => toast.error(error.message),
   })
   const rollback = useMutation({
-    mutationFn: (functionName: string) => apiFetch<{ operationId: string }>(`/api/projects/${projectId}/functions/${encodeURIComponent(functionName)}/rollback`, { method: 'POST' }),
-    onSuccess: (result) => { trackOperation(result.operationId); toast.success('Rollback queued') },
+    mutationFn: (functionName: string) => apiFetch<FunctionResult>(`/api/projects/${projectId}/functions/${encodeURIComponent(functionName)}/rollback`, { method: 'POST' }),
+    onSuccess: (result) => { if (!accepted(result)) { trackOperation(result.operationId); toast.success('Rollback queued') } },
     onError: (error) => toast.error(error.message),
   })
   const remove = useMutation({
-    mutationFn: (functionName: string) => apiFetch<{ operationId: string }>(`/api/projects/${projectId}/functions/${encodeURIComponent(functionName)}`, { method: 'DELETE', body: JSON.stringify({ confirmation: functionName }) }),
-    onSuccess: (result) => { trackOperation(result.operationId); toast.success('Function deletion queued'); setDeleteName(null) },
+    mutationFn: (functionName: string) => apiFetch<FunctionResult>(`/api/projects/${projectId}/functions/${encodeURIComponent(functionName)}`, { method: 'DELETE', body: JSON.stringify({ confirmation: functionName }) }),
+    onSuccess: (result) => { if (!accepted(result)) { trackOperation(result.operationId); toast.success('Function deletion queued') }; setDeleteName(null) },
     onError: (error) => toast.error(error.message),
   })
   const clearArchive = () => {
@@ -112,6 +124,8 @@ export function FunctionsPage() {
   const deploymentStatusVisible = upload.isPending || (activeOperationId !== null && operationSurface === 'dialog')
   return <main className="page functions-page" data-testid="functions-page" data-density="dashboard">
     <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="Run server-side logic close to your users." actions={<Button onClick={() => openDeploymentDialog()} disabled={!enabled || operationInProgress}><Upload />Deploy a new function</Button>} />
+    {/^ha\.[a-f0-9]{32}$/.test(projectId) && <FunctionVersions serverId={projectId.slice(3)} disabled={operationInProgress || upload.isPending || rollback.isPending || remove.isPending} />}
+    {projectId.startsWith('ha.') && <p>ZIP with index.ts and up to 15 TypeScript modules · 16 KiB total</p>}
     {!enabled && <Alert>Enable the Functions service in Project Settings before deploying code.</Alert>}
     {activeOperationId && operationSurface === 'page' && <FunctionOperationStatus operationId={activeOperationId} operation={operation.data} isLoading={operation.isLoading} />}
     <Card className="functions-list-card">
@@ -133,7 +147,7 @@ export function FunctionsPage() {
             <div className="grid gap-3">
               <div className="grid gap-1">
                 <Label htmlFor="function-archive">Function ZIP file</Label>
-                <p id="function-archive-help" className="text-xs text-muted-foreground">Maximum {maxArchiveMiB} MiB. Include <code>index.ts</code> at the root or in the requested function directory.</p>
+                <p id="function-archive-help" className="text-xs text-muted-foreground">{cluster ? '16 KiB of TypeScript source.' : <>Maximum {maxArchiveMiB} MiB.</>} Include <code>index.ts</code> at the root or in the requested function directory.</p>
               </div>
               <Input ref={archiveInputRef} id="function-archive" className="sr-only" type="file" accept=".zip,application/zip" aria-invalid={Boolean(archiveError)} aria-describedby={archiveError ? 'function-archive-help function-archive-error' : 'function-archive-help'} onChange={selectArchive} />
               {archiveError && <p id="function-archive-error" role="alert" className="text-sm text-destructive">{archiveError}</p>}
@@ -171,9 +185,10 @@ function FunctionOperationStatus({ operationId, operation, isLoading }: { operat
 
 function FunctionDeploymentStatus({ operation, isLoading }: { operation?: Operation; isLoading: boolean }) {
   const status = operation?.status ?? 'QUEUED'
-  const failed = status === 'FAILED' || status === 'ROLLED_BACK'
+  const cancelled = status === 'CANCELLED'
+  const failed = status === 'FAILED' || status === 'ROLLED_BACK' || cancelled
   const succeeded = status === 'SUCCEEDED'
-  const title = succeeded ? 'Deployment complete' : failed ? 'Deployment failed' : isLoading ? 'Loading deployment status' : 'Deployment in progress'
+  const title = succeeded ? 'Deployment complete' : cancelled ? 'Deployment cancelled' : failed ? 'Deployment failed' : isLoading ? 'Loading deployment status' : 'Deployment in progress'
   const step = functionStepLabels[operation?.currentStep ?? ''] ?? operation?.currentStep ?? 'Waiting for deployment to begin'
   return <div className="grid gap-4 rounded-lg border border-border bg-muted/20 p-4" role="status">
     <div className="flex items-start gap-3"><span className={`mt-0.5 grid size-7 place-items-center rounded-full ${failed ? 'bg-destructive/15 text-destructive' : succeeded ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'}`}>{failed ? <AlertTriangle className="size-4" /> : succeeded ? <Check className="size-4" /> : <LoaderCircle className="size-4 animate-spin" />}</span><div className="min-w-0 flex-1"><p className="text-sm font-medium">{title}</p><p className="mt-1 text-xs text-muted-foreground">{step}</p></div><Badge variant={failed ? 'destructive' : succeeded ? 'default' : 'outline'}>{status}</Badge></div>

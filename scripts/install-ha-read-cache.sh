@@ -5,7 +5,7 @@ set +x
 usage() {
   cat <<'HELP'
 Usage: install-ha-read-cache.sh start --server-id ID --seat a|b|c
-         --relation TABLE --secrets-dir PATH [--ttl 2s] [--commerce on|off] [--batch on|off] [--read-pool on|off] [--issuer ISS] [--audience AUD]
+         --relation TABLE --secrets-dir PATH [--ttl 2s] [--commerce on|off] [--batch on|off] [--read-pool on|off] [--p6 on|off] [--issuer ISS] [--audience AUD]
        install-ha-read-cache.sh stop --server-id ID --seat a|b|c
 
 TTL must be 1s through 30s.
@@ -21,7 +21,7 @@ case ${1-} in
   start|stop) action=$1; shift ;;
   *) usage >&2; exit 1 ;;
 esac
-server='' seat='' relation='' secrets='' ttl=2s commerce=off batch=off readpool=off issuer='' audience=''
+server='' seat='' relation='' secrets='' ttl=2s commerce=off batch=off readpool=off p6=off issuer='' audience=''
 seen=' '
 while (( $# )); do
   [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die 'missing option value'
@@ -34,6 +34,7 @@ while (( $# )); do
     start:--secrets-dir) secrets=$2 ;;
     start:--read-pool) readpool=$2 ;;
     start:--batch) batch=$2 ;;
+    start:--p6) p6=$2 ;;
     start:--commerce) commerce=$2 ;;
     start:--ttl) ttl=$2 ;;
     start:--issuer) issuer=$2 ;;
@@ -44,6 +45,7 @@ while (( $# )); do
 done
 [[ $server =~ ^[0-9a-f]{32}$ && $seat =~ ^[abc]$ ]] || die 'invalid HA server ID or seat'
 [[ $commerce == off || ( $commerce == on && $relation == sbi_products ) ]] || die 'invalid commerce mode or relation'
+[[ $p6 == off || ( $p6 == on && $commerce == on ) ]] || die 'P6 requires commerce mode'
 network="sbi-ha-$server"
 alias="read-cache-$seat"
 name="$network-$alias"
@@ -96,7 +98,7 @@ id=$(docker run --detach --pull=never --name "$name" --label "$owner=$name" \
   --network "$network_id" --network-alias "$alias" \
   --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 10001:10001 \
   --restart=unless-stopped --log-driver=local --log-opt=max-size=1m --log-opt=max-file=2 \
-  "${mounts[@]}" --env "CACHE_COMMERCE=$commerce" --env "CACHE_NAMESPACE=$server" --env "CACHE_RELATION=$relation" \
+  "${mounts[@]}" --env "CACHE_COMMERCE=$commerce" --env "CACHE_P6=$p6" --env "CACHE_NAMESPACE=$server" --env "CACHE_RELATION=$relation" \
   --env "CACHE_ORIGIN=http://managed-gateway-$seat:8080" --env "CACHE_TTL=$ttl" \
   --env "CACHE_ISSUER=$issuer" --env "CACHE_AUDIENCE=$audience" \
   --env CACHE_REDIS_FILE=/run/cache/redis-url --env CACHE_DATABASE_FILE=/run/cache/database-url \

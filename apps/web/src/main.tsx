@@ -8,7 +8,7 @@ import { createAppRouter } from './app/router'
 import './styles.css'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1 } } })
-const router = createAppRouter(queryClient)
+const router = createAppRouter()
 document.documentElement.classList.add('dark')
 
 createRoot(document.getElementById('root')!).render(

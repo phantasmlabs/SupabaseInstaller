@@ -1,0 +1,106 @@
+{
+  "samples": [
+    {
+      "n": 12,
+      "sec": 4.01,
+      "ok": 7288,
+      "bad": 0,
+      "rps": 1817.7,
+      "writes": 1467,
+      "p95": 13.8,
+      "p99": 20.2,
+      "cpu": 87.4,
+      "errors": {}
+    },
+    {
+      "n": 96,
+      "sec": 20.03,
+      "ok": 31866,
+      "bad": 0,
+      "rps": 1590.6,
+      "writes": 6478,
+      "p95": 221.7,
+      "p99": 389.1,
+      "cpu": 90.6,
+      "errors": {}
+    },
+    {
+      "n": 192,
+      "sec": 20.08,
+      "ok": 38278,
+      "bad": 0,
+      "rps": 1905.8,
+      "writes": 7712,
+      "p95": 501.2,
+      "p99": 1018.4,
+      "cpu": 99.4,
+      "errors": {}
+    },
+    {
+      "n": 384,
+      "sec": 20.2,
+      "ok": 37881,
+      "bad": 39,
+      "rps": 1875.2,
+      "writes": 7530,
+      "p95": 1062.7,
+      "p99": 2210.6,
+      "cpu": 99.3,
+      "errors": {
+        "1/504/PGRST003": 12,
+        "2/504/PGRST003": 13,
+        "0/504/PGRST003": 14
+      }
+    },
+    {
+      "n": 768,
+      "sec": 15.42,
+      "ok": 26134,
+      "bad": 67,
+      "rps": 1695.1,
+      "writes": 5281,
+      "p95": 1811,
+      "p99": 3127,
+      "cpu": 98.7,
+      "errors": {
+        "1/504/PGRST003": 29,
+        "2/504/PGRST003": 9,
+        "0/504/PGRST003": 29
+      }
+    },
+    {
+      "n": 1536,
+      "sec": 12.71,
+      "ok": 20942,
+      "bad": 285,
+      "rps": 1648,
+      "writes": 4234,
+      "p95": 2787.2,
+      "p99": 3998.7,
+      "cpu": 97.8,
+      "errors": {
+        "1/504/PGRST003": 90,
+        "2/504/PGRST003": 56,
+        "0/504/PGRST003": 138,
+        "TimeoutError": 1
+      }
+    },
+    {
+      "n": 12,
+      "sec": 8,
+      "ok": 15537,
+      "bad": 0,
+      "rps": 1941,
+      "writes": 3130,
+      "p95": 11,
+      "p99": 14.5,
+      "cpu": 98.3,
+      "errors": {}
+    }
+  ],
+  "orders": 35832,
+  "stockDecrease": 35832,
+  "amountMismatches": 0,
+  "preview": true,
+  "description": "shop-private REST on A, latency in ms for successful requests, errors indexed by 0 product/1 order/2 purchase"
+}

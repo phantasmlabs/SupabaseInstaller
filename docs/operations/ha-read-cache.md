@@ -181,3 +181,46 @@ DROP ROLE sbi_cache_queue;
 3. 在 P3 的缓存安装命令追加 `--read-pool on`，原 `--commerce on --batch on` 保留。受管 HTTP 读回源仅使用本席，动态调整在途上限（初始 24，16–40），队列最多 640，等待最多 1 秒。直连订单池单独限 640 个请求，优先选择在途较少的健康备库。每次在同一个只读事务中切换角色、设置请求身份、检查备库新鲜度并读取本人最近 10 单。短时拒绝时可尝试其他备库，总预算 1 秒、最多 3 次。没有合格备库时拒绝冷读。缓存仍遵循短 TTL 和异步失效，要求强一致时不要使用 eventual。
 4. 该模式每批下单最多 24 笔，写队列最多 512 笔，等待上限仍为 1 秒。商品仅针对明确的 PT503 备库拒绝且没有 Retry-After 的合格 GET 尝试有限恢复，不重放写入。关注 `limits.read.queue_full/queue_timeout`、`replicas` 下各备库的 active、wait_us、query_us、failed 和 cooldown，以及 batch.rejected、batch.failed。累计时间须按窗口差值除以调用数。自动伸缩另见[配置说明](ha-autoscale.md)。
 5. 回退时摘流并去掉 `--read-pool on`，重新创建代理，不挂载订单 DSN。恢复 P3 的 PostgREST 路径和原有写队列上限。确认无在用连接后可撤销账号角色。独立写库的[分片实验](commerce-shard-lab.md)与这一主备部署分开运行。
+
+## V2 P6 商城缓存与预算（默认关闭）
+
+保持原有 Commerce 表结构和事件队列。重建包含 P6 代码的代理镜像，先在隔离环境验证。沿用上面的 P4 安装命令及私网、只读凭据和 TLS 要求，额外传入 `--p6 on`。直接运行容器时对应 `CACHE_P6=on`。必须同时启用 `--commerce on`。各席配置相同的项目 ID、JWT 验证策略和 Redis，Redis 账号仅对本项目键开放 GET、SET 及 EVAL。先摘流一席再更换，核对 ready 和指标后恢复。回退按同样流程去掉开关，原有键与 P6 租约键分开，无需清理 Redis。
+
+- 商品列表先查本席内存。未命中时通过 Redis 单键 Lua 脚本读取签名页或取得 125 ms 的随机租约。其他席短暂退避并等待结果，超出等待预算会自行读取。租约过期、丢失或被替换后，旧持有者不能覆盖新页。Redis 异常时退回本机路径，短暂离线不会取消数据库新鲜度校验。该机制减少并发回源，无法保证每次冷读全局只调用一次。
+- 只有固定策略下完整 Bearer 摘要相同的成功校验才可在同一 Unix 秒复用。商品数据仍须是所有已授权用户可见的公共表示。订单数据不会写入 Redis，按用户及会话摘要在本席最多保留两份。写入回执发出前先摘除本席相关缓存。跨席通过原有提交事件更新库存和失效订单。正在合并的订单请求被提交事件打断后可合并补读一次。读入口仍是最终一致性，不承诺立即读到自己的写入。
+- 启用 `--read-pool on` 时，每席每备库最多 2 个订单连接，三席合计每备库最多 6 个。连接繁忙时每次可发送最多 8 个已排队的读事务，每个事务单独设置角色、JWT claims、校验备库及执行 Sync。每席订单在途上限 640。商品读网关严重过载时下调许可并限制新排队请求，恢复后分步增加，最高 40。只有明确表示备库不新鲜的合格商品 GET 可有限重试。
+- 同时启用 `--batch on` 和 `--read-pool on` 时，每席下单连接由 3 个减至 2 个，每批上限从 24 调整为 32，队列仍限 512。最多同时处理 64 笔批内请求，原为 72。按最早进入队列的时间计算剩余合并窗口。写入回执丢失时不主动重试。连接预算另需计入 PostgREST、监听程序和管理预留。
+- 观察 peer_merged、peer_timeout、redis_errors、order_merged、order_invalidations、replicas 各节点的 flushes 和 pipelined、limits.read 的排队与拒绝，以及 batch 的 queue_us、sql_us、failed、rejected。指标为累计值，应对比采样差值。实测见 [P6 商城对照报告](../superpowers/specs/2026-12-16-v2-p6.md)。
+
+### P6 单主订单失效合并
+
+适用于已安装 P2/P3 的**非分区商城实验库**，单独显式开启。只改商城 SQL 即可，P6 代理无需增加数据库连接。保持原有同步复制、按 SKU 扣库存、UUID 幂等校验和事件消费协议。普通 Supabase 项目以及按用户哈希分区的实验库不使用此脚本。
+
+先摘流并停用相关代理，沿用已有 listener 角色。在仓库根目录操作，psql 须连接专用实验主库并使用 supabase_admin。安装会对两张业务表短暂加锁。先按实际环境设置 listener。
+
+```sh
+psql -X -v sbi_commerce_lab=on -v listener="$listener" -v p6_bulk=on -f scripts/ha-lab/commerce-p2.sql
+psql -X -f scripts/ha-lab/commerce-p3-check.sql
+psql -X -f scripts/ha-lab/commerce-p6/check-bulk.sql
+```
+
+检查通过后重启原代理并确认 ready。回退时再次摘流，改为 `-v p6_bulk=off` 重跑第一条命令和 P3 检查，然后恢复流量。不传 p6_bulk 也使用逐行失效。切换前后保留已安装的批量下单 RPC，不执行 P2 卸载。切换到分区实验前必须回退。
+
+新订单按一次 INSERT 的实际新增行合并，去重买家 UUID 后将一条消息写入原有事务队列。重复订单未新增时不产生该事件。不同事务通过事务号分桶，同一用户并发下单不再必然争用一行。不同事件碰撞或一次新增超过 256 行时保守清空订单缓存。更新、删除仍使用行触发器，库存仍按商品记录。聚合只用于失效通知，不合并订单数据或不同用户的授权。事件消费批次过大或监听异常仍会停止使用不可信缓存。
+
+### P6 库存事件与同步提交
+
+仅用于上一节的非分区商城实验库。重建缓存代理后，P6 且启用受保护批量写入时，上一批不足 6 笔保持 2 ms 窗口，6 至 11 笔为 3 ms，12 笔以上为 4 ms。已排队时间抵扣窗口，满 32 笔即提交。原有连接、队列、请求超时和写入不重放约束不变。P6 的商品 GET 只在识别出明确的新鲜度 PT503 时有限重试，接受没有 Retry-After 或仅一个值为 0 的响应。仍不自动重放带正等待时间、日期或歧义提示的响应。
+
+库存合并是单独的 SQL 选项，默认关闭。先停止代理，按上节设置 listener，在专用主库执行以下命令。
+
+```sh
+psql -X -v sbi_commerce_lab=on -v listener="$listener" -v p6_bulk=on -v p6_stock=on -f scripts/ha-lab/commerce-p2.sql
+psql -X -f scripts/ha-lab/commerce-p3-check.sql
+psql -X -f scripts/ha-lab/commerce-p6/check-bulk.sql
+psql -X -f scripts/ha-lab/commerce-p6/check-stock.sql
+```
+
+库存变动只将受影响的商品 ID 写入同一事务的持久队列。串行消费时，通过只向原有无登录队列角色授权的 id、stock 两列视图，从主库同一快照读取最新库存，避免延后处理的旧事件覆盖新值。商品字段必须与实验库的六列结构匹配。非库存字段变化、ID 变化、队列冲突或超过 256 行均采用整页失效。检查通过后重启代理，确认 ready。回退库存合并时停止代理，以 p6_bulk=on、p6_stock=off 重跑安装和前两项检查。切换时未处理的库存标记统一转成商品缓存重置，保留待消费的订单失效事件。
+
+以上优化不调整 synchronous_commit、fsync、full_page_writes、同步备库名单或 256 KiB 回放保护阈值。异步读取仍是最终一致性，要求写后立即可见的请求应走写主。详见 [WAL 复测](../superpowers/specs/2026-12-16-v2-p6-wal.md)。

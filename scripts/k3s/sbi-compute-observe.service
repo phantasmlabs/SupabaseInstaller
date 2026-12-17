@@ -1,0 +1,27 @@
+[Unit]
+Description=Supabase K3s capacity observer (read only)
+After=k3s.service
+Wants=k3s.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/sbi/compute-observe
+EnvironmentFile=/etc/sbi/compute-observe.env
+Environment=HOME=/run/sbi-compute-observe
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+RuntimeDirectory=sbi-compute-observe
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/compute-observe/compute.py observe-run --cluster-uid ${CLUSTER_UID} --namespace shop-private --name shop --kubeconfig /etc/rancher/k3s/k3s.yaml --interval 10
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

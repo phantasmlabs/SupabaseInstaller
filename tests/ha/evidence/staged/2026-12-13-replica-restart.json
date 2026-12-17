@@ -1,0 +1,116 @@
+{
+  "authUIDReadsClaimsWithoutGoTrue": false,
+  "bootstrapPolicy": "strict_sync",
+  "bootstrapSQL": {
+    "97-_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+    "98-webhooks.sql": "b584aaaa0c393f27218f81e01e76e1d07d42f947083249adcd6097ad471cde62",
+    "99-jwt.sql": "1cc94a4f16f6e2932b383cd68e211a96bcae298437ca4120d8a5106396c58465",
+    "99-logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+    "99-pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+    "99-realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88"
+  },
+  "cleaned": true,
+  "configSHA256": "dbd46878e58ea9a1ac83925c237a161925f1128198cbdf0f49b838b6ebd191e5",
+  "confirmedRows": 2,
+  "etcd": "3.6.10",
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f"
+  },
+  "independentVolumes": 9,
+  "observations": [
+    {
+      "event": "three etcd members available"
+    },
+    {
+      "event": "one Supabase bootstrap completed"
+    },
+    {
+      "event": "Patroni adopted the seeded cluster"
+    },
+    {
+      "event": "independent physical replicas streaming"
+    },
+    {
+      "event": "two write routes healthy"
+    },
+    {
+      "confirmedRows": 1,
+      "event": "first acknowledged row on both replicas",
+      "writer": "pg-a"
+    },
+    {
+      "confirmedRows": 2,
+      "event": "second write acknowledged with one standby stopped",
+      "stopped": "pg-c",
+      "synchronousStandby": "pg-b"
+    },
+    {
+      "confirmedRows": 2,
+      "event": "staged database bootstrap and replica restart verified",
+      "independentVolumes": 9,
+      "replicas": [
+        "pg-b",
+        "pg-c"
+      ],
+      "restartedReplica": "pg-c",
+      "routes": [
+        "writer-a",
+        "writer-b"
+      ],
+      "sameSystemID": true,
+      "sameVolumesAfterRestart": true,
+      "strictSyncAfterRestart": true,
+      "synchronousStandby": "pg-b",
+      "writer": "pg-a"
+    }
+  ],
+  "patroni": "4.1.0",
+  "replicas": [
+    "pg-b",
+    "pg-c"
+  ],
+  "restartedReplica": "pg-c",
+  "routes": [
+    "writer-a",
+    "writer-b"
+  ],
+  "run": "sbi-ha-c9928800ef541b12c3211e7c0463535f",
+  "sameSystemID": true,
+  "sameVolumesAfterRestart": true,
+  "scope": "single-engine-arm64-lab",
+  "staging": {
+    "artifactSHA256": [
+      "6b852a5e23c253ff488d3e0c8ef0fd33efc2108c63afb0ff8e77a0522a8666c3",
+      "74765474b967f1319cb6dce72d2e0730ea9e533310b8ba48a761e5fb6c448d72",
+      "352bc2760ceb559d9f66c1eff5407ea6e358e977f6ae76c458e7666bff984a1d"
+    ],
+    "attempt": "2aa0f1ffcc74eb7b4942cdfd1c46a1bb",
+    "elapsedMs": 38961,
+    "interruptedAfterSeed": true,
+    "interruptedSystemID": "7718522746502447143",
+    "released": true,
+    "reservation": "c9928800ef541b12c3211e7c0463535f",
+    "rollbackEmpty": true,
+    "verifiedBeforeEachStart": true
+  },
+  "startedAtUTC": "2026-12-12T20:50:22Z",
+  "strictSyncAfterRestart": true,
+  "synchronousStandby": "pg-b",
+  "systemID": "7718522774583861288",
+  "writer": "pg-a",
+  "writes": [
+    {
+      "elapsedMs": 53,
+      "id": 1,
+      "path": "writer-a",
+      "stage": "staged strict bootstrap"
+    },
+    {
+      "elapsedMs": 38,
+      "id": 2,
+      "path": "writer-b",
+      "stage": "staged standby offline"
+    }
+  ]
+}

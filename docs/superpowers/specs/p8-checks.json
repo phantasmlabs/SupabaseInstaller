@@ -1,0 +1,57 @@
+{
+  "checks": {
+    "bootstrap-simulation": {
+      "elapsed_s": 4.516,
+      "exit_code": 0
+    },
+    "budget-simulation": {
+      "elapsed_s": 0.158,
+      "exit_code": 0
+    },
+    "cache-installer": {
+      "elapsed_s": 0.609,
+      "exit_code": 0
+    },
+    "ecs-simulation": {
+      "elapsed_s": 0.112,
+      "exit_code": 0
+    },
+    "go": {
+      "elapsed_s": 2.23,
+      "exit_code": 0
+    },
+    "ha-guards": {
+      "elapsed_s": 2.796,
+      "exit_code": 0
+    },
+    "k3s": {
+      "elapsed_s": 4.81,
+      "exit_code": 0
+    },
+    "manager-installer": {
+      "elapsed_s": 4.258,
+      "exit_code": 0
+    },
+    "node-installer": {
+      "elapsed_s": 22.16,
+      "exit_code": 0
+    },
+    "schema-rollback": {
+      "elapsed_s": 3.453,
+      "exit_code": 0
+    },
+    "vet": {
+      "elapsed_s": 0.549,
+      "exit_code": 0
+    },
+    "web": {
+      "elapsed_s": 63.942,
+      "exit_code": 0
+    },
+    "web-types": {
+      "elapsed_s": 1.761,
+      "exit_code": 0
+    }
+  },
+  "status": "passed"
+}

@@ -28,6 +28,7 @@ func (c *Client) BackupCapabilities(ctx context.Context) (enabled, localPoints b
 }
 
 type BackupFeatures struct {
+	RestoreCopy         bool
 	Enabled             bool
 	LocalPoints         bool
 	StorageCoordination bool
@@ -45,6 +46,7 @@ func (c *Client) BackupFeatures(ctx context.Context) (BackupFeatures, error) {
 		return BackupFeatures{}, contracts.ErrBackupInvalid
 	}
 	features := BackupFeatures{Enabled: string(fields["enabled"]) == "true"}
+	features.RestoreCopy = features.Enabled && string(fields["restoreCopy"]) == "true"
 	features.LocalPoints = features.Enabled && string(fields["localPoints"]) == "true"
 	features.StorageCoordination = features.LocalPoints && string(fields["storageCoordination"]) == "true"
 	return features, nil
@@ -133,4 +135,13 @@ func (c *Client) DatabaseBackup(ctx context.Context, req contracts.DatabaseBacku
 		return contracts.DatabaseBackup{}, contracts.ErrBackupInvalid
 	}
 	return b, nil
+}
+
+func (c *Client) RestoreCopy(ctx context.Context, req contracts.DatabaseBackupRequest) (string, error) {
+	body, e := c.backupPayload(ctx, "/internal/v1/backups/restore-copy", &req)
+	var out struct{ Copy string }
+	if e != nil || json.Unmarshal(body, &out) != nil || !contracts.ValidBackupID(out.Copy) {
+		return "", contracts.ErrBackupInvalid
+	}
+	return out.Copy, nil
 }

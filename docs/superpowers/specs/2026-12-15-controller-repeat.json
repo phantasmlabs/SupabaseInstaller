@@ -1,0 +1,189 @@
+{
+  "scope": "sbi-ha-9a15d5548b74ae9eee0141ff41384177",
+  "observations": [
+    {
+      "event": "three etcd members available"
+    },
+    {
+      "event": "three resident Patroni processes, strict synchronous B",
+      "pids": {
+        "pg-a": 1065,
+        "pg-b": 1390,
+        "pg-c": 1678
+      }
+    },
+    {
+      "event": "three resident node Agents authenticated by mTLS",
+      "pids": {
+        "pg-a": 281,
+        "pg-b": 118,
+        "pg-c": 106
+      }
+    },
+    {
+      "event": "production provisioner controller armed before network loss",
+      "pid": 232
+    },
+    {
+      "event": "A delivered event 11, all three Agents and Patroni daemons ready, witness armed"
+    },
+    {
+      "event": "witness confirmed old primary demotion",
+      "state": "stopped",
+      "elapsedMs": 19873
+    },
+    {
+      "event": "B promoted through pre_promote with C synchronous",
+      "reservation": 88,
+      "pids": {
+        "pg-a": 1065,
+        "pg-b": 1390,
+        "pg-c": 1678
+      }
+    },
+    {
+      "event": "same B daemon promoted after witnessed isolation",
+      "elapsedMs": 42826,
+      "flush": 84968360,
+      "replay": 84968360,
+      "reservation": 88
+    },
+    {
+      "event": "controller grant delivered",
+      "revision": 91
+    },
+    {
+      "event": "B Agent opened for signed term",
+      "previousTimeline": 2,
+      "timeline": 3,
+      "elapsedMs": 43038
+    },
+    {
+      "event": "B delivered event 21 after gap recovery",
+      "elapsedMs": 50818
+    },
+    {
+      "event": "A rejoined on new PGDATA"
+    },
+    {
+      "event": "fresh A identity authenticated with B still pinned, A write ingress closed"
+    },
+    {
+      "event": "signed renewal verified",
+      "first": "2026-12-15T12:12:58.784691589Z",
+      "renewed": "2026-12-15T12:13:21.391130961Z"
+    },
+    {
+      "event": "same controller renewed grant and was stopped for expiry check",
+      "pid": 232
+    }
+  ],
+  "realtime": {
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "agentAdmission": [
+      {
+        "reachableSeats": [
+          "a",
+          "b",
+          "c"
+        ],
+        "active": "a"
+      },
+      {
+        "reachableSeats": [
+          "b",
+          "c"
+        ],
+        "active": null
+      },
+      {
+        "reachableSeats": [
+          "b",
+          "c"
+        ],
+        "active": "b"
+      },
+      {
+        "reachableSeats": [
+          "a",
+          "b",
+          "c"
+        ],
+        "active": "b"
+      },
+      {
+        "reachableSeats": [
+          "a",
+          "b",
+          "c"
+        ],
+        "active": null
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 39200
+    },
+    "standbyEvents": [
+      10,
+      11,
+      15,
+      20,
+      21
+    ],
+    "afterExpiry": {
+      "allClosed": true
+    }
+  },
+  "agents": {
+    "started": {
+      "pg-a": 281,
+      "pg-b": 118,
+      "pg-c": 106
+    },
+    "survivingHeartbeats": [
+      "pg-b",
+      "pg-c"
+    ],
+    "signedHistory": [
+      "pg-b"
+    ],
+    "witnessSignatureVerified": true,
+    "leaseStillOwned": true
+  },
+  "witness": {
+    "demoted": "stopped"
+  },
+  "rejoinedReadOnly": true,
+  "replacement": {
+    "seat": "A",
+    "freshIdentity": true,
+    "agentPid": 122,
+    "allHeartbeats": true,
+    "refusedSQL": true,
+    "leaseOwner": "B"
+  },
+  "cleaned": true
+}

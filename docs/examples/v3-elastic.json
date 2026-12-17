@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "mode": "elastic",
+  "namespace": "lab",
+  "name": "shop",
+  "projectOrigin": "https://app.example.test",
+  "s3Files": "/etc/sbi/shop-s3",
+  "databaseNode": "data-a",
+  "applicationNode": "app-a",
+  "replicaNodes": [
+    "data-b",
+    "data-c"
+  ],
+  "readerNodes": [
+    "read-a",
+    "read-b"
+  ],
+  "readPolicy": {
+    "upRps": 100,
+    "downRps": 20,
+    "upSamples": 2,
+    "downSamples": 5,
+    "cooldown": 60,
+    "maxLagBytes": 1048576
+  }
+}

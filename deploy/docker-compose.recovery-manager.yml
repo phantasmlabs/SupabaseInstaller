@@ -1,0 +1,12 @@
+# Standalone Manager overlay. A cluster can reuse its existing private socket volume.
+services:
+  manager:
+    environment:
+      CLUSTER_PROJECT_SOCKET_DIR: /run/recovery
+    group_add: ["101"]
+    volumes:
+      - recovery-ops:/run/recovery:ro
+volumes:
+  recovery-ops:
+    external: true
+    name: ${RECOVERY_OPS:?}

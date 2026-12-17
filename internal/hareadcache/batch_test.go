@@ -116,3 +116,89 @@ func TestBatchRoleAndTLS(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchP6InvalidateBeforeReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		status  string
+		success bool
+		evict   bool
+	}{
+		{"ok", true, true}, {"unknown", false, true}, {"conflict", true, false}, {"unavailable", true, false},
+	} {
+		c := &Proxy{orders: newOrderCache()}
+		c.orders.slots[orderAlice] = &orderSlot{other: &orderSlot{}}
+		c.orders.slots[orderBob] = &orderSlot{}
+		b := &Batch{ctx: t.Context(), owner: c, p6: true}
+		p := purchase{customer: orderAlice, ctx: t.Context(), queued: time.Now(), result: make(chan string, 1)}
+		b.execute([]purchase{p}, func(context.Context, []string, []int32, []string) ([]string, error) {
+			if !tc.success {
+				return nil, errors.New("lost response")
+			}
+			return []string{tc.status}, nil
+		})
+		if <-p.result != tc.status || (c.orders.slots[orderAlice] == nil) != tc.evict || c.orders.slots[orderBob] == nil || b.calls.Load() != 1 {
+			t.Fatal("incorrect invalidation", tc)
+		}
+	}
+}
+
+func TestBatchP6DrainReadyQueueInOrder(t *testing.T) {
+	b := &Batch{ctx: t.Context(), p6: true, size: 3, input: make(chan purchase, 5), jobs: make(chan []purchase)}
+	for i := range 5 {
+		b.input <- purchase{sku: int32(i), queued: time.Now().Add(-batchWindow)}
+	}
+	go b.assemble()
+	var next int32
+	for _, want := range []int{3, 2} {
+		select {
+		case group := <-b.jobs:
+			if len(group) != want {
+				t.Fatal("wrong batch size", len(group))
+			}
+			for _, p := range group {
+				if p.sku != next {
+					t.Fatal("reordered")
+				}
+				next++
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no group")
+		}
+	}
+}
+
+func TestP6WriterBudget(t *testing.T) {
+	for _, tc := range []struct {
+		protected, p6         bool
+		sessions, size, depth int
+	}{
+		{false, false, 3, 64, 256}, {true, false, 3, 24, 512}, {false, true, 3, 64, 256}, {true, true, 2, 32, 512},
+	} {
+		b := batchQueueMode(t.Context(), tc.protected, tc.p6)
+		if b.sessions() != tc.sessions || b.size != tc.size || cap(b.input) != tc.depth {
+			t.Fatalf("wrong budget for %+v", tc)
+		}
+	}
+}
+
+func TestSynchronousBatchWindow(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for _, protected := range []bool{false, true} {
+			b := &Batch{protected: protected, p6: enabled}
+			for _, previous := range []int{0, 5, 6, 11, 12, 32, 0} {
+				want := batchWindow
+				if enabled && protected {
+					switch {
+					case previous >= 12:
+						want += 2 * time.Millisecond
+					case previous >= 6:
+						want += time.Millisecond
+					}
+				}
+				if got := b.window(previous); got != want {
+					t.Fatalf("p6=%v protected=%v previous=%d got=%v want=%v", enabled, protected, previous, got, want)
+				}
+			}
+		}
+	}
+}

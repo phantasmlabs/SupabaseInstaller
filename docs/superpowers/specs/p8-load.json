@@ -1,0 +1,23 @@
+{
+  "duration_s": 120,
+  "elapsed_s": 120.41,
+  "writes": {
+    "transactions": 11884,
+    "failed": 0,
+    "clients": 4,
+    "target_tps": 100,
+    "latency_ms": 2.904
+  },
+  "reads": {
+    "transactions": 23738,
+    "failed": 0,
+    "clients": 4,
+    "target_tps": 200,
+    "latency_ms": 0.84
+  },
+  "sync_checks": 21,
+  "verified_orders_per_node": 11885,
+  "scope": "single-host-docker",
+  "cleanup": true,
+  "status": "passed"
+}

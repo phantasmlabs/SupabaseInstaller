@@ -38,3 +38,15 @@ func TestCommerceOverlay(t *testing.T) {
 		}
 	}
 }
+
+func TestCommerceP6OverlaySnapshot(t *testing.T) {
+	c := &Proxy{ready: true, orders: newOrderCache(), stock: map[string]int64{"1": 0, "3": 42}}
+	c.EnableP6()
+	p := &page{Body: []byte(`[{"stock":1},{"stock":2},{"stock":3}]`), IDs: []string{"1", "2", "3"}}
+	p.spans = stockSpans(p.Body, 3)
+	w := httptest.NewRecorder()
+	c.deliver(w, p)
+	if w.Body.String() != `[{"stock":0},{"stock":2},{"stock":42}]` {
+		t.Fatal(w.Body)
+	}
+}

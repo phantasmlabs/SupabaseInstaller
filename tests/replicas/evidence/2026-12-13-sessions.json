@@ -1,0 +1,48 @@
+{
+  "cleaned": true,
+  "gapReadThrough": "PostgREST + original user JWT",
+  "gapReconciled": true,
+  "images": {
+    "postgrest/postgrest:v14.18": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+    "supabase/gotrue:v2.199.0": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+    "supabase/realtime:v2.177.1": "sha256:d7592d8b5dc9dff915ffe4494b32b55cd3e3453f8a60a36ca24e0a97d46b600d",
+    "supabase/storage-api:v1.98.7": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f",
+    "supabase/supavisor:2.10.2": "sha256:f3b520dbbb6cac7963d82a59c853346e69d0fe1d1900128cfe104a1a0b0832cf"
+  },
+  "pool": [
+    {
+      "host": "pool-a",
+      "primary": "db",
+      "session": true,
+      "transaction": true
+    },
+    {
+      "host": "pool-b",
+      "primary": "db",
+      "session": true,
+      "transaction": true
+    },
+    {
+      "host": "pool-b",
+      "primary": "db",
+      "session": true,
+      "transaction": true
+    }
+  ],
+  "scope": "one-engine-synthetic",
+  "subscriptions": [
+    {
+      "delivered": 11,
+      "host": "rt-a",
+      "otherUserHidden": true,
+      "through": "pool-a"
+    },
+    {
+      "delivered": 21,
+      "host": "rt-b",
+      "otherUserHidden": true,
+      "through": "pool-b"
+    }
+  ]
+}

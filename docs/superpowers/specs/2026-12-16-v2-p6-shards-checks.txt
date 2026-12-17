@@ -1,0 +1,157 @@
+pg-ab16-b
+43 7.182917ms
+pg-ab16-b
+42 309.809333ms
+42 3.82275ms
+a orders,debit 1|1
+b orders,debit 1|1
+c orders,debit 1|1
+pg-ab16-e
+42 4.578ms
+pg-ab16-e
+43 381.79025ms
+43 3.662917ms
+d orders,debit 1|1
+e orders,debit 1|1
+f orders,debit 1|1
+sbi_orders?order=placed_at.desc&limit=10 10
+sbi_products?category=eq.42&order=id&limit=12&offset=0 12
+sbi_products?category=eq.43&order=id&limit=12&offset=0 12
+148 29
+77 4 -> 149 29
+78 4
+sbi_orders?order=placed_at.desc&limit=10 10
+sbi_products?category=eq.42&order=id&limit=12&offset=0 12
+sbi_products?category=eq.43&order=id&limit=12&offset=0 12
+149 29
+78 4
+Wed Dec 16 04:36:51 UTC 2026
+MemAvailable:    4078880 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.06 avg300=1.61 total=17438380
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:37:11 UTC 2026
+MemAvailable:    3579768 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.04 avg300=1.50 total=17438380
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:37:31 UTC 2026
+MemAvailable:    3254712 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.02 avg300=1.40 total=17438381
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:37:51 UTC 2026
+MemAvailable:    2986192 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.01 avg300=1.30 total=17438381
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:38:12 UTC 2026
+MemAvailable:    3851736 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.01 avg300=1.21 total=17438381
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:38:32 UTC 2026
+MemAvailable:    3482776 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=1.13 total=17438381
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:38:52 UTC 2026
+MemAvailable:    3100880 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=1.05 total=17438381
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:39:12 UTC 2026
+MemAvailable:    2806452 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=0.98 total=17438381
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:39:32 UTC 2026
+MemAvailable:    3834320 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=0.91 total=17438382
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:39:52 UTC 2026
+MemAvailable:    3364616 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=0.85 total=17438382
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:40:13 UTC 2026
+MemAvailable:    3151924 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=0.79 total=17438382
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:40:33 UTC 2026
+MemAvailable:    2635912 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=0.73 total=17438382
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false
+Wed Dec 16 04:40:53 UTC 2026
+MemAvailable:    2997016 kB
+SwapFree:        1019768 kB
+full avg10=0.00 avg60=0.00 avg300=0.68 total=17438384
+/pg-ab16-a false
+/pg-ab16-b false
+/pg-ab16-c false
+/pg-ab16-d false
+/pg-ab16-e false
+/pg-ab16-f false

@@ -1,0 +1,150 @@
+package httpapi
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"mime/multipart"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"supabase-manager/apps/manager/internal/hapreflight"
+	"supabase-manager/apps/manager/internal/secrets"
+	"supabase-manager/internal/contracts"
+	"testing"
+	"time"
+)
+
+func TestClusterProjectUpload(t *testing.T) {
+	for _, tc := range []struct {
+		paths []string
+		valid bool
+	}{
+		{[]string{"index.ts"}, true}, {[]string{"hello/index.ts", "hello/util.ts"}, true},
+		{[]string{"index.ts", "../lib.ts"}, false}, {[]string{"index.ts", "hello/index.ts"}, false}, {[]string{"lib.ts"}, false},
+	} {
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		part, _ := m.CreateFormFile("archive", "hello.zip")
+		z := zip.NewWriter(part)
+		for _, path := range tc.paths {
+			f, _ := z.Create(path)
+			f.Write([]byte("export default 1"))
+		}
+		z.Close()
+		m.Close()
+		req := httptest.NewRequest("POST", "/", &body)
+		req.Header.Set("Content-Type", m.FormDataContentType())
+		_, err := clusterArchive(httptest.NewRecorder(), req, "hello")
+		if (err == nil) != tc.valid {
+			t.Errorf("%v: %v", tc.paths, err)
+		}
+	}
+}
+
+func TestProjectSocketIsolation(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "sbi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	id := "ha.k3s-" + strings.Repeat("a", 32)
+	l, err := net.Listen("unix", filepath.Join(dir, id+".sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, reply := range []string{id, "wrong"} {
+		go func() {
+			c, e := l.Accept()
+			if e != nil {
+				return
+			}
+			defer c.Close()
+			var cmd clusterCommand
+			if json.NewDecoder(c).Decode(&cmd) != nil || cmd.Project != id || cmd.Action != "backup" {
+				return
+			}
+			json.NewEncoder(c).Encode(clusterReply{Project: reply, OperationID: "job"})
+		}()
+		res, e := runClusterCommand(context.Background(), dir, clusterCommand{Project: id, Action: "backup"})
+		if (e == nil) != (reply == id) || e == nil && res.OperationID != "job" {
+			t.Fatalf("%s: %v", reply, e)
+		}
+	}
+}
+
+type projectFunctionFixture struct {
+	hapreflight.ReservationStore
+	rows      []contracts.HAFunctionVersion
+	encrypted map[string][]byte
+}
+
+func (p *projectFunctionFixture) HAFunctionVersions(context.Context, string) ([]contracts.HAFunctionVersion, error) {
+	return append([]contracts.HAFunctionVersion(nil), p.rows...), nil
+}
+func (p *projectFunctionFixture) StageHAFunction(_ context.Context, id, name, sha string, b []byte) (contracts.HAFunctionVersion, error) {
+	v := contracts.HAFunctionVersion{ServerID: id, Name: name, SHA256: sha, CreatedAt: time.Now()}
+	p.rows = append(p.rows, v)
+	p.encrypted[sha] = b
+	return v, nil
+}
+func (p *projectFunctionFixture) HAFunctionCiphertext(_ context.Context, id, name, sha string) ([]byte, error) {
+	return p.encrypted[sha], nil
+}
+func (p *projectFunctionFixture) SelectHAFunction(_ context.Context, id, name, sha, expected string) error {
+	for _, v := range p.rows {
+		if v.Active && expected != v.SHA256 {
+			return errors.New("unexpected revision")
+		}
+	}
+	for i := range p.rows {
+		p.rows[i].Active = p.rows[i].SHA256 == sha
+	}
+	return nil
+}
+
+func TestProjectFunctionRoundTrip(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	db := &projectFunctionFixture{encrypted: map[string][]byte{}}
+	cipher, _ := secrets.NewCipher(bytes.Repeat([]byte{1}, 32))
+	svc := hapreflight.Reservations{Store: db, Cipher: cipher}
+	call := func(action, source string) []clusterFunction {
+		t.Helper()
+		r, e := managedFunction(t.Context(), svc, id, clusterCommand{Action: action, Name: "ping", Files: map[string]string{"index.ts": source}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return r.Functions
+	}
+	call("deploy", "export default 1")
+	first := call("list", "")[0].Current.SHA256
+	call("deploy", "export default 2")
+	if row := call("list", "")[0]; row.Previous.SHA256 != first || row.Current.SHA256 == first {
+		t.Fatal("release history")
+	}
+	call("rollback", "")
+	if call("list", "")[0].Current.SHA256 != first {
+		t.Fatal("wrong rollback")
+	}
+	call("delete", "")
+	if len(call("list", "")) != 0 {
+		t.Fatal("still active")
+	}
+}
+
+func TestClusterProjectGuards(t *testing.T) {
+	admin, _, _ := newNodeHTTPClient(t)
+	anon := nodeHTTPClient{handler: admin.handler, origin: nodeTestOrigin}
+	path := "/api/projects/ha." + strings.Repeat("c", 32)
+	anon.request(t, "GET", path+"/functions", nil, 401, "UNAUTHENTICATED")
+	bad := admin
+	bad.csrf = "expired"
+	bad.request(t, "POST", path+"/backups", "{}", 403, "INVALID_CSRF")
+	admin.request(t, "POST", path+"/backups", "{}", 503, "CLUSTER_UNAVAILABLE")
+	admin.request(t, "POST", "/api/projects/ha.monitor-prod.shop/backups", "{}", 409, "READ_ONLY")
+}

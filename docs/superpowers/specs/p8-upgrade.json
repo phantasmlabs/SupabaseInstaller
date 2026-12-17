@@ -1,0 +1,111 @@
+{
+  "status": "passed",
+  "cleanup": true,
+  "steps": [
+    {
+      "version": "v1",
+      "digest": "654f78332213587dee98b2af7fa95da91e4fbee85e382f04951ff01d5a39c76f",
+      "rollback": false,
+      "elapsedSeconds": 12.91,
+      "functionHTTP": 200,
+      "verifiedPairs": 3
+    },
+    {
+      "version": "v2",
+      "digest": "bf85f40ac96298ed39bc751ee24799cfdede560393483f3b7969a6bcd47c0254",
+      "rollback": false,
+      "elapsedSeconds": 11.952,
+      "functionHTTP": 200,
+      "verifiedPairs": 3
+    },
+    {
+      "version": "v1",
+      "digest": "654f78332213587dee98b2af7fa95da91e4fbee85e382f04951ff01d5a39c76f",
+      "rollback": true,
+      "elapsedSeconds": 11.712,
+      "functionHTTP": 200,
+      "verifiedPairs": 3
+    },
+    {
+      "version": "broken",
+      "digest": "d7b860756378d7854d929956e358c354ed03e448721f061fcf0a8d5ff5176d04",
+      "rollback": false,
+      "elapsedSeconds": 11.973,
+      "functionHTTP": 503,
+      "verifiedPairs": 3
+    },
+    {
+      "version": "v1",
+      "digest": "654f78332213587dee98b2af7fa95da91e4fbee85e382f04951ff01d5a39c76f",
+      "rollback": true,
+      "elapsedSeconds": 11.99,
+      "functionHTTP": 200,
+      "verifiedPairs": 3
+    },
+    {
+      "version": "v2",
+      "digest": "bf85f40ac96298ed39bc751ee24799cfdede560393483f3b7969a6bcd47c0254",
+      "rollback": true,
+      "elapsedSeconds": 13.228,
+      "functionHTTP": 200,
+      "verifiedPairs": 3
+    },
+    {
+      "version": "v1",
+      "digest": "654f78332213587dee98b2af7fa95da91e4fbee85e382f04951ff01d5a39c76f",
+      "rollback": true,
+      "elapsedSeconds": 11.851,
+      "functionHTTP": 200,
+      "verifiedPairs": 3
+    }
+  ],
+  "k3s": "rancher/k3s:v1.35.2-k3s1",
+  "postgres": "public.ecr.aws/supabase/postgres:17.6.1.156",
+  "keda": "2.19.0",
+  "scope": "docker-single-server",
+  "started": 1797399741,
+  "wrongDigestRejected": true,
+  "businessFailureRecoverySeconds": 11.99,
+  "restTLS": true,
+  "autoscaleReleaseFence": true,
+  "dashboard": {
+    "namespace": "p8up",
+    "application": "shop",
+    "cluster": "13cc4126-4574-4e7d-8f14-929df575b94d",
+    "events": [],
+    "nodes": [
+      {
+        "name": "p8up-k3s",
+        "ready": true,
+        "control": true,
+        "schedulable": true
+      }
+    ],
+    "signal": "hold",
+    "reason": "rollout or controller transition",
+    "pending": 0,
+    "services": [
+      {
+        "role": "rest",
+        "desired": 1,
+        "ready": 1,
+        "managed": true,
+        "rps": 1.153
+      },
+      {
+        "role": "functions",
+        "desired": 1,
+        "ready": 1,
+        "managed": true,
+        "rps": 1.333
+      }
+    ],
+    "connections": {
+      "pool": 4,
+      "budget": 40,
+      "required": 40
+    },
+    "at": 1797399901
+  },
+  "finished": 1797399932
+}

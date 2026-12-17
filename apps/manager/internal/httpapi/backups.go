@@ -57,7 +57,7 @@ func readBackupOptions(body io.Reader) (store.BackupOptions, bool) {
 	return options, err == io.EOF && options.Valid() && (!coordinationSeen || options.Scope == contracts.BackupScopeLocal)
 }
 
-func registerBackups(mux *http.ServeMux, s *backups.Service) {
+func registerBackups(mux *http.ServeMux, s *backups.Service, dir string) {
 	if s == nil {
 		return
 	}
@@ -80,6 +80,18 @@ func registerBackups(mux *http.ServeMux, s *backups.Service) {
 			writeError(w, 503, "BACKUP_UNAVAILABLE", "Database backups are unavailable")
 		}
 	}
+	mux.HandleFunc("POST /api/projects/{id}/backups/{backup}/restore-copy", func(w http.ResponseWriter, r *http.Request) {
+		if !contracts.ValidBackupID(r.PathValue("backup")) || decodeJSON(w, r, &struct{}{}) != nil {
+			writeError(w, 400, "INVALID_REQUEST", "Invalid backup")
+			return
+		}
+		name, e := s.RestoreCopy(r.Context(), r.PathValue("id"), r.PathValue("backup"))
+		if e != nil {
+			writeError(w, 409, "RESTORE_FAILED", "Cannot verify recovery. Check the Provisioner repository before retrying.")
+			return
+		}
+		writeJSON(w, 200, map[string]string{"copy": name})
+	})
 	mux.HandleFunc("GET /api/projects/{id}/backups", func(w http.ResponseWriter, r *http.Request) {
 		list, err := s.List(r.Context(), r.PathValue("id"))
 		if err != nil {
@@ -87,6 +99,7 @@ func registerBackups(mux *http.ServeMux, s *backups.Service) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		list.Recovery = hasRecovery(dir, r.PathValue("id"))
 		writeJSON(w, 200, list)
 	})
 	mux.HandleFunc("POST /api/projects/{id}/backups", func(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,16 @@
 \else
 \set listener sbi_cache_watcher
 \endif
+-- Opt in only on a nonpartitioned P6 fixture. Reapply without this
+-- option before installing the partition experiment.
+\if :{?p6_bulk}
+\else
+\set p6_bulk off
+\endif
+\if :{?p6_stock}
+\else
+\set p6_stock off
+\endif
 \if :{?uninstall}
 \else
 \set uninstall off
@@ -32,6 +42,27 @@ BEGIN
     LOCK TABLE public.sbi_products, public.sbi_orders IN SHARE ROW EXCLUSIVE MODE;
 END
 $guard$;
+DROP TRIGGER IF EXISTS sbi_p6_insert ON public.sbi_orders;
+-- The queue lock also serializes migration with the collector. Never mix
+-- old value-bearing events and new ID-only events across a mode change.
+SET LOCAL sbi.stock_mode = :'p6_stock';
+DO $switch$
+DECLARE inventory regclass := to_regclass('sbi_readcache.p6_inventory');
+BEGIN
+    IF inventory IS NOT NULL AND NOT EXISTS (
+        SELECT FROM pg_class WHERE oid=inventory AND relkind='v' AND relowner=current_user::regrole
+            AND obj_description(oid,'pg_class')='sbi-p6-stock-v1'
+    ) THEN RAISE EXCEPTION 'Unmanaged inventory projection'; END IF;
+    IF (inventory IS NOT NULL OR current_setting('sbi.stock_mode')::boolean) AND to_regclass('sbi_readcache.pending') IS NOT NULL THEN
+        LOCK TABLE sbi_readcache.pending IN SHARE ROW EXCLUSIVE MODE;
+        IF EXISTS (SELECT FROM sbi_readcache.pending WHERE bucket > 0) THEN
+            DELETE FROM sbi_readcache.pending WHERE bucket > 0;
+            INSERT INTO sbi_readcache.pending(bucket,marker) VALUES (1048577,'p');
+        END IF;
+    END IF;
+END
+$switch$;
+DROP VIEW IF EXISTS sbi_readcache.p6_inventory;
 \if :uninstall
 DROP TRIGGER IF EXISTS sbi_p2_orders ON public.sbi_orders;
 DROP TRIGGER IF EXISTS sbi_p2_clear ON public.sbi_orders;
@@ -64,6 +95,18 @@ BEGIN
 END
 $guard$;
 
+-- Switching the invalidation mode on an existing batch installation
+-- must not replace its idempotent public RPC.
+SELECT to_regprocedure('sbi_readcache.buy_batch(text[],integer[],text[])') IS NOT NULL AS keep_batch_rpc \gset
+\if :keep_batch_rpc
+DO $batch$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_proc WHERE oid='sbi_readcache.buy_batch(text[],integer[],text[])'::regprocedure
+                   AND proowner=current_user::regrole AND obj_description(oid,'pg_proc')='sbi-lab-batch-v1')
+    THEN RAISE EXCEPTION 'Unexpected batch RPC'; END IF;
+END
+$batch$;
+\else
 -- One execution plan, one auth check, same guarded stock decrement and
 -- exact price. No row still raises NO_DATA_FOUND. Duplicate IDs roll back
 -- the entire statement. CREATE OR REPLACE retains the RPC owner and ACL.
@@ -79,6 +122,7 @@ BEGIN
         SELECT oid,buyer,sku,price FROM sold RETURNING id INTO STRICT purchased;
     RETURN purchased;
 END $$;
+\endif
 
 -- Bounded, logged queue. A bucket collision promotes the marker to a full
 -- reset, never to the other customer's or product's value. SKIP LOCKED
@@ -101,7 +145,19 @@ DECLARE k int; m text; customer_id uuid;
 BEGIN
     IF TG_TABLE_NAME='sbi_products' THEN
         k := 1048577; m := 'p';
-        IF TG_OP='UPDATE' THEN
+        IF TG_OP='UPDATE' AND TG_LEVEL='STATEMENT' THEN
+            -- One bounded event for an entire sale. Capture IDs only.
+            -- Never publish a stale value from a delayed drain.
+            SELECT CASE WHEN count(*)>256 OR bool_or(
+                     n.id IS NULL OR o.id IS NULL OR n.id<=0 OR n.stock<0 OR
+                     (n.category,n.name,n.price,n.description) IS DISTINCT FROM
+                     (o.category,o.name,o.price,o.description))
+                   THEN 'p' ELSE string_agg('s'||n.id::text,',') END
+              INTO m FROM (SELECT * FROM sbi_after LIMIT 257) n
+              FULL JOIN (SELECT * FROM sbi_before LIMIT 257) o USING (id);
+            IF m IS NULL THEN RETURN NULL; END IF;
+            IF m<>'p' THEN k := 1 + (pg_current_xact_id()::text::bigint & 1048575); END IF;
+        ELSIF TG_OP='UPDATE' THEN
             -- Compare typed fields directly instead of serializing every
             -- description and column name to JSON twice per purchase.
             OLD.stock := NEW.stock;
@@ -110,6 +166,14 @@ BEGIN
                 m := NEW.id::text || ':' || NEW.stock::text;
             END IF;
         END IF;
+    ELSIF TG_OP='INSERT' AND TG_LEVEL='STATEMENT' THEN
+        -- Orders invalidate a session, never assign a value. Different
+        -- transactions for one buyer need not contend for the same key.
+        -- Bound both input work and payload even on a bulk import.
+        SELECT CASE WHEN count(*)>256 THEN 'o' ELSE string_agg(DISTINCT customer::text,',') END
+          INTO m FROM (SELECT customer FROM sbi_inserted LIMIT 257) r;
+        IF m IS NULL THEN RETURN NULL; END IF;
+        k := -1 - (pg_current_xact_id()::text::bigint & 1048575);
     ELSE
         IF TG_OP='INSERT' THEN customer_id:=NEW.customer;
         ELSIF TG_OP='DELETE' THEN customer_id:=OLD.customer;
@@ -130,12 +194,39 @@ BEGIN
 END $$;
 ALTER FUNCTION sbi_readcache.commerce_changed() OWNER TO sbi_cache_queue;
 REVOKE ALL ON FUNCTION sbi_readcache.commerce_changed() FROM PUBLIC;
+\if :p6_stock
+-- Restrict the existing NOLOGIN collector to a two-column projection.
+CREATE VIEW sbi_readcache.p6_inventory AS SELECT id,stock FROM public.sbi_products;
+COMMENT ON VIEW sbi_readcache.p6_inventory IS 'sbi-p6-stock-v1';
+REVOKE ALL ON sbi_readcache.p6_inventory FROM PUBLIC;
+GRANT SELECT ON sbi_readcache.p6_inventory TO sbi_cache_queue;
+CREATE OR REPLACE TRIGGER sbi_cache_update AFTER UPDATE ON public.sbi_products
+    REFERENCING OLD TABLE AS sbi_before NEW TABLE AS sbi_after
+    FOR EACH STATEMENT EXECUTE FUNCTION sbi_readcache.commerce_changed();
+\else
 CREATE OR REPLACE TRIGGER sbi_cache_update AFTER UPDATE ON public.sbi_products
     FOR EACH ROW EXECUTE FUNCTION sbi_readcache.commerce_changed();
+\endif
 CREATE OR REPLACE TRIGGER sbi_cache_reset AFTER INSERT OR DELETE OR TRUNCATE ON public.sbi_products
     FOR EACH STATEMENT EXECUTE FUNCTION sbi_readcache.commerce_changed();
+\if :p6_bulk
+DO $bulk$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_class WHERE oid='public.sbi_orders'::regclass
+                   AND relkind='r' AND NOT relhassubclass) THEN
+        RAISE EXCEPTION 'P6 batch invalidation needs a nonpartitioned fixture';
+    END IF;
+END
+$bulk$;
+CREATE OR REPLACE TRIGGER sbi_p2_orders AFTER UPDATE OR DELETE ON public.sbi_orders
+    FOR EACH ROW EXECUTE FUNCTION sbi_readcache.commerce_changed();
+CREATE TRIGGER sbi_p6_insert AFTER INSERT ON public.sbi_orders
+    REFERENCING NEW TABLE AS sbi_inserted
+    FOR EACH STATEMENT EXECUTE FUNCTION sbi_readcache.commerce_changed();
+\else
 CREATE OR REPLACE TRIGGER sbi_p2_orders AFTER INSERT OR UPDATE OR DELETE ON public.sbi_orders
     FOR EACH ROW EXECUTE FUNCTION sbi_readcache.commerce_changed();
+\endif
 CREATE OR REPLACE TRIGGER sbi_p2_clear AFTER TRUNCATE ON public.sbi_orders
     FOR EACH STATEMENT EXECUTE FUNCTION sbi_readcache.commerce_changed();
 
@@ -157,7 +248,19 @@ BEGIN
         SELECT string_agg(marker,','), min(queued_at), count(*) INTO payload_out, oldest, total FROM removed;
         IF total>0 THEN
             SELECT coalesce(max(seq),0)+1 INTO n FROM sbi_readcache.batches;
-            IF total=2048 OR oldest < clock_timestamp()-interval '1 second' THEN payload_out:='!'; END IF;
+            IF total=2048 OR length(payload_out)-length(replace(payload_out,',',''))>=2047 OR oldest < clock_timestamp()-interval '1 second' THEN payload_out:='!'; END IF;
+            IF strpos(payload_out,'s')>0 THEN
+                -- Collectors are serialized. Re-read all touched IDs in one
+                -- snapshot, including any IDs skipped by an earlier collector.
+                WITH events AS MATERIALIZED (
+                    SELECT DISTINCT v, CASE WHEN left(v,1)='s' THEN substr(v,2)::integer END AS id
+                    FROM unnest(string_to_array(payload_out,',')) v
+                )
+                SELECT string_agg(CASE WHEN e.id IS NULL THEN e.v
+                                       WHEN i.stock IS NULL OR i.stock<0 THEN 'p'
+                                       ELSE e.id::text||':'||i.stock::text END,',')
+                  INTO payload_out FROM events e LEFT JOIN sbi_readcache.p6_inventory i ON i.id=e.id;
+            END IF;
             INSERT INTO sbi_readcache.batches(slot,seq,payload) VALUES (n%128,n,payload_out)
             ON CONFLICT(slot) DO UPDATE SET seq=excluded.seq,payload=excluded.payload;
             IF payload_out='!' THEN RETURN ''; END IF;
@@ -219,7 +322,21 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
             ('public.sbi_orders'::regclass,'sbi_p2_orders',29),
             ('public.sbi_orders'::regclass,'sbi_p2_clear',32)) v(tbl,trig,kind)
         WHERE NOT EXISTS (SELECT FROM pg_trigger t WHERE t.tgrelid=v.tbl AND t.tgname=v.trig
-            AND t.tgtype=v.kind AND t.tgenabled IN ('O','A') AND t.tgqual IS NULL
+            AND (t.tgtype=v.kind OR (
+                v.trig='sbi_cache_update' AND t.tgtype=16 AND t.tgoldtable='sbi_before'
+                AND t.tgnewtable='sbi_after'
+                AND obj_description(to_regclass('sbi_readcache.p6_inventory'),'pg_class')='sbi-p6-stock-v1'
+                AND (SELECT array_agg(attname::text ORDER BY attname) FROM pg_attribute
+                     WHERE attrelid=v.tbl AND attnum>0 AND NOT attisdropped)
+                     = ARRAY['category','description','id','name','price','stock']
+            ) OR (
+                v.trig='sbi_p2_orders' AND t.tgtype=25
+                AND EXISTS (SELECT FROM pg_class o WHERE o.oid=t.tgrelid AND o.relkind='r' AND NOT o.relhassubclass)
+                AND EXISTS (SELECT FROM pg_trigger i WHERE i.tgrelid=t.tgrelid
+                    AND i.tgname='sbi_p6_insert' AND i.tgtype=4 AND i.tgnewtable='sbi_inserted'
+                    AND i.tgenabled IN ('O','A') AND i.tgqual IS NULL AND i.tgnargs=0
+                    AND i.tgattr=''::int2vector AND i.tgfoid=t.tgfoid)))
+            AND t.tgenabled IN ('O','A') AND t.tgqual IS NULL
             AND t.tgattr=''::int2vector AND t.tgnargs=0
             AND t.tgfoid='sbi_readcache.commerce_changed()'::regprocedure))
 $$;

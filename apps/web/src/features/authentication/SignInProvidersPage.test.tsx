@@ -35,6 +35,13 @@ function renderSignInProviders(oauthOverrides: Record<string, unknown> = {}) {
   let googleEnabled = false
   const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
     const path = String(input)
+    if (path.includes('/auth/social/')) {
+      const channel = path.split('/').pop()
+      const settings = init?.method === 'PUT' ? JSON.parse(String(init.body)) : null
+      return Response.json({ mode: settings?.mode, certificatesSet: settings?.mode === 'certificate', gateway: 'ready', appId: settings?.appId ?? '', registered: !!settings, enabled: !!settings?.enabled,
+        projectUrl: 'https://bee.example.test', loginUrl: settings?.enabled ? `https://bee.example.test/auth/v1/authorize?provider=custom%3A${channel}` : '',
+        secretSet: !!settings, callback: `https://login.example.test/${channel}/bee/callback`, revision: settings ? 'rev1' : '' })
+    }
     if (path.endsWith('/session')) return new Response(JSON.stringify({ username: 'admin', mustChangePassword: false, csrfToken: 'csrf-token' }), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration')) return new Response(JSON.stringify(configuration(revision, googleEnabled, oauthOverrides)), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration/auth')) { revision += 1; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'auth-operation', revision }), { headers: { 'Content-Type': 'application/json' } }) }
@@ -46,12 +53,12 @@ function renderSignInProviders(oauthOverrides: Record<string, unknown> = {}) {
   vi.stubGlobal('fetch', fetchMock)
   window.history.pushState({}, '', '/projects/bee/authentication/sign-in-providers')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient)
+  const router = createAppRouter()
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
   return { fetchMock, router }
 }
 
-it('edits JWT expiry from the active Authentication settings', async () => {
+it.each([1, 7200, 604800])('edits JWT expiry to %s from the active Authentication settings', async (seconds) => {
   const { fetchMock, router } = renderSignInProviders()
   const user = userEvent.setup()
 
@@ -59,13 +66,13 @@ it('edits JWT expiry from the active Authentication settings', async () => {
   expect(input).toHaveAttribute('min', '1')
   expect(input).toHaveAttribute('max', '604800')
   await user.clear(input)
-  await user.type(input, '7200')
+  await user.type(input, String(seconds))
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await user.click(screen.getByRole('button', { name: 'Confirm and apply' }))
 
   await waitFor(() => expect(fetchMock.mock.calls.some(([path, init]) => String(path).endsWith('/configuration/auth') && (init as RequestInit).method === 'PATCH')).toBe(true))
   const patchCall = fetchMock.mock.calls.find(([path, init]) => String(path).endsWith('/configuration/auth') && (init as RequestInit).method === 'PATCH')
-  expect(JSON.parse((patchCall?.[1] as RequestInit).body as string).value.jwtExpiry).toBe(7200)
+  expect(JSON.parse((patchCall?.[1] as RequestInit).body as string).value.jwtExpiry).toBe(seconds)
   router.dispose()
 })
 
@@ -121,7 +128,10 @@ it('separates built-in and OAuth provider browsing with the Supabase Cloud tab l
   expect(screen.getByRole('button', { name: /Google.*Disabled/i })).toBeVisible()
 
   await user.click(screen.getByRole('tab', { name: 'Third-Party Auth' }))
-  expect(screen.getByText(/No separate third-party provider configuration/i)).toBeVisible()
+  await user.click(await screen.findByRole('button', { name: /^WeChat/ }))
+  expect(await screen.findByRole('switch', { name: 'Enable WeChat' })).toBeVisible()
+  expect(screen.getByText('Gateway connected')).toBeVisible()
+  expect(screen.getByDisplayValue('https://login.example.test/wechat/bee/callback')).toBeVisible()
   expect(screen.queryByRole('button', { name: /Google.*Disabled/i })).not.toBeInTheDocument()
   router.dispose()
 })
@@ -213,5 +223,61 @@ it('resets provider dirty state after discarding one provider before opening ano
   await user.click(screen.getByRole('button', { name: /Azure.*Disabled/i }))
   await user.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.queryByRole('alertdialog', { name: 'Discard changes?' })).not.toBeInTheDocument()
+  router.dispose()
+})
+
+it('keeps secrets out of the saved form and separates the four social providers', async () => {
+  const { router, fetchMock } = renderSignInProviders()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('tab', { name: 'Third-Party Auth' }))
+  await user.click(await screen.findByRole('button', { name: /^WeChat/ }))
+  await user.click(await screen.findByRole('switch', { name: 'Enable WeChat' }))
+  await user.type(screen.getByPlaceholderText('wx…'), 'wx12345678')
+  await user.type(screen.getByLabelText('AppSecret'), 'sample-secret')
+  await user.click(screen.getByRole('button', { name: 'Save WeChat settings' }))
+  expect(await screen.findByPlaceholderText('Leave blank to keep the current secret')).toHaveValue('')
+  const write = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/auth/social/wechat') && init?.method === 'PUT')
+  expect(JSON.parse(String(write?.[1]?.body))).toMatchObject({ appId: 'wx12345678', enabled: true, appSecret: 'sample-secret' })
+  await user.click(screen.getByText('Connect WeChat to your web app'))
+  await user.click(screen.getByRole('button', { name: 'Copy WeChat login module' }))
+  const snippet = await navigator.clipboard.readText()
+  expect(snippet).toContain('https://bee.example.test')
+  expect(snippet).toContain('custom:wechat')
+  expect(snippet).not.toContain('sample-secret')
+  expect(snippet).not.toContain('wx12345678')
+  for (const name of ['Weibo', 'Alipay', 'Taobao']) {
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('button', { name: new RegExp('^'+name) }))
+    expect(await screen.findByDisplayValue(`https://login.example.test/${name.toLowerCase()}/bee/callback`)).toBeVisible()
+    await user.click(screen.getByText(`Connect ${name} to your web app`))
+    await user.click(screen.getByRole('button', { name: `Copy ${name} login module` }))
+    const module = await navigator.clipboard.readText()
+    expect(module).toContain('custom:' + name.toLowerCase())
+    expect(module).not.toContain('custom:wechat')
+    expect(module).toContain('https://bee.example.test')
+    if (name === 'Alipay') expect(screen.getByLabelText('Alipay public key')).toBeRequired()
+    expect(screen.queryByDisplayValue('sample-secret')).toBeNull()
+  }
+  router.dispose()
+})
+
+it('switches Alipay to certificate mode and submits only certificate verification material', async () => {
+  const { router, fetchMock } = renderSignInProviders()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('tab', { name: 'Third-Party Auth' }))
+  await user.click(await screen.findByRole('button', { name: /^Alipay/ }))
+  await user.type(await screen.findByLabelText('AppID'), '1234567890123456')
+  await user.type(screen.getByLabelText('Application private key'), 'fixture-key')
+  await user.type(screen.getByLabelText('Alipay public key'), 'discard-me')
+  await user.click(screen.getByRole('switch', { name: 'Certificate mode' }))
+  expect(screen.queryByLabelText('Alipay public key')).toBeNull()
+  await user.type(screen.getByLabelText('Application certificate'), 'app')
+  await user.type(screen.getByLabelText('Alipay public certificate'), 'platform')
+  await user.type(screen.getByLabelText('Alipay root certificate bundle'), 'roots')
+  await user.click(screen.getByRole('button', { name: 'Save Alipay settings' }))
+  await waitFor(() => expect(screen.getByLabelText('Application private key')).toHaveValue(''))
+  const write = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/auth/social/alipay') && init?.method === 'PUT')
+  expect(JSON.parse(String(write?.[1]?.body))).toMatchObject({ mode: 'certificate', appCert: 'app', platformCert: 'platform', rootCert: 'roots', publicKey: '' })
+  expect(screen.getByLabelText('Application certificate')).not.toBeRequired()
   router.dispose()
 })

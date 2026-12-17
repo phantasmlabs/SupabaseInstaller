@@ -1,0 +1,77 @@
+{
+  "sqlite": {
+    "stages": [
+      {
+        "stage": "baseline",
+        "version": "v1.34.5+k3s1",
+        "ready": 1,
+        "checkpoint": "before",
+        "http": true,
+        "writable": true,
+        "fresh_lease": true,
+        "elapsed_s": 19.36
+      },
+      {
+        "stage": "upgrade",
+        "version": "v1.35.2+k3s1",
+        "ready": 1,
+        "checkpoint": "before",
+        "http": true,
+        "writable": true,
+        "fresh_lease": true,
+        "elapsed_s": 8.48
+      },
+      {
+        "stage": "rollback",
+        "version": "v1.34.5+k3s1",
+        "ready": 1,
+        "checkpoint": "before",
+        "http": true,
+        "writable": true,
+        "fresh_lease": true,
+        "elapsed_s": 11.22
+      }
+    ],
+    "post_snapshot_write_absent": true,
+    "cleanup": true
+  },
+  "etcd": {
+    "stages": [
+      {
+        "stage": "baseline",
+        "version": "v1.34.5+k3s1",
+        "ready": 3,
+        "checkpoint": "before",
+        "http": true,
+        "writable": true,
+        "fresh_lease": true,
+        "elapsed_s": 79.32
+      },
+      {
+        "stage": "upgrade",
+        "version": "v1.35.2+k3s1",
+        "ready": 3,
+        "checkpoint": "before",
+        "http": true,
+        "writable": true,
+        "fresh_lease": true,
+        "elapsed_s": 41.83
+      },
+      {
+        "stage": "rollback",
+        "version": "v1.34.5+k3s1",
+        "ready": 3,
+        "checkpoint": "before",
+        "http": true,
+        "writable": true,
+        "fresh_lease": true,
+        "elapsed_s": 51.71
+      }
+    ],
+    "post_snapshot_write_absent": true,
+    "cleanup": true
+  },
+  "status": "passed",
+  "cleanup": true,
+  "scope": "single-host-docker"
+}

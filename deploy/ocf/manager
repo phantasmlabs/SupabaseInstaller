@@ -1,0 +1,131 @@
+#!/usr/bin/python3 -I
+"""Pacemaker OCF resource for a single fenced Manager filesystem."""
+import ipaddress
+import xml.etree.ElementTree as ET
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path("/opt/sbi/deploy")
+DATA = Path("/srv/sbi-manager")
+ENV = "/etc/sbi-manager/site.env"
+PROJECT = "sbi-control"
+SERVICES = ("manager", "oauth-gateway", "oauth-gateway-b")
+META = """<?xml version="1.0"?>
+<resource-agent name="manager" version="1.0">
+<version>1.0</version>
+<longdesc lang="en">Single Manager and local OAuth sockets on a fenced, exclusively activated block filesystem. Requires external STONITH.</longdesc>
+<shortdesc lang="en">Relocatable Manager</shortdesc>
+<parameters>
+<parameter name="fs_uuid" required="1" unique="1">
+<longdesc lang="en">UUID of the ext4 or XFS control filesystem</longdesc>
+<shortdesc lang="en">Control filesystem UUID</shortdesc>
+<content type="string"/>
+</parameter>
+</parameters>
+<actions>
+<action name="start" timeout="180s"/>
+<action name="stop" timeout="120s"/>
+<action name="monitor" timeout="20s" interval="10s"/>
+<action name="validate-all" timeout="20s"/>
+<action name="meta-data" timeout="5s"/>
+</actions>
+</resource-agent>"""
+
+
+def run(*args, timeout=10):
+    # Never inherit Compose, Docker endpoint or credential overrides.
+    return subprocess.run(args, check=True, timeout=timeout, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"}).stdout.strip()
+
+
+def compose(*args, timeout=10):
+    cmd = ["docker", "compose", "-p", PROJECT, "--env-file", ENV]
+    for suffix in ("", ".social", ".social-ha", ".grant-quorum", ".manager-site"):
+        cmd.extend(["-f", str(ROOT / ("docker-compose" + suffix + ".yml"))])
+    return run(*cmd, *args, timeout=timeout)
+
+
+def mounted(uuid):
+    row = run("findmnt", "-rn", "--mountpoint", str(DATA), "-o", "UUID,FSTYPE,OPTIONS").split()
+    db = DATA / "manager.db"
+    return (len(row) == 3 and row[0].lower() == uuid.lower() and row[1] in ("ext4", "xfs")
+            and "rw" in row[2].split(",") and not DATA.is_symlink()
+            and db.is_file() and not db.is_symlink() and db.stat().st_size > 0)
+
+
+def status(uuid):
+    ids = compose("ps", "--all", "--quiet", *SERVICES).splitlines()
+    if not ids:
+        return 7
+    states = [json.loads(line) for line in run(
+        "docker", "inspect", "--format", "{{json .State}}", *ids).splitlines()]
+    if len(states) != len(ids):
+        return 1
+    if all(s["Status"] in ("exited","created","dead") for s in states):
+        return 7
+    if len(states)!=3 or not mounted(uuid):
+        return 1
+    return 0 if all(s["Status"]=="running" and s.get("Health",{}).get("Status")=="healthy" for s in states) else 1
+
+
+def safe_cluster():
+    # Pacemaker owns fencing and resource ordering. A quorum check alone
+    # cannot prove that the previous writer has been fenced.
+    summary = ET.fromstring(run("crm_mon", "--one-shot", "--output-as=xml")).find(".//summary")
+    if summary is None:
+        return False
+    dc = summary.find("current_dc")
+    opts = summary.find("cluster_options")
+    return (dc is not None and dc.get("present") == "true" and dc.get("with_quorum") == "true"
+            and opts is not None and opts.get("stonith-enabled") == "true"
+            and opts.get("no-quorum-policy") == "stop" and opts.get("maintenance-mode") != "true")
+
+
+def valid_site():
+    services = json.loads(compose("config", "--format", "json"))["services"]
+    ports = services["manager"].get("ports", [])
+    if len(ports) != 1 or any(services[k].get("restart") != "no" for k in SERVICES):
+        return False
+    port = ports[0]
+    ip = ipaddress.ip_address(port.get("host_ip", "0.0.0.0"))
+    return (port["target"] == 8443 and str(port["published"]) == "8443"
+            and any(ip in ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+
+
+def action(op):
+    if op=="meta-data":
+        print(META)
+        return 0
+    if op not in ("validate-all","monitor","start","stop"):
+        return 3
+    uuid=os.getenv("OCF_RESKEY_fs_uuid","")
+    if op=="stop":
+        compose("stop","--timeout","45",*SERVICES,timeout=105)
+        return 0 if status(uuid)==7 else 1
+    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",uuid):
+        return 6
+    if op=="validate-all":
+        return 0 if valid_site() else 6
+    if op=="monitor":
+        return status(uuid)
+    if not os.getenv("OCF_RESOURCE_INSTANCE") or not valid_site() or not safe_cluster() or not mounted(uuid):
+        return 1
+    current = status(uuid)
+    if current != 7:
+        return current
+    compose("up","-d","--no-deps","--no-build","--pull","never","--wait","--wait-timeout","120",
+            *SERVICES,timeout=150)
+    return status(uuid)
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(action(sys.argv[1] if len(sys.argv)==2 else ""))
+    except (ET.ParseError, ValueError, KeyError, OSError, subprocess.SubprocessError):
+        print("Manager resource could not confirm the requested state", file=sys.stderr)
+        sys.exit(1)

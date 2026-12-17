@@ -30,6 +30,12 @@ func (s *Service) haSocialReady(ctx context.Context, id string) bool {
 }
 
 func (s *Service) socialRequest(ctx context.Context, id, method, path string, input, output any) error {
+	if strings.HasPrefix(id, k3sPrefix) {
+		if !s.k3sReady(ctx, id) {
+			return errHAUnavailable
+		}
+		return adminRequest(ctx, s.k3s.client, "http://"+s.k3s.binding.AuthIP+":9999", s.k3s.token, method, path, input, output)
+	}
 	if !strings.HasPrefix(id, "ha.") {
 		return s.request(ctx, id, method, path, input, output)
 	}

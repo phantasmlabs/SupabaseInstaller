@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-var channel = regexp.MustCompile(`^/auth/v1/admin/custom-providers(/custom:(wechat|alipay|taobao|weibo))?$`)
+var channel = regexp.MustCompile(`^/auth/v1/admin/custom-providers(/custom:(wechat|alipay|taobao|weibo|douyin|tiktok))?$`)
 
 func Admin(host string, manager netip.Addr, upstream *url.URL, login, server string) http.Handler {
 	proxy := &httputil.ReverseProxy{Transport: &http.Transport{ResponseHeaderTimeout: 10 * time.Second}, Rewrite: func(p *httputil.ProxyRequest) {

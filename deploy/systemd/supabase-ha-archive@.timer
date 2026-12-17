@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect regional WAL for %i
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

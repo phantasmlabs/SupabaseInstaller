@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AppShell } from './AppShell'
-import { AuthenticatedShell } from './router'
+import { AuthenticatedShell } from './AppShell'
 
 it('signs out through the API', async () => {
   let method = ''
@@ -90,6 +90,7 @@ it('renders project navigation in the single global Sidebar on project routes', 
     ['Project Overview', '/projects/bee/overview'],
     ['Authentication', '/projects/bee/authentication'],
     ['Edge Functions', '/projects/bee/functions'],
+    ['Backups', '/projects/bee/backups'],
     ['Project Settings', '/projects/bee/configuration'],
   ] as const
   expect(within(projectNavigation).getAllByRole('link')).toHaveLength(expectedLinks.length)
@@ -107,10 +108,13 @@ it('uses the same global Sidebar Sheet for project navigation on mobile', async 
   expect(screen.queryByRole('navigation', { name: /project navigation/i })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Open sidebar' }))
   expect(await screen.findByRole('navigation', { name: /project navigation/i })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Backups' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Project Settings' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Close' })).toBeVisible()
   expect(document.querySelector('[data-slot="sidebar-trigger"]')).toHaveAttribute('aria-label', 'Close sidebar')
   expect(document.querySelector('[data-slot="sidebar"][data-mobile="true"][data-open]')).toBeVisible()
+  await user.click(screen.getByRole('link', { name: 'Project Settings' }))
+  expect(document.querySelector('[data-slot="sidebar-trigger"]')).toHaveAttribute('aria-label', 'Open sidebar')
 })
 
 it('starts the desktop sidebar collapsed so it can expand as an overlay on hover', () => {
@@ -129,6 +133,9 @@ it('collapses the primary sidebar after a project tab is clicked', async () => {
   const sidebar = document.querySelector('[data-slot="sidebar"][data-state]')
   expect(sidebar).toHaveAttribute('data-state', 'collapsed')
   await user.click(screen.getByRole('link', { name: 'Authentication' }))
+  expect(sidebar).toHaveAttribute('data-state', 'collapsed')
+  await user.click(screen.getByRole('link', { name: 'Backups' }))
+  expect(screen.getByRole('link', { name: 'Backups' })).toHaveAttribute('aria-current', 'page')
   expect(sidebar).toHaveAttribute('data-state', 'collapsed')
 })
 
@@ -199,19 +206,52 @@ it.each([
   expect(within(projectNavigation).getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page')).toHaveLength(1)
 })
 
-it('refreshes CSRF and uses the refreshed token when signing out', async () => {
-  const responses = [
-    new Response(JSON.stringify({ username: 'admin', mustChangePassword: false, csrfToken: 'token-one' }), { status: 200 }),
-    new Response(JSON.stringify({ username: 'admin', mustChangePassword: false, csrfToken: 'token-two' }), { status: 200 }),
-    new Response(null, { status: 204 }),
-  ]
+it.each([1, 2, 4])('uses the latest CSRF token and clears caches after %s session versions', async (versions) => {
+  const responses = Array.from({ length: versions }, (_, index) =>
+    Response.json({ username: 'admin', mustChangePassword: false, csrfToken: `fixture-${index}` }),
+  )
+  responses.push(new Response(null, { status: 204 }))
   const requests: RequestInit[] = []
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => { requests.push(init ?? {}); return responses.shift()! }))
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/']}><Routes><Route path="/" element={<AuthenticatedShell />} /><Route path="/login" element={<div>login</div>} /></Routes></MemoryRouter></QueryClientProvider>)
   await screen.findByRole('button', { name: /account/i })
-  await queryClient.refetchQueries({ queryKey: ['session'] })
+  queryClient.setQueryData(['private-project-data'], { cached: true })
+  for (let index = 1; index < versions; index++) {
+    await queryClient.refetchQueries({ queryKey: ['session'] })
+  }
   await userEvent.setup().click(screen.getByRole('button', { name: /account/i }))
   await userEvent.setup().click(await screen.findByRole('menuitem', { name: /sign out/i }))
-  expect((requests[2].headers as Headers).get('X-CSRF-Token')).toBe('token-two')
+  await screen.findByText('login')
+  const logout = requests.filter((request) => request.method === 'DELETE')
+  expect(logout).toHaveLength(1)
+  expect(new Headers(logout[0].headers).get('X-CSRF-Token')).toBe(`fixture-${versions - 1}`)
+  expect(queryClient.getQueryData(['private-project-data'])).toBeUndefined()
+})
+
+it.each([
+  ['/projects', null],
+  ['/projects/', null],
+  ['/projects/new/', null],
+  ['/projects/authentication/overview', 'Project Overview'],
+  ['/projects/functions/configuration', 'Project Settings'],
+  ['/projects/configuration', 'Project Overview'],
+  ['/projects/pine/authentication/emails/', 'Authentication'],
+  ['/projects/pine/functions/', 'Edge Functions'],
+  ['/projects/bee/functions/authentication/logs', 'Edge Functions'],
+] as const)('selects navigation from route segments at %s', (path, activeLabel) => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[path]}><AppShell /></MemoryRouter></QueryClientProvider>)
+  const navigation = screen.queryByRole('navigation', { name: 'Project navigation' })
+  if (!activeLabel) {
+    expect(navigation).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /open sidebar/i })).not.toBeInTheDocument()
+    return
+  }
+  expect(document.querySelectorAll('[data-slot="sidebar-container"]')).toHaveLength(1)
+  const links = within(navigation!).getAllByRole('link')
+  const selected = links.filter((link) => link.hasAttribute('data-active') && link.getAttribute('data-active') !== 'false')
+  expect(selected).toHaveLength(1)
+  expect(selected[0]).toHaveAccessibleName(activeLabel)
 })

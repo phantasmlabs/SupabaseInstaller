@@ -1,0 +1,12 @@
+[Unit]
+Description=Collect completed regional PostgreSQL WAL segments for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/supabase-ha/ha-region-archive.py collect --config /etc/supabase-ha-archive/%i.json
+TimeoutStartSec=30min
+NoNewPrivileges=true

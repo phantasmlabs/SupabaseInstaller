@@ -30,11 +30,12 @@ func NewHandler(assets fs.FS) http.Handler {
 			http.NotFound(response, request)
 			return
 		}
+		response.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(response, request, "index.html", time.Time{}, strings.NewReader(string(contents)))
 	}
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		cleaned := strings.TrimPrefix(path.Clean(request.URL.Path), "/")
-		if cleaned == "." {
+		if cleaned == "." || cleaned == "index.html" {
 			serveIndex(response, request)
 			return
 		}

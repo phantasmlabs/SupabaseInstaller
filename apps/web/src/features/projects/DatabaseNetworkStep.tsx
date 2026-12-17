@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import type { ProjectForm } from './projectSchema'
+import { CapacityFields } from '../project/configuration/CapacityFields'
 import { setServiceEnabled } from './PresetStep'
 
 type InfrastructureFormProps = { form: UseFormReturn<ProjectForm> }
@@ -21,6 +22,9 @@ export function DatabaseRealtimeFields({ form }: InfrastructureFormProps) {
   const set = (name: string, value: unknown) => { form.setValue(name as never, value as never, { shouldDirty: true, shouldValidate: true }); form.setValue('preset', 'CUSTOM', { shouldDirty: true }) }
   const error = fieldError(form)
   return <><section className="space-y-4"><h3 className="font-medium">Database</h3><FieldGroup className="grid gap-4 md:grid-cols-2"><Field><FieldLabel>Postgres version</FieldLabel><Input readOnly value={db.version} /></Field><NumberField label="Max connections" name="configuration.database.maxConnections" form={form} error={error('configuration.database.maxConnections')} /><Field><FieldLabel htmlFor="shared-buffers">Shared buffers</FieldLabel><Input id="shared-buffers" {...form.register('configuration.database.sharedBuffers')} /></Field><Field><FieldLabel>Extensions</FieldLabel><Input readOnly value="Managed by the official Compose template" /><FieldDescription>Extensions are not configurable from SupaManager.</FieldDescription></Field></FieldGroup><Field orientation="horizontal" className="items-center justify-between rounded-lg border border-border px-3 py-2"><FieldLabel>Direct PostgreSQL port</FieldLabel><Switch aria-label="Direct PostgreSQL port" checked={services.directDb} onCheckedChange={(enabled) => setServiceEnabled(form, 'directDb', enabled)} /></Field>{services.directDb && <Field><FieldLabel>Direct database allocated port</FieldLabel><Input readOnly value={form.watch('configuration.network.directDatabasePort') || 'Allocated by Manager'} /></Field>}</section>
+    <CapacityFields services={services} pooler={form.watch('configuration.pooler')} realtime={realtime}
+      value={db.capacity} maxConnections={db.maxConnections}
+      onChange={value => form.setValue('configuration.database.capacity', value, { shouldDirty: true, shouldValidate: true })} />
     <section className="space-y-4"><h3 className="font-medium">Realtime</h3><FieldGroup className="grid gap-4 md:grid-cols-2"><NumberField label="Max connections" name="configuration.realtime.maxConnections" form={form} error={error('configuration.realtime.maxConnections')} /><NumberField label="Database pool size" name="configuration.realtime.databasePoolSize" form={form} error={error('configuration.realtime.databasePoolSize')} /><Field><FieldLabel>Log level</FieldLabel><Select value={realtime.logLevel} onValueChange={(value) => set('configuration.realtime.logLevel', value)}><SelectTrigger aria-label="Realtime log level"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="debug">Debug</SelectItem><SelectItem value="info">Info</SelectItem><SelectItem value="warn">Warn</SelectItem><SelectItem value="error">Error</SelectItem></SelectContent></Select></Field></FieldGroup></section></>
 }
 

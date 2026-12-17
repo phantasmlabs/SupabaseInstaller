@@ -1,0 +1,19 @@
+[Unit]
+Description=Supabase HA pool ingress and maintenance (%i)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Environment=PATH=/usr/bin:/bin
+UMask=0077
+ExecStart=/usr/local/lib/supabase-ha/ha-pooler /etc/supabase-ha-pool/%i serve
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

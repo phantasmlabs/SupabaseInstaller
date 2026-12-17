@@ -1,0 +1,18 @@
+{"action": "routed", "primary": "sbi-p5-e044e9275a-a", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-b"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-b": 0}, "fallback": false}
+{"action": "expanded", "node": "sbi-p5-e044e9275a-c", "demand": 2}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-a", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-b", "sbi-p5-e044e9275a-c"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-b": 0, "sbi-p5-e044e9275a-c": 0}, "fallback": false}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-a", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-b"], "excluded": {"sbi-p5-e044e9275a-c": "WAL outside bound"}, "lag_bytes": {"sbi-p5-e044e9275a-b": 0, "sbi-p5-e044e9275a-c": 2210752}, "fallback": false}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-a", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-b", "sbi-p5-e044e9275a-c"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-b": 0, "sbi-p5-e044e9275a-c": 0}, "fallback": false}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-a", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-b"], "excluded": {"sbi-p5-e044e9275a-c": "replay paused"}, "lag_bytes": {"sbi-p5-e044e9275a-b": 0, "sbi-p5-e044e9275a-c": 2185904}, "fallback": false}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-a", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-b", "sbi-p5-e044e9275a-c"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-b": 0, "sbi-p5-e044e9275a-c": 0}, "fallback": false}
+{"action": "suspect", "failures": 1}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-b", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-a", "sbi-p5-e044e9275a-c"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-c": 0, "sbi-p5-e044e9275a-a": 0}, "fallback": false}
+post-failure write confirmed after second tick start 4.04
+{"action": "routed", "primary": "sbi-p5-e044e9275a-b", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-a", "sbi-p5-e044e9275a-c"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-c": 0, "sbi-p5-e044e9275a-a": 0}, "fallback": false}
+PASS 10003 orders, total 1000300, sole writer B, old primary A reads
+PASS logical restore
+{"action": "routed", "primary": "sbi-p5-e044e9275a-b", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-a", "sbi-p5-e044e9275a-c"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-c": 0, "sbi-p5-e044e9275a-a": 0}, "fallback": false}
+{"action": "suspect", "failures": 1}
+{"action": "routed", "primary": "sbi-p5-e044e9275a-c", "system_id": "7719740788711747612", "readers": ["sbi-p5-e044e9275a-a", "sbi-p5-e044e9275a-b"], "excluded": {}, "lag_bytes": {"sbi-p5-e044e9275a-a": 0, "sbi-p5-e044e9275a-b": 0}, "fallback": false}
+second kill through confirmed proxy write seconds 8.43
+PASS second promotion to C, nodes agree on 10005 orders, restored 10003

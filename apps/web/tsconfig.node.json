@@ -1,9 +1,11 @@
 {
   "compilerOptions": {
     "composite": true,
+    "target": "ES2022",
+    "tsBuildInfoFile": "./node_modules/.cache/supabase-web/node.tsbuildinfo",
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "Bundler"
   },
-  "include": ["vite.config.ts"]
+  "include": ["vite.config.ts", "build/**/*.ts"]
 }

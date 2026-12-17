@@ -1,0 +1,19 @@
+[Unit]
+Description=Verified Supabase HA PostgreSQL backup for %i
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/supabase-ha-backups/%i
+
+[Service]
+Type=oneshot
+User=supabase-backup
+Group=supabase-backup
+UMask=0077
+EnvironmentFile=/etc/supabase-ha-backup/%i/identity
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/supabase-ha/migrate-ha-postgres.py --online-backup --project-id %i --system-id ${SYSTEM_ID} --service-file /etc/supabase-ha-backup/%i/pg_service.conf --service source --bin-dir /usr/lib/postgresql/17/bin --output /srv/supabase-ha-backups/%i
+TimeoutStartSec=2d
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/srv/supabase-ha-backups/%i

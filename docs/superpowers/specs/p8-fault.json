@@ -1,0 +1,56 @@
+{
+  "async_partition": {
+    "excluded_and_write_confirmed_s": 6.136,
+    "rejoined_from_injection_s": 14.505
+  },
+  "cleanup": true,
+  "cleanup_details": {
+    "containers_removed": true,
+    "network_removed": true,
+    "removed_volumes": 3
+  },
+  "failure_windows": 2,
+  "final": {
+    "controller_decisions": [
+      "expanded",
+      "routed",
+      "blocked",
+      "routed",
+      "routed",
+      "routed",
+      "blocked",
+      "blocked",
+      "blocked",
+      "routed",
+      "suspect",
+      "routed"
+    ],
+    "former_primary_read_only": "a",
+    "primary": "b",
+    "synchronous": "c",
+    "verified_orders_per_node": 10003
+  },
+  "images": {
+    "haproxy:3.0": "sha256:ed8cd8bb21e0ee0a5196aa97c5c3077f57a9213a4fd2d3a1b196486e25a65c1c",
+    "postgres:16": "sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+  },
+  "interval_seconds": 2,
+  "primary_kill": {
+    "acknowledged_rows": 10002,
+    "kill_to_verified_write_s": 9.806,
+    "lost_acknowledged_rows": 0
+  },
+  "primary_partition": {
+    "acknowledged_rows": 10001,
+    "lost_acknowledged_rows": 0,
+    "no_false_promotion": true,
+    "outage_upper_s": 12.565,
+    "reconnect_to_write_s": 5.399
+  },
+  "rpo_ms": 0,
+  "rto_ms": 9806,
+  "scope": "single-host-docker",
+  "started_utc": "2026-12-16T05:35:30.869511+00:00",
+  "status": "passed",
+  "wal_timeout_seconds": 5
+}

@@ -21,7 +21,12 @@ func (s *Service) RecordSocialEvent(ctx context.Context, e social.AuditEvent) er
 	}
 	source := "SELECT 1 FROM social_login WHERE project_id=? AND provider=?"
 	id := e.Project
-	if strings.HasPrefix(id, "ha.") {
+	if strings.HasPrefix(id, k3sPrefix) {
+		if !s.k3sReady(ctx, id) {
+			return errHAUnavailable
+		}
+		source = "SELECT 1 FROM k3s_social_login WHERE project_id=? AND provider=?"
+	} else if strings.HasPrefix(id, "ha.") {
 		id = strings.TrimPrefix(id, "ha.")
 		source = "SELECT 1 FROM ha_social_login WHERE server_id=? AND provider=?"
 	}

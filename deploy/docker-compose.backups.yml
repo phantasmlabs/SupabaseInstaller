@@ -1,0 +1,27 @@
+# Optional local repository. Never pass the backup key to Manager or to a
+# managed Supabase project. Do not create missing mounts on an unmounted disk.
+services:
+  manager:
+    environment:
+      MANAGER_BACKUP_SCHEDULE: ${MANAGER_BACKUP_SCHEDULE:-}
+  provisioner:
+    environment:
+      DATABASE_RECOVERY_ENABLED: "1"
+      DATABASE_BACKUP_ROOT: /var/lib/supabase-database-backups
+      DATABASE_BACKUP_KEY_FILE: /run/supabase-database-backup.key
+    volumes:
+      - recovery-copies:/var/lib/supabase-recovered
+      - type: bind
+        source: ${DATABASE_BACKUP_ROOT:?set DATABASE_BACKUP_ROOT}
+        target: /var/lib/supabase-database-backups
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DATABASE_BACKUP_KEY_FILE:?set DATABASE_BACKUP_KEY_FILE}
+        target: /run/supabase-database-backup.key
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  recovery-copies:

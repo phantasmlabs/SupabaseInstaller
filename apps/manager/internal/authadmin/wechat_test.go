@@ -64,7 +64,7 @@ func TestWeChatSync(t *testing.T) {
 	s := New(db, cipher, server.Client(), func(contracts.NetworkConfig) string { return server.URL })
 	s.SocialOrigin = "https://login.example.com"
 	in := SocialInput{SocialCredentials: contracts.SocialCredentials{AppID: "wx12345678", AppSecret: "initial-secret"}, Enabled: true}
-	for _, name := range []string{"wechat", "weibo", "alipay", "taobao"} {
+	for _, name := range []string{"wechat", "weibo", "alipay", "taobao", "douyin", "tiktok"} {
 		draft, e := s.Social(ctx, p.ID, name, nil)
 		if e != nil || draft.ProjectURL != "https://bee.example.com" || draft.LoginURL != "" {
 			t.Fatalf("unexpected draft for %s: %v", name, e)

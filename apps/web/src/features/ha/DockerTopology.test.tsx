@@ -1,0 +1,25 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { DockerTopology } from './DockerTopology'
+import type { Snapshot } from './ElasticPanel'
+
+it('follows the current writer and separates proxy placement from the Manager pair', async () => {
+  const user = userEvent.setup()
+  const s: Snapshot = {
+    runtime: 'docker', application: 'lab', namespace: 'docker', cluster: 'lab', at: 1, stale: false,
+    signal: 'hold', reason: '', pending: 0, services: [], events: [],
+    nodes: ['a','b','worker-1'].map((name,i) => ({name, control:false, ready:true, schedulable:i===2,
+      workloads:[{role:i===2?'manager':'postgres',ready:1,running:1}]})),
+    infrastructure:[{role:'managerBackend',desired:2,instances:['one','two']}],
+    database:{pool:'pg',primary:'a',replicas:['b'],phase:'streaming',failures:0,links:[{name:'b',mode:'sync',lag:0}]},
+  }
+  const {rerender}=render(<DockerTopology snapshot={s}/>)
+  expect(screen.getByRole('button',{name:'a replicates to b'})).toHaveTextContent('Sync · 0 B')
+  await user.click(screen.getByRole('button',{name:/Manager 2\/2/}))
+  expect(screen.getByText(/one · two/)).toBeVisible()
+  expect(screen.getByRole('button',{name:'Panel proxy'})).toBeVisible()
+  rerender(<DockerTopology snapshot={{...s,database:{...s.database!,primary:'b',replicas:['a'],links:[{name:'a',mode:'async',lag:4}]}}}/>)
+  expect(screen.getByRole('button',{name:'b replicates to a'})).toHaveTextContent('Async · 4 B')
+  await user.click(screen.getByRole('button',{name:'Nodes'}))
+  expect(screen.queryByText('Traffic')).toBeNull()
+})

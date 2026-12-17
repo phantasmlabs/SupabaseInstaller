@@ -378,7 +378,35 @@ it('installs Lightweight after name and base site URL', async () => {
   await user.click(screen.getByRole('button', { name: 'Install server' }))
 
   expect(createBody.preset).toBe('LIGHTWEIGHT')
+  expect(createBody).not.toHaveProperty('deployment')
   expect(screen.getByRole('heading', { level: 1, name: 'Installing Production API' })).toBeVisible()
+})
+
+it('preserves the legacy multipart draft and keeps TLS files separate', async () => {
+  let body: FormData | undefined
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'POST') return projectListResponse()
+    body = init.body as FormData
+    return new Response(JSON.stringify({ projectId: 'p', operationId: 'op' }), { status: 202, headers: { 'Content-Type': 'application/json' } })
+  }))
+  const user = userEvent.setup()
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><NewProjectPage /></MemoryRouter></QueryClientProvider>)
+  await user.type(screen.getByLabelText('Server name'), 'Bee')
+  await user.type(screen.getByLabelText('Site URL hostname'), 'example.com')
+  await user.click(screen.getByText('Upload custom certificate'))
+  await user.upload(screen.getByLabelText('Certificate (.pem or .crt)'), new File(['fixture-cert'], 'origin.pem'))
+  await user.upload(screen.getByLabelText('Private key (.key or .pem)'), new File(['fixture-key'], 'origin.key'))
+  await waitForIdentityAvailability()
+  for (let index = 0; index < 3; index += 1) await user.click(screen.getByRole('button', { name: 'Continue' }))
+  await user.click(screen.getByRole('button', { name: 'Install server' }))
+  await waitFor(() => expect(body).toBeInstanceOf(FormData))
+  const draft = JSON.parse(String(body!.get('draft')))
+  expect(draft).toMatchObject({ slug: 'bee', preset: 'LIGHTWEIGHT' })
+  expect(draft).not.toHaveProperty('deployment')
+  expect(draft.configuration).not.toHaveProperty('deployment')
+  expect(body!.get('draft')).not.toContain('fixture-key')
+  expect(body!.get('certificate')).toMatchObject({ name: 'origin.pem' })
+  expect(body!.get('privateKey')).toMatchObject({ name: 'origin.key' })
 })
 
 it('disables the installation action and announces progress while creation is pending', async () => {
@@ -406,7 +434,11 @@ it('disables the installation action and announces progress while creation is pe
   expect(await screen.findByRole('heading', { level: 1, name: 'Installing Production API' })).toBeVisible()
 })
 
-it('prefixes the Basic-step Site URL with HTTPS before submitting', async () => {
+it.each([
+  ['app.example.com', 'app.example.com'],
+  ['https://tenant.example.net', 'tenant.example.net'],
+  ['HTTP://staging.example.test', 'staging.example.test'],
+] as const)('submits exactly one HTTPS prefix for the Basic URL %s', async (input, hostname) => {
   let body: Record<string, any> | undefined
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (!init?.method || init.method === 'GET') return projectListResponse()
@@ -418,12 +450,12 @@ it('prefixes the Basic-step Site URL with HTTPS before submitting', async () => 
 
   await user.type(screen.getByLabelText('Server name'), 'Production API')
   expect(screen.getByText('https://')).toBeVisible()
-  await user.type(screen.getByLabelText('Site URL hostname'), 'app.example.com')
+  fireEvent.change(screen.getByLabelText('Site URL hostname'), { target: { value: input } })
   await waitForIdentityAvailability()
   for (let index = 0; index < 3; index += 1) await user.click(screen.getByRole('button', { name: 'Continue' }))
   await user.click(screen.getByRole('button', { name: 'Install server' }))
 
-  await waitFor(() => expect(body?.configuration.general.siteUrl).toBe('https://app.example.com'))
+  await waitFor(() => expect(body?.configuration.general.siteUrl).toBe(`https://${hostname}`))
 })
 
 it('collects Studio username and password during project creation', async () => {
@@ -498,7 +530,12 @@ it('keeps a Realtime validation error on review and focuses its field', async ()
   await waitFor(() => expect(realtimeMaxConnections).toHaveFocus())
 })
 
-it('reopens the Realtime section before focusing an invalid field during installation', async () => {
+it.each([
+  ['Database and Realtime settings', 'Max connections', 1],
+  ['Database and Realtime settings', 'Database pool size', 0],
+  ['Connection pooler settings', 'Internal database pool size', 0],
+  ['Connection pooler settings', 'Maximum client connections', 0],
+] as const)('reopens %s before focusing invalid %s during installation', async (sectionTitle, fieldLabel, fieldIndex) => {
   const user = userEvent.setup()
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } })}><MemoryRouter><NewProjectPage /></MemoryRouter></QueryClientProvider>)
 
@@ -506,17 +543,17 @@ it('reopens the Realtime section before focusing an invalid field during install
   await user.type(screen.getByLabelText('Site URL hostname'), 'example.com')
   await waitForIdentityAvailability()
   for (let index = 0; index < 3; index += 1) await user.click(screen.getByRole('button', { name: 'Continue' }))
-  const section = screen.getByRole('button', { name: 'Database and Realtime settings' })
+  const section = screen.getByRole('button', { name: sectionTitle })
   await user.click(section)
-  await user.clear(screen.getAllByRole('spinbutton', { name: 'Max connections' })[1])
+  await user.clear(screen.getAllByRole('spinbutton', { name: fieldLabel })[fieldIndex])
   await user.click(section)
   expect(section).toHaveAttribute('aria-expanded', 'false')
   await user.click(screen.getByRole('button', { name: 'Install server' }))
 
   expect(section).toHaveAttribute('aria-expanded', 'true')
-  const realtimeMaxConnections = screen.getAllByRole('spinbutton', { name: 'Max connections' })[1]
-  expect(realtimeMaxConnections).toHaveAttribute('aria-invalid', 'true')
-  await waitFor(() => expect(realtimeMaxConnections).toHaveFocus())
+  const invalidField = screen.getAllByRole('spinbutton', { name: fieldLabel })[fieldIndex]
+  expect(invalidField).toHaveAttribute('aria-invalid', 'true')
+  await waitFor(() => expect(invalidField).toHaveFocus())
 })
 
 it('opens and focuses infrastructure settings from the review summary edit action', async () => {
@@ -876,4 +913,42 @@ it('blocks an invalid R2 upload limit instead of preserving the previous bytes',
   await user.click(screen.getByRole('button', { name: 'Continue' }))
   expect(screen.getByText('Step 3 of 4 · Security & integrations')).toBeVisible()
   expect(submitted).toBe(false)
+})
+
+it.each([true, false])('offers cluster planning only for HA-capable sessions (%s)', haPreflight => {
+  const client = new QueryClient()
+  client.setQueryData(['session'], { haPreflight })
+  render(<QueryClientProvider client={client}><MemoryRouter><NewProjectPage /></MemoryRouter></QueryClientProvider>)
+  const link = screen.queryByRole('link', { name: /three-node HA cluster/ })
+  if (haPreflight) expect(link).toHaveAttribute('href', '/ha/preflight')
+  else expect(link).toBeNull()
+})
+
+it('saves social credentials separately and reviews only the provider name', async () => {
+  let body: string | undefined
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'POST') return projectListResponse()
+    body = String(init.body)
+    return Response.json({ projectId: 'p', operationId: 'op' }, { status: 202 })
+  }))
+  const user = userEvent.setup()
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><NewProjectPage /></MemoryRouter></QueryClientProvider>)
+  await user.type(screen.getByLabelText('Server name'), 'Bee')
+  await user.type(screen.getByLabelText('Site URL hostname'), 'example.com')
+  await waitForIdentityAvailability()
+  const next = () => user.click(screen.getByRole('button', { name: 'Continue' }))
+  await next()
+  await next()
+  await user.click(screen.getByRole('switch', { name: 'Configure WeChat' }))
+  await next()
+  expect(await screen.findByText(/Complete the WeChat credentials/)).toBeVisible()
+  await user.type(screen.getByLabelText('AppID'), 'wx12345678')
+  await user.type(screen.getByLabelText('AppSecret'), 'draft-secret')
+  await next()
+  expect(await screen.findByText('Social login drafts · WeChat')).toBeVisible()
+  expect(document.body.textContent).not.toContain('draft-secret')
+  await user.click(screen.getByRole('button', { name: 'Install server' }))
+  await waitFor(() => expect(body).toBeDefined())
+  expect(JSON.parse(body!).social).toEqual({ wechat: { appId: 'wx12345678', appSecret: 'draft-secret' } })
+  expect(JSON.stringify(JSON.parse(body!).configuration)).not.toContain('draft-secret')
 })

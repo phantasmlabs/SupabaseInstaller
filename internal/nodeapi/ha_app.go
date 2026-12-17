@@ -47,7 +47,18 @@ func appProof(q contracts.HAAppRequest) [32]byte {
 	return sha256.Sum256(raw)
 }
 
-func appEndpoint(ctx context.Context, w http.ResponseWriter, body []byte, root, id string, generation int64, challenge string, capabilities []string, logs, events bool) {
+// appRuntime operates only on requests bound to this agent's workspace.
+// Authentication, database ownership, placement pins and receipts stay in nodeapi.
+type appRuntime interface {
+	Apply(context.Context, contracts.HAAppRequest) error
+	Logs(context.Context, contracts.HAAppRequest) (contracts.HAAppLogs, error)
+}
+
+func dockerAppRuntime(root string) appRuntime {
+	return haapps.Runner{Root: root, ReadReplicas: readReplicasEnabled(), LocalLogs: os.Getenv("NODE_HA_APP_LOGS") == "1"}
+}
+
+func appEndpoint(ctx context.Context, w http.ResponseWriter, body []byte, root, id string, generation int64, challenge string, capabilities []string, logs, events bool, newRuntime func(string) appRuntime) {
 	q, ok := contracts.DecodeHAAppRequest(body, time.Now())
 	defer func() {
 		for _, f := range q.Releases {
@@ -60,7 +71,6 @@ func appEndpoint(ctx context.Context, w http.ResponseWriter, body []byte, root, 
 		w.WriteHeader(400)
 		return
 	}
-	runner := haapps.Runner{Root: root, ReadReplicas: readReplicasEnabled(), LocalLogs: os.Getenv("NODE_HA_APP_LOGS") == "1"}
 	if q.Action != "stop" && !appsEnabled() {
 		w.WriteHeader(404)
 		return
@@ -70,6 +80,7 @@ func appEndpoint(ctx context.Context, w http.ResponseWriter, body []byte, root, 
 	var summary contracts.HAAppLogs
 	apply := func() error {
 		return haagentfs.WithApp(ctx, root, node, ws.ID, q.Action, q.ID, proof[:], func() error {
+			runner := newRuntime(root)
 			if logs {
 				var err error
 				summary, err = runner.Logs(ctx, q)

@@ -1,0 +1,17 @@
+# Add after docker-compose.social.yml. Both replicas share the private bridge.
+services:
+  manager:
+    environment:
+      HA_SOCIAL_MANUAL_LINKING: ${HA_SOCIAL_MANUAL_LINKING:-false}
+      HA_SOCIAL_ADMIN_IPS: ${HA_SOCIAL_ADMIN_IPS:-}
+      HA_SOCIAL_LOGIN_IP: ${HA_SOCIAL_LOGIN_IP:-}
+      HA_SOCIAL_SERVER_ID: ${HA_SOCIAL_SERVER_ID:?select one prepared HA server}
+      HA_SOCIAL_API_ORIGIN: ${HA_SOCIAL_API_ORIGIN:?set the HA API HTTPS origin}
+      HA_SOCIAL_SITE_ORIGIN: ${HA_SOCIAL_SITE_ORIGIN:?set the business app HTTPS origin}
+      HA_SOCIAL_ADMIN_ORIGIN: ${HA_SOCIAL_ADMIN_ORIGIN:?set the private Auth HTTPS origin}
+  oauth-gateway-b:
+    extends:
+      service: oauth-gateway
+      file: docker-compose.social.yml
+    ports: !override
+      - "127.0.0.1:${SOCIAL_GATEWAY_PEER_PORT:-18082}:8081"

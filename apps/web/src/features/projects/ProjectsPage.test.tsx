@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { ProjectsPage } from './ProjectsPage'
@@ -41,7 +41,7 @@ it('uses the shared page header and filters servers by name or domain', async ()
   renderProjectsPage()
 
   expect(await screen.findByRole('heading', { name: 'Projects' })).toBeVisible()
-  expect(screen.getByText('Runtime orchestration')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Host resources' })).toBeVisible()
   await user.type(screen.getByRole('textbox', { name: 'Search projects' }), 'atlas.example')
 
   expect(screen.getByText('Atlas')).toBeVisible()
@@ -160,4 +160,71 @@ it('retries a failed project from the project list', async () => {
   expect(await screen.findByRole('status')).toHaveTextContent('Retrying project…')
   resolveRetry!(new Response(JSON.stringify({ projectId: 'bee', operationId: 'retry-1' }), { status: 202, headers: { 'Content-Type': 'application/json' } }))
   expect(await screen.findByRole('status')).toHaveTextContent('Retry queued')
+})
+
+it('keeps the project-list search, destination, and empty-state consistent across queries', async () => {
+  const projects = [
+    { id: 'blue', name: 'Blue Sky', domain: 'cloud.example.test' },
+    { id: 'green', name: 'Green Garden', domain: 'sky.example.test' },
+    { id: 'pine', name: 'Pine', domain: 'pine.example.test' },
+  ].map((project) => ({ ...project, status: 'RUNNING', health: 'HEALTHY' }))
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => String(input).endsWith('/api/projects')
+    ? Response.json({ projects }) : Response.json({}, { status: 503 })))
+  renderProjectsPage()
+  await screen.findByText('Blue Sky')
+  const search = screen.getByRole('textbox', { name: 'Search projects' })
+  for (const term of ['SKY', ' pine ', 'cloud.example', 'absent', '']) {
+    fireEvent.change(search, { target: { value: term } })
+    const expected = projects.filter(({ name, domain }) => `${name} ${domain}`.toLowerCase().includes(term.trim().toLowerCase()))
+    const links = screen.queryAllByRole('link', { name: 'View Details' })
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(expected.map(({ id }) => `/projects/${id}/overview`))
+    expect(screen.getByRole('link', { name: 'New project' })).toHaveAttribute('href', '/projects/new')
+  }
+  expect(screen.getByText('Server data volume')).toBeVisible()
+})
+
+it('limits K3s provider management to the session-bound project', async () => {
+  const client = new QueryClient()
+  const id = 'ha.k3s-0123456789abcdef0123456789abcdef'
+  client.setQueryData(['session'], { k3sSocial: { id, name: 'shop', namespace: 'lab', api: 'https://api.example.com' } })
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    requests.push(String(input))
+    const data = String(input).includes('/auth/social/')
+      ? { appId: '', revision: '', enabled: false, gateway: 'degraded', callback: 'https://login.example.com/wechat/' + id + '/callback' }
+      : { projects: [] }
+    return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
+  }))
+  render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
+  expect(screen.getByText('lab/shop · https://api.example.com')).toBeVisible()
+  expect(requests.some(url => url.includes('/auth/social/'))).toBe(false)
+  await userEvent.click(screen.getByRole('button', { name: 'Manage providers' }))
+  await userEvent.click(await screen.findByRole('button',{name:'WeChat Disabled'}))
+  expect(await screen.findByText('One gateway replica offline')).toBeVisible()
+  expect(requests.filter(url => url.includes('/auth/social/')).sort()).toEqual(['wechat','weibo','alipay','taobao','douyin','tiktok'].map(channel=>'/api/elastic/auth/social/'+channel+'?project='+id).sort())
+})
+
+it('groups capacity and database monitoring for one workload and keeps unrelated controllers separate', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['session'], { haPreflight: true, elastic: true, compute: true })
+  const data: Record<string, unknown> = {
+    '/api/projects': { projects: [{ id: 'local', name: 'Atlas', domain: 'atlas.test', health: 'HEALTHY' }] },
+    '/api/host/resources': {},
+    '/api/ha/allocations': { allocations: [] },
+    '/api/ha/servers': { servers: [] },
+    '/api/ha/recoveries': { recoveries: [{ projectId: 'Backup', state: 'degraded', controller: 'secondary' }] },
+    '/api/ha/elastic': { namespace: 'prod', application: 'Shop', cluster: 'east', pending: 0 },
+    '/api/host/compute': { namespace: 'prod', application: 'Shop' },
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(data[url])))
+  render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
+  await screen.findByText('3 projects')
+  expect(screen.getByRole('link', { name: /Shop/ })).toHaveAttribute('href', '/projects/ha.monitor-prod.Shop/overview')
+  expect(screen.getByRole('link', { name: /Backup/ })).toHaveAttribute('href', '/projects/ha.recovery-Backup/overview')
+  data['/api/host/compute'] = { namespace: 'test', application: 'Shop' }
+  await client.invalidateQueries({ queryKey: ['host-compute'] })
+  await screen.findByText('4 projects')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search projects' }), { target: { value: 'Shop' } })
+  expect(screen.getAllByText('Shop')).toHaveLength(2)
+  expect(screen.queryByText('Atlas')).toBeNull()
 })

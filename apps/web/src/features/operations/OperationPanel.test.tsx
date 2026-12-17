@@ -62,3 +62,42 @@ it.each(['FAILED', 'ROLLED_BACK', 'CANCELLED'] as const)('does not navigate for 
   await screen.findByText(status)
   await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects'))
 })
+
+it.each([
+  ['FAILED', 'retry'],
+  ['ROLLED_BACK', 'retry'],
+  ['FAILED', 'rollback'],
+] as const)('observes the new operation returned when recovering %s via %s', async (status, action) => {
+  const actions: Array<[string, string | undefined]> = []
+  const onSucceeded = vi.fn()
+  const fetcher = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(request)
+    if (init?.method === 'POST') {
+      actions.push([path, init.method])
+      return Response.json({ operationId: 'next' }, { status: 202 })
+    }
+    if (path === '/api/operations/first') {
+      return Response.json({
+        id: 'first', projectId: 'result-project', type: 'CREATE', status, progress: 25,
+        errorMessage: status === 'FAILED' ? 'Initial diagnostic' : undefined,
+      })
+    }
+    if (path === '/api/operations/next') {
+      return Response.json({
+        id: 'next', projectId: 'result-project', type: 'CREATE', status: 'SUCCEEDED', progress: 100,
+      })
+    }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<QueryClientProvider client={new QueryClient()}><OperationPanel
+    operationId="first" projectId="original-project" projectName="Fixture" onSucceeded={onSucceeded}
+  /></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^${action}$`, 'i') }))
+  expect(await screen.findByText('Operation next')).toBeVisible()
+  expect(await screen.findByText('Fixture is ready')).toBeVisible()
+  expect(actions).toEqual([[`/api/projects/result-project/${action}`, 'POST']])
+  expect(screen.queryByText('Initial diagnostic')).not.toBeInTheDocument()
+  await waitFor(() => expect(onSucceeded).toHaveBeenCalledExactlyOnceWith('result-project'))
+})

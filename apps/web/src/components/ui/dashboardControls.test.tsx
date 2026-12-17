@@ -41,3 +41,17 @@ describe("dashboard controls", () => {
     );
   });
 });
+
+it.each([
+  ['default', 'h-[26px]'],
+  ['sm', 'h-[28px]'],
+  ['lg', 'h-[34px]'],
+] as const)('keeps shared type and compact sizing across %s actions', (size, height) => {
+  const variants = ['default', 'outline', 'secondary', 'ghost', 'destructive', 'link'] as const
+  render(<>{variants.map((variant) => <Button key={variant} variant={variant} size={size}>{variant}</Button>)}</>)
+  for (const variant of variants) {
+    const button = screen.getByRole('button', { name: variant })
+    expect(button).toHaveClass(height, 'font-sans', 'text-[12px]', 'leading-[16px]', 'font-[450]')
+    expect(button).toHaveAttribute('data-typography', 'regular')
+  }
+})

@@ -130,3 +130,40 @@ it('opens the deployment dialog with the selected managed function name', async 
   expect(await screen.findByRole('heading', { name: 'Deploy a function' })).toBeVisible()
   expect(await screen.findByLabelText('Function name')).toHaveValue('hello-world')
 })
+
+it.each([
+  ['SUCCEEDED', 'Deployment complete', true],
+  ['FAILED', 'Deployment failed', false],
+  ['ROLLED_BACK', 'Deployment failed', false],
+  ['CANCELLED', 'Deployment cancelled', false],
+] as const)('keeps %s deployment status in the dialog and refreshes only after success', async (status, title, refreshed) => {
+  let listReads = 0
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') return Response.json({ operationId: 'tracked' }, { status: 202 })
+    if (String(input) === '/api/operations/tracked') {
+      return Response.json({
+        id: 'tracked', projectId: 'bee', type: 'DEPLOY_FUNCTION', status, progress: 100,
+        errorMessage: refreshed ? undefined : 'Fixture deployment diagnostic',
+      })
+    }
+    listReads++
+    return Response.json({ functions: [], enabled: true })
+  }))
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects/bee/functions']}><Routes>
+    <Route path="/projects/:projectId/functions" element={<FunctionsPage />} />
+  </Routes></MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Deploy a new function' }))
+  await user.upload(screen.getByLabelText('Function ZIP file'), new File(['fixture'], 'demo.zip', { type: 'application/zip' }))
+  await user.click(screen.getByRole('button', { name: 'Deploy function' }))
+  const dialog = screen.getByRole('dialog')
+  expect(await within(dialog).findByText(title)).toBeVisible()
+  if (!refreshed) expect(within(dialog).getByRole('alert')).toHaveTextContent('Fixture deployment diagnostic')
+  await user.click(within(dialog).getAllByRole('button', { name: 'Close' })[0])
+  expect(screen.queryByText(title)).not.toBeInTheDocument()
+  expect(screen.queryByText('Fixture deployment diagnostic')).not.toBeInTheDocument()
+  await waitFor(() => expect(listReads).toBe(refreshed ? 2 : 1))
+  await user.click(screen.getByRole('button', { name: 'Deploy a new function' }))
+  expect(await screen.findByLabelText('Function ZIP file')).toBeVisible()
+})

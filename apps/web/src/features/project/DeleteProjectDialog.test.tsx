@@ -26,3 +26,29 @@ it('uses accessible shadcn radio and field primitives for destructive choices', 
   expect(confirmation).toHaveAttribute('data-slot', 'input')
   expect(screen.getByText('Type Bee to confirm')).toBeVisible()
 })
+
+it.each(['Bee', 'Production API', '服务器 A'])('requires an exact destructive confirmation for %s and discards it after close', async (name) => {
+  vi.stubGlobal('PointerEvent', MouseEvent)
+  const user = userEvent.setup()
+  const onDelete = vi.fn()
+  const dialog = (open: boolean) => <DeleteProjectDialog project={{ id: 'bee', name }} open={open} onClose={() => {}} onDelete={onDelete} />
+  const view = render(dialog(true))
+  await user.click(screen.getByRole('radio', { name: 'Delete runtime and data' }))
+  const input = screen.getByLabelText(`Type ${name} to confirm`)
+  const submit = screen.getByRole('button', { name: 'Delete permanently' })
+  for (const invalid of [name.slice(0, -1), ` ${name}`, `${name} `]) {
+    await user.clear(input)
+    await user.type(input, invalid)
+    expect(submit).toBeDisabled()
+  }
+  expect(onDelete).not.toHaveBeenCalled()
+  await user.clear(input)
+  await user.type(input, name)
+  expect(submit).toBeEnabled()
+  view.rerender(dialog(false))
+  view.rerender(dialog(true))
+  expect(screen.getByRole('radio', { name: 'Delete runtime only' })).toBeChecked()
+  await user.click(screen.getByRole('radio', { name: 'Delete runtime and data' }))
+  expect(screen.getByLabelText(`Type ${name} to confirm`)).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Delete permanently' })).toBeDisabled()
+})

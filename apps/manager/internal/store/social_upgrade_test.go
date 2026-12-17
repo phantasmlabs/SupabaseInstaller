@@ -11,7 +11,7 @@ import (
 
 // Exercise historical schemas rather than clearing the version of a new database.
 func TestSocialUpgradeKeepsCredentials(t *testing.T) {
-	for _, version := range []int{57, 60, 61, 62} {
+	for _, version := range []int{57, 60, 61, 62, 63} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "manager.db")
 			legacy := seedPreDeploymentStore(t, path)
@@ -52,7 +52,7 @@ func TestSocialUpgradeKeepsCredentials(t *testing.T) {
 			for _, channel := range channels {
 				kind := "social:" + channel
 				if serverID != "" {
-					haEnvelope, err := box.Encrypt(serverID, kind, []byte("ha-"+channel))
+					haEnvelope, err := box.Encrypt("ha."+serverID, kind, []byte("ha-"+channel))
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -90,7 +90,7 @@ func TestSocialUpgradeKeepsCredentials(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						cleartext, err := box.Decrypt(serverID, kind, stored)
+						cleartext, err := box.Decrypt("ha."+serverID, kind, stored)
 						if err != nil || string(cleartext) != "ha-"+channel {
 							t.Fatal("HA credential changed", channel)
 						}

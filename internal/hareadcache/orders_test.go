@@ -1,6 +1,7 @@
 package hareadcache
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -140,5 +141,90 @@ func TestOrderRejectsWrongOwnerAndNeverCachesErrors(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatal("cached error")
+	}
+}
+
+func TestOrderP6SessionBoundAndEmptyResult(t *testing.T) {
+	var calls atomic.Int32
+	c, _ := exerciseCache(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		n := calls.Add(1)
+		if n == 1 {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		fmt.Fprintf(w, `[{"customer":"%s","id":%d}]`, orderAlice, n)
+	})
+	c.EnableP6()
+	c.orders = newOrderCache()
+	get := func(session string) string {
+		w := httptest.NewRecorder()
+		if !c.serveOrders(w, orderRequest(orderAlice, session)) || w.Code != 200 || w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatal("unexpected order response", w.Code)
+		}
+		return w.Body.String()
+	}
+	if get("a") != "[]" || !strings.Contains(get("b"), `"id":2`) || get("a") != "[]" {
+		t.Fatal("session crossed or not cached")
+	}
+	get("c")
+	if c.orders.slots[orderAlice].other.other != nil || !strings.Contains(get("a"), `"id":4`) {
+		t.Fatal("session chain not bounded")
+	}
+	c.InvalidateOrder(orderAlice)
+	get("c")
+	get("a")
+	if calls.Load() != 6 {
+		t.Fatal("owner invalidation did not fence all sessions", calls.Load())
+	}
+}
+
+type observedWait struct {
+	context.Context
+	once  sync.Once
+	ready *sync.WaitGroup
+}
+
+func (w *observedWait) Done() <-chan struct{} {
+	w.once.Do(w.ready.Done)
+	return w.Context.Done()
+}
+
+func TestOrderP6InvalidatedWaitersShareOneRefill(t *testing.T) {
+	var calls atomic.Int32
+	start, release := make(chan struct{}), make(chan struct{})
+	c, _ := exerciseCache(t, func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(start)
+			<-release
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `[{"customer":"%s","id":%d}]`, orderAlice, n)
+	})
+	c.EnableP6()
+	c.orders = newOrderCache()
+	var clients, waiting sync.WaitGroup
+	read := func(r *http.Request, want int) {
+		w := httptest.NewRecorder()
+		if !c.serveOrders(w, r) || !strings.Contains(w.Body.String(), fmt.Sprintf(`"id":%d`, want)) {
+			t.Errorf("unexpected %s", w.Body)
+		}
+	}
+	clients.Go(func() { read(orderRequest(orderAlice, "a"), 1) })
+	<-start
+	for range 24 {
+		waiting.Add(1)
+		clients.Go(func() {
+			r := orderRequest(orderAlice, "a")
+			read(r.WithContext(&observedWait{Context: r.Context(), ready: &waiting}), 2)
+		})
+	}
+	waiting.Wait()
+	c.InvalidateOrder(orderAlice)
+	close(release)
+	clients.Wait()
+	if calls.Load() != 2 {
+		t.Fatal("unexpected refill count", calls.Load())
 	}
 }

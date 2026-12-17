@@ -1,0 +1,9 @@
+{
+  "status": "passed",
+  "cleanup": true,
+  "scope": "loopback",
+  "anonymous_denied": true,
+  "stale_recognized": true,
+  "source_at": 1797399901,
+  "application": "shop"
+}

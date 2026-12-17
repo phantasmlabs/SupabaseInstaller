@@ -112,14 +112,37 @@ func writeAuthAdminError(response http.ResponseWriter, err error) {
 }
 
 func (handlers projectHandlers) social(response http.ResponseWriter, request *http.Request) {
-	handlers.socialSettings(response, request, false)
+	id := request.PathValue("id")
+	if strings.HasPrefix(id, "ha.") {
+		http.NotFound(response, request)
+		return
+	}
+	handlers.socialSettings(response, request, id)
 }
 
 func (handlers projectHandlers) haSocial(response http.ResponseWriter, request *http.Request) {
-	handlers.socialSettings(response, request, true)
+	id := request.PathValue("id")
+	if !reservationID.MatchString(id) {
+		writeError(response, 400, "INVALID_HA_REQUEST", "Invalid HA identity")
+		return
+	}
+	handlers.socialSettings(response, request, "ha."+id)
 }
 
-func (handlers projectHandlers) socialSettings(response http.ResponseWriter, request *http.Request, ha bool) {
+func (handlers projectHandlers) k3sSocial(w http.ResponseWriter, r *http.Request) {
+	id := handlers.options.AuthAdmin.K3sID()
+	if id == "" || r.URL.Query().Get("project") != id {
+		writeError(w, 409, "K3S_PROJECT_CHANGED", "Reload the active K3s project before changing its settings.")
+		return
+	}
+	if user, ok := IdentityFromContext(r.Context()); !ok || user.MustChangePassword {
+		writeError(w, 403, "PASSWORD_CHANGE_REQUIRED", "Change your password before managing K3s login")
+		return
+	}
+	handlers.socialSettings(w, r, id)
+}
+
+func (handlers projectHandlers) socialSettings(response http.ResponseWriter, request *http.Request, id string) {
 	service := handlers.options.AuthAdmin
 	if service == nil {
 		writeError(response, 503, "AUTH_ADMIN_UNAVAILABLE", "Authentication administration is unavailable")
@@ -132,17 +155,6 @@ func (handlers projectHandlers) socialSettings(response http.ResponseWriter, req
 			writeError(response, 400, "INVALID_REQUEST", "Invalid provider settings")
 			return
 		}
-	}
-	id := request.PathValue("id")
-	if ha {
-		if !reservationID.MatchString(id) {
-			writeError(response, 400, "INVALID_HA_REQUEST", "Invalid HA identity")
-			return
-		}
-		id = "ha." + id
-	} else if strings.HasPrefix(id, "ha.") {
-		http.NotFound(response, request)
-		return
 	}
 	status, err := service.Social(request.Context(), id, request.PathValue("provider"), input)
 	if err != nil {

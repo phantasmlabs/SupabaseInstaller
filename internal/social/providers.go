@@ -11,6 +11,8 @@ import (
 )
 
 var appIDPatterns = map[string]*regexp.Regexp{
+	"douyin": regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`),
+	"tiktok": regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`),
 	"wechat": regexp.MustCompile(`^wx[a-zA-Z0-9]{8,62}$`),
 	"weibo":  regexp.MustCompile(`^[0-9]{1,32}$`),
 	"taobao": regexp.MustCompile(`^[a-zA-Z0-9]{1,64}$`),
@@ -41,6 +43,15 @@ func (c Config) authorize(state string) string {
 		params.Set("app_id", c.AppID)
 		params.Set("scope", "auth_user")
 		return "https://openauth.alipay.com/oauth2/publicAppAuthorize.htm?" + params.Encode()
+	case "douyin", "tiktok":
+		params.Set("client_key", c.AppID)
+		params.Set("response_type", "code")
+		if c.Provider == "douyin" {
+			params.Set("scope", "user_info")
+			return "https://open.douyin.com/platform/oauth/connect?" + params.Encode()
+		}
+		params.Set("scope", "user.info.basic")
+		return "https://www.tiktok.com/v2/auth/authorize/?" + params.Encode()
 	case "weibo", "taobao":
 		params.Set("client_id", c.AppID)
 		params.Set("response_type", "code")
@@ -58,6 +69,39 @@ func (g *Gateway) exchange(ctx context.Context, c Config, code string) string {
 		return g.wechat(ctx, c, code)
 	case "alipay":
 		return g.alipay(ctx, c, code)
+	case "douyin", "tiktok":
+		form := url.Values{"client_key": {c.AppID}, "client_secret": {c.AppSecret}, "grant_type": {"authorization_code"}, "code": {code}}
+		type identity struct {
+			OpenID string `json:"open_id"`
+			Token  string `json:"access_token"`
+		}
+		var result identity
+		if c.Provider == "douyin" {
+			var reply struct {
+				Data struct {
+					identity
+					ErrorCode *int `json:"error_code"`
+				} `json:"data"`
+			}
+			if !g.post(ctx, "https://open.douyin.com/oauth/access_token/", form, &reply) || reply.Data.ErrorCode == nil || *reply.Data.ErrorCode != 0 {
+				return ""
+			}
+			result = reply.Data.identity
+		} else {
+			form.Set("redirect_uri", c.Base+"/callback")
+			var reply struct {
+				identity
+				Error string `json:"error"`
+			}
+			if !g.post(ctx, "https://open.tiktokapis.com/v2/oauth/token/", form, &reply) || reply.Error != "" {
+				return ""
+			}
+			result = reply.identity
+		}
+		if result.Token == "" || result.OpenID == "" || len(result.OpenID) > 256 || strings.ContainsAny(result.OpenID, " \t\r\n") {
+			return ""
+		}
+		return c.AppID + ":" + result.OpenID
 	case "taobao", "weibo":
 		endpoint := "https://api.weibo.com/oauth2/access_token"
 		if c.Provider == "taobao" {

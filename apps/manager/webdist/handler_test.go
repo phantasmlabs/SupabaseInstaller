@@ -15,9 +15,12 @@ func TestSPAHandlerFallsBackOnlyForWebRoutes(t *testing.T) {
 	}
 	handler := NewHandler(fs.FS(assets))
 
-	for _, path := range []string{"/", "/projects/bee/overview"} {
+	for _, path := range []string{"/", "/index.html", "/projects/bee/overview"} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: expected fresh app shell", path)
+		}
 		if response.Code != http.StatusOK || response.Body.String() != "web app" {
 			t.Fatalf("%s: status = %d, body = %q", path, response.Code, response.Body.String())
 		}

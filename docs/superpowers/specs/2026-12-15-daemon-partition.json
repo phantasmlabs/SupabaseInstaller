@@ -1,0 +1,188 @@
+{
+  "lease": {
+    "agentSQL": {
+      "directBackendBlocked": true,
+      "tlsVerified": true,
+      "activePorts": [
+        6401,
+        null,
+        6402,
+        null
+      ]
+    },
+    "scope": "one-engine-synthetic",
+    "fault": "lease",
+    "restoredOldDCSPath": false,
+    "privilegedMembership": false,
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 6239
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:162: Agent A daemon pid=123 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:162: Agent B daemon pid=135 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:162: Agent C daemon pid=143 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:174: independent mTLS witness pid=307 watching postmaster pid=58",
+      "joint_takeover_live_test.go:224: leader lease revoked after both replica pins",
+      "joint_takeover_live_test.go:189: lease loss with writable A: isolation refused, no promotion or writer grant",
+      "Patroni pre_promote approved reservation 7 before timeline 2; one-shot replay refused",
+      "joint_takeover_live_test.go:330: Patroni daemon pid=384 /primary confirmed with new DCS heartbeat",
+      "joint_takeover_live_test.go:334: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:336: verified A -> B timeline 2, flush 67660368, one signed admission and C replayed both rows",
+      "joint_ingress_live_test.go:178: Agent C mTLS heartbeat after handoff, grant history checked",
+      "joint_ingress_live_test.go:178: Agent B mTLS heartbeat after handoff, grant history checked",
+      "joint_ingress_live_test.go:178: Agent A mTLS heartbeat after handoff, grant history checked"
+    ],
+    "cleaned": true
+  },
+  "crash": {
+    "agentSQL": {
+      "directBackendBlocked": true,
+      "tlsVerified": true,
+      "activePorts": [
+        6401,
+        null,
+        6402,
+        null
+      ]
+    },
+    "scope": "one-engine-synthetic",
+    "fault": "crash",
+    "restoredOldDCSPath": false,
+    "privilegedMembership": false,
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 15070
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:162: Agent A daemon pid=128 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:162: Agent B daemon pid=140 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:162: Agent C daemon pid=159 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:174: independent mTLS witness pid=302 watching postmaster pid=69",
+      "joint_takeover_live_test.go:216: A stopped with live lease, waiting for natural etcd expiry",
+      "Patroni pre_promote approved reservation 7 before timeline 2; one-shot replay refused",
+      "joint_takeover_live_test.go:323: Patroni daemon pid=382 /primary confirmed with new DCS heartbeat",
+      "joint_takeover_live_test.go:327: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:329: verified A -> B timeline 2, flush 67660312, one signed admission and C replayed both rows",
+      "joint_ingress_live_test.go:178: Agent C mTLS heartbeat after handoff, grant history checked",
+      "joint_ingress_live_test.go:178: Agent B mTLS heartbeat after handoff, grant history checked",
+      "joint_ingress_live_test.go:178: Agent A mTLS heartbeat after handoff, grant history checked"
+    ],
+    "cleaned": true
+  },
+  "partition": {
+    "agentSQL": {
+      "directBackendBlocked": true,
+      "tlsVerified": true,
+      "activePorts": [
+        6401,
+        null,
+        6402,
+        null
+      ]
+    },
+    "scope": "one-engine-synthetic",
+    "fault": "partition",
+    "restoredOldDCSPath": true,
+    "privilegedMembership": false,
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 13837
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:162: Agent A daemon pid=121 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:162: Agent B daemon pid=133 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:162: Agent C daemon pid=148 mTLS heartbeat ready",
+      "joint_takeover_live_test.go:174: independent mTLS witness pid=294 watching postmaster pid=57",
+      "joint_takeover_live_test.go:212: A lost DCS connectivity while B still observed live lease; SQL and Realtime closed before TTL",
+      "joint_takeover_live_test.go:189: lease loss with writable A: isolation refused, no promotion or writer grant",
+      "Patroni pre_promote approved reservation 7 before timeline 2; one-shot replay refused",
+      "joint_takeover_live_test.go:327: restored A path observed B lease with A ingress still closed",
+      "joint_takeover_live_test.go:330: Patroni daemon pid=407 /primary confirmed with new DCS heartbeat",
+      "joint_takeover_live_test.go:334: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:336: verified A -> B timeline 2, flush 67660368, one signed admission and C replayed both rows",
+      "joint_ingress_live_test.go:178: Agent C mTLS heartbeat after handoff, grant history checked",
+      "joint_ingress_live_test.go:178: Agent B mTLS heartbeat after handoff, grant history checked",
+      "joint_ingress_live_test.go:178: Agent A mTLS heartbeat after handoff, grant history checked"
+    ],
+    "cleaned": true
+  }
+}

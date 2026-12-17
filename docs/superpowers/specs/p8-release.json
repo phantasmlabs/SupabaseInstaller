@@ -1,0 +1,22 @@
+{
+  "deferred": [
+    "independent-host-failure",
+    "multi-host-capacity-and-soak",
+    "remote-site-recovery",
+    "provider-billing-and-cleanup"
+  ],
+  "production_approved": false,
+  "scope": "local-only",
+  "sealed_at": "2026-12-16T06:13:56.992202+00:00",
+  "sha256": {
+    "p8-checks.json": "3dc5be9ae6fe8d04629c5297d6928ee71f1ff2182d9212257f7f957575d6a964",
+    "p8-control.json": "5bc9bce3ae21b7ed6c3241982a47f72532ff15290caa9bfc6a4a6966dd272877",
+    "p8-dashboard.json": "e8954e5c82c55fd6b7fd81e7cf3b2f098940c95e684d9db9abab14d28626452b",
+    "p8-fault.json": "2fc6cb5a222704217298b6f72d54de6969fbc97fbe22dad3952396fc31122315",
+    "p8-load.json": "64ffdda5ae62f8e820d82327eb77f435f0fa7979533a4dbc90da5a41e4c281a7",
+    "p8-manager.json": "c1de081e4262a04a09ce9696558e414c9cb768877214d6d526c6260433354314",
+    "p8-restore.json": "40353a5c6f02a03851da979813ddc0058e20d111060ae8ef122e47d83ce6e8f7",
+    "p8-upgrade.json": "329ee8081a96504eba0fdbf5cde97ae56b7fcbe6d63325ac0bec24cd67085d47"
+  },
+  "status": "passed"
+}

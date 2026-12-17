@@ -77,14 +77,24 @@ func Listen(path string) (net.Listener, error) {
 	return l, nil
 }
 
-type Bridge struct{ client *http.Client }
+type Bridge struct {
+	origin string
+	client *http.Client
+}
+
+func newBridge(origin string, transport *http.Transport) *Bridge {
+	transport.IdleConnTimeout = 30 * time.Second
+	transport.MaxConnsPerHost = 32
+	return &Bridge{origin: origin, client: &http.Client{Timeout: 3 * time.Second, Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
 
 func NewBridge(path string) *Bridge {
-	return &Bridge{client: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+	return newBridge("http://manager", &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", path)
-		}, IdleConnTimeout: 30 * time.Second, MaxConnsPerHost: 32,
-	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		},
+	})
 }
 
 func (b *Bridge) Lookup(ctx context.Context, id, provider string) (Config, error) {
@@ -92,7 +102,7 @@ func (b *Bridge) Lookup(ctx context.Context, id, provider string) (Config, error
 	if !validID(id) || contracts.SocialProviderName(provider) == "" {
 		return c, errors.New("invalid provider request")
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://manager/config/"+provider+"/"+url.PathEscape(id), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", b.origin+"/config/"+provider+"/"+url.PathEscape(id), nil)
 	if err != nil {
 		return c, err
 	}
@@ -116,7 +126,7 @@ func (b *Bridge) Handler() http.Handler {
 	g.pending = make(chan struct{}, 128)
 	mux.Handle("/", g.Handler())
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
-		if !Ready(r.Context(), b.client, "http://manager/ready") {
+		if !b.Ready(r.Context()) {
 			w.WriteHeader(503)
 			return
 		}

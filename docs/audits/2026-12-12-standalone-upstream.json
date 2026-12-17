@@ -1,0 +1,155 @@
+{
+  "recordedAt": "2026-12-12T15:39:22.106086Z",
+  "workload": "orders-v1",
+  "templateRef": "self-hosted/v0.8.6",
+  "templateSha256": "c87827260338a6464ba6d37bd2c525fea26b03cca5d9e65948396fcfa72d0c4c",
+  "profile": "compact",
+  "images": {
+    "api-gw": "envoyproxy/envoy:v1.39.6",
+    "auth": "supabase/gotrue:v2.199.0",
+    "auth-templates": "busybox:1.37.0",
+    "db": "supabase/postgres:17.6.1.136",
+    "function-log-collector": "supabase-provisioner:fixed-dk2os36s",
+    "functions": "supabase/edge-runtime:v1.79.2",
+    "meta": "supabase/postgres-meta:v0.100.1",
+    "realtime": "supabase/realtime:v2.177.1",
+    "rest": "postgrest/postgrest:v14.18",
+    "storage": "supabase/storage-api:v1.98.7",
+    "studio": "supabase/studio:2026.11.30-sha-2135b29",
+    "supavisor": "supabase/supavisor:2.10.2"
+  },
+  "postgres": "17.6",
+  "maxConnections": 100,
+  "controlPlaneUpgradeChecks": 0,
+  "stages": [
+    {
+      "workers": 4,
+      "seconds": 7.629246917,
+      "successfulRps": 3932.24,
+      "errorRate": 0,
+      "requests": 30000,
+      "failures": 0,
+      "p50Ms": 0.91,
+      "p95Ms": 1.593,
+      "p99Ms": 2.51,
+      "byAction": {
+        "authSettings": {
+          "requests": 3000,
+          "failures": 0,
+          "p50Ms": 0.612,
+          "p95Ms": 1.095,
+          "p99Ms": 1.632
+        },
+        "orderCreate": {
+          "requests": 3000,
+          "failures": 0,
+          "p50Ms": 1.158,
+          "p95Ms": 1.927,
+          "p99Ms": 3.225
+        },
+        "orderRead": {
+          "requests": 24000,
+          "failures": 0,
+          "p50Ms": 0.908,
+          "p95Ms": 1.567,
+          "p99Ms": 2.453
+        }
+      },
+      "resources": {
+        "clientConnections": 19,
+        "activeClientConnections": 0,
+        "cpuPercent": 213.01,
+        "memoryMiB": 1089.68,
+        "sampleFinishedAtSeconds": 2.161931125
+      },
+      "confirmedWrites": 3000,
+      "cumulativeStoredWrites": 3000
+    },
+    {
+      "workers": 16,
+      "seconds": 8.490498625,
+      "successfulRps": 3533.36,
+      "errorRate": 0,
+      "requests": 30000,
+      "failures": 0,
+      "p50Ms": 4.243,
+      "p95Ms": 7.577,
+      "p99Ms": 14.226,
+      "byAction": {
+        "authSettings": {
+          "requests": 3000,
+          "failures": 0,
+          "p50Ms": 0.72,
+          "p95Ms": 1.647,
+          "p99Ms": 3.57
+        },
+        "orderCreate": {
+          "requests": 3000,
+          "failures": 0,
+          "p50Ms": 4.97,
+          "p95Ms": 9.198,
+          "p99Ms": 16.969
+        },
+        "orderRead": {
+          "requests": 24000,
+          "failures": 0,
+          "p50Ms": 4.261,
+          "p95Ms": 7.645,
+          "p99Ms": 14.697
+        }
+      },
+      "resources": {
+        "clientConnections": 25,
+        "activeClientConnections": 0,
+        "cpuPercent": 300.4,
+        "memoryMiB": 1126.62,
+        "sampleFinishedAtSeconds": 2.153854708
+      },
+      "confirmedWrites": 3000,
+      "cumulativeStoredWrites": 6000
+    },
+    {
+      "workers": 64,
+      "seconds": 7.80564725,
+      "successfulRps": 3843.37,
+      "errorRate": 0,
+      "requests": 30000,
+      "failures": 0,
+      "p50Ms": 16.647,
+      "p95Ms": 25.468,
+      "p99Ms": 42.019,
+      "byAction": {
+        "authSettings": {
+          "requests": 3000,
+          "failures": 0,
+          "p50Ms": 0.664,
+          "p95Ms": 1.382,
+          "p99Ms": 2.957
+        },
+        "orderCreate": {
+          "requests": 3000,
+          "failures": 0,
+          "p50Ms": 18.562,
+          "p95Ms": 28.408,
+          "p99Ms": 51.709
+        },
+        "orderRead": {
+          "requests": 24000,
+          "failures": 0,
+          "p50Ms": 16.666,
+          "p95Ms": 25.848,
+          "p99Ms": 44.714
+        }
+      },
+      "resources": {
+        "clientConnections": 25,
+        "activeClientConnections": 0,
+        "cpuPercent": 259.21,
+        "memoryMiB": 1115.91,
+        "sampleFinishedAtSeconds": 2.109701417
+      },
+      "confirmedWrites": 3000,
+      "cumulativeStoredWrites": 9000
+    }
+  ]
+}

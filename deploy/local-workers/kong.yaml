@@ -1,0 +1,9 @@
+_format_version: "3.0"
+services:
+  - name: local-services
+    url: http://127.0.0.1:18087
+    routes:
+      - name: public-api
+        paths: ["/"]
+        strip_path: false
+        preserve_host: true

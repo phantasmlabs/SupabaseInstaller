@@ -8,6 +8,10 @@ func SocialProviderName(id string) string {
 		return "Weibo"
 	case "alipay":
 		return "Alipay"
+	case "douyin":
+		return "Douyin"
+	case "tiktok":
+		return "TikTok"
 	case "taobao":
 		return "Taobao"
 	}

@@ -1,0 +1,93 @@
+{
+  "authUIDReadsClaimsWithoutGoTrue": false,
+  "bootstrapPolicy": "strict_sync",
+  "bootstrapSQL": {
+    "97-_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+    "98-webhooks.sql": "b584aaaa0c393f27218f81e01e76e1d07d42f947083249adcd6097ad471cde62",
+    "99-jwt.sql": "1cc94a4f16f6e2932b383cd68e211a96bcae298437ca4120d8a5106396c58465",
+    "99-logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+    "99-pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+    "99-realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88"
+  },
+  "cleaned": true,
+  "configSHA256": "dd88c25d652c0101f1543a5eda0ee71790004886cd2777e85f26f94c761a953a",
+  "confirmedRows": 1,
+  "etcd": "3.6.10",
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f"
+  },
+  "independentVolumes": 9,
+  "observations": [
+    {
+      "event": "three etcd members available"
+    },
+    {
+      "event": "one Supabase bootstrap completed"
+    },
+    {
+      "event": "Patroni adopted the seeded cluster"
+    },
+    {
+      "event": "independent physical replicas streaming"
+    },
+    {
+      "event": "two write routes healthy"
+    },
+    {
+      "confirmedRows": 1,
+      "event": "staged database bootstrap verified",
+      "independentVolumes": 9,
+      "replicas": [
+        "pg-b",
+        "pg-c"
+      ],
+      "routes": [
+        "writer-a",
+        "writer-b"
+      ],
+      "sameSystemID": true,
+      "synchronousStandby": "pg-b",
+      "writer": "pg-a"
+    }
+  ],
+  "patroni": "4.1.0",
+  "replicas": [
+    "pg-b",
+    "pg-c"
+  ],
+  "routes": [
+    "writer-a",
+    "writer-b"
+  ],
+  "run": "sbi-ha-2360b8216812f72ce54188e3192fb130",
+  "sameSystemID": true,
+  "scope": "single-engine-arm64-lab",
+  "staging": {
+    "artifactSHA256": [
+      "046999a66fec5975d91feb6d934ee792b79a8ffabb6e7092760fb666f165444e",
+      "11baa95298649c221e9b3c6c842a04eb834bd3312a27283866d6bdfbe9fe5e10",
+      "d952d755876bf0c8d32025a26d5037cbee13ac623bd24471974716fb7ebf05b1"
+    ],
+    "attempt": "e23656bf0ddeed93785675b8ce0a01d8",
+    "elapsedMs": 30086,
+    "interruptedAfterSeed": true,
+    "interruptedSystemID": "7718522104429953064",
+    "released": true,
+    "reservation": "2360b8216812f72ce54188e3192fb130",
+    "rollbackEmpty": true,
+    "verifiedBeforeEachStart": true
+  },
+  "startedAtUTC": "2026-12-12T20:47:52Z",
+  "synchronousStandby": "pg-b",
+  "systemID": "7718522128004775975",
+  "writer": "pg-a",
+  "writes": [
+    {
+      "elapsedMs": 52,
+      "id": 1,
+      "path": "writer-a",
+      "stage": "staged strict bootstrap"
+    }
+  ]
+}

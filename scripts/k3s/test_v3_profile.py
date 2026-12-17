@@ -1,0 +1,56 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import v3_profile as profiles
+
+
+EXAMPLES = Path(__file__).resolve().parents[2]/"docs/examples"
+
+
+class Profile(unittest.TestCase):
+    def test_examples(self):
+        for mode in ("single","ha","elastic"):
+            path = EXAMPLES/("v3-"+mode+".json")
+            for action in ("install","plan","evolve","preview"):
+                args = profiles.expand([action,"--profile",str(path),"--state=/tmp/shop",
+                                        "--authorize-cluster","uid","--kubeconfig","/k"])
+                self.assertEqual(args[:7],[action,"--state","/tmp/shop","--authorize-cluster","uid","--kubeconfig","/k"])
+                self.assertEqual("--single" in args,mode=="single")
+                self.assertEqual(args[args.index("--application-node")+1],"data-a" if mode=="single" else "app-a")
+                self.assertEqual(args.count("--replica-node"),0 if mode=="single" else 2)
+                self.assertEqual(args.count("--reader-node"),2 if mode=="elastic" else 0)
+                self.assertEqual("--read-policy" in args,mode=="elastic")
+
+    def test_no_overrides(self):
+        plain = ["plan","--name","shop"]
+        self.assertEqual(profiles.expand(plain),plain)
+        path = str(EXAMPLES/"v3-single.json")
+        for extra in [["--name","bad"],["--single"],["--state","/a","--state=/b"],["--profile",path],
+                      ["--kubeconfig","--profile=/bad"],["--state"],["--allow-signup"]]:
+            with self.assertRaises(ValueError):
+                profiles.expand(["plan","--profile="+path,*extra])
+        with self.assertRaises(ValueError):
+            profiles.expand(["plan","--profile","relative"])
+
+    def test_strict(self):
+        base = json.loads((EXAMPLES/"v3-elastic.json").read_text())
+        for change in [dict(version=True),dict(version=1.0),dict(allowSignup=1),dict(manualLinking=True),
+                       dict(kubeconfig="/fake"),dict(password="secret"),dict(projectOrigin="https://user:pass@app"),
+                       dict(s3Files="relative"),dict(databaseNode="--single"),dict(mode="single"),
+                       dict(readerNodes=[]),dict(readerNodes=["app-a"]),dict(replicaNodes=["a","a"]),
+                       dict(readPolicy=None),dict(readPolicy={"upRps":1}),dict(readPolicy={"wrong":2})]:
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                profiles._flags(dict(base,**change))
+        flags = profiles._flags(dict(base,manualLinking=True,socialSiteOrigin="https://example.com",allowSignup=False))
+        self.assertIn("--manual-linking",flags)
+        self.assertNotIn("--allow-signup",flags)
+
+    def test_duplicate_or_malformed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"profile.json"
+            for raw in ('{"name":"x","name":"y"}','{"readPolicy":{"upRps":2,"upRps":3}}','[', ' '*65537):
+                path.write_text(raw)
+                with self.assertRaises(ValueError):
+                    profiles._read(str(path))

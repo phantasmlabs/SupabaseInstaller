@@ -1,0 +1,11 @@
+# Apply last, after docker-compose.social.yml and docker-compose.social-ha.yml.
+# The preloaded login gateways can use a separate release from the Manager.
+services:
+  oauth-gateway:
+    build: !reset null
+    image: supabase-oauth-gateway:${SOCIAL_OFFLINE_TAG:?set the preloaded image tag}
+    pull_policy: never
+  oauth-gateway-b:
+    build: !reset null
+    image: supabase-oauth-gateway:${SOCIAL_OFFLINE_TAG:?set the preloaded image tag}
+    pull_policy: never

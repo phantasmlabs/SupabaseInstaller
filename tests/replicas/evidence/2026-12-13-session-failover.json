@@ -1,0 +1,232 @@
+{
+  "cleaned": true,
+  "gapReadThrough": "PostgREST + original user JWT",
+  "gapReconciled": true,
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "postgrest/postgrest:v14.18": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+    "supabase/gotrue:v2.199.0": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+    "supabase/realtime:v2.177.1": "sha256:d7592d8b5dc9dff915ffe4494b32b55cd3e3453f8a60a36ca24e0a97d46b600d",
+    "supabase/storage-api:v1.98.7": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f",
+    "supabase/supavisor:2.10.2": "sha256:f3b520dbbb6cac7963d82a59c853346e69d0fe1d1900128cfe104a1a0b0832cf"
+  },
+  "pool": [
+    {
+      "host": "pool-a",
+      "primary": "pg-a",
+      "session": true,
+      "transaction": true
+    },
+    {
+      "host": "pool-b",
+      "primary": "pg-a",
+      "session": true,
+      "transaction": true
+    },
+    {
+      "host": "pool-a",
+      "primary": "pg-b",
+      "session": true,
+      "transaction": true
+    },
+    {
+      "host": "pool-b",
+      "primary": "pg-b",
+      "session": true,
+      "transaction": true
+    }
+  ],
+  "realtimeRecovery": {
+    "action": "start-existing-container",
+    "exitCode": 1,
+    "previousState": "exited"
+  },
+  "scope": "one-engine-synthetic",
+  "subscriptions": [
+    {
+      "delivered": 11,
+      "host": "rt-a",
+      "otherUserHidden": true,
+      "through": "pool-a"
+    },
+    {
+      "delivered": 21,
+      "host": "rt-a",
+      "otherUserHidden": true,
+      "through": "pool-b"
+    }
+  ],
+  "takeover": {
+    "current": "pg-b",
+    "database": {
+      "authUIDReadsClaimsAfterGoTrue": true,
+      "authUIDReadsClaimsWithoutGoTrue": false,
+      "bootstrapSQL": {
+        "97-_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+        "98-webhooks.sql": "b584aaaa0c393f27218f81e01e76e1d07d42f947083249adcd6097ad471cde62",
+        "99-jwt.sql": "1cc94a4f16f6e2932b383cd68e211a96bcae298437ca4120d8a5106396c58465",
+        "99-logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+        "99-pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+        "99-realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88"
+      },
+      "etcd": "3.6.10",
+      "images": {
+        "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+        "postgrest/postgrest:v14.18": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+        "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+        "supabase/gotrue:v2.199.0": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+        "supabase/realtime:v2.177.1": "sha256:d7592d8b5dc9dff915ffe4494b32b55cd3e3453f8a60a36ca24e0a97d46b600d",
+        "supabase/storage-api:v1.98.7": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f",
+        "supabase/supavisor:2.10.2": "sha256:f3b520dbbb6cac7963d82a59c853346e69d0fe1d1900128cfe104a1a0b0832cf"
+      },
+      "observations": [
+        {
+          "event": "three etcd members available"
+        },
+        {
+          "event": "one Supabase bootstrap completed"
+        },
+        {
+          "event": "Patroni adopted the seeded cluster"
+        },
+        {
+          "event": "independent physical replicas streaming"
+        },
+        {
+          "event": "two write routes healthy"
+        },
+        {
+          "event": "GoTrue migrated auth schema and issued both tokens"
+        },
+        {
+          "activeSlots": 2,
+          "archivedWAL": "000000020000000000000004",
+          "bootstrapIdentity": true,
+          "confirmedRows": 1,
+          "etcdLeaderKey": "pg-a",
+          "event": "pool and Realtime attached",
+          "goTrueWriterDNS": "writer",
+          "logicalInsertIDs": [
+            1
+          ],
+          "replicas": [
+            "pg-b",
+            "pg-c"
+          ],
+          "routes": [
+            "writer-a",
+            "writer-b"
+          ],
+          "sameGoTrueUsers": true,
+          "samePrivateKey": true,
+          "sameTokensAndRLS": true,
+          "synchronizedSlotPeers": [],
+          "timeline": 2,
+          "writer": "pg-a"
+        },
+        {
+          "availableCandidate": "pg-b",
+          "event": "old primary killed without a promotion command",
+          "firstWriteAndAuthMs": 38999,
+          "observedPromotionMs": 34998,
+          "replayLagBytes": 1558704,
+          "slotSyncedBefore": true,
+          "stalePeer": "pg-c",
+          "stopped": "pg-a",
+          "stoppedMs": 218
+        },
+        {
+          "activeSlots": 1,
+          "archivedWAL": "000000030000000000000005",
+          "bootstrapIdentity": true,
+          "confirmedRows": 3,
+          "etcdLeaderKey": "pg-b",
+          "event": "automatic takeover",
+          "goTrueWriterDNS": "writer",
+          "logicalInsertIDs": [
+            2,
+            3
+          ],
+          "replicas": [
+            "pg-c"
+          ],
+          "routes": [
+            "writer-a",
+            "writer-b"
+          ],
+          "sameGoTrueUsers": true,
+          "samePrivateKey": true,
+          "sameTokensAndRLS": true,
+          "synchronizedSlotPeers": [],
+          "timeline": 3,
+          "writer": "pg-b"
+        },
+        {
+          "activeSlots": 2,
+          "archivedWAL": "000000030000000000000007",
+          "bootstrapIdentity": true,
+          "confirmedRows": 3,
+          "etcdLeaderKey": "pg-b",
+          "event": "fresh clone returned in standby role",
+          "goTrueWriterDNS": "writer",
+          "logicalInsertIDs": [],
+          "replicas": [
+            "pg-a",
+            "pg-c"
+          ],
+          "routes": [
+            "writer-a",
+            "writer-b"
+          ],
+          "sameGoTrueUsers": true,
+          "samePrivateKey": true,
+          "sameTokensAndRLS": true,
+          "synchronizedSlotPeers": [],
+          "timeline": 3,
+          "writer": "pg-b"
+        }
+      ],
+      "patroni": "4.1.0",
+      "run": "sbi-ha-29ff2c46e692c4e4371fd852",
+      "scope": "single-engine-arm64-lab",
+      "startedAtUTC": "2026-12-12T20:15:22Z",
+      "systemID": "7718513756311404584",
+      "writes": [
+        {
+          "elapsedMs": 72,
+          "id": 1,
+          "path": "writer-a",
+          "stage": "before pooled connection loss"
+        },
+        {
+          "elapsedMs": 42,
+          "id": 2,
+          "path": "writer-a",
+          "stage": "before hard stop"
+        },
+        {
+          "elapsedMs": 42,
+          "id": 3,
+          "path": "writer-b",
+          "stage": "automatic takeover"
+        }
+      ]
+    },
+    "initial": "pg-a",
+    "pinnedTransactionsLost": [
+      5432,
+      6543
+    ],
+    "receiptsOnAllMembers": [
+      10,
+      11,
+      15,
+      20,
+      21
+    ],
+    "samePoolAndRealtimeContainers": true,
+    "verifiedIncludingRecloneMs": 60493,
+    "writerHost": "writer"
+  }
+}

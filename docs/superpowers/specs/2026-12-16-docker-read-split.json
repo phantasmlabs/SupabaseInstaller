@@ -1,0 +1,961 @@
+{
+  "environment": "Docker Desktop 10 CPU / 7.75 GiB shared, PostgreSQL 17 tmpfs A primary B synchronous C async, 3 Envoy v1.39.6, 3 writer + 3 local reader PostgREST v14.12 pools of 8 each. Direct TLS. Identical services in both groups.",
+  "scenario": "1000 JWT users, 50000 products, 100000 orders reset per batch. 50% category GET, 30% own orders GET, 20% purchase RPC. Reconstructed schema incl RLS. SPLIT sends eventual header for both GETs. 6s HTTP timeout, 50ms wait after 503. 3s warmup, 10s per step, 6s recovery.",
+  "aggregation": "rps and latency percentiles averaged across two runs; us, successful requests only. Failure ratio pooled. ok = products, own orders, purchases. cpu includes client. standby_scans = B,C combined product and order index scan deltas per node. replication = name|state|sync_state|lag bytes.",
+  "audit": {
+    "A0": {
+      "orders": 58840,
+      "added": 58840,
+      "debited": 58840,
+      "price_errors": 0,
+      "inventory_errors": 0,
+      "standby_scans": [
+        0,
+        0
+      ],
+      "reads": 233968,
+      "replication": [
+        "b|streaming|sync|0",
+        "c|streaming|async|0"
+      ]
+    },
+    "B1": {
+      "orders": 85946,
+      "added": 85946,
+      "debited": 85946,
+      "price_errors": 0,
+      "inventory_errors": 0,
+      "standby_scans": [
+        116518,
+        118719
+      ],
+      "reads": 236062,
+      "replication": [
+        "b|streaming|sync|24",
+        "c|streaming|async|24"
+      ]
+    },
+    "C1": {
+      "orders": 76471,
+      "added": 76471,
+      "debited": 76471,
+      "price_errors": 0,
+      "inventory_errors": 0,
+      "standby_scans": [
+        100252,
+        101747
+      ],
+      "reads": 203140,
+      "replication": [
+        "b|streaming|sync|8",
+        "c|streaming|async|8"
+      ]
+    },
+    "D0": {
+      "orders": 56040,
+      "added": 56040,
+      "debited": 56040,
+      "price_errors": 0,
+      "inventory_errors": 0,
+      "standby_scans": [
+        0,
+        0
+      ],
+      "reads": 224541,
+      "replication": [
+        "b|streaming|sync|0",
+        "c|streaming|async|0"
+      ]
+    }
+  },
+  "samples": [
+    {
+      "cpu": 54.67914438502674,
+      "err": {},
+      "failed": 0,
+      "n": 6,
+      "ok": [
+        7912,
+        4713,
+        3246
+      ],
+      "orders_per_s": 1081.7355149454388,
+      "p50us": 1012,
+      "p95us": 1971,
+      "p99us": 3224,
+      "rps": 5289.0401594883115,
+      "sec": 3.000733502,
+      "split": false,
+      "success": 15871,
+      "batch": "A0",
+      "phase": "warmup"
+    },
+    {
+      "cpu": 68.593366748427,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        30305,
+        18138,
+        12155
+      ],
+      "orders_per_s": 1215.3733018301655,
+      "p50us": 1580,
+      "p95us": 3428,
+      "p99us": 5758,
+      "rps": 6059.168354118006,
+      "sec": 10.001042463,
+      "split": false,
+      "success": 60598,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 79.71592070304517,
+      "err": {},
+      "failed": 0,
+      "n": 48,
+      "ok": [
+        20448,
+        12351,
+        8312
+      ],
+      "orders_per_s": 830.0957612121973,
+      "p50us": 3716,
+      "p95us": 44395,
+      "p99us": 80854,
+      "rps": 4105.638455148538,
+      "sec": 10.013302547,
+      "split": false,
+      "success": 41111,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 83.51906758000204,
+      "err": {
+        "503": 2216
+      },
+      "failed": 2216,
+      "n": 96,
+      "ok": [
+        19537,
+        11627,
+        7944
+      ],
+      "orders_per_s": 789.6409683595539,
+      "p50us": 4836,
+      "p95us": 80266,
+      "p99us": 128108,
+      "rps": 3887.371474144692,
+      "sec": 10.060268297,
+      "split": false,
+      "success": 39108,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 88.15443703254498,
+      "err": {
+        "503": 5489
+      },
+      "failed": 5489,
+      "n": 144,
+      "ok": [
+        14931,
+        8960,
+        6045
+      ],
+      "orders_per_s": 601.081058273728,
+      "p50us": 26435,
+      "p95us": 123079,
+      "p99us": 186301,
+      "rps": 2976.6687444966615,
+      "sec": 10.056879878,
+      "split": false,
+      "success": 29936,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 90.48770656993148,
+      "err": {
+        "503": 11055
+      },
+      "failed": 11055,
+      "n": 192,
+      "ok": [
+        11987,
+        7297,
+        4868
+      ],
+      "orders_per_s": 482.9919822968794,
+      "p50us": 41628,
+      "p95us": 164104,
+      "p99us": 252227,
+      "rps": 2396.3069754384205,
+      "sec": 10.078842255,
+      "split": false,
+      "success": 24152,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 92.84850926672038,
+      "err": {
+        "503": 42235
+      },
+      "failed": 42235,
+      "n": 384,
+      "ok": [
+        9188,
+        5371,
+        3608
+      ],
+      "orders_per_s": 358.95348180088484,
+      "p50us": 61580,
+      "p95us": 217761,
+      "p99us": 343106,
+      "rps": 1807.4024123826705,
+      "sec": 10.051441713,
+      "split": false,
+      "success": 18167,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 92.76282632799114,
+      "err": {
+        "503": 96684
+      },
+      "failed": 96684,
+      "n": 768,
+      "ok": [
+        7535,
+        4507,
+        3012
+      ],
+      "orders_per_s": 298.1271400662563,
+      "p50us": 76363,
+      "p95us": 278459,
+      "p99us": 402847,
+      "rps": 1490.0418215662091,
+      "sec": 10.10307213,
+      "split": false,
+      "success": 15054,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 92.77872099603849,
+      "err": {
+        "503": 132236
+      },
+      "failed": 132236,
+      "n": 1536,
+      "ok": [
+        5447,
+        3239,
+        2157
+      ],
+      "orders_per_s": 213.83091104162216,
+      "p50us": 103035,
+      "p95us": 453422,
+      "p99us": 1440108,
+      "rps": 1074.9042969051038,
+      "sec": 10.087409671,
+      "split": false,
+      "success": 10843,
+      "batch": "A0",
+      "phase": "load"
+    },
+    {
+      "cpu": 69.73263830502775,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        19045,
+        11430,
+        7493
+      ],
+      "orders_per_s": 1248.501283388588,
+      "p50us": 1707,
+      "p95us": 3545,
+      "p99us": 4791,
+      "rps": 6326.317459989044,
+      "sec": 6.001595753,
+      "split": false,
+      "success": 37968,
+      "batch": "A0",
+      "phase": "recovery"
+    },
+    {
+      "cpu": 55.25876460767947,
+      "err": {},
+      "failed": 0,
+      "n": 6,
+      "ok": [
+        7203,
+        4114,
+        2865
+      ],
+      "orders_per_s": 954.6797444058479,
+      "p50us": 1170,
+      "p95us": 2046,
+      "p99us": 2881,
+      "rps": 4725.748040196767,
+      "sec": 3.001006376,
+      "split": true,
+      "success": 14182,
+      "batch": "B1",
+      "phase": "warmup"
+    },
+    {
+      "cpu": 70.56088933804952,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        34097,
+        20498,
+        13517
+      ],
+      "orders_per_s": 1351.533974728323,
+      "p50us": 1594,
+      "p95us": 3176,
+      "p99us": 4488,
+      "rps": 6810.3634006581,
+      "sec": 10.001228421,
+      "split": true,
+      "success": 68112,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 78.4841075794621,
+      "err": {},
+      "failed": 0,
+      "n": 48,
+      "ok": [
+        18389,
+        11131,
+        7348
+      ],
+      "orders_per_s": 733.791360627885,
+      "p50us": 4854,
+      "p95us": 43392,
+      "p99us": 84305,
+      "rps": 3681.7392329380596,
+      "sec": 10.013745588,
+      "split": true,
+      "success": 36868,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 79.39616483068136,
+      "err": {
+        "503": 613
+      },
+      "failed": 613,
+      "n": 96,
+      "ok": [
+        18407,
+        11094,
+        7436
+      ],
+      "orders_per_s": 739.7061618359977,
+      "p50us": 5656,
+      "p95us": 78100,
+      "p99us": 140441,
+      "rps": 3674.3580553706624,
+      "sec": 10.052640337,
+      "split": true,
+      "success": 36937,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 84.21427119333198,
+      "err": {
+        "503": 2012
+      },
+      "failed": 2012,
+      "n": 144,
+      "ok": [
+        16749,
+        9790,
+        7202
+      ],
+      "orders_per_s": 717.5750652042537,
+      "p50us": 37839,
+      "p95us": 95667,
+      "p99us": 149230,
+      "rps": 3361.802315336952,
+      "sec": 10.03658063,
+      "split": true,
+      "success": 33741,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 84.5507040826664,
+      "err": {
+        "503": 9050
+      },
+      "failed": 9050,
+      "n": 192,
+      "ok": [
+        16180,
+        9857,
+        8743
+      ],
+      "orders_per_s": 868.6701554978456,
+      "p50us": 39713,
+      "p95us": 98451,
+      "p99us": 152772,
+      "rps": 3455.6042557720543,
+      "sec": 10.064809922,
+      "split": true,
+      "success": 34780,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 87.16676999380037,
+      "err": {
+        "503": 40406
+      },
+      "failed": 40406,
+      "n": 384,
+      "ok": [
+        12641,
+        7406,
+        15147
+      ],
+      "orders_per_s": 1388.4776289204015,
+      "p50us": 32820,
+      "p95us": 124724,
+      "p99us": 270801,
+      "rps": 3226.12277495376,
+      "sec": 10.909070254,
+      "split": true,
+      "success": 35194,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 94.54959147791912,
+      "err": {
+        "503": 67311
+      },
+      "failed": 67311,
+      "n": 768,
+      "ok": [
+        3830,
+        2295,
+        8156
+      ],
+      "orders_per_s": 806.0365074174067,
+      "p50us": 141613,
+      "p95us": 564758,
+      "p99us": 839712,
+      "rps": 1411.3545074090223,
+      "sec": 10.11864838,
+      "split": true,
+      "success": 14281,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 94.89816495261141,
+      "err": {
+        "503": 121763
+      },
+      "failed": 121763,
+      "n": 1536,
+      "ok": [
+        4032,
+        2371,
+        9079
+      ],
+      "orders_per_s": 889.3175935385207,
+      "p50us": 154972,
+      "p95us": 563487,
+      "p99us": 812843,
+      "rps": 1516.5122792337677,
+      "sec": 10.208951297,
+      "split": true,
+      "success": 15482,
+      "batch": "B1",
+      "phase": "load"
+    },
+    {
+      "cpu": 70.35158891142663,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        16334,
+        9644,
+        6453
+      ],
+      "orders_per_s": 1075.3310903975355,
+      "p50us": 1901,
+      "p95us": 4417,
+      "p99us": 6461,
+      "rps": 5404.3177735444715,
+      "sec": 6.000942461,
+      "split": true,
+      "success": 32431,
+      "batch": "B1",
+      "phase": "recovery"
+    },
+    {
+      "cpu": 56.11870623541181,
+      "err": {},
+      "failed": 0,
+      "n": 6,
+      "ok": [
+        6689,
+        4042,
+        2692
+      ],
+      "orders_per_s": 897.0780640887025,
+      "p50us": 1241,
+      "p95us": 2187,
+      "p99us": 2941,
+      "rps": 4473.060495639916,
+      "sec": 3.000853669,
+      "split": true,
+      "success": 13423,
+      "batch": "C1",
+      "phase": "warmup"
+    },
+    {
+      "cpu": 72.25416036308623,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        28849,
+        17362,
+        11609
+      ],
+      "orders_per_s": 1160.7398029336518,
+      "p50us": 1868,
+      "p95us": 3808,
+      "p99us": 5257,
+      "rps": 5781.202119529998,
+      "sec": 10.001380129,
+      "split": true,
+      "success": 57820,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 78.36352534093223,
+      "err": {},
+      "failed": 0,
+      "n": 48,
+      "ok": [
+        15449,
+        9316,
+        6180
+      ],
+      "orders_per_s": 615.582200567373,
+      "p50us": 5325,
+      "p95us": 54170,
+      "p99us": 105398,
+      "rps": 3082.3933975011905,
+      "sec": 10.03927663,
+      "split": true,
+      "success": 30945,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 80.19437340153453,
+      "err": {
+        "503": 1285
+      },
+      "failed": 1285,
+      "n": 96,
+      "ok": [
+        16534,
+        9814,
+        6708
+      ],
+      "orders_per_s": 669.5564966613962,
+      "p50us": 6099,
+      "p95us": 87724,
+      "p99us": 142514,
+      "rps": 3299.472205372557,
+      "sec": 10.018572045,
+      "split": true,
+      "success": 33056,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 85.39063293711267,
+      "err": {
+        "503": 2316
+      },
+      "failed": 2316,
+      "n": 144,
+      "ok": [
+        12112,
+        7394,
+        5423
+      ],
+      "orders_per_s": 538.7822544544991,
+      "p50us": 42807,
+      "p95us": 146230,
+      "p99us": 228349,
+      "rps": 2476.729268171899,
+      "sec": 10.065290672,
+      "split": true,
+      "success": 24929,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 85.39109262453078,
+      "err": {
+        "503": 9108
+      },
+      "failed": 9108,
+      "n": 192,
+      "ok": [
+        13270,
+        8045,
+        7802
+      ],
+      "orders_per_s": 776.2432902404782,
+      "p50us": 44285,
+      "p95us": 128334,
+      "p99us": 215924,
+      "rps": 2896.933591634453,
+      "sec": 10.050972547,
+      "split": true,
+      "success": 29117,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 87.86534972787744,
+      "err": {
+        "503": 41834
+      },
+      "failed": 41834,
+      "n": 384,
+      "ok": [
+        9922,
+        5964,
+        14430
+      ],
+      "orders_per_s": 1425.165889072454,
+      "p50us": 25283,
+      "p95us": 174131,
+      "p99us": 326826,
+      "rps": 2994.1323002855524,
+      "sec": 10.125137088,
+      "split": true,
+      "success": 30316,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 94.93325242718447,
+      "err": {
+        "503": 69243
+      },
+      "failed": 69243,
+      "n": 768,
+      "ok": [
+        3765,
+        2334,
+        7604
+      ],
+      "orders_per_s": 749.9744948261531,
+      "p50us": 165760,
+      "p95us": 535919,
+      "p99us": 796141,
+      "rps": 1351.512428011938,
+      "sec": 10.139011463,
+      "split": true,
+      "success": 13703,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 95.48652995577001,
+      "err": {
+        "503": 110447
+      },
+      "failed": 110447,
+      "n": 1536,
+      "ok": [
+        3809,
+        2360,
+        7532
+      ],
+      "orders_per_s": 738.6692611294035,
+      "p50us": 184389,
+      "p95us": 631304,
+      "p99us": 966046,
+      "rps": 1343.6680226678116,
+      "sec": 10.196715088,
+      "split": true,
+      "success": 13701,
+      "batch": "C1",
+      "phase": "load"
+    },
+    {
+      "cpu": 71.64304993252361,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        16323,
+        9787,
+        6491
+      ],
+      "orders_per_s": 1081.484208781302,
+      "p50us": 1978,
+      "p95us": 4075,
+      "p99us": 5736,
+      "rps": 5431.746524492254,
+      "sec": 6.001936919,
+      "split": true,
+      "success": 32601,
+      "batch": "C1",
+      "phase": "recovery"
+    },
+    {
+      "cpu": 56.204136090727154,
+      "err": {},
+      "failed": 0,
+      "n": 6,
+      "ok": [
+        7787,
+        4756,
+        3127
+      ],
+      "orders_per_s": 1042.1276572820127,
+      "p50us": 1046,
+      "p95us": 1937,
+      "p99us": 2830,
+      "rps": 5222.3026509782985,
+      "sec": 3.000592085,
+      "split": false,
+      "success": 15670,
+      "batch": "D0",
+      "phase": "warmup"
+    },
+    {
+      "cpu": 70.98827809215845,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        33213,
+        19822,
+        13205
+      ],
+      "orders_per_s": 1320.3557395163273,
+      "p50us": 1624,
+      "p95us": 3371,
+      "p99us": 4769,
+      "rps": 6623.276348774064,
+      "sec": 10.001092588,
+      "split": false,
+      "success": 66240,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 78.76578704179073,
+      "err": {},
+      "failed": 0,
+      "n": 48,
+      "ok": [
+        17338,
+        10397,
+        6908
+      ],
+      "orders_per_s": 688.1773900999277,
+      "p50us": 4327,
+      "p95us": 53636,
+      "p99us": 98240,
+      "rps": 3451.147846733034,
+      "sec": 10.038109504,
+      "split": false,
+      "success": 34643,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 82.35593048073991,
+      "err": {
+        "503": 2627
+      },
+      "failed": 2627,
+      "n": 96,
+      "ok": [
+        17297,
+        10269,
+        6943
+      ],
+      "orders_per_s": 692.4718221770771,
+      "p50us": 4801,
+      "p95us": 94027,
+      "p99us": 143229,
+      "rps": 3441.8133532347333,
+      "sec": 10.026400754,
+      "split": false,
+      "success": 34509,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 88.32286813854567,
+      "err": {
+        "503": 4738
+      },
+      "failed": 4738,
+      "n": 144,
+      "ok": [
+        11526,
+        7109,
+        4604
+      ],
+      "orders_per_s": 457.3262623543891,
+      "p50us": 38142,
+      "p95us": 157267,
+      "p99us": 229164,
+      "rps": 2308.3851022705576,
+      "sec": 10.067211046,
+      "split": false,
+      "success": 23239,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 91.6013437849944,
+      "err": {
+        "503": 9813
+      },
+      "failed": 9813,
+      "n": 192,
+      "ok": [
+        7643,
+        4650,
+        2972
+      ],
+      "orders_per_s": 294.85146128842564,
+      "p50us": 72692,
+      "p95us": 241330,
+      "p99us": 357229,
+      "rps": 1514.4372666782695,
+      "sec": 10.079651588,
+      "split": false,
+      "success": 15265,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 90.83831659708902,
+      "err": {
+        "503": 35580
+      },
+      "failed": 35580,
+      "n": 384,
+      "ok": [
+        6183,
+        3783,
+        2573
+      ],
+      "orders_per_s": 255.43107668755184,
+      "p50us": 79175,
+      "p95us": 309470,
+      "p99us": 1191379,
+      "rps": 1244.7921766751701,
+      "sec": 10.073167421,
+      "split": false,
+      "success": 12539,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 91.99468357018709,
+      "err": {
+        "503": 95488
+      },
+      "failed": 95488,
+      "n": 768,
+      "ok": [
+        6947,
+        4213,
+        2819
+      ],
+      "orders_per_s": 280.09440163404264,
+      "p50us": 80075,
+      "p95us": 294414,
+      "p99us": 465951,
+      "rps": 1388.9463073580284,
+      "sec": 10.064463922,
+      "split": false,
+      "success": 13979,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 92.57694628847314,
+      "err": {
+        "503": 175331
+      },
+      "failed": 175331,
+      "n": 1536,
+      "ok": [
+        7726,
+        4583,
+        3010
+      ],
+      "orders_per_s": 298.3764355580744,
+      "p50us": 87891,
+      "p95us": 285361,
+      "p99us": 443792,
+      "rps": 1518.5477130611766,
+      "sec": 10.087928004,
+      "split": false,
+      "success": 15319,
+      "batch": "D0",
+      "phase": "load"
+    },
+    {
+      "cpu": 71.569942972157,
+      "err": {},
+      "failed": 0,
+      "n": 12,
+      "ok": [
+        24377,
+        14922,
+        9879
+      ],
+      "orders_per_s": 1646.2921320214784,
+      "p50us": 1325,
+      "p95us": 2662,
+      "p99us": 3640,
+      "rps": 8195.29855942426,
+      "sec": 6.000757586,
+      "split": false,
+      "success": 49178,
+      "batch": "D0",
+      "phase": "recovery"
+    }
+  ]
+}

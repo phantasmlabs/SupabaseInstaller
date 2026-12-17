@@ -1,0 +1,32 @@
+# Run on the HA network host. No published forward proxy.
+services:
+  social-edge:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.social-edge
+    healthcheck:
+      test: [CMD, /edge, healthcheck]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+    restart: unless-stopped
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    environment:
+      SOCIAL_GATEWAY_ORIGIN: ${SOCIAL_GATEWAY_ORIGIN:?login HTTPS origin}
+      HA_SOCIAL_ADMIN_ORIGIN: ${HA_SOCIAL_ADMIN_ORIGIN:?private HTTPS origin}
+      HA_SOCIAL_SERVER_ID: ${HA_SOCIAL_SERVER_ID:?bound HA server}
+      BIND_IP: ${HA_SOCIAL_BIND_IP:?private host address}
+      MANAGER_IP: ${HA_SOCIAL_MANAGER_IP:?private Manager source address}
+      LOGIN_IP: ${HA_SOCIAL_LOGIN_IP:?dedicated public gateway IP}
+    ports:
+      - "${HA_SOCIAL_BIND_IP:?private host address}:443:8443"
+    volumes:
+      - "${HA_SOCIAL_TLS_DIR:?private admin certificate directory}:/tls:ro"
+    networks: [private, outbound]
+networks:
+  private:
+    external: true
+    name: ${HA_SOCIAL_NETWORK:?existing isolated HA network}
+  outbound: {}

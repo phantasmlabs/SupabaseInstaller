@@ -1,0 +1,89 @@
+<!doctype html><html class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Supabase Manager · Preview</title><div id="root"></div>
+<script type="module">
+const projects=['Atlas','Bee'].map((name,i)=>({name,id:name,domain:name.toLowerCase()+'.example.com',health:i===1?'UNHEALTHY':'HEALTHY',status:i===1?'FAILED':'RUNNING',services:{studio:true,database:true,auth:true,gateway:true,rest:true,storage:true},preset:'FULL',slug:name.toLowerCase()}))
+const cluster = new URLSearchParams(location.search).get('mode') !== 'standalone'
+const data={'/api/session':{username:'Preview',csrfToken:'preview',haPreflight:cluster,elastic:cluster,compute:cluster},'/api/projects':{projects},'/api/host/resources':{cpuPercent:28,cpuCores:8,memoryUsedBytes:6300000000,memoryTotalBytes:16000000000,diskUsedBytes:84000000000,diskTotalBytes:200000000000}}
+for(const p of projects)data['/api/projects/'+p.id]=p
+const inventory = {
+  nodes: ['a', 'b', 'c'].map((id, i) => ({
+    id: 'node-' + id, generation: i + 4, state: 'active', online: true, failureDomain: 'zone-' + id,
+    lastSeen: '2026-12-13T00:00:00Z', capabilityVersion: 2, capabilities: ['host.resources', 'host.ports', 'projects.runtime'],
+  })),
+  sources: [{ id: 'bee', slug: 'bee-db', revision: 3 }], minPort: 8000, maxPort: 8999,
+  example: {
+    mode: 'ha', replication: 'strict_sync', allowWritePause: false, requireZeroLoss: false, storage: 'shared',
+    sourceProjectId: '', recoveryPointId: '',
+    members: Array.from({ length: 3 }, () => ({ nodeId: '', generation: 0, http: true, sql: true, writer: true })),
+    ingress: { httpHost: '', sqlHost: '', writerHost: '', httpPort: 8000, sessionPort: 8001, transactionPort: 8002,
+      writerPort: 8003, tls: 'external', applications: 'writer', management: 'writer', session: 'writer', transaction: 'writer', direct: 'disabled' },
+    services: ['gateway', 'postgrest', 'auth', 'storage', 'functions', 'supavisor'].map(name => ({
+      name, replicas: [1, 1, 1], minimumReady: 2, surge: 1, path: name === 'gateway' ? 'none' : 'direct', pool: name === 'gateway' ? 0 : 20,
+    })),
+    budget: { maxConnections: 250, poolerInternal: 5, poolerClients: 100, externalClients: 100, realtime: 5, otherDirect: 10,
+      directClients: 0, reconnect: 15, operations: 10, freeCores: 2, freeMemoryGiB: 4, freeDiskGiB: 50 },
+  },
+}
+
+if (cluster) {
+  const now = new Date()
+  const nodes = inventory.nodes.map((n,i)=>({...n,address:'10.0.0.'+(i+1)+':9443',lastSeen:now.toISOString()}))
+  data['/api/nodes'] = {nodes}
+  for (const node of nodes) data['/api/nodes/'+node.id+'/resources'] = {...data['/api/host/resources'],collectedAt:now.toISOString()}
+  data['/api/ha/preflight'] = {...inventory,nodes,sources:[]}
+  for (const key of ['allocations','servers','stages','recoveries','reservations','trust','workspaces','dcs','primaries','seeds','standbys','switches','writers','apps','gateways']) {
+    data['/api/ha/'+key] = {[key]:[]}
+  }
+  const id = 'a'.repeat(32)
+  const scope = 'harbor'
+  const members = nodes.map((node,i)=>({seat:'ABC'[i],nodeId:node.id,generation:node.generation}))
+  const plan = {...inventory.example, ingress:{...inventory.example.ingress,httpHost:'harbor.example.com'},
+    members:members.map(m=>({...m,http:true,sql:true,writer:true}))}
+  const record = {id,scope,createdAt:now.toISOString(),configSha256:'f'.repeat(64)}
+  data['/api/ha/allocations'].allocations.push({...record,stageId:'b'.repeat(32),plan,state:'allocated',
+    database:{scope},members:members.map(m=>({...m,state:'verified',sha256:'c'.repeat(64)}))})
+  data['/api/ha/servers'].servers.push({...record,allocationId:id,generation:1,state:'prepared',slug:'harbor',
+    manifestSha256:'e'.repeat(64),members:members.map((m,i)=>({...m,initialization:i?'standby_clone':'bootstrap',
+      ports:{http:8000,session:8001,transaction:8002,writer:8003},replicas:Object.fromEntries(plan.services.map(s=>[s.name,1]))}))})
+  const base = '/api/ha/servers/'+id
+  data[base+'/functions']={versions:[{serverId:id,name:'order-confirmation',sha256:'c'.repeat(64),active:true,createdAt:now.toISOString()}]}
+  data[base+'/backup-policy']={serverId:id,revision:2,enabled:true,timeUTC:'02:00',systemId:'70001',identity:'SYSTEM_ID=70001\n',
+    timerDropIn:'[Timer]\nOnCalendar=\nOnCalendar=*-*-* 02:00:00 UTC\n'}
+  data[base+'/auth/login-report']={days:[]}
+  data['/api/session'].k3sSocial={cluster:'east-1',namespace:'production',name:'Shop',id:'ha.k3s-'+id,api:'https://shop.example.com',site:'https://shop.example.com'}
+  for(const key of ['ha.'+id,'ha.k3s-'+id]){
+    const root='/api/projects/'+key
+    data[root+'/services']={services:{auth:true,database:true,storage:true,realtime:true}}
+    data[root+'/functions']={enabled:true,functions:[]}
+    data[root+'/backups']={enabled:true,reason:'ready',jobs:[]}
+    data[root+'/auth/users']={users:[],page:1,total:0}
+  }
+  for(const channel of ['wechat','weibo','alipay','taobao']){
+    const settings={appId:'',enabled:false,gateway:'ready',revision:'demo',callback:'https://login.example.com/'+channel+'/callback'}
+    data[base+'/auth/social/'+channel]=settings
+    data['/api/elastic/auth/social/'+channel]=settings
+  }
+  const workload = {namespace:'production',application:'Shop'}
+  data['/api/ha/elastic'] = {
+    ...workload,cluster:'east-1',at:Math.floor(now.getTime()/1000),stale:false,signal:'hold',
+    reason:'Within target range',pending:0,events:[],
+    nodes:nodes.map((n,i)=>({name:n.id,ready:true,control:i===0,schedulable:true,
+      workloads:[['postgres','auth','storage'],['postgres','rest','functions'],['postgres','rest','functions','realtime']][i].map(role=>{
+        const count=(role==='rest' && i===1)||(role==='functions' && i===2)?2:1
+        return {role,running:count,ready:count}
+      })})),
+    services:['REST','Functions'].map((role,i)=>({role,desired:3,ready:3,managed:true,rps:i?16:82})),
+    database:{pool:'shop-db',primary:'node-a',replicas:['node-b','node-c'],phase:'stable',failures:0},
+    connections:{pool:12,required:108,budget:160},compute:{min:3,max:6,pending:'',monthly:null}
+  }
+  data['/api/host/compute'] = {...workload,minNodes:3,maxNodes:6,ceiling:8,workers:0,
+    operation:'preview',revision:1,paused:false,purchases:false,cloud:false,pending:'',events:[]}
+}
+const original=window.fetch.bind(window)
+window.fetch=(url,init)=>{const path=new URL(url.url||url,location.href).pathname
+if(!path.startsWith('/api/'))return original(url,init)
+return Promise.resolve((init?.method||url.method||'GET')==='GET'&&data[path]?Response.json(data[path]):Response.json({error:{message:'Preview only'}},{status:403}))}
+const initial = new URLSearchParams(location.search).get('project')
+history.replaceState(null,'',cluster && initial === 'Shop' ? '/projects/ha.k3s-'+'a'.repeat(32)+'/overview' :
+  cluster && initial === 'harbor' ? '/projects/ha.'+'a'.repeat(32)+'/overview' : '/projects')
+await import('/src/main.tsx')
+</script></html>

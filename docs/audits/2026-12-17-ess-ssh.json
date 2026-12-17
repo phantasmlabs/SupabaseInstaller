@@ -1,0 +1,183 @@
+{
+  "unit": "cumulative seconds",
+  "bytes": 655360000,
+  "randomPadding": 267529515,
+  "diskExperiment": "fast = SSH reuse, AES-GCM and binary move, all images imported",
+  "disk": [
+    {
+      "round": 1,
+      "rest": true,
+      "times": {
+        "boot": 0.771,
+        "responder": 1.013,
+        "verified": 1.125,
+        "ssh": 1.342,
+        "transfer": 3.273,
+        "checksum": 3.98,
+        "installed": 4.499,
+        "agent": 4.628,
+        "containerd": 9.086,
+        "joined": 11.564,
+        "pod": 15.174,
+        "http": 16.243
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": false
+    },
+    {
+      "round": 2,
+      "rest": true,
+      "times": {
+        "boot": 0.362,
+        "responder": 0.712,
+        "verified": 0.835,
+        "ssh": 1.037,
+        "transfer": 2.326,
+        "checksum": 2.867,
+        "installed": 3.148,
+        "agent": 3.273,
+        "containerd": 7.594,
+        "joined": 10.207,
+        "pod": 13.558,
+        "http": 14.681
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": true
+    },
+    {
+      "round": 3,
+      "rest": true,
+      "times": {
+        "boot": 0.244,
+        "responder": 0.385,
+        "verified": 0.48,
+        "ssh": 0.684,
+        "transfer": 1.927,
+        "checksum": 2.467,
+        "installed": 2.865,
+        "agent": 3.045,
+        "containerd": 7.91,
+        "joined": 10.054,
+        "pod": 13.435,
+        "http": 14.505
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": false
+    },
+    {
+      "round": 4,
+      "rest": true,
+      "times": {
+        "boot": 0.486,
+        "responder": 0.714,
+        "verified": 0.818,
+        "ssh": 1.067,
+        "transfer": 3.469,
+        "checksum": 4.851,
+        "installed": 5.357,
+        "agent": 5.48,
+        "containerd": 9.982,
+        "joined": 12.575,
+        "pod": 31.188,
+        "http": 32.306
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": true
+    }
+  ],
+  "ramExperiment": "fast = SSH reuse, default cipher and worker-only import",
+  "ram": [
+    {
+      "round": 1,
+      "rest": true,
+      "times": {
+        "boot": 0.314,
+        "responder": 0.466,
+        "verified": 0.571,
+        "ssh": 0.734,
+        "transfer": 2.08,
+        "checksum": 2.583,
+        "installed": 2.921,
+        "agent": 3.05,
+        "containerd": 5.391,
+        "joined": 7.099,
+        "pod": 10.49,
+        "http": 11.578
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": false,
+      "ram": true
+    },
+    {
+      "round": 2,
+      "rest": true,
+      "times": {
+        "boot": 0.271,
+        "responder": 0.389,
+        "verified": 0.483,
+        "ssh": 0.784,
+        "transfer": 2.295,
+        "checksum": 2.802,
+        "installed": 3.043,
+        "agent": 3.114,
+        "containerd": 5.394,
+        "joined": 6.76,
+        "pod": 9.275,
+        "http": 10.355
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": true,
+      "ram": true
+    },
+    {
+      "round": 3,
+      "rest": true,
+      "times": {
+        "boot": 0.26,
+        "responder": 0.394,
+        "verified": 0.482,
+        "ssh": 0.645,
+        "transfer": 1.866,
+        "checksum": 2.312,
+        "installed": 2.54,
+        "agent": 2.614,
+        "containerd": 4.843,
+        "joined": 6.22,
+        "pod": 8.667,
+        "http": 8.716
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": true,
+      "ram": true
+    },
+    {
+      "round": 4,
+      "rest": true,
+      "times": {
+        "boot": 0.225,
+        "responder": 0.348,
+        "verified": 0.429,
+        "ssh": 0.624,
+        "transfer": 2.092,
+        "checksum": 2.634,
+        "installed": 2.922,
+        "agent": 3.044,
+        "containerd": 5.482,
+        "joined": 7.081,
+        "pod": 10.711,
+        "http": 11.899
+      },
+      "archive": 152556544,
+      "ssh": true,
+      "fast": false,
+      "ram": true
+    }
+  ]
+}

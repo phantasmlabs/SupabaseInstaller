@@ -48,6 +48,11 @@ if grep -Eq 'sensitive-test-data|pg-ca.crt|^(-p|-P|--publish|--privileged|--netw
 grep -Fxq 'CACHE_COMMERCE=off' "$HA_TEST_TRACE"
 "$installer" "${start[@]}" --commerce on >/dev/null
 grep -Fxq 'CACHE_COMMERCE=on' "$HA_TEST_TRACE"
+grep -Fxq 'CACHE_P6=off' "$HA_TEST_TRACE"
+reject "${start[@]}" --p6 on
+reject "${start[@]}" --commerce on --p6 invalid
+"$installer" "${start[@]}" --commerce on --p6 on >/dev/null
+grep -Fxq 'CACHE_P6=on' "$HA_TEST_TRACE"
 reject "${start[@]}" --batch on
 reject "${start[@]}" --commerce on --batch on
 printf 'sensitive-test-data' >"$dir/batch-url"

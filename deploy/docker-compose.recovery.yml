@@ -1,0 +1,40 @@
+services:
+  recovery:
+    image: ${RECOVERY_IMAGE:-sbi-ecs:patroni}
+    restart: unless-stopped
+    entrypoint: [sh, -ec, 'chown postgres:postgres /vault /ops; chmod 700 /vault; cp /pgpass /run/pgpass; chmod 400 /run/pgpass; chown postgres:postgres /run/pgpass; cp /key /run/recovery.key; chmod 400 /run/recovery.key; chown postgres:postgres /run/recovery.key; exec gosu postgres /worker']
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: [CMD, gosu, postgres, /worker, probe]
+      interval: 5s
+      timeout: 4s
+      retries: 3
+    environment:
+      RECOVERY_PROJECT: ${RECOVERY_PROJECT:?}
+      PGHOST: ${RECOVERY_HOST:-router}
+      PGUSER: ${RECOVERY_USER:-replicator}
+      RESTORE_USER: ${RECOVERY_RESTORE_USER:-postgres}
+      PGCONNECT_TIMEOUT: "10"
+      PGPASSFILE: /run/pgpass
+    volumes:
+      - ${RECOVERY_BINARY:?}:/worker:ro
+      - ${RECOVERY_KEY:?}:/key:ro
+      - ${RECOVERY_PGPASS:?}:/pgpass:ro
+      - repository:/vault
+      - operations:/ops
+      - legacy:/legacy:ro
+    networks: [database, egress]
+volumes:
+  repository:
+  operations:
+    external: true
+    name: ${RECOVERY_OPS:-sbi-full_ops}
+  legacy:
+    external: true
+    name: ${RECOVERY_LEGACY:-sbi-full_backups}
+networks:
+  database:
+    external: true
+    name: ${RECOVERY_NETWORK:-sbi-full_lab}
+  egress: {}

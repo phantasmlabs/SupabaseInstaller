@@ -22,46 +22,53 @@ import (
 const maxPage = 64 << 10
 
 type page struct {
-	spans  []span
-	At     int64
-	Header http.Header
-	IDs    []string
-	Body   []byte
+	orderRows []shardOrder
+	spans     []span
+	At        int64
+	Header    http.Header
+	IDs       []string
+	Body      []byte
 }
 
 type put struct {
-	key string
-	p   *page
+	lease string
+	key   string
+	p     *page
 }
 
 type Proxy struct {
-	guardRetries           atomic.Uint64
-	pool                   *ReadPool
-	replicas               *orderReplicas
-	batch                  *Batch
-	orders                 *orderCache
-	limits                 *Limits
-	stock                  map[string]int64
-	updates, overlays      atomic.Uint64
-	policy                 Policy
-	namespace              string
-	ttl                    time.Duration
-	origin                 *url.URL
-	pass                   *httputil.ReverseProxy
-	transport              http.RoundTripper
-	db                     *redis.Client
-	writes                 chan put
-	group                  singleflight.Group
-	mu                     sync.Mutex
-	ready                  bool
-	reset                  int64
-	pages                  map[string]*page
-	changed                map[string]int64
-	size                   int
-	local, shared, merged  atomic.Uint64
-	miss, bypass           atomic.Uint64
-	evictions, redisErrors atomic.Uint64
-	retryAt                atomic.Int64
+	P0                      bool
+	ShardPrimary            *url.URL
+	p6                      bool
+	memo                    *subjectMemo
+	peerMerged, peerTimeout atomic.Uint64
+	guardRetries            atomic.Uint64
+	pool                    *ReadPool
+	replicas                *orderReplicas
+	batch                   *Batch
+	orders                  *orderCache
+	limits                  *Limits
+	stock                   map[string]int64
+	updates, overlays       atomic.Uint64
+	policy                  Policy
+	namespace               string
+	ttl                     time.Duration
+	origin                  *url.URL
+	pass                    *httputil.ReverseProxy
+	transport               http.RoundTripper
+	db                      *redis.Client
+	writes                  chan put
+	group                   singleflight.Group
+	mu                      sync.Mutex
+	ready                   bool
+	reset                   int64
+	pages                   map[string]*page
+	changed                 map[string]int64
+	size                    int
+	local, shared, merged   atomic.Uint64
+	miss, bypass            atomic.Uint64
+	evictions, redisErrors  atomic.Uint64
+	retryAt                 atomic.Int64
 }
 
 func New(ctx context.Context, target *url.URL, policy Policy, namespace string, ttl time.Duration, db *redis.Client) *Proxy {
@@ -154,7 +161,7 @@ func (c *Proxy) remember(key string, p *page) bool {
 		c.size -= len(old.Body)
 		delete(c.pages, key)
 	}
-	for len(c.pages) >= 8192 || c.size+len(p.Body) > 32<<20 {
+	for len(c.pages) >= 8192 || c.size+len(p.Body) > c.catalogBudget() {
 		for k, v := range c.pages {
 			c.size -= len(v.Body)
 			delete(c.pages, k)
@@ -195,7 +202,10 @@ func (c *Proxy) store(ctx context.Context) {
 			if ttl < time.Millisecond {
 				continue
 			}
-			if c.db.Set(ctx, job.key, append(c.mac(job.key, b), b...), ttl).Err() != nil {
+			wire := append(c.mac(job.key, b), b...)
+			if job.lease != "" {
+				c.publish(ctx, job, wire, ttl)
+			} else if c.db.Set(ctx, job.key, wire, ttl).Err() != nil {
 				c.offline()
 			}
 		}
@@ -213,6 +223,10 @@ func (c *Proxy) remote(ctx context.Context, key string) *page {
 		}
 		return nil
 	}
+	return c.decode(key, b)
+}
+
+func (c *Proxy) decode(key string, b []byte) *page {
 	var p page
 	if len(b) <= 32 || len(b) > 2*maxPage || !hmac.Equal(c.mac(key, b[32:]), b[:32]) || json.Unmarshal(b[32:], &p) != nil || len(p.Body) > maxPage || !c.remember(key, &p) {
 		return nil
@@ -251,7 +265,7 @@ func (c *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if c.orders != nil && c.serveOrders(w, r) {
 		return
 	}
-	key, ok := c.policy.Key(r, time.Now())
+	key, ok := c.policy.key(r, time.Now(), c.subject)
 	if !ok {
 		c.bypass.Add(1)
 		c.pass.ServeHTTP(w, r)
@@ -281,7 +295,17 @@ func (c *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.pass.ServeHTTP(w, r)
 			return nil, nil
 		}
-		if p := c.remote(r.Context(), key); p != nil {
+		var lease string
+		if c.p6 {
+			p, token := c.claim(r.Context(), key)
+			if p != nil {
+				return p, nil
+			}
+			lease = token
+			if r.Context().Err() != nil {
+				return nil, nil
+			}
+		} else if p := c.remote(r.Context(), key); p != nil {
 			return p, nil
 		}
 		c.miss.Add(1)
@@ -320,9 +344,11 @@ func (c *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				p.IDs = append(p.IDs, strconv.FormatInt(row.ID, 10))
 			}
 			if c.remember(key, p) {
-				select {
-				case c.writes <- put{key, p}:
-				default:
+				if !c.p6 || lease != "" {
+					select {
+					case c.writes <- put{key: key, p: p, lease: lease}:
+					default:
+					}
 				}
 				return p, nil
 			}
@@ -372,10 +398,19 @@ func (c *Proxy) Metrics(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	m := map[string]any{"ready": ready, "entries": n, "l1": c.local.Load(), "l2": c.shared.Load(), "merged": c.merged.Load(), "origin": c.miss.Load(), "bypass": c.bypass.Load(), "invalidations": c.evictions.Load(), "redis_errors": c.redisErrors.Load()}
+	if c.p6 {
+		m["peer_merged"] = c.peerMerged.Load()
+		m["peer_timeout"] = c.peerTimeout.Load()
+	}
 	if c.orders != nil {
 		m["stock_updates"] = c.updates.Load()
 		m["overlays"] = c.overlays.Load()
 		m["limits"] = c.limits.Stats()
+		if c.P0 {
+			m["resource_budget"] = c.ResourceStats()
+			m["projection_hits"] = c.orders.projectionHits.Load()
+			m["projection_builds"] = c.orders.projectionBuilds.Load()
+		}
 		if c.pool != nil {
 			m["read_pool"] = c.pool.Stats()
 			m["guard_retries"] = c.guardRetries.Load()
@@ -396,8 +431,11 @@ func (c *Proxy) Metrics(w http.ResponseWriter, r *http.Request) {
 
 // EnableBatchWriter is opt-in and must precede WatchCommerce and serving.
 func (c *Proxy) EnableBatchWriter(ctx context.Context, dsn string) error {
-	b, err := newBatch(ctx, dsn, c.replicas != nil)
+	b, err := newBatchMode(ctx, dsn, c.replicas != nil, c.p6, c.ShardPrimary != nil)
 	if err == nil {
+		if c.p6 {
+			b.owner = c
+		}
 		c.batch = b
 	}
 	return err

@@ -1,0 +1,64 @@
+// Docker lab overlay only. The production Agent runs host Docker inspections.
+package hapgprimary
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+func jointObserve(ctx context.Context, term LeaderTerm) (LeaderObservation, error) {
+	at := time.Now()
+	const dir = "/opt/lab/tls"
+	pair, err := tls.LoadX509KeyPair(dir+"/client.crt", dir+"/client.key")
+	ca, e := os.ReadFile(dir + "/server-ca.crt")
+	roots := x509.NewCertPool()
+	if err != nil || e != nil || !roots.AppendCertsFromPEM(ca) {
+		return LeaderObservation{}, ErrLeadershipUnknown
+	}
+	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{pair}}, DisableKeepAlives: true}
+	lease := func() bool {
+		data, _ := json.Marshal(map[string][]byte{"key": []byte("/service/" + term.Scope + "/leader")})
+		req, err := http.NewRequestWithContext(ctx, "POST", "https://dcs-b:2379/v3/kv/range", bytes.NewReader(data))
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := tr.RoundTrip(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		var r struct {
+			dcsRead
+			Header struct {
+				Cluster uint64 `json:"cluster_id,string"`
+			}
+		}
+		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&r) != nil || r.Header.Cluster != term.Cluster || len(r.KVs) != 1 {
+			return false
+		}
+		v := r.KVs[0]
+		return string(v.Value) == "pg-"+strings.ToLower(term.Seat) && v.Lease == term.Lease && v.Modified == term.Revision
+	}
+	if !lease() {
+		return LeaderObservation{}, ErrLeadershipUnknown
+	}
+	query := fmt.Sprintf(`SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off'
+            AND system_identifier::text='%s' AND left(pg_walfile_name(pg_current_wal_lsn()),8)='%08X'
+            AND EXISTS (SELECT FROM pg_stat_replication WHERE state='streaming' AND sync_state='sync')
+            FROM pg_control_system()`, term.SystemID, term.Timeline)
+	raw, e := exec.CommandContext(ctx, "psql", "-XAtqw", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", query).Output()
+	if e != nil || strings.TrimSpace(string(raw)) != "t" || !lease() {
+		return LeaderObservation{}, ErrLeadershipUnknown
+	}
+	return LeaderObservation{started: at, term: term, strict: true}, nil
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=Supabase V3 online backups and WAL collection for %i
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/sbi-backups
+
+[Service]
+Type=simple
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/sbi/v3/%i.env
+WorkingDirectory=/opt/sbi/scripts/k3s
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/v3.py recovery watch --state /var/lib/sbi/v3/%i --authorize-cluster ${CLUSTER_UID} --kubeconfig ${KUBECONFIG} --repo /srv/sbi-backups/%i
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/sbi-backups
+ProtectHome=true
+PrivateTmp=true
+Environment=HOME=/tmp
+
+[Install]
+WantedBy=multi-user.target

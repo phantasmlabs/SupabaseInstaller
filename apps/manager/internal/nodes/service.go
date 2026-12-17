@@ -26,6 +26,7 @@ var ErrInvalid = errors.New("invalid managed node parameters")
 
 type Service struct {
 	db               *store.Store
+	inventory        InventorySource
 	cipher           *secrets.Cipher
 	now              func() time.Time
 	dial             func(context.Context, string, string) (net.Conn, error)
@@ -34,7 +35,18 @@ type Service struct {
 }
 
 func New(db *store.Store, cipher *secrets.Cipher, minPort, maxPort int) *Service {
-	return &Service{db: db, cipher: cipher, now: time.Now, dial: (&net.Dialer{Timeout: requestTimeout}).DialContext, timeout: requestTimeout, minPort: minPort, maxPort: maxPort}
+	return NewWithInventory(db, cipher, minPort, maxPort, nil)
+}
+
+// NewWithInventory replaces only inventory reads. Registration, identity,
+// heartbeat writes and deployments always use the managed node store.
+func NewWithInventory(db *store.Store, cipher *secrets.Cipher, minPort, maxPort int, source InventorySource) *Service {
+	s := &Service{db: db, cipher: cipher, now: time.Now, dial: (&net.Dialer{Timeout: requestTimeout}).DialContext, timeout: requestTimeout, minPort: minPort, maxPort: maxPort}
+	if source == nil {
+		source = managedInventory{s}
+	}
+	s.inventory = source
+	return s
 }
 
 type Invitation struct {
@@ -60,7 +72,7 @@ type Status struct {
 }
 
 func (s *Service) List(ctx context.Context) ([]Status, error) {
-	nodes, err := s.db.ListNodes(ctx)
+	nodes, err := s.inventory.Observations(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +84,7 @@ func (s *Service) List(ctx context.Context) ([]Status, error) {
 			state = "expired"
 		}
 		age := now.Sub(n.LastSeen)
-		result = append(result, Status{Registration: Registration{ID: n.ID, Address: n.Address, FailureDomain: n.FailureDomain, Fingerprint: n.Fingerprint},
+		result = append(result, Status{Registration: n.Registration,
 			Generation: n.Generation, State: state, Online: state == "active" && !n.LastSeen.IsZero() && age >= 0 && age < freshness,
 			Capabilities: append([]string{}, n.Capabilities...), LastSeen: n.LastSeen, ExpiresAt: n.ExpiresAt})
 	}

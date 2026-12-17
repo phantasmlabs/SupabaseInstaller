@@ -1,14 +1,8 @@
-import type { RedactedProjectConfiguration } from './wire'
-import type { Services } from '../../../api/types'
+import { serviceLabels, serviceNames } from './capacity'
+import type { DatabaseConfig, RedactedProjectConfiguration, Services } from '../../../api/types'
 
 export const CONFIGURATION_SECTIONS = ['general', 'services', 'storage', 'realtime', 'functions', 'database', 'pooler', 'network', 'secrets'] as const
 export type ConfigurationSection = typeof CONFIGURATION_SECTIONS[number]
-
-/** Hardened public controls shared by the general and pooler forms. */
-export type HardenedConfigurationControls = {
-  authSiteUrl: string
-  internalDbPoolSize: number
-}
 
 export type ConfigurationSnapshot = {
   projectId: string
@@ -73,11 +67,27 @@ export function sectionImpact(section: PendingConfigurationSave['section'], valu
   return 'none'
 }
 
-export function affectedServices(section: PendingConfigurationSave['section'], dirty: unknown, value?: unknown, services?: Services): string[] {
+export function affectedServices(section: PendingConfigurationSave['section'], dirty: unknown, value?: unknown, services?: Services, previous?: DatabaseConfig): string[] {
   if (section === 'services' && value && typeof value === 'object') {
     const names: Record<string, string> = { auth: 'Auth', rest: 'PostgREST', studio: 'Studio', postgresMeta: 'postgres-meta', realtime: 'Realtime', storage: 'Storage', imgproxy: 'imgproxy', functions: 'Edge Functions', supavisor: 'Supavisor', logs: 'Logflare', vector: 'Vector', directDb: 'PostgreSQL' }
     const before = (services ?? {}) as unknown as Record<string, boolean>
     return Object.entries(value).filter(([name, current]) => typeof current === 'boolean' && before[name] !== current).map(([name]) => names[name] ?? name)
+  }
+  if (section === 'database' && previous && value && typeof value === 'object') {
+    const db = value as DatabaseConfig
+    const affected: string[] = []
+    if (db.maxConnections !== previous.maxConnections || db.sharedBuffers !== previous.sharedBuffers) affected.push('PostgreSQL')
+    for (const name of serviceNames) {
+      if (services && !services[name]) continue
+      const before = previous.capacity?.[name]
+      const after = db.capacity?.[name]
+      if ((before?.cpuMillis ?? 0) !== (after?.cpuMillis ?? 0) ||
+          (before?.memoryMiB ?? 0) !== (after?.memoryMiB ?? 0) ||
+          (['rest', 'auth', 'storage'].includes(name) && before?.pool !== after?.pool)) {
+        affected.push(serviceLabels[name])
+      }
+    }
+    return affected
   }
   const defaults: Record<PendingConfigurationSave['section'], string[]> = { general: ['Gateway', 'Auth', 'Studio'], services: [], auth: ['Auth'], smtp: ['Auth'], oauth: ['Auth'], storage: ['Storage'], realtime: ['Realtime'], functions: ['Edge Functions'], database: ['PostgreSQL'], pooler: ['Supavisor'], network: ['Gateway'], secrets: [] }
   const result = defaults[section]

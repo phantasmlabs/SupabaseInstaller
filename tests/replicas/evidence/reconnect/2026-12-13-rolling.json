@@ -1,0 +1,136 @@
+{
+  "cleaned": true,
+  "identity": {
+    "crossReplica": true,
+    "rejectedInvalidToken": true,
+    "rls": true,
+    "users": 2
+  },
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "postgrest/postgrest:v14.18": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+    "supabase/edge-runtime:v1.79.2": "sha256:24e7dcf98a5da18ee8bbb2f7ed9de8852bdc482a276d07a4a28312fc12b91deb",
+    "supabase/gotrue:v2.199.0": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+    "supabase/storage-api:v1.98.7": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f"
+  },
+  "loads": [
+    {
+      "concurrency": 64,
+      "confirmed": 8000,
+      "confirmedConflicts": 0,
+      "confirmedPerSecond": 1038,
+      "conflicts": 0,
+      "count": 8000,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 7707,
+      "errors": 0,
+      "failures": {},
+      "getAttempts": 8000,
+      "getFailures": {},
+      "getRetries": 0,
+      "missing": 0,
+      "name": "roll-rest-a",
+      "p50Ms": 11,
+      "p95Ms": 23,
+      "p99Ms": 101,
+      "paceMs": 60,
+      "postAttempts": 8000,
+      "postFailures": {},
+      "postRetries": 0,
+      "recoveredWithoutRepost": 0,
+      "removed": [],
+      "retries": 0,
+      "retryWaitMs": 0,
+      "start": 2
+    },
+    {
+      "concurrency": 64,
+      "confirmed": 8000,
+      "confirmedConflicts": 0,
+      "confirmedPerSecond": 1049.9,
+      "conflicts": 0,
+      "count": 8000,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 7620,
+      "errors": 0,
+      "failures": {},
+      "getAttempts": 8000,
+      "getFailures": {},
+      "getRetries": 0,
+      "missing": 0,
+      "name": "roll-rest-b",
+      "p50Ms": 9,
+      "p95Ms": 26,
+      "p99Ms": 53,
+      "paceMs": 60,
+      "postAttempts": 8000,
+      "postFailures": {},
+      "postRetries": 0,
+      "recoveredWithoutRepost": 0,
+      "removed": [],
+      "retries": 0,
+      "retryWaitMs": 0,
+      "start": 8002
+    },
+    {
+      "concurrency": 64,
+      "confirmed": 8000,
+      "confirmedConflicts": 0,
+      "confirmedPerSecond": 1054.2,
+      "conflicts": 0,
+      "count": 8000,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 7588,
+      "errors": 0,
+      "failures": {},
+      "getAttempts": 8000,
+      "getFailures": {},
+      "getRetries": 0,
+      "missing": 0,
+      "name": "roll-rest-c",
+      "p50Ms": 9,
+      "p95Ms": 22,
+      "p99Ms": 53,
+      "paceMs": 60,
+      "postAttempts": 8000,
+      "postFailures": {},
+      "postRetries": 0,
+      "recoveredWithoutRepost": 0,
+      "removed": [],
+      "retries": 0,
+      "retryWaitMs": 0,
+      "start": 16002
+    }
+  ],
+  "rollout": [
+    {
+      "rejoined": true,
+      "restarted": "rest-a",
+      "servingDuringDrain": [
+        "rest-b",
+        "rest-c"
+      ]
+    },
+    {
+      "rejoined": true,
+      "restarted": "rest-b",
+      "servingDuringDrain": [
+        "rest-a",
+        "rest-c"
+      ]
+    },
+    {
+      "rejoined": true,
+      "restarted": "rest-c",
+      "servingDuringDrain": [
+        "rest-a",
+        "rest-b"
+      ]
+    }
+  ],
+  "scope": "one-engine-synthetic"
+}

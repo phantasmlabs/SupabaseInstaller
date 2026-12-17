@@ -1,0 +1,2972 @@
+{
+  "Old2A": {
+    "stages": [
+      {
+        "cpu": 72.82571912013536,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          8466,
+          5096,
+          3415
+        ],
+        "orders_per_s": 1137.5583239476944,
+        "p50us": 1959,
+        "p95us": 4561,
+        "p99us": 6282,
+        "rps": 5655.147193458274,
+        "seat": "Old2A",
+        "sec": 3.002043876,
+        "split": true,
+        "start": 0,
+        "success": 16977,
+        "delta": {
+          "l1": 1905,
+          "l2": 2230,
+          "origin": 4326,
+          "merged": 5,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 80.64090862995639,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          35738,
+          21174,
+          14471
+        ],
+        "orders_per_s": 1444.7535269641883,
+        "p50us": 6578,
+        "p95us": 47850,
+        "p99us": 82502,
+        "rps": 7126.725244646856,
+        "seat": "Old2A",
+        "sec": 10.016241338,
+        "split": true,
+        "start": 0,
+        "success": 71383,
+        "delta": {
+          "l1": 14110,
+          "l2": 10038,
+          "origin": 11500,
+          "merged": 87,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 79.71978631186373,
+        "err": {},
+        "failed": 0,
+        "n": 192,
+        "ok": [
+          36887,
+          22040,
+          14590
+        ],
+        "orders_per_s": 1453.657559457454,
+        "p50us": 6860,
+        "p95us": 112475,
+        "p99us": 200183,
+        "rps": 7324.7801781106,
+        "seat": "Old2A",
+        "sec": 10.036751713,
+        "split": true,
+        "start": 0,
+        "success": 73517,
+        "delta": {
+          "l1": 14465,
+          "l2": 10162,
+          "origin": 12047,
+          "merged": 207,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 78.27439313002907,
+        "err": {
+          "2/503": 3
+        },
+        "failed": 3,
+        "n": 384,
+        "ok": [
+          48712,
+          29487,
+          19846
+        ],
+        "orders_per_s": 1317.387664020282,
+        "p50us": 8881,
+        "p95us": 254894,
+        "p99us": 460089,
+        "rps": 6508.27741201595,
+        "seat": "Old2A",
+        "sec": 15.06466209,
+        "split": true,
+        "start": 0,
+        "success": 98045,
+        "delta": {
+          "l1": 18192,
+          "l2": 12670,
+          "origin": 17299,
+          "merged": 518,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 2,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 83.65560757174842,
+        "err": {
+          "0/503": 17611,
+          "1/503": 16185,
+          "2/503": 1956
+        },
+        "failed": 35752,
+        "n": 768,
+        "ok": [
+          29851,
+          12603,
+          17227
+        ],
+        "orders_per_s": 1703.560546324587,
+        "p50us": 39685,
+        "p95us": 381200,
+        "p99us": 683505,
+        "rps": 5901.793519776959,
+        "seat": "Old2A",
+        "sec": 10.112349712,
+        "split": true,
+        "start": 0,
+        "success": 59681,
+        "delta": {
+          "l1": 13081,
+          "l2": 7507,
+          "origin": 26137,
+          "merged": 565,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 4,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 88.54861532241763,
+        "err": {
+          "0/503": 46774,
+          "0/504": 1,
+          "1/503": 37030,
+          "1/504": 1,
+          "2/503": 14639
+        },
+        "failed": 98445,
+        "n": 1536,
+        "ok": [
+          33107,
+          10800,
+          17028
+        ],
+        "orders_per_s": 1687.0281626544972,
+        "p50us": 63314,
+        "p95us": 411438,
+        "p99us": 736728,
+        "rps": 6037.060200337784,
+        "seat": "Old2A",
+        "sec": 10.09348888,
+        "split": true,
+        "start": 0,
+        "success": 60935,
+        "delta": {
+          "l1": 17828,
+          "l2": 5009,
+          "origin": 55394,
+          "merged": 998,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 258,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 70.94754653130288,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          17822,
+          10600,
+          7178
+        ],
+        "orders_per_s": 1195.941130419318,
+        "p50us": 1868,
+        "p95us": 4634,
+        "p99us": 6402,
+        "rps": 5931.388164241811,
+        "seat": "Old2A",
+        "sec": 6.00196767,
+        "split": true,
+        "start": 0,
+        "success": 35600,
+        "delta": {
+          "l1": 6310,
+          "l2": 4977,
+          "origin": 6532,
+          "merged": 3,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "bypass": 0,
+        "entries": 2001,
+        "invalidations": 3415,
+        "l1": 601,
+        "l2": 759,
+        "merged": 0,
+        "origin": 1405,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 2081,
+        "invalidations": 3415,
+        "l1": 665,
+        "l2": 745,
+        "merged": 1,
+        "origin": 1490,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 1993,
+        "invalidations": 3415,
+        "l1": 639,
+        "l2": 726,
+        "merged": 4,
+        "origin": 1431,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 3894,
+        "invalidations": 17884,
+        "l1": 5384,
+        "l2": 4082,
+        "merged": 36,
+        "origin": 5273,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 1,
+        "entries": 3893,
+        "invalidations": 17884,
+        "l1": 5379,
+        "l2": 4102,
+        "merged": 29,
+        "origin": 5300,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 2,
+        "entries": 3895,
+        "invalidations": 17884,
+        "l1": 5252,
+        "l2": 4084,
+        "merged": 27,
+        "origin": 5253,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 2,
+        "entries": 3998,
+        "invalidations": 32470,
+        "l1": 10381,
+        "l2": 7492,
+        "merged": 94,
+        "origin": 9309,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 4,
+        "entries": 3996,
+        "invalidations": 32470,
+        "l1": 10143,
+        "l2": 7501,
+        "merged": 104,
+        "origin": 9347,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 3,
+        "entries": 3996,
+        "invalidations": 32470,
+        "l1": 9956,
+        "l2": 7437,
+        "merged": 101,
+        "origin": 9217,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 15,
+        "entries": 4000,
+        "invalidations": 52309,
+        "l1": 16507,
+        "l2": 11742,
+        "merged": 252,
+        "origin": 14974,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 12,
+        "entries": 4000,
+        "invalidations": 52309,
+        "l1": 16133,
+        "l2": 11752,
+        "merged": 277,
+        "origin": 15124,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 15,
+        "entries": 4000,
+        "invalidations": 52309,
+        "l1": 16032,
+        "l2": 11606,
+        "merged": 288,
+        "origin": 15074,
+        "ready": true,
+        "redis_errors": 2
+      },
+      {
+        "bypass": 62,
+        "entries": 4000,
+        "invalidations": 69522,
+        "l1": 20758,
+        "l2": 14119,
+        "merged": 441,
+        "origin": 23725,
+        "ready": true,
+        "redis_errors": 4
+      },
+      {
+        "bypass": 73,
+        "entries": 4000,
+        "invalidations": 69522,
+        "l1": 20357,
+        "l2": 14319,
+        "merged": 457,
+        "origin": 23588,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 79,
+        "entries": 4000,
+        "invalidations": 69522,
+        "l1": 20638,
+        "l2": 14169,
+        "merged": 484,
+        "origin": 23996,
+        "ready": true,
+        "redis_errors": 2
+      },
+      {
+        "bypass": 309,
+        "entries": 4000,
+        "invalidations": 86541,
+        "l1": 26697,
+        "l2": 15919,
+        "merged": 774,
+        "origin": 41741,
+        "ready": true,
+        "redis_errors": 96
+      },
+      {
+        "bypass": 272,
+        "entries": 4000,
+        "invalidations": 86541,
+        "l1": 26234,
+        "l2": 15904,
+        "merged": 799,
+        "origin": 42325,
+        "ready": true,
+        "redis_errors": 108
+      },
+      {
+        "bypass": 286,
+        "entries": 4000,
+        "invalidations": 86541,
+        "l1": 26650,
+        "l2": 15793,
+        "merged": 807,
+        "origin": 42637,
+        "ready": true,
+        "redis_errors": 60
+      },
+      {
+        "bypass": 309,
+        "entries": 4000,
+        "invalidations": 93717,
+        "l1": 28776,
+        "l2": 17566,
+        "merged": 774,
+        "origin": 43867,
+        "ready": true,
+        "redis_errors": 96
+      },
+      {
+        "bypass": 272,
+        "entries": 4000,
+        "invalidations": 93717,
+        "l1": 28311,
+        "l2": 17526,
+        "merged": 801,
+        "origin": 44548,
+        "ready": true,
+        "redis_errors": 108
+      },
+      {
+        "bypass": 286,
+        "entries": 4000,
+        "invalidations": 93717,
+        "l1": 28804,
+        "l2": 17501,
+        "merged": 808,
+        "origin": 44820,
+        "ready": true,
+        "redis_errors": 60
+      }
+    ],
+    "audit": [
+      "93755|0",
+      "93755|0",
+      "b|streaming|sync|0",
+      "c|streaming|async|0"
+    ]
+  },
+  "New2A": {
+    "stages": [
+      {
+        "cpu": 70.59419311276164,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          8154,
+          4847,
+          3241
+        ],
+        "orders_per_s": 1079.5994000691783,
+        "p50us": 2008,
+        "p95us": 5404,
+        "p99us": 8051,
+        "rps": 5410.3219549286005,
+        "seat": "New2A",
+        "sec": 3.00203946,
+        "split": true,
+        "start": 0,
+        "success": 16242,
+        "delta": {
+          "l1": 2210,
+          "l2": 2430,
+          "origin": 3512,
+          "merged": 2,
+          "order_hits": 1271,
+          "order_merged": 6,
+          "order_origin": 3570,
+          "redis_errors": 0,
+          "overlays": 2389
+        }
+      },
+      {
+        "cpu": 79.66354768066893,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          37271,
+          22234,
+          15115
+        ],
+        "orders_per_s": 1507.9072720460904,
+        "p50us": 6348,
+        "p95us": 44818,
+        "p99us": 75231,
+        "rps": 7444.263356935446,
+        "seat": "New2A",
+        "sec": 10.023825921,
+        "split": true,
+        "start": 0,
+        "success": 74620,
+        "delta": {
+          "l1": 20894,
+          "l2": 9343,
+          "origin": 6990,
+          "merged": 44,
+          "order_hits": 6832,
+          "order_merged": 202,
+          "order_origin": 15196,
+          "redis_errors": 6,
+          "overlays": 32510
+        }
+      },
+      {
+        "cpu": 83.37238920020377,
+        "err": {},
+        "failed": 0,
+        "n": 192,
+        "ok": [
+          43901,
+          26067,
+          17378
+        ],
+        "orders_per_s": 1732.7893858105626,
+        "p50us": 6924,
+        "p95us": 78649,
+        "p99us": 122672,
+        "rps": 8709.415450167418,
+        "seat": "New2A",
+        "sec": 10.028916464,
+        "split": true,
+        "start": 0,
+        "success": 87346,
+        "delta": {
+          "l1": 25043,
+          "l2": 11499,
+          "origin": 7222,
+          "merged": 137,
+          "order_hits": 7821,
+          "order_merged": 660,
+          "order_origin": 17557,
+          "redis_errors": 0,
+          "overlays": 43744
+        }
+      },
+      {
+        "cpu": 84.01519777461158,
+        "err": {},
+        "failed": 0,
+        "n": 384,
+        "ok": [
+          64890,
+          38843,
+          26052
+        ],
+        "orders_per_s": 1728.297013052855,
+        "p50us": 7384,
+        "p95us": 149381,
+        "p99us": 194712,
+        "rps": 8609.973431562443,
+        "seat": "New2A",
+        "sec": 15.073797966,
+        "split": true,
+        "start": 0,
+        "success": 129785,
+        "delta": {
+          "l1": 37471,
+          "l2": 14991,
+          "origin": 11917,
+          "merged": 511,
+          "order_hits": 10316,
+          "order_merged": 2067,
+          "order_origin": 26213,
+          "redis_errors": 19,
+          "overlays": 64887
+        }
+      },
+      {
+        "cpu": 84.26685337067414,
+        "err": {},
+        "failed": 0,
+        "n": 768,
+        "ok": [
+          44957,
+          27034,
+          18180
+        ],
+        "orders_per_s": 1791.2342133651655,
+        "p50us": 11226,
+        "p95us": 273680,
+        "p99us": 329814,
+        "rps": 8884.344348369106,
+        "seat": "New2A",
+        "sec": 10.149426504,
+        "split": true,
+        "start": 0,
+        "success": 90171,
+        "delta": {
+          "l1": 25661,
+          "l2": 10468,
+          "origin": 8173,
+          "merged": 655,
+          "order_hits": 5747,
+          "order_merged": 2374,
+          "order_origin": 18258,
+          "redis_errors": 0,
+          "overlays": 44957
+        }
+      },
+      {
+        "cpu": 85.29732949468877,
+        "err": {
+          "0/503": 2084,
+          "1/503": 3019
+        },
+        "failed": 5103,
+        "n": 1536,
+        "ok": [
+          43789,
+          24506,
+          18195
+        ],
+        "orders_per_s": 1770.3149767933073,
+        "p50us": 217529,
+        "p95us": 411589,
+        "p99us": 500642,
+        "rps": 8415.198809719875,
+        "seat": "New2A",
+        "sec": 10.277832046,
+        "split": true,
+        "start": 0,
+        "success": 86490,
+        "delta": {
+          "l1": 25054,
+          "l2": 10008,
+          "origin": 9856,
+          "merged": 952,
+          "order_hits": 4736,
+          "order_merged": 2616,
+          "order_origin": 19215,
+          "redis_errors": 0,
+          "overlays": 43789
+        }
+      },
+      {
+        "cpu": 71.01473826867695,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          19154,
+          11621,
+          7701
+        ],
+        "orders_per_s": 1282.9898417555796,
+        "p50us": 1532,
+        "p95us": 4976,
+        "p99us": 7084,
+        "rps": 6410.117796570275,
+        "seat": "New2A",
+        "sec": 6.002385794,
+        "split": true,
+        "start": 0,
+        "success": 38476,
+        "delta": {
+          "l1": 9595,
+          "l2": 5542,
+          "origin": 4012,
+          "merged": 5,
+          "order_hits": 3517,
+          "order_merged": 5,
+          "order_origin": 8099,
+          "redis_errors": 0,
+          "overlays": 19154
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "bypass": 1080,
+        "entries": 2005,
+        "invalidations": 0,
+        "l1": 775,
+        "l2": 787,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 0,
+        "order_hits": 411,
+        "order_invalidations": 3214,
+        "order_merged": 2,
+        "order_origin": 1181,
+        "origin": 1218,
+        "overlays": 825,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 3239
+      },
+      {
+        "bypass": 1059,
+        "entries": 1990,
+        "invalidations": 0,
+        "l1": 732,
+        "l2": 826,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 2,
+        "order_hits": 452,
+        "order_invalidations": 3214,
+        "order_merged": 4,
+        "order_origin": 1215,
+        "origin": 1164,
+        "overlays": 831,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 3239
+      },
+      {
+        "bypass": 1102,
+        "entries": 1947,
+        "invalidations": 0,
+        "l1": 703,
+        "l2": 817,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 0,
+        "order_hits": 408,
+        "order_invalidations": 3214,
+        "order_merged": 0,
+        "order_origin": 1174,
+        "origin": 1130,
+        "overlays": 733,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 3239
+      },
+      {
+        "bypass": 6049,
+        "entries": 3900,
+        "invalidations": 0,
+        "l1": 7476,
+        "l2": 3703,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 1412,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 765,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 13,
+        "order_hits": 2602,
+        "order_invalidations": 18031,
+        "order_merged": 81,
+        "order_origin": 6178,
+        "origin": 3671,
+        "overlays": 11355,
+        "ready": true,
+        "redis_errors": 5,
+        "stock_updates": 18347
+      },
+      {
+        "bypass": 6124,
+        "entries": 3912,
+        "invalidations": 0,
+        "l1": 7698,
+        "l2": 3935,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 1314,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 722,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 20,
+        "order_hits": 2754,
+        "order_invalidations": 18031,
+        "order_merged": 66,
+        "order_origin": 6322,
+        "origin": 3471,
+        "overlays": 11685,
+        "ready": true,
+        "redis_errors": 1,
+        "stock_updates": 18347
+      },
+      {
+        "bypass": 6187,
+        "entries": 3909,
+        "invalidations": 0,
+        "l1": 7930,
+        "l2": 4135,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 1289,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 775,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 13,
+        "order_hits": 2747,
+        "order_invalidations": 18031,
+        "order_merged": 61,
+        "order_origin": 6266,
+        "origin": 3360,
+        "overlays": 11859,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 18347
+      },
+      {
+        "bypass": 11931,
+        "entries": 3999,
+        "invalidations": 0,
+        "l1": 16208,
+        "l2": 7545,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 8518,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 3406,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 61,
+        "order_hits": 5279,
+        "order_invalidations": 34983,
+        "order_merged": 297,
+        "order_origin": 12028,
+        "origin": 6106,
+        "overlays": 26353,
+        "ready": true,
+        "redis_errors": 5,
+        "stock_updates": 35710
+      },
+      {
+        "bypass": 11753,
+        "entries": 3997,
+        "invalidations": 0,
+        "l1": 15498,
+        "l2": 7692,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 8690,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 2778,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 67,
+        "order_hits": 5222,
+        "order_invalidations": 34983,
+        "order_merged": 278,
+        "order_origin": 12093,
+        "origin": 5887,
+        "overlays": 25650,
+        "ready": true,
+        "redis_errors": 1,
+        "stock_updates": 35710
+      },
+      {
+        "bypass": 12083,
+        "entries": 3999,
+        "invalidations": 0,
+        "l1": 16441,
+        "l2": 8035,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 8665,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 3068,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 55,
+        "order_hits": 5423,
+        "order_invalidations": 34983,
+        "order_merged": 293,
+        "order_origin": 12202,
+        "origin": 5731,
+        "overlays": 26640,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 35710
+      },
+      {
+        "bypass": 20577,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 28246,
+        "l2": 12630,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 20968,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 6609,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 234,
+        "order_hits": 8655,
+        "order_invalidations": 60419,
+        "order_merged": 908,
+        "order_origin": 20635,
+        "origin": 9930,
+        "overlays": 47472,
+        "ready": true,
+        "redis_errors": 14,
+        "stock_updates": 61747
+      },
+      {
+        "bypass": 20820,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 28879,
+        "l2": 12605,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 21681,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 6597,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 233,
+        "order_hits": 8912,
+        "order_invalidations": 60419,
+        "order_merged": 1012,
+        "order_origin": 20963,
+        "origin": 10047,
+        "overlays": 48270,
+        "ready": true,
+        "redis_errors": 8,
+        "stock_updates": 61747
+      },
+      {
+        "bypass": 20669,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 28493,
+        "l2": 13028,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 21377,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 5835,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 227,
+        "order_hits": 8673,
+        "order_invalidations": 60419,
+        "order_merged": 1015,
+        "order_origin": 20938,
+        "origin": 9664,
+        "overlays": 47788,
+        "ready": true,
+        "redis_errors": 3,
+        "stock_updates": 61747
+      },
+      {
+        "bypass": 26877,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 36905,
+        "l2": 16133,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 29924,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 9394,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 454,
+        "order_hits": 10560,
+        "order_invalidations": 78069,
+        "order_merged": 1713,
+        "order_origin": 26696,
+        "origin": 12634,
+        "overlays": 62558,
+        "ready": true,
+        "redis_errors": 14,
+        "stock_updates": 79920
+      },
+      {
+        "bypass": 27130,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 37545,
+        "l2": 16100,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 30721,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 9282,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 455,
+        "order_hits": 10901,
+        "order_invalidations": 78069,
+        "order_merged": 1806,
+        "order_origin": 27081,
+        "origin": 12785,
+        "overlays": 63391,
+        "ready": true,
+        "redis_errors": 8,
+        "stock_updates": 79920
+      },
+      {
+        "bypass": 26894,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 36829,
+        "l2": 16498,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 30379,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 8726,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 440,
+        "order_hits": 10526,
+        "order_invalidations": 78069,
+        "order_merged": 1790,
+        "order_origin": 27017,
+        "origin": 12395,
+        "overlays": 62538,
+        "ready": true,
+        "redis_errors": 3,
+        "stock_updates": 79920
+      },
+      {
+        "bypass": 33273,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 45100,
+        "l2": 19530,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 38079,
+            "rejected": 1843,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 15400,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 737,
+        "order_hits": 12129,
+        "order_invalidations": 95653,
+        "order_merged": 2562,
+        "order_origin": 33099,
+        "origin": 15898,
+        "overlays": 76940,
+        "ready": true,
+        "redis_errors": 14,
+        "stock_updates": 98102
+      },
+      {
+        "bypass": 33498,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 46030,
+        "l2": 19430,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 39019,
+            "rejected": 1620,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 15325,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 780,
+        "order_hits": 12469,
+        "order_invalidations": 95653,
+        "order_merged": 2699,
+        "order_origin": 33475,
+        "origin": 16051,
+        "overlays": 78157,
+        "ready": true,
+        "redis_errors": 8,
+        "stock_updates": 98102
+      },
+      {
+        "bypass": 33286,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 45203,
+        "l2": 19779,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 38763,
+            "rejected": 1640,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 14758,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 784,
+        "order_hits": 12125,
+        "order_invalidations": 95653,
+        "order_merged": 2664,
+        "order_origin": 33435,
+        "origin": 15721,
+        "overlays": 77179,
+        "ready": true,
+        "redis_errors": 3,
+        "stock_updates": 98102
+      },
+      {
+        "bypass": 35830,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 48301,
+        "l2": 21365,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 38079,
+            "rejected": 1843,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 15400,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 738,
+        "order_hits": 13327,
+        "order_invalidations": 103264,
+        "order_merged": 2564,
+        "order_origin": 35803,
+        "origin": 17231,
+        "overlays": 83310,
+        "ready": true,
+        "redis_errors": 14,
+        "stock_updates": 105800
+      },
+      {
+        "bypass": 36022,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 49277,
+        "l2": 21268,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 39019,
+            "rejected": 1620,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 15325,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 783,
+        "order_hits": 13678,
+        "order_invalidations": 103264,
+        "order_merged": 2700,
+        "order_origin": 36194,
+        "origin": 17416,
+        "overlays": 84610,
+        "ready": true,
+        "redis_errors": 8,
+        "stock_updates": 105800
+      },
+      {
+        "bypass": 35906,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 48350,
+        "l2": 21648,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 38763,
+            "rejected": 1640,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 14758,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 785,
+        "order_hits": 13235,
+        "order_invalidations": 103264,
+        "order_merged": 2666,
+        "order_origin": 36111,
+        "origin": 17035,
+        "overlays": 83510,
+        "ready": true,
+        "redis_errors": 3,
+        "stock_updates": 105800
+      }
+    ],
+    "audit": [
+      "105862|0",
+      "105862|0",
+      "b|streaming|sync|0",
+      "c|streaming|async|0"
+    ]
+  },
+  "New2B": {
+    "stages": [
+      {
+        "cpu": 69.90225817323896,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          8450,
+          5072,
+          3405
+        ],
+        "orders_per_s": 1134.4451927718037,
+        "p50us": 1948,
+        "p95us": 5092,
+        "p99us": 7632,
+        "rps": 5639.575265212429,
+        "seat": "New2B",
+        "sec": 3.001467168,
+        "split": true,
+        "start": 0,
+        "success": 16927,
+        "delta": {
+          "l1": 2394,
+          "l2": 2535,
+          "origin": 3517,
+          "merged": 4,
+          "order_hits": 1334,
+          "order_merged": 5,
+          "order_origin": 3733,
+          "redis_errors": 0,
+          "overlays": 2682
+        }
+      },
+      {
+        "cpu": 83.97448876290747,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          47552,
+          28436,
+          18971
+        ],
+        "orders_per_s": 1895.0146697649566,
+        "p50us": 5048,
+        "p95us": 34559,
+        "p99us": 56148,
+        "rps": 9485.46191693693,
+        "seat": "New2B",
+        "sec": 10.011004296,
+        "split": true,
+        "start": 0,
+        "success": 94959,
+        "delta": {
+          "l1": 28691,
+          "l2": 12104,
+          "origin": 6693,
+          "merged": 64,
+          "order_hits": 9082,
+          "order_merged": 236,
+          "order_origin": 19108,
+          "redis_errors": 0,
+          "overlays": 42711
+        }
+      },
+      {
+        "cpu": 84.40255396777135,
+        "err": {},
+        "failed": 0,
+        "n": 192,
+        "ok": [
+          44422,
+          26690,
+          17802
+        ],
+        "orders_per_s": 1775.0976143298908,
+        "p50us": 6484,
+        "p95us": 77511,
+        "p99us": 110229,
+        "rps": 8865.915587042351,
+        "seat": "New2B",
+        "sec": 10.028744254,
+        "split": true,
+        "start": 0,
+        "success": 88914,
+        "delta": {
+          "l1": 26195,
+          "l2": 11292,
+          "origin": 6805,
+          "merged": 130,
+          "order_hits": 8181,
+          "order_merged": 567,
+          "order_origin": 17920,
+          "redis_errors": 0,
+          "overlays": 44392
+        }
+      },
+      {
+        "cpu": 83.1740614334471,
+        "err": {
+          "0/503": 82,
+          "1/503": 138
+        },
+        "failed": 220,
+        "n": 384,
+        "ok": [
+          61338,
+          36378,
+          24395
+        ],
+        "orders_per_s": 1618.4278519970123,
+        "p50us": 7395,
+        "p95us": 165840,
+        "p99us": 261672,
+        "rps": 8101.161854281909,
+        "seat": "New2B",
+        "sec": 15.073270007,
+        "split": true,
+        "start": 0,
+        "success": 122111,
+        "delta": {
+          "l1": 34101,
+          "l2": 14997,
+          "origin": 11825,
+          "merged": 490,
+          "order_hits": 9698,
+          "order_merged": 2021,
+          "order_origin": 24560,
+          "redis_errors": 3,
+          "overlays": 61332
+        }
+      },
+      {
+        "cpu": 84.55919143400381,
+        "err": {},
+        "failed": 0,
+        "n": 768,
+        "ok": [
+          44893,
+          26925,
+          17889
+        ],
+        "orders_per_s": 1762.1589289936298,
+        "p50us": 8794,
+        "p95us": 285988,
+        "p99us": 348774,
+        "rps": 8836.602998671337,
+        "seat": "New2B",
+        "sec": 10.151751755,
+        "split": true,
+        "start": 0,
+        "success": 89707,
+        "delta": {
+          "l1": 25749,
+          "l2": 10361,
+          "origin": 8057,
+          "merged": 726,
+          "order_hits": 5684,
+          "order_merged": 2481,
+          "order_origin": 18109,
+          "redis_errors": 0,
+          "overlays": 44893
+        }
+      },
+      {
+        "cpu": 85.46785678467556,
+        "err": {
+          "0/503": 4330,
+          "1/503": 4859
+        },
+        "failed": 9189,
+        "n": 1536,
+        "ok": [
+          37743,
+          20379,
+          16971
+        ],
+        "orders_per_s": 1638.186933866635,
+        "p50us": 252770,
+        "p95us": 479510,
+        "p99us": 606002,
+        "rps": 7248.62243974116,
+        "seat": "New2B",
+        "sec": 10.359623587,
+        "split": true,
+        "start": 0,
+        "success": 75093,
+        "delta": {
+          "l1": 20717,
+          "l2": 7850,
+          "origin": 12437,
+          "merged": 1063,
+          "order_hits": 3883,
+          "order_merged": 2166,
+          "order_origin": 18363,
+          "redis_errors": 12,
+          "overlays": 37743
+        }
+      },
+      {
+        "cpu": 70.57715362219558,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          18679,
+          11131,
+          7420
+        ],
+        "orders_per_s": 1236.4106089145187,
+        "p50us": 1645,
+        "p95us": 4928,
+        "p99us": 7047,
+        "rps": 6203.715225052227,
+        "seat": "New2B",
+        "sec": 6.001242586,
+        "split": true,
+        "start": 0,
+        "success": 37230,
+        "delta": {
+          "l1": 9247,
+          "l2": 4519,
+          "origin": 4912,
+          "merged": 1,
+          "order_hits": 3293,
+          "order_merged": 9,
+          "order_origin": 7829,
+          "redis_errors": 2,
+          "overlays": 18679
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "bypass": 1142,
+        "entries": 2012,
+        "invalidations": 0,
+        "l1": 783,
+        "l2": 823,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 3,
+        "order_hits": 379,
+        "order_invalidations": 3380,
+        "order_merged": 2,
+        "order_origin": 1218,
+        "origin": 1189,
+        "overlays": 915,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 3405
+      },
+      {
+        "bypass": 1151,
+        "entries": 1988,
+        "invalidations": 0,
+        "l1": 744,
+        "l2": 844,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 0,
+        "order_hits": 455,
+        "order_invalidations": 3380,
+        "order_merged": 1,
+        "order_origin": 1239,
+        "origin": 1144,
+        "overlays": 834,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 3405
+      },
+      {
+        "bypass": 1112,
+        "entries": 2052,
+        "invalidations": 0,
+        "l1": 867,
+        "l2": 868,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 0,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 1,
+        "order_hits": 500,
+        "order_invalidations": 3380,
+        "order_merged": 2,
+        "order_origin": 1276,
+        "origin": 1184,
+        "overlays": 933,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 3405
+      },
+      {
+        "bypass": 7395,
+        "entries": 3970,
+        "invalidations": 0,
+        "l1": 10300,
+        "l2": 4898,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 893,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 985,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 29,
+        "order_hits": 3419,
+        "order_invalidations": 21901,
+        "order_merged": 90,
+        "order_origin": 7567,
+        "origin": 3408,
+        "overlays": 15194,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 22368
+      },
+      {
+        "bypass": 7500,
+        "entries": 3953,
+        "invalidations": 0,
+        "l1": 10273,
+        "l2": 4912,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 923,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 888,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 14,
+        "order_hits": 3521,
+        "order_invalidations": 21901,
+        "order_merged": 68,
+        "order_origin": 7631,
+        "origin": 3361,
+        "overlays": 15007,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 22368
+      },
+      {
+        "bypass": 7491,
+        "entries": 3964,
+        "invalidations": 0,
+        "l1": 10512,
+        "l2": 4829,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 931,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 892,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 25,
+        "order_hits": 3476,
+        "order_invalidations": 21901,
+        "order_merged": 83,
+        "order_origin": 7643,
+        "origin": 3441,
+        "overlays": 15192,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 22368
+      },
+      {
+        "bypass": 13400,
+        "entries": 3999,
+        "invalidations": 0,
+        "l1": 18911,
+        "l2": 8669,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 6973,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 4214,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 73,
+        "order_hits": 6095,
+        "order_invalidations": 39171,
+        "order_merged": 268,
+        "order_origin": 13479,
+        "origin": 5636,
+        "overlays": 29840,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 40157
+      },
+      {
+        "bypass": 13534,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 19263,
+        "l2": 8689,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 7447,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 3907,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 59,
+        "order_hits": 6304,
+        "order_invalidations": 39171,
+        "order_merged": 260,
+        "order_origin": 13649,
+        "origin": 5670,
+        "overlays": 30115,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 40157
+      },
+      {
+        "bypass": 13276,
+        "entries": 3997,
+        "invalidations": 0,
+        "l1": 19106,
+        "l2": 8573,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 7296,
+            "rejected": 0,
+            "overloads": 0
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 3807,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 66,
+        "order_hits": 6198,
+        "order_invalidations": 39171,
+        "order_merged": 280,
+        "order_origin": 13633,
+        "origin": 5709,
+        "overlays": 29830,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 40157
+      },
+      {
+        "bypass": 21178,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 29497,
+        "l2": 13941,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 18554,
+            "rejected": 0,
+            "overloads": 103
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 6910,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 221,
+        "order_hits": 9099,
+        "order_invalidations": 62889,
+        "order_merged": 907,
+        "order_origin": 21520,
+        "origin": 9174,
+        "overlays": 49349,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 64535
+      },
+      {
+        "bypass": 21435,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 29761,
+        "l2": 13875,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 19107,
+            "rejected": 0,
+            "overloads": 79
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 6025,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 205,
+        "order_hits": 9156,
+        "order_invalidations": 62889,
+        "order_merged": 921,
+        "order_origin": 21531,
+        "origin": 9400,
+        "overlays": 49642,
+        "ready": true,
+        "redis_errors": 1,
+        "stock_updates": 64535
+      },
+      {
+        "bypass": 22236,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 32123,
+        "l2": 13112,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 20506,
+            "rejected": 0,
+            "overloads": 38
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 6434,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 262,
+        "order_hits": 10040,
+        "order_invalidations": 62889,
+        "order_merged": 1001,
+        "order_origin": 22270,
+        "origin": 10266,
+        "overlays": 52126,
+        "ready": true,
+        "redis_errors": 2,
+        "stock_updates": 64535
+      },
+      {
+        "bypass": 27528,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 38368,
+        "l2": 17449,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 27582,
+            "rejected": 0,
+            "overloads": 103
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 8650,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 495,
+        "order_hits": 11079,
+        "order_invalidations": 80219,
+        "order_merged": 1702,
+        "order_origin": 27594,
+        "origin": 11956,
+        "overlays": 64784,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 82414
+      },
+      {
+        "bypass": 27521,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 38280,
+        "l2": 17162,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 27875,
+            "rejected": 0,
+            "overloads": 79
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 7386,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 435,
+        "order_hits": 11018,
+        "order_invalidations": 80219,
+        "order_merged": 1749,
+        "order_origin": 27515,
+        "origin": 12062,
+        "overlays": 64340,
+        "ready": true,
+        "redis_errors": 1,
+        "stock_updates": 82414
+      },
+      {
+        "bypass": 28340,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 40482,
+        "l2": 16678,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 29303,
+            "rejected": 0,
+            "overloads": 38
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 7924,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 484,
+        "order_hits": 11882,
+        "order_invalidations": 80219,
+        "order_merged": 1859,
+        "order_origin": 28321,
+        "origin": 12879,
+        "overlays": 66886,
+        "ready": true,
+        "redis_errors": 2,
+        "stock_updates": 82414
+      },
+      {
+        "bypass": 33435,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 45523,
+        "l2": 20167,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 34890,
+            "rejected": 2827,
+            "overloads": 103
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 14213,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 822,
+        "order_hits": 12401,
+        "order_invalidations": 96488,
+        "order_merged": 2458,
+        "order_origin": 33603,
+        "origin": 15883,
+        "overlays": 77581,
+        "ready": true,
+        "redis_errors": 0,
+        "stock_updates": 99374
+      },
+      {
+        "bypass": 33463,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 45098,
+        "l2": 19762,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 35339,
+            "rejected": 3199,
+            "overloads": 79
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 12970,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 797,
+        "order_hits": 12307,
+        "order_invalidations": 96488,
+        "order_merged": 2416,
+        "order_origin": 33731,
+        "origin": 16293,
+        "overlays": 76849,
+        "ready": true,
+        "redis_errors": 8,
+        "stock_updates": 99374
+      },
+      {
+        "bypass": 34294,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 47226,
+        "l2": 19210,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 36799,
+            "rejected": 3163,
+            "overloads": 38
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 13549,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 858,
+        "order_hits": 13154,
+        "order_invalidations": 96488,
+        "order_merged": 2602,
+        "order_origin": 34459,
+        "origin": 17158,
+        "overlays": 79323,
+        "ready": true,
+        "redis_errors": 7,
+        "stock_updates": 99374
+      },
+      {
+        "bypass": 35888,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 48436,
+        "l2": 21582,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 34890,
+            "rejected": 2827,
+            "overloads": 103
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 14213,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 822,
+        "order_hits": 13483,
+        "order_invalidations": 103841,
+        "order_merged": 2463,
+        "order_origin": 36214,
+        "origin": 17552,
+        "overlays": 83578,
+        "ready": true,
+        "redis_errors": 1,
+        "stock_updates": 106794
+      },
+      {
+        "bypass": 35921,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 48323,
+        "l2": 21283,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 35339,
+            "rejected": 3199,
+            "overloads": 79
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 12970,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 798,
+        "order_hits": 13396,
+        "order_invalidations": 103841,
+        "order_merged": 2420,
+        "order_origin": 36308,
+        "origin": 17968,
+        "overlays": 83271,
+        "ready": true,
+        "redis_errors": 9,
+        "stock_updates": 106794
+      },
+      {
+        "bypass": 36803,
+        "entries": 4000,
+        "invalidations": 0,
+        "l1": 50335,
+        "l2": 20793,
+        "limits": {
+          "read": {
+            "limit": 24,
+            "active": 0,
+            "waiting": 0,
+            "queued": 36799,
+            "rejected": 3163,
+            "overloads": 38
+          },
+          "write": {
+            "limit": 16,
+            "active": 0,
+            "waiting": 0,
+            "queued": 13549,
+            "rejected": 0,
+            "overloads": 0
+          }
+        },
+        "merged": 858,
+        "order_hits": 14276,
+        "order_invalidations": 103841,
+        "order_merged": 2602,
+        "order_origin": 37100,
+        "origin": 18726,
+        "overlays": 85583,
+        "ready": true,
+        "redis_errors": 7,
+        "stock_updates": 106794
+      }
+    ],
+    "audit": [
+      "106853|0",
+      "106853|0",
+      "b|streaming|sync|40",
+      "c|streaming|async|40"
+    ]
+  },
+  "Old2B": {
+    "stages": [
+      {
+        "cpu": 68.54159649713708,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          6617,
+          3826,
+          2523
+        ],
+        "orders_per_s": 839.8982631733163,
+        "p50us": 2417,
+        "p95us": 6333,
+        "p99us": 11459,
+        "rps": 4316.338042134451,
+        "seat": "Old2B",
+        "sec": 3.003935251,
+        "split": true,
+        "start": 0,
+        "success": 12966,
+        "delta": {
+          "l1": 1283,
+          "l2": 1631,
+          "origin": 3703,
+          "merged": 0,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 79.81325484623972,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          34628,
+          20442,
+          13692
+        ],
+        "orders_per_s": 1366.524021007455,
+        "p50us": 7015,
+        "p95us": 50391,
+        "p99us": 83758,
+        "rps": 6862.761081837177,
+        "seat": "Old2B",
+        "sec": 10.019582378,
+        "split": true,
+        "start": 0,
+        "success": 68762,
+        "delta": {
+          "l1": 13447,
+          "l2": 9813,
+          "origin": 11282,
+          "merged": 85,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 79.29113924050633,
+        "err": {},
+        "failed": 0,
+        "n": 192,
+        "ok": [
+          34312,
+          20300,
+          13499
+        ],
+        "orders_per_s": 1346.1248259058054,
+        "p50us": 7357,
+        "p95us": 123052,
+        "p99us": 224639,
+        "rps": 6792.051856972392,
+        "seat": "Old2B",
+        "sec": 10.028044755,
+        "split": true,
+        "start": 0,
+        "success": 68111,
+        "delta": {
+          "l1": 13337,
+          "l2": 9469,
+          "origin": 11341,
+          "merged": 158,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 78.73106446572923,
+        "err": {},
+        "failed": 0,
+        "n": 384,
+        "ok": [
+          46957,
+          28007,
+          18523
+        ],
+        "orders_per_s": 1230.07176100127,
+        "p50us": 9192,
+        "p95us": 266150,
+        "p99us": 481848,
+        "rps": 6208.266410447861,
+        "seat": "Old2B",
+        "sec": 15.058471048,
+        "split": true,
+        "start": 0,
+        "success": 93487,
+        "delta": {
+          "l1": 17417,
+          "l2": 12632,
+          "origin": 16396,
+          "merged": 482,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 85.52697932425617,
+        "err": {
+          "0/503": 20986,
+          "1/503": 17310,
+          "1/504": 1,
+          "2/503": 953
+        },
+        "failed": 39250,
+        "n": 768,
+        "ok": [
+          27608,
+          12124,
+          18440
+        ],
+        "orders_per_s": 1826.076171615636,
+        "p50us": 33842,
+        "p95us": 397332,
+        "p99us": 709213,
+        "rps": 5760.656347897222,
+        "seat": "Old2B",
+        "sec": 10.098154878,
+        "split": true,
+        "start": 0,
+        "success": 58172,
+        "delta": {
+          "l1": 11933,
+          "l2": 6336,
+          "origin": 29571,
+          "merged": 579,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 42,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 89.3045953639691,
+        "err": {
+          "0/503": 40681,
+          "1/503": 33491,
+          "2/503": 15660
+        },
+        "failed": 89832,
+        "n": 1536,
+        "ok": [
+          32157,
+          10040,
+          13788
+        ],
+        "orders_per_s": 1362.7544682794673,
+        "p50us": 67731,
+        "p95us": 450174,
+        "p99us": 795901,
+        "rps": 5533.348484669711,
+        "seat": "Old2B",
+        "sec": 10.11774338,
+        "split": true,
+        "start": 0,
+        "success": 55985,
+        "delta": {
+          "l1": 17292,
+          "l2": 5356,
+          "origin": 48601,
+          "merged": 968,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 84,
+          "overlays": 0
+        }
+      },
+      {
+        "cpu": 70.26116259477675,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          14972,
+          9114,
+          6012
+        ],
+        "orders_per_s": 1001.6127439607706,
+        "p50us": 2120,
+        "p95us": 5564,
+        "p99us": 8802,
+        "rps": 5014.394605411057,
+        "seat": "Old2B",
+        "sec": 6.002319795,
+        "split": true,
+        "start": 0,
+        "success": 30098,
+        "delta": {
+          "l1": 5088,
+          "l2": 4087,
+          "origin": 5794,
+          "merged": 3,
+          "order_hits": 0,
+          "order_merged": 0,
+          "order_origin": 0,
+          "redis_errors": 0,
+          "overlays": 0
+        }
+      }
+    ],
+    "metrics": [
+      {
+        "bypass": 0,
+        "entries": 1736,
+        "invalidations": 2523,
+        "l1": 448,
+        "l2": 551,
+        "merged": 0,
+        "origin": 1254,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 1650,
+        "invalidations": 2523,
+        "l1": 355,
+        "l2": 521,
+        "merged": 0,
+        "origin": 1210,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 1728,
+        "invalidations": 2523,
+        "l1": 480,
+        "l2": 559,
+        "merged": 0,
+        "origin": 1239,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 1,
+        "entries": 3865,
+        "invalidations": 16209,
+        "l1": 4948,
+        "l2": 3764,
+        "merged": 33,
+        "origin": 5022,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 3859,
+        "invalidations": 16209,
+        "l1": 4850,
+        "l2": 3847,
+        "merged": 25,
+        "origin": 4936,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 0,
+        "entries": 3865,
+        "invalidations": 16209,
+        "l1": 4932,
+        "l2": 3833,
+        "merged": 27,
+        "origin": 5027,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 5,
+        "entries": 3986,
+        "invalidations": 29704,
+        "l1": 9479,
+        "l2": 6934,
+        "merged": 82,
+        "origin": 8820,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 2,
+        "entries": 3994,
+        "invalidations": 29704,
+        "l1": 9145,
+        "l2": 6961,
+        "merged": 81,
+        "origin": 8704,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 1,
+        "entries": 3997,
+        "invalidations": 29704,
+        "l1": 9443,
+        "l2": 7018,
+        "merged": 80,
+        "origin": 8802,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 18,
+        "entries": 3998,
+        "invalidations": 48224,
+        "l1": 15322,
+        "l2": 11253,
+        "merged": 227,
+        "origin": 14240,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 15,
+        "entries": 4000,
+        "invalidations": 48224,
+        "l1": 15117,
+        "l2": 11184,
+        "merged": 250,
+        "origin": 14199,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 5,
+        "entries": 4000,
+        "invalidations": 48224,
+        "l1": 15045,
+        "l2": 11108,
+        "merged": 248,
+        "origin": 14283,
+        "ready": true,
+        "redis_errors": 0
+      },
+      {
+        "bypass": 82,
+        "entries": 3999,
+        "invalidations": 66652,
+        "l1": 19442,
+        "l2": 13446,
+        "merged": 424,
+        "origin": 24408,
+        "ready": true,
+        "redis_errors": 16
+      },
+      {
+        "bypass": 64,
+        "entries": 4000,
+        "invalidations": 66652,
+        "l1": 18819,
+        "l2": 13126,
+        "merged": 439,
+        "origin": 23440,
+        "ready": true,
+        "redis_errors": 7
+      },
+      {
+        "bypass": 67,
+        "entries": 4000,
+        "invalidations": 66652,
+        "l1": 19156,
+        "l2": 13309,
+        "merged": 441,
+        "origin": 24445,
+        "ready": true,
+        "redis_errors": 19
+      },
+      {
+        "bypass": 264,
+        "entries": 3999,
+        "invalidations": 80425,
+        "l1": 25160,
+        "l2": 15071,
+        "merged": 760,
+        "origin": 41048,
+        "ready": true,
+        "redis_errors": 65
+      },
+      {
+        "bypass": 283,
+        "entries": 4000,
+        "invalidations": 80425,
+        "l1": 24514,
+        "l2": 14994,
+        "merged": 752,
+        "origin": 39196,
+        "ready": true,
+        "redis_errors": 21
+      },
+      {
+        "bypass": 287,
+        "entries": 4000,
+        "invalidations": 80425,
+        "l1": 25035,
+        "l2": 15172,
+        "merged": 760,
+        "origin": 40650,
+        "ready": true,
+        "redis_errors": 40
+      },
+      {
+        "bypass": 264,
+        "entries": 3999,
+        "invalidations": 86435,
+        "l1": 26839,
+        "l2": 16429,
+        "merged": 761,
+        "origin": 42920,
+        "ready": true,
+        "redis_errors": 65
+      },
+      {
+        "bypass": 283,
+        "entries": 4000,
+        "invalidations": 86435,
+        "l1": 26164,
+        "l2": 16396,
+        "merged": 753,
+        "origin": 41104,
+        "ready": true,
+        "redis_errors": 21
+      },
+      {
+        "bypass": 287,
+        "entries": 4000,
+        "invalidations": 86435,
+        "l1": 26794,
+        "l2": 16499,
+        "merged": 761,
+        "origin": 42664,
+        "ready": true,
+        "redis_errors": 40
+      }
+    ],
+    "audit": [
+      "86477|0",
+      "86477|0",
+      "b|streaming|sync|16",
+      "c|streaming|async|16"
+    ]
+  },
+  "hold2": {
+    "stages": [
+      {
+        "cpu": 81.57370517928287,
+        "err": {
+          "2/503-other": 3
+        },
+        "failed": 3,
+        "n": 384,
+        "ok": [
+          9221,
+          5599,
+          3661
+        ],
+        "orders_per_s": 1193.4647776493996,
+        "p50us": 21336,
+        "p95_by_type_us": [
+          179191,
+          183327,
+          40106
+        ],
+        "p95us": 174722,
+        "p99us": 230749,
+        "rps": 6024.698867997419,
+        "seat": "hold2",
+        "sec": 3.067539209,
+        "split": true,
+        "start": 0,
+        "success": 18481
+      },
+      {
+        "cpu": 84.84212663711124,
+        "err": {},
+        "failed": 0,
+        "n": 384,
+        "ok": [
+          272441,
+          162821,
+          109045
+        ],
+        "orders_per_s": 1815.397792221638,
+        "p50us": 6757,
+        "p95_by_type_us": [
+          126326,
+          159569,
+          169773
+        ],
+        "p95us": 148815,
+        "p99us": 198239,
+        "rps": 9061.70595708912,
+        "seat": "hold2",
+        "sec": 60.066725027,
+        "split": true,
+        "start": 0,
+        "success": 544307
+      }
+    ],
+    "audit": [
+      "112706|0",
+      "112706|0",
+      "b|streaming|sync|56",
+      "c|streaming|async|56"
+    ]
+  }
+}

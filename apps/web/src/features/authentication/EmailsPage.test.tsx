@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { EmailsPage } from "./EmailsPage";
+import { EmailsPage, emailNotifications, emailTemplates } from "./EmailsPage";
 import type { AuthenticationWorkspaceContext } from "./AuthenticationWorkspace";
 import type { Services } from "../../api/types";
 import { defaultConfiguration } from "../projects/projectSchema";
@@ -142,4 +144,35 @@ describe("EmailsPage", () => {
       screen.getByRole("link", { name: /Confirm sign up/i }),
     ).toBeInTheDocument();
   });
+});
+
+it.each([0, 1, 2, 3])("keeps SMTP and every template route available with legacy mailer field mask %s", async (mask) => {
+  const user = userEvent.setup();
+  const styles = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  expect(styles).toMatch(/\.auth-template-row > svg\s*\{[^}]*margin-left:\s*auto;/);
+  const mailer = context.auth.mailer;
+  const partial = mask === 0 ? undefined : {
+    templates: mask & 1 ? { invite: mailer.templates.invite } : undefined,
+    notifications: mask & 2 ? { passwordChanged: { enabled: true } } : undefined,
+  };
+  const requestSave = vi.fn();
+  const legacy = { ...context, requestSave, auth: { ...context.auth, mailer: partial } } as unknown as AuthenticationWorkspaceContext;
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+    <EmailsPage context={legacy} />
+  </MemoryRouter></QueryClientProvider>);
+
+  for (const [key, , title] of [...emailTemplates, ...emailNotifications]) {
+    const link = screen.getByRole("link", { name: new RegExp(`^${title}`, "i") });
+    expect(link).toHaveAttribute("href", `/projects/bee/authentication/emails/${key}`);
+    const row = link.closest(".auth-template-row");
+    expect(row).toBeInTheDocument();
+    expect(row?.querySelector(":scope > svg")).toHaveAttribute("aria-hidden", "true");
+  }
+  for (const [, field, title] of emailNotifications) {
+    const toggle = screen.getByRole("switch", { name: `Enable ${title.toLowerCase()} notification` });
+    expect(toggle).toHaveAttribute("aria-checked", String(Boolean(mask & 2) && field === "passwordChanged"));
+  }
+  await user.click(screen.getByRole("tab", { name: "SMTP Settings" }));
+  expect(screen.getByRole("switch", { name: "Enable custom SMTP" })).toBeVisible();
+  expect(requestSave).not.toHaveBeenCalled();
 });

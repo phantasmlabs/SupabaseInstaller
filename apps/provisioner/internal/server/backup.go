@@ -2,8 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
+	"sync"
 
 	"supabase-manager/apps/provisioner/internal/dbbackup"
 	"supabase-manager/internal/contracts"
@@ -17,8 +21,41 @@ type backupBackend interface {
 func registerBackups(mux *http.ServeMux, options Options) {
 	backend, ok := options.Backend.(backupBackend)
 	enabled := ok && options.Backups != nil
+	const root = "/var/lib/supabase-recovered/"
+	var restoring sync.Mutex
+	canRestore := enabled && os.Getenv("DATABASE_RECOVERY_ENABLED") == "1"
+	mux.HandleFunc("POST /internal/v1/backups/restore-copy", func(w http.ResponseWriter, r *http.Request) {
+		var req contracts.DatabaseBackupRequest
+		if !canRestore || claimFrom(r) != nil || decodeJSON(w, r, &req) != nil || !req.Valid() {
+			writeError(w, 400, "INVALID_REQUEST", "Invalid recovery request")
+			return
+		}
+		if !restoring.TryLock() {
+			writeError(w, 409, "BACKUP_BUSY", "A restore is active")
+			return
+		}
+		defer restoring.Unlock()
+		b, err := options.Backups.Verify(r.Context(), req.BackupID, false)
+		if err != nil || b.Validate(req) != nil {
+			writeError(w, 409, "BACKUP_INVALID", "Backup verification failed")
+			return
+		}
+		var nonce [16]byte
+		rand.Read(nonce[:])
+		name := hex.EncodeToString(nonce[:])
+		if req.Scope == contracts.BackupScopeLocal {
+			_, err = options.Backups.RestorePoint(r.Context(), req.BackupID, root+name)
+		} else {
+			_, err = options.Backups.RestoreDatabase(r.Context(), req.BackupID, root+name, nil)
+		}
+		if err != nil {
+			writeError(w, 409, "BACKUP_INVALID", "Restore failed")
+			return
+		}
+		writeJSON(w, 200, map[string]string{"copy": name})
+	})
 	mux.HandleFunc("GET /internal/v1/backups", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]bool{"enabled": enabled, "localPoints": enabled, "storageCoordination": enabled && options.Backups.SupportsStorageCoordination()})
+		writeJSON(w, 200, map[string]bool{"restoreCopy": canRestore, "enabled": enabled, "localPoints": enabled, "storageCoordination": enabled && options.Backups.SupportsStorageCoordination()})
 	})
 	mux.HandleFunc("GET /internal/v1/backups/wal/{projectID}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

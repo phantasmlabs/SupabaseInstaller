@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "mode": "single",
+  "namespace": "lab",
+  "name": "shop",
+  "projectOrigin": "https://app.example.test",
+  "s3Files": "/etc/sbi/shop-s3",
+  "databaseNode": "data-a"
+}

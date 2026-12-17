@@ -13,7 +13,7 @@ it('renders Functions and Secrets in the Edge Functions secondary sidebar', asyn
   }))
   window.history.pushState({}, '', '/projects/bee/functions')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient)
+  const router = createAppRouter()
 
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
 

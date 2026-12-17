@@ -67,7 +67,7 @@ func (b *Bridge) grant(ctx context.Context, action string, in grantRequest) (str
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "http://manager/grants/"+action, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, "POST", b.origin+"/grants/"+action, bytes.NewReader(payload))
 	if err != nil {
 		return "", err
 	}
@@ -91,4 +91,4 @@ func (b *Bridge) Take(ctx context.Context, scope, key string) (string, error) {
 	}
 	return b.grant(ctx, "take", grantRequest{scope, key, 0})
 }
-func (b *Bridge) Ready(ctx context.Context) bool { return Ready(ctx, b.client, "http://manager/ready") }
+func (b *Bridge) Ready(ctx context.Context) bool { return Ready(ctx, b.client, b.origin+"/ready") }

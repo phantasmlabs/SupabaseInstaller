@@ -1,0 +1,86 @@
+{
+  "lease": {
+    "scope": "one-engine-synthetic",
+    "fault": "lease",
+    "privilegedMembership": false,
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 2650
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:142: independent mTLS witness pid=251 watching postmaster pid=40",
+      "joint_takeover_live_test.go:176: leader lease revoked after both replica pins",
+      "joint_takeover_live_test.go:157: lease loss with writable A: isolation refused, no promotion or writer grant",
+      "joint_takeover_live_test.go:271: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:273: verified A -> B timeline 2, flush 84429696, one signed admission and C replayed both rows"
+    ],
+    "cleaned": true
+  },
+  "crash": {
+    "scope": "one-engine-synthetic",
+    "fault": "crash",
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 12946
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:142: independent mTLS witness pid=237 watching postmaster pid=37",
+      "joint_takeover_live_test.go:172: A stopped with live lease, waiting for natural etcd expiry",
+      "joint_takeover_live_test.go:271: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:273: verified A -> B timeline 2, flush 67652480, one signed admission and C replayed both rows"
+    ],
+    "cleaned": true
+  }
+}

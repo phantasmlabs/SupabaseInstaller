@@ -1,0 +1,1278 @@
+{
+  "base": {
+    "measurements": {
+      "detect": 70.601,
+      "fence": 6.283,
+      "electPromote": 13.349,
+      "rebuildReplicate": 16.714,
+      "route": 7.643,
+      "verify": 2.19,
+      "takeover": 116.78,
+      "scale-out": 17.65,
+      "scale-in": 5.71,
+      "rejoined": 60.62,
+      "normal_a_anonMiB": 772.5,
+      "normal_a_workMiB": 1297.1,
+      "normal_b_anonMiB": 498.2,
+      "normal_b_workMiB": 817.6,
+      "normal_w_anonMiB": 181.3,
+      "normal_w_workMiB": 194.0,
+      "promoted_a_anonMiB": 580.9,
+      "promoted_a_workMiB": 1025.4,
+      "promoted_b_anonMiB": 898.5,
+      "promoted_b_workMiB": 1338.5,
+      "promoted_w_anonMiB": 147.0,
+      "promoted_w_workMiB": 159.7,
+      "restored_a_anonMiB": 393.5,
+      "restored_a_workMiB": 886.3,
+      "restored_b_anonMiB": 910.3,
+      "restored_b_workMiB": 1359.6,
+      "restored_w_anonMiB": 94.1,
+      "restored_w_workMiB": 110.7,
+      "normal_ab_anonMiB": 1270.7,
+      "normal_ab_workMiB": 2114.7,
+      "promoted_ab_anonMiB": 1479.4,
+      "promoted_ab_workMiB": 2363.9,
+      "restored_ab_anonMiB": 1303.8,
+      "restored_ab_workMiB": 2245.9
+    },
+    "events": [
+      {
+        "stage": "started",
+        "role": "b",
+        "cpu": 2,
+        "MiB": 2048
+      },
+      {
+        "stage": "started",
+        "role": "a",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "started",
+        "role": "w",
+        "cpu": 1,
+        "MiB": 1024
+      },
+      {
+        "stage": "primary"
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "normal",
+        "workMiB": 1297.1,
+        "anonMiB": 772.5,
+        "fileMiB": 2727.5
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "normal",
+        "workMiB": 817.6,
+        "anonMiB": 498.2,
+        "fileMiB": 920.8
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "normal",
+        "workMiB": 194.0,
+        "anonMiB": 181.3,
+        "fileMiB": 5.9
+      },
+      {
+        "stage": "partition"
+      },
+      {
+        "stage": "phase",
+        "previous": "watch",
+        "next": "fence",
+        "elapsed": 70.601
+      },
+      {
+        "stage": "phase",
+        "previous": "fence",
+        "next": "elect",
+        "elapsed": 76.884
+      },
+      {
+        "stage": "phase",
+        "previous": "elect",
+        "next": "promote",
+        "elapsed": 82.877
+      },
+      {
+        "stage": "phase",
+        "previous": "promote",
+        "next": "rebuild",
+        "elapsed": 90.233
+      },
+      {
+        "stage": "phase",
+        "previous": "rebuild",
+        "next": "replicate",
+        "elapsed": 101.085
+      },
+      {
+        "stage": "phase",
+        "previous": "replicate",
+        "next": "route",
+        "elapsed": 106.947
+      },
+      {
+        "stage": "phase",
+        "previous": "route",
+        "next": "returning",
+        "elapsed": 114.59
+      },
+      {
+        "stage": "takeover",
+        "seconds": 116.78
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "promoted",
+        "workMiB": 1025.4,
+        "anonMiB": 580.9,
+        "fileMiB": 2544.3
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "promoted",
+        "workMiB": 1338.5,
+        "anonMiB": 898.5,
+        "fileMiB": 869.4
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "promoted",
+        "workMiB": 159.7,
+        "anonMiB": 147.0,
+        "fileMiB": 6.6
+      },
+      {
+        "stage": "started",
+        "role": "c",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "burst-orders",
+        "role": "c",
+        "orders": 3
+      },
+      {
+        "stage": "scale-out",
+        "via": "b",
+        "seconds": 17.65
+      },
+      {
+        "stage": "peak-before-release",
+        "role": "c",
+        "bytes": 841842688
+      },
+      {
+        "stage": "scale-in",
+        "via": "b",
+        "seconds": 5.71
+      },
+      {
+        "stage": "phase",
+        "previous": "returning",
+        "next": "finish",
+        "elapsed": 35.193
+      },
+      {
+        "stage": "phase",
+        "previous": "finish",
+        "next": "watch",
+        "elapsed": 53.532
+      },
+      {
+        "stage": "rejoined",
+        "seconds": 60.62
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "restored",
+        "workMiB": 886.3,
+        "anonMiB": 393.5,
+        "fileMiB": 2292.2
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "restored",
+        "workMiB": 1359.6,
+        "anonMiB": 910.3,
+        "fileMiB": 738.1
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "restored",
+        "workMiB": 110.7,
+        "anonMiB": 94.1,
+        "fileMiB": 6.5
+      },
+      {
+        "stage": "memory",
+        "role": "a",
+        "oomKills": 0,
+        "peak": 4294971392
+      },
+      {
+        "stage": "memory",
+        "role": "b",
+        "oomKills": 0,
+        "peak": 2147495936
+      },
+      {
+        "stage": "memory",
+        "role": "w",
+        "oomKills": 0,
+        "peak": 205881344
+      }
+    ]
+  },
+  "run1": {
+    "measurements": {
+      "detect": 23.499,
+      "fence": 37.025,
+      "electPromote": 3.294,
+      "rebuildReplicate": 6.836,
+      "route": 5.99,
+      "verify": 2.056,
+      "takeover": 78.7,
+      "scale-out": 20.04,
+      "scale-in": 5.88,
+      "rejoined": 54.62,
+      "normal_a_anonMiB": 663.4,
+      "normal_a_workMiB": 1180.4,
+      "normal_b_anonMiB": 395.9,
+      "normal_b_workMiB": 805.1,
+      "normal_w_anonMiB": 137.9,
+      "normal_w_workMiB": 144.6,
+      "promoted_a_anonMiB": 438.0,
+      "promoted_a_workMiB": 811.0,
+      "promoted_b_anonMiB": 767.2,
+      "promoted_b_workMiB": 1216.9,
+      "promoted_w_anonMiB": 147.1,
+      "promoted_w_workMiB": 154.7,
+      "restored_a_anonMiB": 298.8,
+      "restored_a_workMiB": 705.2,
+      "restored_b_anonMiB": 788.1,
+      "restored_b_workMiB": 1162.8,
+      "restored_w_anonMiB": 98.2,
+      "restored_w_workMiB": 114.7,
+      "normal_ab_anonMiB": 1059.3,
+      "normal_ab_workMiB": 1985.5,
+      "promoted_ab_anonMiB": 1205.2,
+      "promoted_ab_workMiB": 2027.9,
+      "restored_ab_anonMiB": 1086.9,
+      "restored_ab_workMiB": 1868.0
+    },
+    "events": [
+      {
+        "stage": "started",
+        "role": "b",
+        "cpu": 2,
+        "MiB": 2048
+      },
+      {
+        "stage": "started",
+        "role": "a",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "started",
+        "role": "w",
+        "cpu": 1,
+        "MiB": 1024
+      },
+      {
+        "stage": "primary"
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "normal",
+        "workMiB": 1180.4,
+        "anonMiB": 663.4,
+        "fileMiB": 2644.3
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "normal",
+        "workMiB": 805.1,
+        "anonMiB": 395.9,
+        "fileMiB": 881.2
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "normal",
+        "workMiB": 144.6,
+        "anonMiB": 137.9,
+        "fileMiB": 4.4
+      },
+      {
+        "stage": "partition"
+      },
+      {
+        "stage": "phase",
+        "previous": "watch",
+        "next": "fence",
+        "elapsed": 23.499
+      },
+      {
+        "stage": "phase",
+        "previous": "fence",
+        "next": "elect",
+        "elapsed": 60.524
+      },
+      {
+        "stage": "phase",
+        "previous": "elect",
+        "next": "promote",
+        "elapsed": 61.518
+      },
+      {
+        "stage": "phase",
+        "previous": "promote",
+        "next": "rebuild",
+        "elapsed": 63.818
+      },
+      {
+        "stage": "phase",
+        "previous": "rebuild",
+        "next": "replicate",
+        "elapsed": 69.826
+      },
+      {
+        "stage": "phase",
+        "previous": "replicate",
+        "next": "route",
+        "elapsed": 70.654
+      },
+      {
+        "stage": "phase",
+        "previous": "route",
+        "next": "returning",
+        "elapsed": 76.644
+      },
+      {
+        "stage": "takeover",
+        "seconds": 78.7
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "promoted",
+        "workMiB": 811.0,
+        "anonMiB": 438.0,
+        "fileMiB": 2445.8
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "promoted",
+        "workMiB": 1216.9,
+        "anonMiB": 767.2,
+        "fileMiB": 958.4
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "promoted",
+        "workMiB": 154.7,
+        "anonMiB": 147.1,
+        "fileMiB": 5.6
+      },
+      {
+        "stage": "started",
+        "role": "c",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "burst-orders",
+        "role": "c",
+        "orders": 3
+      },
+      {
+        "stage": "scale-out",
+        "via": "b",
+        "seconds": 20.04
+      },
+      {
+        "stage": "peak-before-release",
+        "role": "c",
+        "bytes": 873648128
+      },
+      {
+        "stage": "scale-in",
+        "via": "b",
+        "seconds": 5.88
+      },
+      {
+        "stage": "phase",
+        "previous": "returning",
+        "next": "finish",
+        "elapsed": 44.439
+      },
+      {
+        "stage": "phase",
+        "previous": "finish",
+        "next": "watch",
+        "elapsed": 47.189
+      },
+      {
+        "stage": "rejoined",
+        "seconds": 54.62
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "restored",
+        "workMiB": 705.2,
+        "anonMiB": 298.8,
+        "fileMiB": 1933.2
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "restored",
+        "workMiB": 1162.8,
+        "anonMiB": 788.1,
+        "fileMiB": 870.2
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "restored",
+        "workMiB": 114.7,
+        "anonMiB": 98.2,
+        "fileMiB": 6.9
+      },
+      {
+        "stage": "memory",
+        "role": "a",
+        "oomKills": 0,
+        "peak": 4294967296
+      },
+      {
+        "stage": "memory",
+        "role": "b",
+        "oomKills": 0,
+        "peak": 2147487744
+      },
+      {
+        "stage": "memory",
+        "role": "w",
+        "oomKills": 0,
+        "peak": 167784448
+      }
+    ]
+  },
+  "run2": {
+    "measurements": {
+      "detect": 29.533,
+      "fence": 1.686,
+      "electPromote": 3.954,
+      "rebuildReplicate": 7.212,
+      "route": 6.855,
+      "verify": 1.33,
+      "takeover": 50.57,
+      "scale-out": 19.73,
+      "scale-in": 5.89,
+      "rejoined": 32.61,
+      "normal_a_anonMiB": 670.5,
+      "normal_a_workMiB": 1208.7,
+      "normal_b_anonMiB": 377.4,
+      "normal_b_workMiB": 783.5,
+      "normal_w_anonMiB": 101.5,
+      "normal_w_workMiB": 108.0,
+      "promoted_a_anonMiB": 516.9,
+      "promoted_a_workMiB": 957.5,
+      "promoted_b_anonMiB": 816.5,
+      "promoted_b_workMiB": 1317.8,
+      "promoted_w_anonMiB": 94.8,
+      "promoted_w_workMiB": 101.0,
+      "restored_a_anonMiB": 315.9,
+      "restored_a_workMiB": 789.1,
+      "restored_b_anonMiB": 773.8,
+      "restored_b_workMiB": 1242.6,
+      "restored_w_anonMiB": 91.5,
+      "restored_w_workMiB": 98.0,
+      "normal_ab_anonMiB": 1047.9,
+      "normal_ab_workMiB": 1992.2,
+      "promoted_ab_anonMiB": 1333.4,
+      "promoted_ab_workMiB": 2275.3,
+      "restored_ab_anonMiB": 1089.7,
+      "restored_ab_workMiB": 2031.7
+    },
+    "events": [
+      {
+        "stage": "started",
+        "role": "b",
+        "cpu": 2,
+        "MiB": 2048
+      },
+      {
+        "stage": "started",
+        "role": "a",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "started",
+        "role": "w",
+        "cpu": 1,
+        "MiB": 1024
+      },
+      {
+        "stage": "primary"
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "normal",
+        "workMiB": 1208.7,
+        "anonMiB": 670.5,
+        "fileMiB": 2798.6
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "normal",
+        "workMiB": 783.5,
+        "anonMiB": 377.4,
+        "fileMiB": 1176.4
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "normal",
+        "workMiB": 108.0,
+        "anonMiB": 101.5,
+        "fileMiB": 4.3
+      },
+      {
+        "stage": "partition"
+      },
+      {
+        "stage": "phase",
+        "previous": "watch",
+        "next": "fence",
+        "elapsed": 29.533
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.623
+      },
+      {
+        "stage": "phase",
+        "previous": "fence",
+        "next": "elect",
+        "elapsed": 31.219
+      },
+      {
+        "stage": "phase",
+        "previous": "elect",
+        "next": "promote",
+        "elapsed": 32.317
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.216
+      },
+      {
+        "stage": "phase",
+        "previous": "promote",
+        "next": "rebuild",
+        "elapsed": 35.173
+      },
+      {
+        "stage": "phase",
+        "previous": "rebuild",
+        "next": "replicate",
+        "elapsed": 41.353
+      },
+      {
+        "stage": "phase",
+        "previous": "replicate",
+        "next": "route",
+        "elapsed": 42.385
+      },
+      {
+        "stage": "phase",
+        "previous": "route",
+        "next": "returning",
+        "elapsed": 49.24
+      },
+      {
+        "stage": "takeover",
+        "seconds": 50.57
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "promoted",
+        "workMiB": 957.5,
+        "anonMiB": 516.9,
+        "fileMiB": 2714.6
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "promoted",
+        "workMiB": 1317.8,
+        "anonMiB": 816.5,
+        "fileMiB": 901.1
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "promoted",
+        "workMiB": 101.0,
+        "anonMiB": 94.8,
+        "fileMiB": 5.3
+      },
+      {
+        "stage": "started",
+        "role": "c",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "burst-orders",
+        "role": "c",
+        "orders": 3
+      },
+      {
+        "stage": "scale-out",
+        "via": "b",
+        "seconds": 19.73
+      },
+      {
+        "stage": "peak-before-release",
+        "role": "c",
+        "bytes": 871809024
+      },
+      {
+        "stage": "scale-in",
+        "via": "b",
+        "seconds": 5.89
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.091
+      },
+      {
+        "stage": "phase",
+        "previous": "returning",
+        "next": "finish",
+        "elapsed": 21.152
+      },
+      {
+        "stage": "phase",
+        "previous": "finish",
+        "next": "watch",
+        "elapsed": 23.914
+      },
+      {
+        "stage": "rejoined",
+        "seconds": 32.61
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "restored",
+        "workMiB": 789.1,
+        "anonMiB": 315.9,
+        "fileMiB": 2317.7
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "restored",
+        "workMiB": 1242.6,
+        "anonMiB": 773.8,
+        "fileMiB": 841.8
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "restored",
+        "workMiB": 98.0,
+        "anonMiB": 91.5,
+        "fileMiB": 6.4
+      },
+      {
+        "stage": "memory",
+        "role": "a",
+        "oomKills": 0,
+        "peak": 4294971392
+      },
+      {
+        "stage": "memory",
+        "role": "b",
+        "oomKills": 0,
+        "peak": 2147487744
+      },
+      {
+        "stage": "memory",
+        "role": "w",
+        "oomKills": 0,
+        "peak": 161091584
+      }
+    ]
+  },
+  "run3": {
+    "measurements": {
+      "detect": 19.086,
+      "fence": 1.275,
+      "electPromote": 3.488,
+      "rebuildReplicate": 7.19,
+      "route": 8.806,
+      "verify": 0.655,
+      "takeover": 40.5,
+      "scale-out": 18.04,
+      "scale-in": 6.15,
+      "rejoined": 22.57,
+      "normal_a_anonMiB": 660.9,
+      "normal_a_workMiB": 1206.2,
+      "normal_b_anonMiB": 394.7,
+      "normal_b_workMiB": 873.4,
+      "normal_w_anonMiB": 94.3,
+      "normal_w_workMiB": 102.7,
+      "promoted_a_anonMiB": 552.1,
+      "promoted_a_workMiB": 999.9,
+      "promoted_b_anonMiB": 786.3,
+      "promoted_b_workMiB": 1240.6,
+      "promoted_w_anonMiB": 97.3,
+      "promoted_w_workMiB": 105.3,
+      "restored_a_anonMiB": 308.2,
+      "restored_a_workMiB": 775.0,
+      "restored_b_anonMiB": 793.6,
+      "restored_b_workMiB": 1205.9,
+      "restored_w_anonMiB": 94.1,
+      "restored_w_workMiB": 105.8,
+      "normal_ab_anonMiB": 1055.6,
+      "normal_ab_workMiB": 2079.6,
+      "promoted_ab_anonMiB": 1338.4,
+      "promoted_ab_workMiB": 2240.5,
+      "restored_ab_anonMiB": 1101.8,
+      "restored_ab_workMiB": 1980.9
+    },
+    "events": [
+      {
+        "stage": "started",
+        "role": "b",
+        "cpu": 2,
+        "MiB": 2048
+      },
+      {
+        "stage": "started",
+        "role": "a",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "started",
+        "role": "w",
+        "cpu": 1,
+        "MiB": 1024
+      },
+      {
+        "stage": "primary"
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "normal",
+        "workMiB": 1206.2,
+        "anonMiB": 660.9,
+        "fileMiB": 2984.2
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "normal",
+        "workMiB": 873.4,
+        "anonMiB": 394.7,
+        "fileMiB": 855.5
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "normal",
+        "workMiB": 102.7,
+        "anonMiB": 94.3,
+        "fileMiB": 4.4
+      },
+      {
+        "stage": "partition"
+      },
+      {
+        "stage": "phase",
+        "previous": "watch",
+        "next": "fence",
+        "elapsed": 19.086
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.311
+      },
+      {
+        "stage": "phase",
+        "previous": "fence",
+        "next": "elect",
+        "elapsed": 20.361
+      },
+      {
+        "stage": "phase",
+        "previous": "elect",
+        "next": "promote",
+        "elapsed": 21.303
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.091
+      },
+      {
+        "stage": "phase",
+        "previous": "promote",
+        "next": "rebuild",
+        "elapsed": 23.849
+      },
+      {
+        "stage": "phase",
+        "previous": "rebuild",
+        "next": "replicate",
+        "elapsed": 29.997
+      },
+      {
+        "stage": "phase",
+        "previous": "replicate",
+        "next": "route",
+        "elapsed": 31.039
+      },
+      {
+        "stage": "phase",
+        "previous": "route",
+        "next": "returning",
+        "elapsed": 39.845
+      },
+      {
+        "stage": "takeover",
+        "seconds": 40.5
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "promoted",
+        "workMiB": 999.9,
+        "anonMiB": 552.1,
+        "fileMiB": 2785.1
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "promoted",
+        "workMiB": 1240.6,
+        "anonMiB": 786.3,
+        "fileMiB": 1004.4
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "promoted",
+        "workMiB": 105.3,
+        "anonMiB": 97.3,
+        "fileMiB": 5.3
+      },
+      {
+        "stage": "started",
+        "role": "c",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "burst-orders",
+        "role": "c",
+        "orders": 3
+      },
+      {
+        "stage": "scale-out",
+        "via": "b",
+        "seconds": 18.04
+      },
+      {
+        "stage": "peak-before-release",
+        "role": "c",
+        "bytes": 874930176
+      },
+      {
+        "stage": "scale-in",
+        "via": "b",
+        "seconds": 6.15
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.1
+      },
+      {
+        "stage": "phase",
+        "previous": "returning",
+        "next": "finish",
+        "elapsed": 12.773
+      },
+      {
+        "stage": "phase",
+        "previous": "finish",
+        "next": "watch",
+        "elapsed": 15.547
+      },
+      {
+        "stage": "rejoined",
+        "seconds": 22.57
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "restored",
+        "workMiB": 775.0,
+        "anonMiB": 308.2,
+        "fileMiB": 2319.1
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "restored",
+        "workMiB": 1205.9,
+        "anonMiB": 793.6,
+        "fileMiB": 879.6
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "restored",
+        "workMiB": 105.8,
+        "anonMiB": 94.1,
+        "fileMiB": 5.2
+      },
+      {
+        "stage": "memory",
+        "role": "a",
+        "oomKills": 0,
+        "peak": 4294975488
+      },
+      {
+        "stage": "memory",
+        "role": "b",
+        "oomKills": 0,
+        "peak": 2147483648
+      },
+      {
+        "stage": "memory",
+        "role": "w",
+        "oomKills": 0,
+        "peak": 164519936
+      }
+    ]
+  },
+  "run4": {
+    "measurements": {
+      "detect": 19.113,
+      "fence": 1.246,
+      "electPromote": 3.556,
+      "rebuildReplicate": 7.097,
+      "route": 9.01,
+      "verify": 0.498,
+      "takeover": 40.52,
+      "scale-out": 19.17,
+      "scale-in": 6.2,
+      "rejoined": 28.55,
+      "normal_a_anonMiB": 666.7,
+      "normal_a_workMiB": 1198.0,
+      "normal_b_anonMiB": 398.1,
+      "normal_b_workMiB": 889.0,
+      "normal_w_anonMiB": 176.9,
+      "normal_w_workMiB": 187.7,
+      "promoted_a_anonMiB": 554.3,
+      "promoted_a_workMiB": 983.8,
+      "promoted_b_anonMiB": 771.2,
+      "promoted_b_workMiB": 1236.6,
+      "promoted_w_anonMiB": 152.8,
+      "promoted_w_workMiB": 163.5,
+      "restored_a_anonMiB": 318.7,
+      "restored_a_workMiB": 781.5,
+      "restored_b_anonMiB": 770.0,
+      "restored_b_workMiB": 1215.3,
+      "restored_w_anonMiB": 152.5,
+      "restored_w_workMiB": 164.0,
+      "normal_ab_anonMiB": 1064.8,
+      "normal_ab_workMiB": 2087.0,
+      "promoted_ab_anonMiB": 1325.5,
+      "promoted_ab_workMiB": 2220.4,
+      "restored_ab_anonMiB": 1088.7,
+      "restored_ab_workMiB": 1996.8
+    },
+    "events": [
+      {
+        "stage": "started",
+        "role": "b",
+        "cpu": 2,
+        "MiB": 2048
+      },
+      {
+        "stage": "started",
+        "role": "a",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "started",
+        "role": "w",
+        "cpu": 1,
+        "MiB": 1024
+      },
+      {
+        "stage": "primary"
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "normal",
+        "workMiB": 1198.0,
+        "anonMiB": 666.7,
+        "fileMiB": 2982.4
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "normal",
+        "workMiB": 889.0,
+        "anonMiB": 398.1,
+        "fileMiB": 883.1
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "normal",
+        "workMiB": 187.7,
+        "anonMiB": 176.9,
+        "fileMiB": 4.4
+      },
+      {
+        "stage": "partition"
+      },
+      {
+        "stage": "phase",
+        "previous": "watch",
+        "next": "fence",
+        "elapsed": 19.113
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.32
+      },
+      {
+        "stage": "phase",
+        "previous": "fence",
+        "next": "elect",
+        "elapsed": 20.359
+      },
+      {
+        "stage": "phase",
+        "previous": "elect",
+        "next": "promote",
+        "elapsed": 21.312
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.098
+      },
+      {
+        "stage": "phase",
+        "previous": "promote",
+        "next": "rebuild",
+        "elapsed": 23.915
+      },
+      {
+        "stage": "phase",
+        "previous": "rebuild",
+        "next": "replicate",
+        "elapsed": 30.051
+      },
+      {
+        "stage": "phase",
+        "previous": "replicate",
+        "next": "route",
+        "elapsed": 31.012
+      },
+      {
+        "stage": "phase",
+        "previous": "route",
+        "next": "returning",
+        "elapsed": 40.022
+      },
+      {
+        "stage": "takeover",
+        "seconds": 40.52
+      },
+      {
+        "stage": "frontend-ready"
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "promoted",
+        "workMiB": 983.8,
+        "anonMiB": 554.3,
+        "fileMiB": 2831.2
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "promoted",
+        "workMiB": 1236.6,
+        "anonMiB": 771.2,
+        "fileMiB": 996.6
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "promoted",
+        "workMiB": 163.5,
+        "anonMiB": 152.8,
+        "fileMiB": 5.4
+      },
+      {
+        "stage": "started",
+        "role": "c",
+        "cpu": 2,
+        "MiB": 4096
+      },
+      {
+        "stage": "burst-orders",
+        "role": "c",
+        "orders": 3
+      },
+      {
+        "stage": "scale-out",
+        "via": "b",
+        "seconds": 19.17
+      },
+      {
+        "stage": "peak-before-release",
+        "role": "c",
+        "bytes": 871211008
+      },
+      {
+        "stage": "scale-in",
+        "via": "b",
+        "seconds": 6.2
+      },
+      {
+        "stage": "retirement",
+        "seconds": 0.1
+      },
+      {
+        "stage": "phase",
+        "previous": "returning",
+        "next": "finish",
+        "elapsed": 17.775
+      },
+      {
+        "stage": "phase",
+        "previous": "finish",
+        "next": "watch",
+        "elapsed": 20.526
+      },
+      {
+        "stage": "rejoined",
+        "seconds": 28.55
+      },
+      {
+        "stage": "resident",
+        "role": "a",
+        "point": "restored",
+        "workMiB": 781.5,
+        "anonMiB": 318.7,
+        "fileMiB": 2346.5
+      },
+      {
+        "stage": "resident",
+        "role": "b",
+        "point": "restored",
+        "workMiB": 1215.3,
+        "anonMiB": 770.0,
+        "fileMiB": 899.9
+      },
+      {
+        "stage": "resident",
+        "role": "w",
+        "point": "restored",
+        "workMiB": 164.0,
+        "anonMiB": 152.5,
+        "fileMiB": 5.4
+      },
+      {
+        "stage": "memory",
+        "role": "a",
+        "oomKills": 0,
+        "peak": 4294971392
+      },
+      {
+        "stage": "memory",
+        "role": "b",
+        "oomKills": 0,
+        "peak": 2147491840
+      },
+      {
+        "stage": "memory",
+        "role": "w",
+        "oomKills": 0,
+        "peak": 203378688
+      }
+    ]
+  }
+}

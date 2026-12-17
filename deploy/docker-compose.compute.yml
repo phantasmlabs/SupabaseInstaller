@@ -1,0 +1,12 @@
+# Optional. Host controller keeps cloud credentials and kubeconfig outside Manager.
+services:
+  manager:
+    environment:
+      ELASTIC_COMPUTE_SOCKET: /run/sbi-compute/control.sock
+    volumes:
+      - type: bind
+        source: /run/sbi-compute
+        target: /run/sbi-compute
+        read_only: true
+        bind:
+          create_host_path: false

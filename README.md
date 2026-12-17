@@ -24,11 +24,76 @@ Rerun the same command after pulling an upgrade; it keeps valid secrets and
 server data while rebuilding the control plane and explicitly restarting the
 Nginx Agent.
 
+See the [installation, upgrade and recovery guide](docs/operations/ha-delivery.md) for the current release limits.
+
+The default installation mode is `standalone`. The optional `--mode cluster`
+preview adds [managed nodes](docs/operations/managed-nodes.md). New nodes
+start read-only. An administrator can opt a node into `--runtime` and use
+the node CLI to create a standalone Server there. A runtime Agent can also use
+[its own backup repository](docs/operations/database-backups.md#远端节点仓库). Existing Servers and
+the standard creation wizard stay local. In cluster mode, **Projects → Cluster preflight**
+checks [placement, fault domains and connection budgets](docs/operations/ha-preflight.md).
+Administrators can reserve ports and budget for 15 minutes, recheck all three Agents and download a credential-free database preview for isolated testing.
+**Stage configuration** writes one verified preview file per runtime Agent. **Recheck files** reads all three back. Use **Clean up** before releasing the reservation or rotating node credentials.
+For a new cluster plan, **Allocate resources** keeps the Manager port and capacity claims until explicitly released. It saves a stable scope and a credential-free configuration without starting a Server. See [persistent allocations](docs/operations/ha-preflight.md#持久分配).
+
+The cluster preview includes **Nodes**, **Clusters** and **Backups**. Operators can prepare [Storage migration](docs/operations/ha-storage-migration.md) and [PostgreSQL 17 copies](docs/operations/ha-postgres-migration.md), or [restore a local recovery point and Manager snapshot offline](docs/operations/ha-region.md). After allocation, [create or resume a private cluster](docs/operations/ha-preflight.md#创建或续建私有集群). Production release remains gated.
+
+For HA deployments, configure [online PostgreSQL backups](docs/operations/ha-postgres-migration.md#ha-在线基础备份策略) separately from [regional database and object recovery](docs/operations/ha-region-cluster.md). [Cutover orchestration](docs/operations/ha-cutover.md) supports a [dedicated Nginx site](docs/operations/ha-site.md) and [three-node regional rebuild](docs/operations/ha-rebuild.md). For dedicated EC2 and S3 recovery, [install the site, witness and guard roles](docs/operations/ha-delivery.md#地域角色安装). Before rebuilding, opt into [one synchronous failover](docs/operations/ha-region-control.md#恢复后的自动选主) and [continuous WAL archiving](docs/operations/ha-region-archive.md) as needed. After activation, [register the recovered cluster](docs/operations/ha-region-report.md) for signed status reports. The [AWS guard](docs/operations/ha-guard.md) can stop registered source instances and restrict IAM writes. Other environments and ordinary migrations require a site-specific authority.
+
+For an enrolled HA cluster, the node installer can manage [writer-bound background jobs and single-active Realtime](docs/operations/ha-preflight.md#随写主接管的后台任务与-realtime). Both services are opt-in.
+
+On a prepared experimental allocation, **Start or resume HA lab** starts the database, proxies, application replicas and private gateways. The cluster installer supports [optional Auth, Storage and Supavisor](docs/operations/ha-preflight.md#在新实验集群启用-authstorage-和-supavisor) via `--ha-app-services`. For maintenance, move upstream traffic away before using [Stop HA lab](docs/operations/ha-preflight.md#整组停服与恢复). Existing installations can [check their database roles](docs/operations/ha-app-service-upgrade.md) before enabling the extra services.
+
+**Prepare server** reserves the slug and HTTP host and saves an immutable startup manifest with separately encrypted project keys. Review or download the manifest in [HA preflight](docs/operations/ha-preflight.md#准备-server-身份). You can [check all three application configurations or run an isolated PostgREST and Functions lab](docs/operations/ha-preflight.md#本地检查应用配置) using the downloaded allocation and manifest. You can also [run the three etcd members](docs/operations/ha-preflight.md#启停三成员-etcd) on a dedicated experimental allocation. Persistent etcd data prevents retirement even after shutdown. You can [initialize PostgreSQL 17 offline on seat A](docs/operations/ha-preflight.md#离线初始化-postgresql-17). You can then [start, verify and stop Patroni on seat A](docs/operations/ha-preflight.md#运行-a-席-patroni) on an arm64 lab host. You can [clone and manage physical standbys on seats B and C](docs/operations/ha-preflight.md#克隆和管理-bc-备库). With all three members healthy, [switch leadership to B or C and return to A](docs/operations/ha-preflight.md#计划切换和回切). Optional [private Envoy proxies](docs/operations/ha-preflight.md#私网双写入口) follow the writable database and verify SQL over TLS. You can [start private PostgREST replicas and Edge runtimes](docs/operations/ha-preflight.md#托管私网应用副本) per seat. You can [select or roll back trusted single-file and multi-file TypeScript functions](docs/operations/ha-preflight.md#私网函数版本管理) before starting applications. New function deployments [verify project JWTs](docs/operations/ha-preflight.md#函数鉴权与升级). Restart existing application seats to enable verification. [Managed private Envoy gateways](docs/operations/ha-preflight.md#托管私网-http-网关) can run on multiple application seats with shared and per-seat DNS names. Automatic failover and public application ingress remain disabled. On the three enrolled runtime Agents, you can [prepare and verify empty node workspaces](docs/operations/ha-preflight.md#准备节点工作目录) and [install and recheck short-lived etcd and PostgreSQL certificates](docs/operations/ha-preflight.md#下发-etcd-证书). Remove both before retiring the identity and releasing the allocation.
+The [isolated bootstrap lab](docs/operations/ha-lab.md#从三台临时-agent-的暂存文件引导) tests fresh database initialization, rollback and replica restart with a temporary Manager and three loopback Agents.
+With one arm64 Docker engine, [run the combined failure drill](docs/operations/ha-lab.md#单机模拟整席掉线) to exercise mutual TLS for etcd, loss of a complete database seat during concurrent writes and refusal of writes without a quorum.
+The five-step planner shows a draft summary and [per-seat connection budgets and resource headroom](docs/operations/ha-preflight.md#各席位容量明细). Preflight also estimates [reconnect batches](docs/operations/ha-preflight.md#重连预算) for database backends and pooled clients. The optional [retry comparison](docs/operations/ha-lab.md#同一次故障对比重试策略) measures the recovery delay and retry load of two client policies on one engine.
+
+In cluster mode, use [Create or resume private cluster](docs/operations/install.md#create-a-private-cluster)
+for a fresh allocation. The installer keeps public cutover and production HA disabled.
+The separate [regional recovery procedure](docs/operations/ha-delivery.md#地域角色安装)
+defaults to a fixed primary. Before the first rebuild, operators can opt into
+[one synchronous failover](docs/operations/ha-rebuild.md#允许恢复后自动选主) with `autoFailover: true`
+and [continuous WAL archiving](docs/operations/ha-region-archive.md) with `archive: true`.
+See the [local validation report](docs/superpowers/specs/2026-12-13-local-ha-validation.md)
+and the separate [independent-host acceptance checklist](docs/operations/ha-host-acceptance.md)
+for the release criteria.
+
+For local PostgreSQL 17 Servers, [optional encrypted database backups](docs/operations/database-backups.md)
+add manual jobs, [opt-in scheduling and alerts](docs/operations/backup-schedule.md),
+verification history and a disposable recovery drill. Operators
+can also [archive completed WAL segments and test recovery to a time or LSN](docs/operations/wal-recovery.md).
+Use [sync-backup and drill history](docs/operations/isolated-recovery.md#增量同步到已挂载的仓库) to update an independent copy on mounted storage and record recovery outcomes.
+Source retention via a physical replication slot requires a separate opt-in and
+a finite PostgreSQL slot limit.
+
+During a maintenance window, pause object writes and select **Create local recovery point**
+to [include local Storage files, Edge Function releases and runtime configuration](docs/operations/local-recovery-points.md).
+For extra protection, opt into a temporary Storage metadata write lock. This
+still requires pausing uploads and direct file writes. The offline drill can
+[check the saved API signing keys against the restored database](docs/operations/local-recovery-points.md#核对-jwt-身份).
+Operators can [export a verified encrypted copy and restore a local point to an isolated, restartable database](docs/operations/isolated-recovery.md).
+Each point covers one snapshot. WAL replay applies only to database backups.
+Remote backups, full Server recovery and guaranteed recovery windows remain under development.
+
 ## Docker Desktop development
 
 Use Docker Engine 27+ and Docker Compose v2. Allocate at least 8 GB to Docker
 Desktop for a Lightweight server (12 GB is recommended for concurrent work).
 On Docker Desktop, `PROJECT_ROOT` must be an absolute shared host path.
+
+### Supabase service memory
+
+The default `SUPABASE_RUNTIME_PROFILE=compact` in `deploy/.env` tunes the
+official Envoy, PostgREST, Realtime, Supavisor, Logflare, Storage, Studio and
+Postgres Meta processes for a shared host. It reduces worker counts and GC
+allocation sizes while preserving the selected services and database connection
+limits. CPU-intensive traffic can benefit from more workers. To use the
+template defaults, set `SUPABASE_RUNTIME_PROFILE=upstream` and recreate the
+Provisioner. New servers use the selected profile. To apply it across an
+existing server, schedule a runtime sync. This can also update the official
+template and restart services. See the [container measurements and trade-offs](docs/audits/docker-build-runtime.md).
 
 ## Start manually
 
@@ -72,7 +137,9 @@ disposable server on exit. It never prints generated secrets.
 
 The browser receives redacted configuration and opaque session cookies. Secret
 plaintext is decrypted only for a typed private Provisioner request and is not
-stored in SQLite, operation events, logs, browser storage, or backups. Raw
+stored in SQLite, operation events, logs or browser storage. Physical backups
+include sensitive database records and the database configuration key. Keep
+the encrypted repository and its dedicated decryption key separate. Raw
 `.env` and Compose editing are intentionally unavailable.
 
 ## Server operations

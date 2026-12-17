@@ -198,3 +198,60 @@ func TestReadPoolConcurrentAccounting(t *testing.T) {
 		t.Fatal(calls.Load(), c.limits.Stats())
 	}
 }
+
+func TestP6ReadPoolShedsAndRecovers(t *testing.T) {
+	c := readPoolProxy(t, "gw0:8080")
+	c.EnableP6()
+	if err := c.EnableReadPool(labReadGateways); err != nil {
+		t.Fatal(err)
+	}
+	g := c.limits.read
+	now := time.Now()
+	window := func(busy bool) {
+		for range 20 {
+			g.adjust(now, time.Millisecond, busy)
+		}
+		now = now.Add(2 * sampleWindow)
+		g.adjust(now, time.Millisecond, busy)
+	}
+	window(true)
+	if g.Limit != 12 || g.shedding {
+		t.Fatal(g.LimitStats)
+	}
+	window(true)
+	if g.Limit != 8 || !g.shedding {
+		t.Fatal(g.LimitStats)
+	}
+	g.Waiting = 16
+	g.Active = g.Limit
+	if g.acquire(t.Context()) || g.QueueFull != 1 || g.Rejected != 1 {
+		t.Fatal("unexpected admission")
+	}
+	window(false)
+	if g.shedding || g.Limit != 8 {
+		t.Fatal("single healthy window should reopen the queue, not grow")
+	}
+	for range 20 {
+		window(false)
+	}
+	if g.Limit != 40 || c.limits.write.Limit != 16 {
+		t.Fatal("failed to recover within read budget")
+	}
+}
+
+func TestP6GuardCooldown(t *testing.T) {
+	now := time.Now()
+	p := &ReadPool{gateways: []readGateway{
+		{until: now.Add(150 * time.Millisecond)}, {until: now.Add(100 * time.Millisecond)},
+	}}
+	if d := p.cooldown(now); d != 100*time.Millisecond {
+		t.Fatal(d)
+	}
+	p.gateways[1].probe = true
+	if d := p.cooldown(now); d != 150*time.Millisecond {
+		t.Fatal(d)
+	}
+	if d := p.cooldown(now.Add(151 * time.Millisecond)); d != 0 {
+		t.Fatal(d)
+	}
+}

@@ -1,0 +1,165 @@
+{
+  "cleaned": true,
+  "edge": {
+    "initial": [
+      "edge-a",
+      "edge-b"
+    ],
+    "loss": [
+      "edge-b"
+    ],
+    "rollback": [
+      "edge-a",
+      "edge-b"
+    ],
+    "staleBuild": [
+      "edge-b"
+    ]
+  },
+  "identity": {
+    "acceptedOriginalToken": true,
+    "crossReplica": true,
+    "rejectedInvalidToken": true,
+    "rls": true,
+    "users": 2
+  },
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "postgrest/postgrest:v14.18": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+    "supabase/edge-runtime:v1.79.2": "sha256:24e7dcf98a5da18ee8bbb2f7ed9de8852bdc482a276d07a4a28312fc12b91deb",
+    "supabase/gotrue:v2.199.0": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+    "supabase/storage-api:v1.98.7": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f"
+  },
+  "loads": [
+    {
+      "concurrency": 8,
+      "confirmed": 400,
+      "confirmedPerSecond": 190.9,
+      "conflicts": 0,
+      "count": 400,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 2095,
+      "errors": 0,
+      "failures": {},
+      "missing": 0,
+      "name": "steady",
+      "p50Ms": 6,
+      "p95Ms": 37,
+      "p99Ms": 77,
+      "removed": [],
+      "retries": 0,
+      "start": 2
+    },
+    {
+      "concurrency": 8,
+      "confirmed": 400,
+      "confirmedPerSecond": 150.9,
+      "conflicts": 6,
+      "count": 400,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 2652,
+      "errors": 0,
+      "failures": {
+        "503": 12
+      },
+      "missing": 0,
+      "name": "lose-one",
+      "p50Ms": 5,
+      "p95Ms": 12,
+      "p99Ms": 563,
+      "removed": [
+        "rest-c"
+      ],
+      "retries": 12,
+      "start": 402
+    },
+    {
+      "concurrency": 8,
+      "confirmed": 400,
+      "confirmedPerSecond": 95.6,
+      "conflicts": 12,
+      "count": 400,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 4185,
+      "errors": 0,
+      "failures": {
+        "503": 32,
+        "transport": 4
+      },
+      "missing": 0,
+      "name": "lose-group",
+      "p50Ms": 7,
+      "p95Ms": 160,
+      "p99Ms": 826,
+      "removed": [
+        "gate-a",
+        "rest-a",
+        "auth-a",
+        "storage-a",
+        "edge-a"
+      ],
+      "retries": 36,
+      "start": 802
+    },
+    {
+      "concurrency": 8,
+      "confirmed": 400,
+      "confirmedPerSecond": 185.9,
+      "conflicts": 0,
+      "count": 400,
+      "distinctUpstreams": 2,
+      "duplicates": 0,
+      "elapsedMs": 2152,
+      "errors": 0,
+      "failures": {},
+      "missing": 0,
+      "name": "degraded",
+      "p50Ms": 6,
+      "p95Ms": 31,
+      "p99Ms": 132,
+      "removed": [],
+      "retries": 0,
+      "start": 1202
+    },
+    {
+      "concurrency": 8,
+      "confirmed": 400,
+      "confirmedPerSecond": 176.7,
+      "conflicts": 0,
+      "count": 400,
+      "distinctUpstreams": 3,
+      "duplicates": 0,
+      "elapsedMs": 2264,
+      "errors": 0,
+      "failures": {},
+      "missing": 0,
+      "name": "rejoined",
+      "p50Ms": 6,
+      "p95Ms": 32,
+      "p99Ms": 150,
+      "removed": [],
+      "retries": 0,
+      "start": 1602
+    }
+  ],
+  "release": "59aefe98c1c79a701a68ca378a9a0e46c2d697bd3fe6ae579968e5bb854e3a2b",
+  "scope": "one-engine-synthetic",
+  "storage": [
+    {
+      "passed": true,
+      "phase": "create"
+    },
+    {
+      "passed": true,
+      "phase": "loss"
+    },
+    {
+      "passed": true,
+      "phase": "delete"
+    }
+  ]
+}

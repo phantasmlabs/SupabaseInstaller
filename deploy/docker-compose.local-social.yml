@@ -1,0 +1,7 @@
+services:
+  oauth-gateway-b:
+    extends:
+      service: oauth-gateway
+      file: docker-compose.social.yml
+    ports: !override
+      - "127.0.0.1:${SOCIAL_GATEWAY_PEER_PORT:-18082}:8081"

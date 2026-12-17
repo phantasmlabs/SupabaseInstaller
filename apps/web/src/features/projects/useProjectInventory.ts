@@ -1,0 +1,80 @@
+import { sessionQueryOptions } from '@/api/session'
+import { useComputePolicy, workloadKey } from '../ha/ComputePanel'
+import { useQuery } from '@tanstack/react-query'
+import { apiFetch } from '@/api/client'
+import type { Project } from '@/api/types'
+import { useAllocationList } from '../ha/useAllocations'
+import { matchesAllocation, useServerList } from '../ha/useServers'
+import { useRecoveryList } from '../ha/RecoveredClusters'
+import { useElasticSnapshot } from '../ha/ElasticPanel'
+
+export type ProjectRow = {
+  name: string
+  detail: string
+  href: string
+  cluster: boolean
+  status: string
+  single?: Project
+}
+
+export function useProjectInventory(enabled: boolean, elastic: boolean, compute: boolean, list = true) {
+  const binding = useQuery({ ...sessionQueryOptions(), enabled: false }).data?.k3sSocial
+  const projects = useQuery({ enabled: list, queryKey: ['projects'], queryFn: () => apiFetch<{ projects: Project[] }>('/api/projects') })
+  const allocations = useAllocationList(enabled)
+  const servers = useServerList(enabled)
+  const recovery = useRecoveryList(enabled)
+  const snapshot = useElasticSnapshot(enabled && elastic)
+  const policy = useComputePolicy(enabled && compute)
+  const sources = [
+    { label: 'Projects', query: projects },
+    ...(enabled ? [
+      { label: 'Cluster allocations', query: allocations },
+      { label: 'Cluster identities', query: servers },
+      { label: 'Recovery reports', query: recovery },
+      ...(compute ? [{ label: 'Scaling policy', query: policy }] : []),
+      ...(elastic ? [{ label: 'Cluster metrics', query: snapshot }] : []),
+    ] : []),
+  ]
+  const rows: ProjectRow[] = []
+  const reports = enabled ? recovery.data?.recoveries ?? [] : []
+  for (const p of projects.data?.projects ?? []) {
+    const cluster = p.deployment?.mode === 'ha'
+    if (cluster && (p.id === binding?.id || allocations.data?.some(a => p.id === 'ha.' + a.id))) continue
+    if (cluster && (!enabled || reports.some(r => r.projectId === p.id))) continue
+    rows.push({
+      name: p.name, detail: p.domain ? 'https://' + p.domain : p.slug, cluster,
+      href: '/projects/' + encodeURIComponent(p.id) + '/overview',
+      status: p.health, single: cluster ? undefined : p,
+    })
+  }
+  if (enabled) {
+    for (const a of allocations.data ?? []) {
+      const inventory = servers.data
+      const server = inventory?.servers.find(s => s.id === a.id)
+      const valid = server && matchesAllocation(server, a)
+      const status = !servers.isSuccess ? 'Unknown' : !server ? 'Allocated' : !valid ? 'Mismatch'
+        : inventory?.pending[a.id] ? 'Updating' : inventory?.holds?.[a.id] ? 'Maintenance' : server.state
+      rows.push({ name: valid ? server.slug : a.scope, detail: a.plan.ingress.httpHost,
+        cluster: true, href: '/projects/ha.' + a.id + '/overview', status })
+    }
+    for (const r of reports) {
+      rows.push({ name: r.projectId, detail: 'Recovery · ' + r.controller, cluster: true,
+        href: '/projects/ha.recovery-' + encodeURIComponent(r.projectId) + '/overview', status: recovery.isError ? 'Unknown' : r.state })
+    }
+    // The exporter identifies a namespace/application, not an allocation ID.
+    // Never attach its controls to an unrelated project based on a similar name.
+    const s = elastic && snapshot.data
+    const bound = binding && s && binding.name === s.application && binding.namespace === s.namespace && binding.cluster === s.cluster
+    if (binding) rows.push({ name: binding.name, detail: binding.api, cluster: true, href: '/projects/' + binding.id + '/overview',
+      status: bound ? snapshot.isError || s.stale ? 'Stale' : s.pending ? 'Pending' : 'Monitored' : 'Connected' })
+    if (s && !bound) rows.push({ name: s.application, detail: s.namespace + ' · ' + s.cluster, cluster: true,
+      href: '/projects/ha.monitor-' + encodeURIComponent(s.namespace + '.' + s.application) + '/overview', status: snapshot.isError || s.stale ? 'Stale' : s.pending ? 'Pending' : 'Monitored' })
+    const c = compute && policy.data
+    if (c && !(binding && binding.name === c.application && binding.namespace === c.namespace) && (!s || workloadKey(s) !== workloadKey(c))) {
+      rows.push({ name: c.application, detail: c.namespace, cluster: true,
+        href: '/projects/ha.monitor-' + encodeURIComponent(c.namespace + '.' + c.application) + '/overview',
+        status: policy.isError ? 'Unknown' : c.paused ? 'Scaling paused' : 'Scaling on' })
+    }
+  }
+  return { rows, loading: sources.some(s => s.query.isLoading), errors: sources.filter(s => s.query.isError) }
+}

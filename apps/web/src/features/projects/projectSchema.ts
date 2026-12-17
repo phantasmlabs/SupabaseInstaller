@@ -1,4 +1,7 @@
+import { emailAuthSchema, mailerSchema, mfaSchema, rateLimitSchema } from "../project/configuration/sharedSchema";
 import { z } from "zod";
+import { capacityIssues, capacitySchema } from "../project/configuration/capacity";
+import { bytesPerMiB, maxUploadLimitMiB } from "../project/configuration/uploadLimit";
 import type {
   CreateProjectConfiguration,
   ProjectConfiguration,
@@ -118,15 +121,6 @@ export const redactedSecretSchema = z.object({
   action: z.literal(""),
   value: z.never().optional(),
 });
-export const updateSecretSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal(""), value: z.never().optional() }),
-  z.object({ action: z.literal("retain"), value: z.never().optional() }),
-  z.object({ action: z.literal("remove"), value: z.never().optional() }),
-  z.object({
-    action: z.literal("replace"),
-    value: z.string().trim().min(1, "A replacement value is required"),
-  }),
-]);
 const secret = z.discriminatedUnion("action", [
   z.object({ action: z.literal(""), value: z.never().optional() }),
   z.object({
@@ -163,6 +157,12 @@ const services = z
         code: "custom",
         path: ["postgresMeta"],
         message: "postgres-meta is required by Studio",
+      });
+    if (value.storage && !value.rest)
+      context.addIssue({
+        code: "custom",
+        path: ["storage"],
+        message: "Storage requires PostgREST",
       });
     if (value.imgproxy && !value.storage)
       context.addIssue({
@@ -336,131 +336,21 @@ const phone = z
         });
     }
   });
-const rateLimits = z.object({
-  emailSent: z.number().int().min(1).max(1_000_000),
-  smsSent: z.number().int().min(1).max(1_000_000),
-  tokenRefresh: z.number().int().min(1).max(1_000_000),
-  tokenVerification: z.number().int().min(1).max(1_000_000),
-  anonymousUsers: z.number().int().min(1).max(1_000_000),
-  signupsAndSignins: z.number().int().min(1).max(1_000_000),
-});
-const mfa = z.object({
-  totpEnrollEnabled: z.boolean(),
-  totpVerifyEnabled: z.boolean(),
-  phoneEnrollEnabled: z.boolean(),
-  phoneVerifyEnabled: z.boolean(),
-  maxEnrolledFactors: z.number().int().min(1).max(100),
-  phoneOtpLength: z.number().int().min(4).max(10),
-});
-const mailerVariables = [
-  ".ConfirmationURL",
-  ".Token",
-  ".TokenHash",
-  ".SiteURL",
-  ".Email",
-  ".Data",
-  ".RedirectTo",
-] as const;
-const mailerTemplate = z
-  .object({
-    subject: z
-      .string()
-      .max(255)
-      .refine(
-        (value) => !/[\r\n]/.test(value),
-        "Subject must not contain a newline",
-      ),
-    body: z
-      .string()
-      .min(1, "Template body is required")
-      .max(256 * 1024, "Template body must be at most 256 KiB"),
-  })
-  .superRefine((value, context) => {
-    for (const [field, source] of Object.entries({
-      subject: value.subject,
-      body: value.body,
-    })) {
-      const actions = [...source.matchAll(/{{\s*([^{}]+?)\s*}}/g)];
-      if (
-        source.split("{{").length - 1 !== actions.length ||
-        source.split("}}").length - 1 !== actions.length
-      )
-        context.addIssue({
-          code: "custom",
-          path: [field],
-          message: "Invalid Go template action",
-        });
-      for (const action of actions)
-        if (!(mailerVariables as readonly string[]).includes(action[1].trim()))
-          context.addIssue({
-            code: "custom",
-            path: [field],
-            message: "Unsupported template variable",
-          });
-    }
-  });
-const mailer = z.object({
-  templates: z.object({
-    confirmation: mailerTemplate,
-    invite: mailerTemplate,
-    magicLink: mailerTemplate,
-    emailChange: mailerTemplate,
-    recovery: mailerTemplate,
-    reauthentication: mailerTemplate,
-  }),
-  notifications: z.object({
-    passwordChanged: z.object({
-      enabled: z.boolean(),
-      template: mailerTemplate,
-    }),
-    emailChanged: z.object({ enabled: z.boolean(), template: mailerTemplate }),
-    phoneChanged: z.object({ enabled: z.boolean(), template: mailerTemplate }),
-    identityLinked: z.object({
-      enabled: z.boolean(),
-      template: mailerTemplate,
-    }),
-    identityUnlinked: z.object({
-      enabled: z.boolean(),
-      template: mailerTemplate,
-    }),
-    mfaFactorEnrolled: z.object({
-      enabled: z.boolean(),
-      template: mailerTemplate,
-    }),
-    mfaFactorUnenrolled: z.object({
-      enabled: z.boolean(),
-      template: mailerTemplate,
-    }),
-  }),
-});
 const auth = z
   .object({
     enabled: z.boolean(),
     jwtExpiry: z.number().int().min(1).max(604800),
     disableSignup: z.boolean(),
-    email: z.object({
-      enabled: z.boolean(),
-      allowSignup: z.boolean(),
-      confirmEmail: z.boolean(),
-      secureEmailChange: z.boolean(),
-      doubleConfirmChanges: z.boolean(),
-      securePasswordChange: z.boolean().optional().default(false),
-      requireCurrentPassword: z.boolean().optional().default(false),
-      preventLeakedPasswords: z.boolean().optional().default(false),
-      minimumPasswordLength: z.number().int().min(6).max(72).optional().default(6),
-      passwordRequirements: z.string().optional().default(''),
-      emailOtpExpiration: z.number().int().min(60).max(86400).optional().default(3600),
-      emailOtpLength: z.number().int().min(6).max(10).optional().default(8),
-    }),
+    email: emailAuthSchema,
     phone,
     anonymousSignIn: z.boolean(),
     manualLinking: z.boolean().optional().default(false),
     redirectUrls: z.array(url()),
     oauth: z.record(z.string(), oauth),
     smtp,
-    mailer,
-    rateLimits,
-    mfa,
+    mailer: mailerSchema,
+    rateLimits: rateLimitSchema,
+    mfa: mfaSchema,
   })
   .superRefine((value, context) => {
     if (value.disableSignup !== !value.email.allowSignup)
@@ -532,7 +422,7 @@ const storage = z
     secretAccessKeySet: z.boolean(),
     secretAccessKey: secret,
     forcePathStyle: z.boolean(),
-    uploadFileSizeLimit: z.number().int().min(1 * 1024 * 1024).max(5120 * 1024 * 1024),
+    uploadFileSizeLimit: z.number().int().min(bytesPerMiB).max(maxUploadLimitMiB * bytesPerMiB),
     localPath: z.string(),
   })
   .superRefine((value, context) => {
@@ -682,6 +572,7 @@ const baseConfiguration = z.object({
   }),
   functions,
   database: z.object({
+    capacity: capacitySchema.optional(),
     version: z.string(),
     directPort: z.boolean(),
     directPortNumber: port,
@@ -812,6 +703,17 @@ export const projectConfigurationSchema = baseConfiguration.superRefine(
         path: ["network", "internalGatewayPort"],
         message: "Pinned gateway only supports port 8000",
       });
+    if (value.database.capacity) {
+      for (const message of capacityIssues(value.database.capacity, value.database.maxConnections, value)) {
+        context.addIssue({ code: "custom", path: ["database", "capacity", "root"], message });
+      }
+    }
+    if (value.database.version !== "17")
+      context.addIssue({
+        code: "custom",
+        path: ["database", "version"],
+        message: "The pinned runtime requires PostgreSQL 17",
+      });
     if (value.database.extensions.length)
       context.addIssue({
         code: "custom",
@@ -827,6 +729,7 @@ export interface ProjectForm {
   name: string;
   slug: string;
   preset: PresetName;
+  deployment?: { mode: "standalone" };
   configuration: ProjectConfigurationForm;
 }
 export const projectSlugSchema = z
@@ -840,6 +743,7 @@ export const projectSchema = z
     name: z.string().trim().min(1, "Server name is required").max(80),
     slug: projectSlugSchema,
     preset: z.enum(PRESETS),
+    deployment: z.strictObject({ mode: z.literal("standalone") }).optional(),
     configuration: projectConfigurationSchema,
   })
   .superRefine((value, context) => {

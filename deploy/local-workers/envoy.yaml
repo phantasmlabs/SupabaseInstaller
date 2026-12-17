@@ -1,0 +1,36 @@
+static_resources:
+  listeners:
+  - name: public-api
+    address:
+      socket_address: {address: 0.0.0.0, port_value: 8088}
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: api
+          http_protocol_options: {accept_http_10: true, default_host_for_http_10: localhost}
+          upgrade_configs: [{upgrade_type: websocket}]
+          route_config:
+            name: api
+            virtual_hosts:
+            - name: local
+              domains: ["*"]
+              routes:
+              - match: {prefix: "/"}
+                route: {cluster: services, timeout: 0s}
+          http_filters:
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  - name: services
+    type: STATIC
+    connect_timeout: 3s
+    load_assignment:
+      cluster_name: services
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: {address: 127.0.0.1, port_value: 18087}

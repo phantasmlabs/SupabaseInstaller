@@ -1,0 +1,87 @@
+{
+  "first": {
+    "phase": "reverted",
+    "before": [
+      1,
+      1
+    ],
+    "target": 2,
+    "nodes": [
+      "sbi-v2p2-b",
+      "sbi-v2p2-a"
+    ],
+    "required": 36
+  },
+  "second": {
+    "phase": "reverted",
+    "before": [
+      2,
+      2
+    ],
+    "target": 3,
+    "nodes": [
+      "sbi-v2p2-b",
+      "sbi-v2p2-a",
+      "sbi-v2p2-c"
+    ],
+    "required": 54
+  },
+  "two": {
+    "phase": "expanded",
+    "before": [
+      1,
+      1
+    ],
+    "target": 2,
+    "nodes": [
+      "sbi-v2p2-b",
+      "sbi-v2p2-c"
+    ],
+    "required": 36
+  },
+  "three": {
+    "phase": "reverted",
+    "before": [
+      2,
+      2
+    ],
+    "target": 3,
+    "nodes": [
+      "sbi-v2p2-b",
+      "sbi-v2p2-c",
+      "sbi-v2p2-a"
+    ],
+    "required": 54
+  },
+  "injected": {
+    "phase": "reverted",
+    "before": [
+      2,
+      2
+    ],
+    "target": 3,
+    "nodes": [
+      "sbi-v2p2-b",
+      "sbi-v2p2-c",
+      "sbi-v2p2-a"
+    ],
+    "required": 54
+  },
+  "probeCounts": {
+    "probes": {
+      "[{\"id\":42}] ok": 342,
+      "ERR ok": 1
+    },
+    "probes2": {
+      "[{\"id\":42}] ok": 1024
+    }
+  },
+  "pg17": {
+    "phase": "isolated",
+    "manifestSHA256": "a7b5ff7a68e7f8dcd0beee1687162edfd4c348929150915b9c82c14f72db7eee",
+    "systemId": "7719728872349904914",
+    "readOnly": true,
+    "itemId": 42
+  },
+  "k3sReadyBinding": "033cd24faee530fa6e240ba7ba276b87a2e42748c2c3921a313972ec0c28afe9"
+}

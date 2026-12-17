@@ -16,12 +16,15 @@ import (
 )
 
 // Only the explicitly installed commerce fixture accepts delegated identities.
-// One seat has a single microbatch assembler and three bounded DB sessions.
+// Each seat runs one assembler and a fixed budget of writer sessions.
 const (
-	batchSize    = 64
-	batchWindow  = 2 * time.Millisecond
-	batchMaxWait = time.Second
-	batchSQL     = "SELECT status FROM sbi_readcache.buy_batch($1::text[], $2::integer[], $3::text[])"
+	batchSize       = 64
+	busyBody        = `{"message":"batch queue full"}`
+	unavailableBody = `{"code":"P0002","message":"query returned no rows","details":null,"hint":null}`
+	conflictBody    = `{"code":"23505","message":"order id conflict","details":null,"hint":null}`
+	batchWindow     = 2 * time.Millisecond
+	batchMaxWait    = time.Second
+	batchSQL        = "SELECT status FROM sbi_readcache.buy_batch($1::text[], $2::integer[], $3::text[])"
 )
 
 type purchase struct {
@@ -33,6 +36,10 @@ type purchase struct {
 }
 
 type Batch struct {
+	combiner                          *writeCombiner
+	workerConfig                      *pgx.ConnConfig
+	owner                             *Proxy
+	p6, protected, sharded            bool
 	size                              int
 	ctx                               context.Context
 	input                             chan purchase
@@ -48,6 +55,10 @@ func NewBatch(ctx context.Context, dsn string) (*Batch, error) {
 }
 
 func newBatch(ctx context.Context, dsn string, protected bool) (*Batch, error) {
+	return newBatchMode(ctx, dsn, protected, false, false)
+}
+
+func newBatchMode(ctx context.Context, dsn string, protected, p6, sharded bool) (*Batch, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil || dsn == "" || cfg.Database != "postgres" || cfg.User != "sbi_batch_writer" || cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify {
 		return nil, errors.New("batch writer requires dedicated role and verify-full TLS")
@@ -61,31 +72,59 @@ func newBatch(ctx context.Context, dsn string, protected bool) (*Batch, error) {
 	cfg.ConnectTimeout = 2 * time.Second
 	cfg.RuntimeParams["search_path"] = "pg_catalog"
 	cfg.RuntimeParams["application_name"] = "sbi_batch_writer"
-	b := batchQueue(ctx, protected)
-	for range 3 {
+	b := startBatchQueue(ctx, protected, p6, sharded)
+	if sharded {
+		b.workerConfig = cfg
+	}
+	for range b.sessions() {
 		go b.worker(cfg.Copy())
 	}
 	return b, nil
 }
+
+// With dedicated order readers, use fewer simultaneous commits against
+// the same inventory and invalidation rows. Preserve the old budget elsewhere.
+func (b *Batch) sessions() int {
+	if b.p6 && b.protected {
+		if b.sharded {
+			return 1
+		} // Preserve the two-session budget across both writers.
+		return 2
+	}
+	return 3
+}
+
+const protectedP6Size = 32
 
 func newBatchQueue(ctx context.Context) *Batch {
 	return batchQueue(ctx, false)
 }
 
 func batchQueue(ctx context.Context, protected bool) *Batch {
+	return batchQueueMode(ctx, protected, false)
+}
+
+func batchQueueMode(ctx context.Context, protected, p6 bool) *Batch {
+	return startBatchQueue(ctx, protected, p6, false)
+}
+
+func startBatchQueue(ctx context.Context, protected, p6, sharded bool) *Batch {
 	size, depth := batchSize, 256
 	if protected {
 		// Smaller bursts bound WAL pressure. Keep a finite backlog so a
 		// temporary sync wait need not reject the next arrival immediately.
 		size, depth = 24, 512
+		if p6 {
+			size = protectedP6Size
+		}
 	}
-	b := &Batch{ctx: ctx, size: size, input: make(chan purchase, depth), jobs: make(chan []purchase)}
+	b := &Batch{ctx: ctx, sharded: sharded, size: size, p6: p6, protected: protected, input: make(chan purchase, depth), jobs: make(chan []purchase)}
 	go b.assemble()
 	return b
 }
 
 func (b *Batch) Stats() map[string]uint64 {
-	return map[string]uint64{
+	stats := map[string]uint64{
 		"queued":      uint64(len(b.input)),
 		"admitted":    b.admitted.Load(),
 		"rejected":    b.rejected.Load(),
@@ -98,9 +137,33 @@ func (b *Batch) Stats() map[string]uint64 {
 		"queue_us":    b.queueUS.Load(),
 		"sql_us":      b.sqlUS.Load(),
 	}
+	if peer := b.combiner; peer != nil {
+		stats["forwarded"] = peer.forwarded.Load()
+		stats["forward_unknown"] = peer.unknown.Load()
+		stats["received"] = peer.received.Load()
+	}
+	return stats
+}
+
+// Amortize synchronous flushes only after a busy group. The previous
+// fill is local to one assembler, and a quiet batch resets the window.
+func (b *Batch) window(previous int) time.Duration {
+	if !b.p6 || !b.protected {
+		return batchWindow
+	}
+	// Evenly split arrivals need longer to amortize the same synchronous
+	// flush. Retain a short window at idle and debit any queue time below.
+	if b.combiner != nil {
+		return batchWindow + time.Duration(min(previous/8, 4))*time.Millisecond
+	}
+	if b.sharded && previous >= 2 {
+		return time.Duration(min(4+previous/3, 8)) * time.Millisecond
+	}
+	return batchWindow + time.Duration(min(previous/6, 2))*time.Millisecond
 }
 
 func (b *Batch) assemble() {
+	previous := 0
 	defer close(b.jobs)
 	for {
 		group := make([]purchase, 0, b.size)
@@ -110,24 +173,43 @@ func (b *Batch) assemble() {
 		case p := <-b.input:
 			group = append(group, p)
 		}
-		timer := time.NewTimer(batchWindow)
-	collect:
-		for len(group) < b.size {
-			select {
-			case <-b.ctx.Done():
-				timer.Stop()
-				return
-			case p := <-b.input:
-				group = append(group, p)
-			case <-timer.C:
-				break collect
-			}
+		limit := b.size
+		// Configuration is published before the first input is sent.
+		if b.combiner != nil {
+			limit = batchSize
 		}
-		timer.Stop()
+		window := b.window(previous)
+		if b.p6 {
+			// A queued request already spent part of the collection window
+			// behind another batch. Coalesce the ready backlog without paying
+			// for another timer or extending the oldest request's deadline.
+			ready := min(len(b.input), limit-len(group))
+			for range ready {
+				group = append(group, <-b.input)
+			}
+			window -= time.Since(group[0].queued)
+		}
+		if window > 0 && len(group) < limit {
+			timer := time.NewTimer(window)
+		collect:
+			for len(group) < limit {
+				select {
+				case <-b.ctx.Done():
+					timer.Stop()
+					return
+				case p := <-b.input:
+					group = append(group, p)
+				case <-timer.C:
+					break collect
+				}
+			}
+			timer.Stop()
+		}
 		select {
 		case <-b.ctx.Done():
 			return
 		case b.jobs <- group:
+			previous = len(group)
 		}
 	}
 }
@@ -204,6 +286,21 @@ func (b *Batch) execute(group []purchase, run func(context.Context, []string, []
 			complete = false
 		}
 	}
+	// Fence every affected session before making any receipt visible.
+	// Lost acknowledgements also fence the local cache, never repeat the SQL.
+	// The committed event stream performs cross-seat eviction as usual.
+	if c := b.owner; c != nil && c.orders != nil {
+		c.mu.Lock()
+		var evictions uint64
+		for i, p := range active {
+			if !complete || statuses[i] == "ok" {
+				delete(c.orders.slots, p.customer)
+				evictions++
+			}
+		}
+		c.mu.Unlock()
+		c.orders.invalidations.Add(evictions)
+	}
 	for i, p := range active {
 		if !complete {
 			b.failed.Add(1)
@@ -238,6 +335,10 @@ func (c *Proxy) serveBatch(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 		switch name {
+		case combinedHop:
+			if !c.P0 || b.combiner == nil || b.combiner.endpoint != "" || v[0] != "1" {
+				return false
+			}
 		case "Authorization", "Content-Type", "User-Agent":
 		case "Content-Length":
 			if v[0] != strconv.FormatInt(r.ContentLength, 10) {
@@ -261,7 +362,7 @@ func (c *Proxy) serveBatch(w http.ResponseWriter, r *http.Request) bool {
 	if !ready {
 		return false
 	}
-	sub := c.policy.subject(r.Header.Get("Authorization"), time.Now().Unix())
+	sub := c.subject(r.Header.Get("Authorization"), time.Now().Unix())
 	if !orderCustomer.MatchString(sub) {
 		return false
 	}
@@ -277,7 +378,22 @@ func (c *Proxy) serveBatch(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	sku, _ := strconv.ParseInt(string(match[1]), 10, 32)
-	p := purchase{customer: sub, sku: int32(sku), oid: string(match[2]), queued: time.Now(), ctx: r.Context(), result: make(chan string, 1)}
+	oid := string(match[2])
+	if c.P0 {
+		peer := b.combiner
+		digit, _ := strconv.ParseUint(oid[35:], 16, 4)
+		if peer == nil || peer.shard != int(sku%2) || int(digit%2) != peer.shard {
+			return false
+		}
+		if peer.endpoint != "" {
+			writePurchaseResult(w, oid, c.forwardPurchase(r, sub, oid, body))
+			return true
+		}
+		if r.Header.Get(combinedHop) == "1" {
+			peer.received.Add(1)
+		}
+	}
+	p := purchase{customer: sub, sku: int32(sku), oid: oid, queued: time.Now(), ctx: r.Context(), result: make(chan string, 1)}
 	status := "busy"
 	select {
 	case b.input <- p:
@@ -292,26 +408,29 @@ func (c *Proxy) serveBatch(w http.ResponseWriter, r *http.Request) bool {
 	default:
 		b.rejected.Add(1)
 	}
+	writePurchaseResult(w, oid, status)
+	return true
+}
+func writePurchaseResult(w http.ResponseWriter, oid, status string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	switch status {
 	case "ok":
 		w.Header().Set("Content-Profile", "public")
 		w.Header().Set("Content-Range", "0-0/*")
-		io.WriteString(w, strconv.Quote(p.oid))
+		io.WriteString(w, strconv.Quote(oid))
 	case "conflict":
 		w.WriteHeader(http.StatusConflict)
-		io.WriteString(w, `{"code":"23505","message":"order id conflict","details":null,"hint":null}`)
+		io.WriteString(w, conflictBody)
 	case "unavailable":
 		w.WriteHeader(http.StatusInternalServerError)
-		io.WriteString(w, `{"code":"P0002","message":"query returned no rows","details":null,"hint":null}`)
+		io.WriteString(w, unavailableBody)
 	case "busy":
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		io.WriteString(w, `{"message":"batch queue full"}`)
+		io.WriteString(w, busyBody)
 	default:
 		w.WriteHeader(http.StatusBadGateway)
 		io.WriteString(w, `{"message":"unknown commit status, verify order id"}`)
 	}
-	return true
 }

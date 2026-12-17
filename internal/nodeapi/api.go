@@ -63,7 +63,8 @@ func NewAgentHandler(id string, generation int64, host Host, root string, runtim
 	// Never route HA checks or staging through a project handler, which can
 	// acquire project locks or run containers.
 	if runtime != nil {
-		ha := haEndpoint(id, generation, nodeidentity.Capabilities(version), host, root)
+		runtimes := workloadRuntimes{app: dockerAppRuntime, gateway: dockerGatewayRuntime}
+		ha := runtimes.haEndpoint(id, generation, nodeidentity.Capabilities(version), host, root)
 		mux.HandleFunc("POST "+nodeidentity.HAPreparePath, ha)
 		mux.HandleFunc("POST "+nodeidentity.HAStagePath, ha)
 		mux.HandleFunc("POST "+HATrustPath, ha)

@@ -1,0 +1,177 @@
+{
+  "date": "2026-12-16",
+  "environment": "Docker Desktop, 3 K3s nodes, 2 parked workers, REST CPU request 5500m, 8 readers, 0 quotes",
+  "columns": [
+    "secondsSinceFirstSample",
+    "restDesired",
+    "restReady"
+  ],
+  "initial": {
+    "rest": {
+      "errors": {},
+      "p95_us": 2421,
+      "role": "rest",
+      "rps": 6028.685867800966,
+      "seconds": 115.000850136,
+      "success": 693304
+    },
+    "restTransitions": [
+      [
+        0,
+        1,
+        1
+      ],
+      [
+        11,
+        3,
+        1
+      ],
+      [
+        26,
+        3,
+        2
+      ],
+      [
+        37,
+        3,
+        3
+      ],
+      [
+        161,
+        1,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "active": 1,
+        "action": "resuming-complete",
+        "signal": "up",
+        "reason": "insufficient scheduling capacity",
+        "pending": 2,
+        "desired": 4,
+        "ready": 2,
+        "seconds": 16.25
+      },
+      {
+        "action": "blocked",
+        "reason": "pod annotation patch failed",
+        "seconds": 22.18
+      },
+      {
+        "active": 2,
+        "action": "resuming-complete",
+        "signal": "up",
+        "reason": "insufficient scheduling capacity",
+        "pending": 1,
+        "desired": 4,
+        "ready": 3,
+        "seconds": 29.87
+      },
+      {
+        "action": "blocked",
+        "reason": "pod annotation patch failed",
+        "seconds": 36.03
+      },
+      {
+        "active": 3,
+        "action": "draining-complete",
+        "signal": "down",
+        "reason": "healthy at minimum replicas",
+        "pending": 0,
+        "desired": 2,
+        "ready": 2,
+        "seconds": 164.12
+      },
+      {
+        "active": 2,
+        "action": "draining-complete",
+        "signal": "down",
+        "reason": "healthy at minimum replicas",
+        "pending": 0,
+        "desired": 2,
+        "ready": 2,
+        "seconds": 171.59
+      }
+    ]
+  },
+  "readyPodsOnly": {
+    "rest": {
+      "errors": {},
+      "p95_us": 2198,
+      "role": "rest",
+      "rps": 6481.4419336838155,
+      "seconds": 115.000644552,
+      "success": 745370
+    },
+    "restTransitions": [
+      [
+        0,
+        1,
+        1
+      ],
+      [
+        10,
+        3,
+        1
+      ],
+      [
+        20,
+        3,
+        2
+      ],
+      [
+        36,
+        3,
+        3
+      ],
+      [
+        160,
+        1,
+        1
+      ]
+    ],
+    "events": [
+      {
+        "active": 1,
+        "action": "resuming-complete",
+        "signal": "up",
+        "reason": "insufficient scheduling capacity",
+        "pending": 2,
+        "desired": 4,
+        "ready": 2,
+        "seconds": 15.06
+      },
+      {
+        "active": 2,
+        "action": "resuming-complete",
+        "signal": "up",
+        "reason": "insufficient scheduling capacity",
+        "pending": 1,
+        "desired": 4,
+        "ready": 3,
+        "seconds": 28.89
+      },
+      {
+        "active": 3,
+        "action": "draining-complete",
+        "signal": "down",
+        "reason": "healthy at minimum replicas",
+        "pending": 0,
+        "desired": 2,
+        "ready": 2,
+        "seconds": 163.39
+      },
+      {
+        "active": 1,
+        "action": "draining-complete",
+        "signal": "down",
+        "reason": "healthy at minimum replicas",
+        "pending": 0,
+        "desired": 2,
+        "ready": 2,
+        "seconds": 192.92
+      }
+    ]
+  }
+}

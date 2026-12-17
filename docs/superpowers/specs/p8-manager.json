@@ -1,0 +1,33 @@
+{
+  "status": "passed",
+  "scope": "local-docker",
+  "cleanup": true,
+  "stages": [
+    {
+      "stage": "baseline",
+      "ready_ms": 886,
+      "index_sha256": "0b5c9a4a8963cd5bd9c6613271f254ac023a115b5078d464ed4f4ddc091feab7"
+    },
+    {
+      "stage": "upgrade",
+      "ready_ms": 480,
+      "index_sha256": "9a436564dcf8fdb54e141c33f575da6b9689ed26dd489249a65d34beeb50b724",
+      "requests": 2682,
+      "duration_s": 120.02,
+      "p95_ms": 4.25,
+      "errors": 0
+    },
+    {
+      "stage": "rollback",
+      "ready_ms": 648,
+      "index_sha256": "0b5c9a4a8963cd5bd9c6613271f254ac023a115b5078d464ed4f4ddc091feab7"
+    },
+    {
+      "stage": "reapply",
+      "ready_ms": 446,
+      "index_sha256": "9a436564dcf8fdb54e141c33f575da6b9689ed26dd489249a65d34beeb50b724"
+    }
+  ],
+  "baseline": "sha256:bdbd9148555c412147c7fda0c49216fc5a8248c84b6520a8d1224ff30848ee35",
+  "binary_sha256": "db1bc941d3a287333f4eb40b32272fbb31efcb928a17e73fadda5a7ef24093ab"
+}

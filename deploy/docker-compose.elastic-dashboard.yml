@@ -1,0 +1,14 @@
+# Optional overlay on a cluster Manager. Mount only the sanitized export directory.
+services:
+  manager:
+    environment:
+      HA_ELASTIC_SNAPSHOT: /run/elastic/status.json
+    group_add:
+      - "${HA_ELASTIC_GID:?set the numeric read-only snapshot group}"
+    volumes:
+      - type: bind
+        source: ${HA_ELASTIC_DIR:?set the absolute export directory}
+        target: /run/elastic
+        read_only: true
+        bind:
+          create_host_path: false

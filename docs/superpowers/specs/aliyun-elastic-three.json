@@ -1,0 +1,271 @@
+{
+  "workers": 2,
+  "scope": "docker-k3s-simulated-ecs",
+  "status": "passed",
+  "events": [
+    {
+      "active": 1,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "rollout or controller transition",
+      "pending": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "active": 1,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "rollout or controller transition",
+      "pending": 0,
+      "desired": 1,
+      "ready": 1
+    },
+    {
+      "active": 1,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 1,
+      "desired": 3,
+      "ready": 1
+    },
+    {
+      "active": 1,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "rollout or controller transition",
+      "pending": 0,
+      "desired": 3,
+      "ready": 2
+    },
+    {
+      "active": 1,
+      "action": "joining",
+      "signal": "up",
+      "reason": "insufficient scheduling capacity",
+      "pending": 1,
+      "desired": 4,
+      "ready": 3
+    },
+    {
+      "active": 1,
+      "action": "joining-complete"
+    },
+    {
+      "active": 2,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 3,
+      "desired": 6,
+      "ready": 2
+    },
+    {
+      "active": 2,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 3,
+      "desired": 6,
+      "ready": 2
+    },
+    {
+      "active": 2,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 3,
+      "desired": 6,
+      "ready": 2
+    },
+    {
+      "active": 2,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "rollout or controller transition",
+      "pending": 0,
+      "desired": 6,
+      "ready": 3
+    },
+    {
+      "active": 2,
+      "action": "joining",
+      "signal": "up",
+      "reason": "insufficient scheduling capacity",
+      "pending": 3,
+      "desired": 7,
+      "ready": 4
+    },
+    {
+      "active": 2,
+      "action": "joining-complete"
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 0,
+      "desired": 6,
+      "ready": 3
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 0,
+      "desired": 6,
+      "ready": 3
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "pods unhealthy or blocked for other reasons",
+      "pending": 0,
+      "desired": 6,
+      "ready": 3
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "rollout or controller transition",
+      "pending": 0,
+      "desired": 6,
+      "ready": 6
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 7,
+      "ready": 7
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 7,
+      "ready": 7
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 7,
+      "ready": 7
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 7,
+      "ready": 7
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 6,
+      "ready": 6
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 6,
+      "ready": 6
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 4,
+      "ready": 4
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 4,
+      "ready": 4
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "rollout or controller transition",
+      "pending": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 3,
+      "ready": 3
+    },
+    {
+      "active": 3,
+      "action": "hold",
+      "signal": "hold",
+      "reason": "within capacity",
+      "pending": 0,
+      "desired": 3,
+      "ready": 3
+    },
+    {
+      "active": 3,
+      "action": "removing-complete",
+      "signal": "down",
+      "reason": "healthy at minimum replicas",
+      "pending": 0,
+      "desired": 2,
+      "ready": 2
+    },
+    {
+      "active": 2,
+      "action": "removing-complete",
+      "signal": "down",
+      "reason": "healthy at minimum replicas",
+      "pending": 0,
+      "desired": 2,
+      "ready": 2
+    }
+  ],
+  "release": "4c2661091626d506eab2c96d64aab669a0126376e28eefadc5069c424170e090",
+  "nodes": [
+    1,
+    2,
+    3,
+    2,
+    1
+  ],
+  "workerQueryVerified": true,
+  "verifiedWorkers": 2,
+  "finalProbe": true,
+  "reservedCents": 148800,
+  "cleanup": true
+}

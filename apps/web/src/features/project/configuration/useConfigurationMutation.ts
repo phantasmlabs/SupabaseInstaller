@@ -1,3 +1,4 @@
+import { saveRuntime } from '../../ha/runtimeConfiguration'
 import { useMutation } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { APIError, apiFetch } from '../../../api/client'
@@ -12,7 +13,6 @@ function normalizeSecrets(value: unknown): unknown {
   const output: Record<string, unknown> = {}
   for (const [key, child] of Object.entries(value)) {
     if (key === 'value' && typeof (value as { action?: unknown }).action === 'string' && (value as { action: string }).action !== 'replace') continue
-    if (key === 'action' && child === '') { output.action = ''; continue }
     output[key] = normalizeSecrets(child)
   }
   // Redacted responses carry a configured marker but intentionally omit the
@@ -25,18 +25,21 @@ function normalizeSecrets(value: unknown): unknown {
   return output
 }
 
-export function normalizeConfigurationValue(value: unknown) { return normalizeSecrets(structuredClone(value)) }
+// The normalizer already copies every container in the JSON-shaped payload.
+export function normalizeConfigurationValue(value: unknown) { return normalizeSecrets(value) }
 
 export function useConfigurationMutation(projectId: string, _revision: number, onQueued: (result: ConfigurationOperation) => void, onError?: (error: Error) => void) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (pending: PendingConfigurationSave) => {
+      if (projectId.startsWith('ha.k3s-')) return saveRuntime(projectId,_revision,pending)
       const endpoint = sectionEndpoint(pending.section, pending.provider)
       return apiFetch<ConfigurationOperation>(`/api/projects/${projectId}/configuration/${endpoint}`, { method: 'PATCH', body: JSON.stringify({ value: normalizeConfigurationValue(pending.value) }) })
     },
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
+      const refresh = queryClient.invalidateQueries({ queryKey: ['project-configuration', projectId] })
+      if (!result.operationId) await refresh
       onQueued(result)
-      void queryClient.invalidateQueries({ queryKey: ['project-configuration', projectId] })
       void queryClient.invalidateQueries({ queryKey: ['project', projectId] })
     },
     onError: (error, pending) => {

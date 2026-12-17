@@ -1,0 +1,37 @@
+services:
+  manager:
+    environment:
+      SOCIAL_GATEWAY_ORIGIN: ${SOCIAL_GATEWAY_ORIGIN:?set the public HTTPS login origin}
+    volumes:
+      - social-ipc:/run/social
+  oauth-gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.oauth-gateway
+    image: supabase-oauth-gateway:${MANAGER_IMAGE_TAG:-local}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 18s
+    networks: [frontend]
+    ports:
+      - "127.0.0.1:${SOCIAL_GATEWAY_PORT:-18081}:8081"
+    volumes:
+      - type: volume
+        source: social-ipc
+        target: /run/social
+        read_only: true
+        volume:
+          nocopy: true
+    depends_on:
+      manager:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, /gateway, healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+volumes:
+  social-ipc:

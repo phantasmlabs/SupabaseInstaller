@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RouterProvider } from 'react-router-dom'
 import { createAppRouter } from '../../app/router'
@@ -23,7 +23,8 @@ it('renders sign-in providers in the authentication workspace without configurat
   stubWorkspaceFetch()
   window.history.pushState({}, '', '/projects/bee/authentication/sign-in-providers')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient)
+  const router = createAppRouter()
+  await waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 3000 })
 
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
 
@@ -37,7 +38,8 @@ it('keeps only the requested Authentication configuration links', async () => {
   stubWorkspaceFetch()
   window.history.pushState({}, '', '/projects/bee/authentication/emails')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient)
+  const router = createAppRouter()
+  await waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 3000 })
 
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
 
@@ -59,7 +61,8 @@ it('renders URL Configuration with the official site and redirect URL copy', asy
   stubWorkspaceFetch()
   window.history.pushState({}, '', '/projects/bee/authentication/url-configuration')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient)
+  const router = createAppRouter()
+  await waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 3000 })
 
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
 
@@ -71,13 +74,14 @@ it('renders URL Configuration with the official site and redirect URL copy', asy
   router.dispose()
 })
 
-it('opens the Authentication navigation from an accessible mobile trigger', async () => {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 700 })
+it.each([320, 700, 768])('opens the named Authentication drawer at %s px and closes it on selection', async (width) => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   stubWorkspaceFetch()
   window.history.pushState({}, '', '/projects/bee/authentication/emails')
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient)
+  const router = createAppRouter()
+  await waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 3000 })
   const user = userEvent.setup()
 
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
@@ -88,5 +92,36 @@ it('opens the Authentication navigation from an accessible mobile trigger', asyn
   await user.click(trigger)
   expect(trigger).toHaveAttribute('aria-expanded', 'true')
   expect(await screen.findByRole('navigation', { name: 'Authentication navigation' })).toBeVisible()
+  expect(screen.getByRole('dialog', { name: 'Authentication navigation' })).toHaveAttribute('id', trigger.getAttribute('aria-controls'))
+  await user.click(screen.getByRole('link', { name: 'Rate Limits' }))
+  expect(await screen.findByRole('heading', { name: 'Rate Limits' })).toBeVisible()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
   router.dispose()
+})
+
+it.each([
+  ['emails', 'Emails'],
+  ['rate-limits', 'Rate Limits'],
+  ['multi-factor', 'Multi-Factor Authentication (MFA)'],
+] as const)('shares section spacing and a single current navigation item on %s', async (path, heading) => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  stubWorkspaceFetch()
+  window.history.pushState({}, '', `/projects/bee/authentication/${path}`)
+  const router = createAppRouter()
+  await waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 3000 })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  try {
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    const title = await screen.findByRole('heading', { name: heading, level: 1 })
+    const page = title.closest('main')
+    if (path === 'emails') expect(page?.querySelectorAll('.dashboard-section').length).toBeGreaterThan(0)
+    else expect(page).toHaveClass('dashboard-stack')
+    const navigation = screen.getByRole('navigation', { name: 'Authentication navigation' })
+    const current = navigation.querySelectorAll('[aria-current="page"]')
+    expect(current).toHaveLength(1)
+    expect(current[0]).toHaveAttribute('href', `/projects/bee/authentication/${path}`)
+  } finally {
+    router.dispose()
+  }
 })

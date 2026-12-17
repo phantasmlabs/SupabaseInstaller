@@ -1,4 +1,7 @@
+import { readConfiguration } from '../ha/runtimeConfiguration'
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { SocialProviders } from "./SocialProviders";
+import { useLocation } from "react-router-dom";
 import { useState } from "react";
 import {
   Navigate,
@@ -22,7 +25,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { apiFetch } from "../../api/client";
+
 import type {
   AuthConfig,
   GeneralConfig,
@@ -43,9 +46,7 @@ import { SignInProvidersPage } from "./SignInProvidersPage";
 import { EmailsPage } from "./EmailsPage";
 import { EmailTemplateEditorPage } from "./EmailTemplateEditorPage";
 import { MultiFactorPage } from "./MultiFactorPage";
-import { OAuthAppsPage } from "./OAuthAppsPage";
 import { RateLimitsPage } from "./RateLimitsPage";
-import { UsersPage } from "./UsersPage";
 
 type Snapshot = {
   projectId: string;
@@ -71,11 +72,31 @@ export function useAuthenticationWorkspace() {
 
 export function AuthenticationWorkspace() {
   const { projectId = "" } = useParams();
+  const path = useLocation().pathname.replace(/\/$/, "");
+  if (!projectId.startsWith("ha.")) return <StandaloneAuthenticationWorkspace />;
+  if (path.endsWith("/authentication")) return <Navigate replace to="sign-in-providers" />;
+  const k3s = projectId.startsWith("ha.k3s-");
+  if (k3s && !path.endsWith("/users")) return <StandaloneAuthenticationWorkspace />;
+  const unsupported = path.endsWith("/sign-in-providers")
+    ? <SocialProviders k3s={k3s} ha={!k3s} projectId={k3s ? projectId : projectId.slice(3)} />
+    : <p>This cluster does not expose this Auth setting.</p>
+  return <section className="authentication-workspace" data-density="dashboard">
+    <AuthenticationNavigation />
+    <div className="authentication-content">
+      {path.endsWith("/users") ? <Outlet /> : <main className="page auth-page">
+        {unsupported}
+      </main>}
+    </div>
+  </section>;
+}
+
+function StandaloneAuthenticationWorkspace() {
+  const { projectId = "" } = useParams();
   const queryClient = useQueryClient();
   const configuration = useQuery({
     queryKey: ["project-configuration", projectId],
     queryFn: () =>
-      apiFetch<Snapshot>(`/api/projects/${projectId}/configuration`),
+      readConfiguration(projectId),
     enabled: Boolean(projectId),
   });
   const [pending, setPending] = useState<
@@ -94,9 +115,9 @@ export function AuthenticationWorkspace() {
     (result) => {
       const next = pending;
       setPending(undefined);
-      setOperation({ projectId: result.projectId, operationId: result.operationId });
+      if (result.operationId) setOperation({ projectId: result.projectId, operationId: result.operationId });
       next?.onQueued?.();
-      toast.success("Configuration update queued");
+      toast.success(result.operationId ? "Configuration update queued" : "Configuration applied");
     },
     (error) => toast.error(error.message),
   );
@@ -215,9 +236,12 @@ export function AuthenticationWorkspace() {
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => pending && update.mutate(pending)}
+              disabled={update.isPending} onClick={(event) => {
+                  if (projectId.startsWith("ha.k3s-")) event.preventDefault()
+                  if (pending) update.mutate(pending)
+                }}
             >
-              Confirm and apply
+              {update.isPending ? "Applying…" : "Confirm and apply"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -256,9 +280,12 @@ export function MultiFactorRoute() {
 
 export function URLConfigurationRoute() {
   const { auth, general, requestSave } = useAuthenticationWorkspace();
-  const [siteUrl, setSiteUrl] = useState(general.siteUrl);
+  const { projectId = "" } = useParams()
+  const siteKey = projectId.startsWith("ha.k3s-") ? "authSiteUrl" : "siteUrl"
+  const savedSite = general[siteKey] || general.siteUrl
+  const [siteUrl, setSiteUrl] = useState(savedSite);
   const [redirectUrls, setRedirectUrls] = useState(auth.redirectUrls);
-  const siteDirty = siteUrl !== general.siteUrl;
+  const siteDirty = siteUrl !== savedSite;
   const redirectsDirty =
     JSON.stringify(redirectUrls) !== JSON.stringify(auth.redirectUrls);
   return (
@@ -279,8 +306,8 @@ export function URLConfigurationRoute() {
             event.preventDefault();
             requestSave({
               section: "general",
-              value: { ...general, siteUrl },
-              dirty: { siteUrl: true },
+              value: { ...general, [siteKey]: siteUrl },
+              dirty: { [siteKey]: true },
             });
           }}
         >
@@ -395,13 +422,6 @@ export function URLConfigurationRoute() {
     </main>
   );
 }
-export function UsersRoute() {
-  return <UsersPage />;
-}
-export function OAuthAppsRoute() {
-  return <OAuthAppsPage />;
-}
-
 export function RetainedAuthenticationRedirect() {
   const { projectId = "" } = useParams();
   return (

@@ -1,0 +1,150 @@
+{
+  "allocation": {
+    "configSHA256": "221925ba6f94993bf5fd65a97d966c54364e7011ff5c8f9b4dc31420e0d9cbec",
+    "released": true,
+    "reopened": true,
+    "replayMatched": true,
+    "stageRemovedBeforeStart": true
+  },
+  "authUIDReadsClaimsWithoutGoTrue": false,
+  "bootstrapPolicy": "strict_sync",
+  "bootstrapSQL": {
+    "97-_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+    "98-webhooks.sql": "b584aaaa0c393f27218f81e01e76e1d07d42f947083249adcd6097ad471cde62",
+    "99-jwt.sql": "1cc94a4f16f6e2932b383cd68e211a96bcae298437ca4120d8a5106396c58465",
+    "99-logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+    "99-pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+    "99-realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88"
+  },
+  "cleaned": true,
+  "confirmedRows": 2,
+  "dcsTLS": {
+    "configSHA256": "ea7b651b6ca148edd8ad5f37d37c3ddea1fd71d36015dd5aa0566900a5db575d"
+  },
+  "etcd": "3.6.10",
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f"
+  },
+  "independentVolumes": 9,
+  "observations": [
+    {
+      "event": "three etcd members available"
+    },
+    {
+      "event": "one Supabase bootstrap completed"
+    },
+    {
+      "event": "Patroni adopted the seeded cluster"
+    },
+    {
+      "event": "independent physical replicas streaming"
+    },
+    {
+      "event": "two write routes healthy"
+    },
+    {
+      "confirmedRows": 1,
+      "event": "first acknowledged row on both replicas",
+      "writer": "pg-a"
+    },
+    {
+      "confirmedRows": 2,
+      "event": "second write acknowledged with one standby stopped",
+      "stopped": "pg-c",
+      "synchronousStandby": "pg-b"
+    },
+    {
+      "confirmedRows": 2,
+      "event": "staged database bootstrap and replica restart verified",
+      "independentVolumes": 9,
+      "replicas": [
+        "pg-b",
+        "pg-c"
+      ],
+      "restartedReplica": "pg-c",
+      "routes": [
+        "writer-a",
+        "writer-b"
+      ],
+      "sameSystemID": true,
+      "sameVolumesAfterRestart": true,
+      "strictSyncAfterRestart": true,
+      "synchronousStandby": "pg-b",
+      "writer": "pg-a"
+    }
+  ],
+  "patroni": "4.1.0",
+  "replicas": [
+    "pg-b",
+    "pg-c"
+  ],
+  "restartedReplica": "pg-c",
+  "routes": [
+    "writer-a",
+    "writer-b"
+  ],
+  "run": "sbi-ha-a40b1c8ff85c25115d3d163b77aff8fd",
+  "sameSystemID": true,
+  "sameVolumesAfterRestart": true,
+  "scope": "single-engine-arm64-lab",
+  "server": {
+    "generation": 1,
+    "managerKeysRestored": true,
+    "manifestSHA256": "7a1f1c2a4064074772ef8c0f50b850441911f0117dbac9e17162095880cd4566",
+    "projectKeysSentToDocker": false,
+    "releaseBlockedUntilRetirement": true,
+    "reopened": true,
+    "replayMatched": true,
+    "retired": true,
+    "retiredEnvelopeUnavailable": true,
+    "verifiedBeforeEachStart": true,
+    "wrongManagerKeyRejected": true
+  },
+  "staging": {
+    "artifactSHA256": [
+      "0dbf1d09c84f3f2c1dbb2572ab34b49aa4533c838b13a8ffb6fe90191320c0c1",
+      "ac080289dec1405103de1a72d555b78ccf17716170f4938f798c1fea6440c44a",
+      "cb03feba40501fb9d0cf730982a42f8b97d17fc31c74da502f40429cfa1ca3c7"
+    ],
+    "attempt": "a69c7790814e023544e4b6601cd7666c",
+    "elapsedMs": 36263,
+    "interruptedAfterSeed": true,
+    "interruptedSystemID": "7718539843323371560",
+    "released": true,
+    "reservation": "a40b1c8ff85c25115d3d163b77aff8fd",
+    "rollbackEmpty": true,
+    "verifiedBeforeEachStart": true
+  },
+  "startedAtUTC": "2026-12-12T21:56:42Z",
+  "strictSyncAfterRestart": true,
+  "synchronousStandby": "pg-b",
+  "systemID": "7718539866709151784",
+  "workspace": {
+    "agentKeysSentToDocker": false,
+    "digests": [
+      "d43283a4f8192af3295ff53447714b1e7d663760759b89b6620d2307d29c33cb",
+      "aba9cb13286f401bc605001883a4cf5d4abd30f95e9b517ddc4c191bd4b67eec",
+      "268d8e61b2ee4625400445fe646495121c3efd72a307c7a885b018e17cce61a7"
+    ],
+    "id": "e6b7f9e02d68cbe25b30a331c344da15",
+    "removed": true,
+    "storage": "temporary-docker-volumes",
+    "verifiedBeforeEachStart": true
+  },
+  "writer": "pg-a",
+  "writes": [
+    {
+      "elapsedMs": 41,
+      "id": 1,
+      "path": "writer-a",
+      "stage": "staged strict bootstrap"
+    },
+    {
+      "elapsedMs": 45,
+      "id": 2,
+      "path": "writer-b",
+      "stage": "staged standby offline"
+    }
+  ]
+}

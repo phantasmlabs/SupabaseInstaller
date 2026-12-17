@@ -1,7 +1,10 @@
 .git
 .worktrees
-node_modules
+**/node_modules
 apps/web/dist
+apps/manager/webdist/dist
+.pnpm-store
+**/*.tsbuildinfo
 internal/templates
 !internal/templates/manager
 !internal/templates/manager/function-logs

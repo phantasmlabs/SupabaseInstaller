@@ -44,7 +44,12 @@ func (s *Service) SocialConfig(ctx context.Context, id, provider string) (social
 	var c social.Config
 	lookup := s.store.SocialLogin
 	storageID := id
-	if strings.HasPrefix(id, "ha.") {
+	if strings.HasPrefix(id, k3sPrefix) {
+		if !s.k3sReady(ctx, id) {
+			return c, errHAUnavailable
+		}
+		lookup = s.store.K3sSocialLogin
+	} else if strings.HasPrefix(id, "ha.") {
 		if !s.haSocialReady(ctx, id) {
 			return c, errHAUnavailable
 		}
@@ -65,7 +70,9 @@ func (s *Service) SocialConfig(ctx context.Context, id, provider string) (social
 	if c.Provider != provider {
 		return social.Config{}, errors.New("provider mismatch")
 	}
-	if c.Enabled && strings.HasPrefix(id, "ha.") {
+	if c.Enabled && strings.HasPrefix(id, k3sPrefix) {
+		c.Enabled = c.Base == s.socialBase(id, provider) && c.Redirect == s.k3s.binding.API+"/auth/v1/callback"
+	} else if c.Enabled && strings.HasPrefix(id, "ha.") {
 		c.Enabled = c.Base == s.socialBase(id, provider) && c.Redirect == s.SocialHA.API+"/auth/v1/callback"
 	} else if c.Enabled {
 		snap, err := s.store.GetConfiguration(ctx, id)
@@ -87,6 +94,12 @@ func (s *Service) saveSocial(ctx context.Context, id string, c social.Config) er
 	env, err := s.cipher.Encrypt(id, "social:"+c.Provider, data)
 	if err != nil {
 		return err
+	}
+	if strings.HasPrefix(id, k3sPrefix) {
+		if !s.k3sReady(ctx, id) {
+			return errHAUnavailable
+		}
+		return s.store.SaveK3sSocialLogin(ctx, id, "social:"+c.Provider, env)
 	}
 	if strings.HasPrefix(id, "ha.") {
 		if !s.haSocialReady(ctx, id) {
@@ -117,7 +130,12 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 		defer s.socialWrite.Unlock()
 	}
 	var domain string
-	if strings.HasPrefix(id, "ha.") {
+	if strings.HasPrefix(id, k3sPrefix) {
+		if !s.k3sReady(ctx, id) {
+			return status, errHAUnavailable
+		}
+		domain = strings.TrimPrefix(s.k3s.binding.API, "https://")
+	} else if strings.HasPrefix(id, "ha.") {
 		if !s.haSocialReady(ctx, id) {
 			return status, errHAUnavailable
 		}
@@ -146,7 +164,7 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 			count := s.SocialReady(ctx)
 			if count == 0 {
 				health = "unavailable"
-			} else if s.SocialHA != nil && count < 2 {
+			} else if (s.SocialHA != nil || s.k3s != nil && !s.K3sSingleGateway) && count < 2 {
 				health = "degraded"
 			}
 		}

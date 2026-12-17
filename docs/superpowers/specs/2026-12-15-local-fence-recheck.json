@@ -1,0 +1,196 @@
+{
+  "report": {
+    "scope": "sbi-ha-eecfca3bc93175e58d28aa56283892ce",
+    "observations": [
+      {
+        "event": "three etcd members available"
+      },
+      {
+        "event": "three resident Patroni processes, strict synchronous B",
+        "pids": {
+          "pg-a": 1068,
+          "pg-b": 1323,
+          "pg-c": 1577
+        }
+      },
+      {
+        "event": "three resident node Agents authenticated by mTLS",
+        "pids": {
+          "pg-a": 264,
+          "pg-b": 100,
+          "pg-c": 87
+        }
+      },
+      {
+        "event": "production provisioner controller armed before network loss",
+        "pid": 226
+      },
+      {
+        "event": "A delivered event 11, all three Agents and Patroni daemons ready, witness armed"
+      },
+      {
+        "event": "witness confirmed old primary demotion",
+        "state": "stopped",
+        "elapsedMs": 19663
+      },
+      {
+        "event": "B promoted through pre_promote with C synchronous",
+        "reservation": 73,
+        "pids": {
+          "pg-a": 1068,
+          "pg-b": 1323,
+          "pg-c": 1577
+        }
+      },
+      {
+        "event": "same B daemon promoted after witnessed isolation",
+        "elapsedMs": 39156,
+        "flush": 84610904,
+        "replay": 84610904,
+        "reservation": 73
+      },
+      {
+        "event": "controller grant delivered",
+        "revision": 75
+      },
+      {
+        "event": "B Agent opened for signed term",
+        "previousTimeline": 2,
+        "timeline": 3,
+        "elapsedMs": 39268
+      },
+      {
+        "event": "B delivered event 21 after gap recovery",
+        "elapsedMs": 46703
+      },
+      {
+        "event": "A rejoined on new PGDATA"
+      },
+      {
+        "event": "fresh A identity authenticated with B still pinned, A write ingress closed"
+      },
+      {
+        "event": "signed renewal verified",
+        "first": "2026-12-15T15:34:23.53035984Z",
+        "renewed": "2026-12-15T15:34:43.908799627Z"
+      },
+      {
+        "event": "same controller renewed grant and was stopped for expiry check",
+        "pid": 226
+      }
+    ],
+    "realtime": {
+      "subscriptions": [
+        {
+          "host": "rt-a",
+          "disconnectedByServer": true,
+          "delivered": 11,
+          "otherUserHidden": true,
+          "gapReconciled": false
+        },
+        {
+          "host": "rt-b",
+          "disconnectedByServer": true,
+          "delivered": 21,
+          "otherUserHidden": true,
+          "gapReconciled": true
+        }
+      ],
+      "agentAdmission": [
+        {
+          "reachableSeats": [
+            "a",
+            "b",
+            "c"
+          ],
+          "active": "a"
+        },
+        {
+          "reachableSeats": [
+            "b",
+            "c"
+          ],
+          "active": null
+        },
+        {
+          "reachableSeats": [
+            "b",
+            "c"
+          ],
+          "active": "b"
+        },
+        {
+          "reachableSeats": [
+            "a",
+            "b",
+            "c"
+          ],
+          "active": "b"
+        },
+        {
+          "reachableSeats": [
+            "a",
+            "b",
+            "c"
+          ],
+          "active": null
+        }
+      ],
+      "handoff": {
+        "exclusiveLease": true,
+        "seedReused": true,
+        "inactivePortsRefused": [
+          4000,
+          4001,
+          4999,
+          5432
+        ],
+        "handoffGapMs": 36493
+      },
+      "standbyEvents": [
+        10,
+        11,
+        15,
+        20,
+        21
+      ],
+      "afterExpiry": {
+        "allClosed": true
+      }
+    },
+    "agents": {
+      "started": {
+        "pg-a": 264,
+        "pg-b": 100,
+        "pg-c": 87
+      },
+      "survivingHeartbeats": [
+        "pg-b",
+        "pg-c"
+      ],
+      "signedHistory": [
+        "pg-b"
+      ],
+      "witnessSignatureVerified": true,
+      "leaseStillOwned": true
+    },
+    "witness": {
+      "demoted": "stopped"
+    },
+    "rejoinedReadOnly": true,
+    "replacement": {
+      "seat": "A",
+      "freshIdentity": true,
+      "agentPid": 106,
+      "allHeartbeats": true,
+      "refusedSQL": true,
+      "leaseOwner": "B"
+    },
+    "cleaned": true
+  },
+  "remaining": {
+    "container": [],
+    "network": [],
+    "volume": []
+  }
+}

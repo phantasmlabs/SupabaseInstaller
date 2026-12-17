@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { StrictMode } from "react";
 import { FunctionLogsPage } from "./FunctionLogsPage";
 
 afterEach(() => vi.useRealTimers());
@@ -391,3 +392,57 @@ async function flushAsync() {
     }
   });
 }
+
+it('isolates log windows and older requests across route identities in Strict Mode', async () => {
+  const requests: URL[] = [];
+  let olderSignal: AbortSignal | null = null;
+  let resolveOlder: ((response: Response) => void) | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
+    const url = new URL(input, 'https://example.test');
+    requests.push(url);
+    if (url.searchParams.has('before')) {
+      olderSignal = init.signal ?? null;
+      return new Promise<Response>((resolve) => { resolveOlder = resolve; });
+    }
+    if (url.pathname.includes('/first/')) {
+      return Response.json(page([log('first-event', '2026-09-04T10:00:00Z')], {
+        olderCursor: 'first-older', newerCursor: 'first-newer',
+      }));
+    }
+    return Response.json(page([log('second-event', '2026-09-04T11:00:00Z')]));
+  }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<StrictMode><QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/projects/bee/functions/first/logs']}>
+      <Link to="/projects/pine/functions/second/logs">Second function</Link>
+      <Link to="/projects/bee/functions/first/logs">First function</Link>
+      <Routes>
+        <Route path="/projects/:projectId/functions/:functionName/logs" element={<FunctionLogsPage />} />
+      </Routes>
+    </MemoryRouter>
+  </QueryClientProvider></StrictMode>);
+  await screen.findByText('first-event');
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Load older' }));
+  expect(olderSignal).not.toBeNull();
+  await user.click(screen.getByRole('link', { name: 'Second function' }));
+  await screen.findByText('second-event');
+  expect(olderSignal).toHaveProperty('aborted', true);
+  expect(requests.filter((url) => url.pathname.includes('/second/')).every((url) => !url.searchParams.has('after'))).toBe(true);
+  await act(async () => resolveOlder?.(Response.json(page([log('stale-older', '2026-09-04T09:00:00Z')]))));
+  expect(screen.queryByText('stale-older')).not.toBeInTheDocument();
+  expect(screen.queryByText('first-event')).not.toBeInTheDocument();
+
+  const previousCount = requests.length;
+  await user.click(screen.getByRole('link', { name: 'First function' }));
+  await screen.findByText('first-event');
+  const reopened = requests.slice(previousCount);
+  expect(reopened.length).toBeGreaterThan(0);
+  expect(reopened.every((url) => url.search === '?limit=200')).toBe(true);
+  expect(screen.queryByText('second-event')).not.toBeInTheDocument();
+  expect(screen.queryByText('stale-older')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Load older' }));
+  await act(async () => resolveOlder?.(Response.json(page([log('active-older', '2026-09-04T09:00:00Z')]))));
+  expect(await screen.findByText('active-older')).toBeVisible();
+});

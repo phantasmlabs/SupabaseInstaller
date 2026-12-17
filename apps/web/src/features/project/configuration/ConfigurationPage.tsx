@@ -1,3 +1,5 @@
+import { sessionQueryOptions } from '@/api/session'
+import { applyRuntimeBatch, readConfiguration } from '../../ha/runtimeConfiguration'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -62,6 +64,10 @@ type Snapshot = {
   revision: number;
   lastGoodRevision: number;
   configuration: RedactedProjectConfiguration;
+  connectionBudget?: {
+    limit: number; steady: number; overlap: number; operations: number; reconnect: number;
+    headroom: number; poolClients: number; poolCapacity: number;
+  };
   projectUrl?: string;
   anonKey?: string;
 };
@@ -142,6 +148,9 @@ export function ConfigurationPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const cluster = projectId.startsWith("ha.k3s-");
+  const binding = useQuery({ ...sessionQueryOptions(), enabled: false }).data?.k3sSocial
+  const studioPort = binding?.id === projectId ? Number(binding.studioPort || 0) : 0
   const requested = params.get("section") ?? "general";
   const authenticationRedirect =
     requested === "smtp"
@@ -157,7 +166,7 @@ export function ConfigurationPage() {
   const configuration = useQuery({
     queryKey: ["project-configuration", projectId],
     queryFn: () =>
-      apiFetch<Snapshot>(`/api/projects/${projectId}/configuration`),
+      readConfiguration(projectId) as Promise<Snapshot>,
     enabled: Boolean(projectId) && !authenticationRedirect,
   });
   const [pending, setPending] = useState<PendingConfigurationSave>();
@@ -182,7 +191,8 @@ export function ConfigurationPage() {
     operationId: string;
   }) => {
     setPending(undefined);
-    setOperation({
+    if (cluster && !result.operationId) setReloadNonce(value => value + 1);
+    if (result.operationId) setOperation({
       projectId: result.projectId,
       operationId: result.operationId,
     });
@@ -202,12 +212,17 @@ export function ConfigurationPage() {
     configuration.data?.revision ?? 0,
     (result) => {
       handleConfigurationQueued(result);
-      toast.success("Configuration update queued");
+      toast.success(result.operationId ? "Configuration update queued" : "Configuration applied");
     },
     handleConfigurationError,
   );
   const uploadTLS = useMutation({
-    mutationFn: (input: TLSUpload) => {
+    mutationFn: async (input: TLSUpload) => {
+      if (cluster) {
+        if (!input.certificate || !input.privateKey || !configuration.data) throw new Error("Choose a certificate and matching private key.")
+        const pair = { certificateName: input.certificateName.trim(), certificate: await input.certificate.text(), privateKey: await input.privateKey.text() }
+        return applyRuntimeBatch(projectId, configuration.data.revision, new Map([["networkTLS", JSON.stringify(pair)]]))
+      }
       const body = new FormData();
       body.set("certificateName", input.certificateName);
       if (input.certificate) body.set("certificate", input.certificate);
@@ -219,7 +234,8 @@ export function ConfigurationPage() {
     },
     onSuccess: (result) => {
       handleConfigurationQueued(result);
-      toast.success("TLS certificate update queued");
+      if (cluster) void queryClient.invalidateQueries({ queryKey: ["project-configuration", projectId] })
+      toast.success(cluster ? "TLS certificate applied" : "TLS certificate update queued");
     },
     onError: (error) =>
       handleConfigurationError(
@@ -235,7 +251,8 @@ export function ConfigurationPage() {
     onSuccess: (result) => {
       setRotateOpen(false);
       setRotatePassword("");
-      setOperation(result);
+      if (!cluster) setOperation(result)
+      else void queryClient.invalidateQueries({ queryKey: ["project-configuration",projectId] })
       toast.success("Database password rotation queued");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -247,12 +264,15 @@ export function ConfigurationPage() {
       });
   }, [authenticationRedirect, navigate, projectId, requested, section]);
   const submit = ({ value, dirty, setError }: SaveInput) => {
-    const labels = dirtyLabels(dirty).map((name) =>
-      name.replaceAll(".", " → "),
-    );
+    const labels = [...new Set(dirtyLabels(dirty).map((name) =>
+      section === "database" && name.startsWith("capacity.")
+        ? "Project capacity → " + name.split(".")[1]
+        : name.replaceAll(".", " → "),
+    ))];
     if (!labels.length || !config) return;
-    const services = affectedServices(section, dirty, value, config.services);
+    const services = affectedServices(section, dirty, value, config.services, config.database as DatabaseConfig);
     const impact =
+      section === "database" && !services.length ? "none" :
       section === "services" && value && typeof value === "object"
         ? serviceImpact(dirty, value, config.services)
         : sectionImpact(section, value, config.services);
@@ -327,8 +347,7 @@ export function ConfigurationPage() {
               <p className="eyebrow">Installed project</p>
               <h1>{SECTION_LABELS[section]}</h1>
               <p className="muted">
-                Typed settings for this Supabase host. Secrets remain encrypted
-                and redacted.
+                {cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
               </p>
             </div>
             <Badge variant="outline">
@@ -366,7 +385,7 @@ export function ConfigurationPage() {
           )}
           <div key={`${section}-${reloadNonce}`}>
             {section === "general" && (
-              <GeneralSection
+              <GeneralSection cluster={cluster}
                 revision={configuration.data.revision}
                 initial={config.general}
                 onSave={save}
@@ -374,7 +393,7 @@ export function ConfigurationPage() {
               />
             )}
             {section === "services" && (
-              <ServicesSection
+              <ServicesSection cluster={cluster}
                 revision={configuration.data.revision}
                 initial={config.services}
                 onSave={save}
@@ -408,7 +427,10 @@ export function ConfigurationPage() {
               <DatabaseSection
                 revision={configuration.data.revision}
                 initial={config.database as DatabaseConfig}
-                directDb={config.services.directDb}
+                savedHeadroom={configuration.data.connectionBudget?.headroom}
+                services={config.services}
+                pooler={config.pooler}
+                realtime={config.realtime}
                 onSave={save}
                 onRotate={() => setRotateOpen(true)}
               />
@@ -422,9 +444,9 @@ export function ConfigurationPage() {
               />
             )}
             {section === "network" && (
-              <NetworkSection
+              <NetworkSection cluster={cluster}
                 revision={configuration.data.revision}
-                initial={config.network}
+                initial={cluster ? { ...config.network, studioPort: config.services.studio ? studioPort : 0 } : config.network}
                 siteURL={config.general.siteUrl}
                 onSave={save}
                 onUploadTLS={(input) => uploadTLS.mutate(input)}
@@ -432,7 +454,7 @@ export function ConfigurationPage() {
               />
             )}
             {section === "secrets" && (
-              <SecretsSection
+              <SecretsSection projectName={binding?.id === projectId ? binding.name : undefined}
                 projectId={projectId}
                 projectUrl={
                   configuration.data.projectUrl ??
@@ -454,8 +476,7 @@ export function ConfigurationPage() {
                   Apply configuration changes?
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  Only the dirty fields in{" "}
-                  {pending && sectionLabel(pending.section)} will be sent.
+                  Review changes to {pending && sectionLabel(pending.section)} before applying them.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               {pending && (
@@ -491,9 +512,12 @@ export function ConfigurationPage() {
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep editing</AlertDialogCancel>
                 <AlertDialogAction
-                  onClick={() => pending && update.mutate(pending)}
+                  disabled={update.isPending} onClick={(event) => {
+                  if (projectId.startsWith("ha.k3s-")) event.preventDefault()
+                  if (pending) update.mutate(pending)
+                }}
                 >
-                  Confirm and apply
+                  {update.isPending ? "Applying…" : "Confirm and apply"}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>

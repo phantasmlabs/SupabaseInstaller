@@ -9,7 +9,7 @@ WITH events AS (
   WHERE created_at >= CURRENT_TIMESTAMP - INTERVAL '30 days'
     AND payload->>'action' IN ('login', 'identity_linked', 'identity_unlinked')
     AND payload->'traits'->>'provider' IN
-        ('custom:wechat', 'custom:weibo', 'custom:alipay', 'custom:taobao')
+        ('custom:wechat', 'custom:weibo', 'custom:alipay', 'custom:taobao', 'custom:douyin', 'custom:tiktok')
 )
 SELECT (created_at AT TIME ZONE 'UTC')::date AS day_utc,
        provider,

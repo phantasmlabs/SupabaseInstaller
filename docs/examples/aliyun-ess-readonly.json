@@ -1,0 +1,16 @@
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ess:DescribeScalingGroups",
+        "ess:DescribeScalingConfigurations",
+        "ess:DescribeScalingRules",
+        "ess:DescribeScalingInstances",
+        "ess:DescribeScalingActivities"
+      ],
+      "Resource": "acs:ess:cn-wulanchabu:*:scalinggroup/*"
+    }
+  ]
+}

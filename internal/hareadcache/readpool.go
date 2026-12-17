@@ -11,8 +11,10 @@ import (
 // readController adjusts actual permits in the existing FIFO. Counters and
 // limits are protected by lane.mu. This does not resize PostgreSQL max_connections.
 type readController struct {
+	adaptive           bool
 	floor, start       int
 	healthy, congested int
+	severe             int
 }
 
 // Sample headers, not time spent in our own queue. Demand grows concurrency
@@ -33,12 +35,32 @@ func (d *readController) adjust(g *lane, now time.Time, elapsed time.Duration, o
 	if now.Before(g.nextSample) {
 		return
 	}
+	if d.adaptive {
+		// Bound new queue admissions during hard outages. Existing waiters
+		// keep their FIFO position. Reopen on a healthy window before
+		// increasing permits to avoid a flood of probes.
+		if g.busy >= 4 && g.busy*2 >= g.samples {
+			// A WAL catch-up burst can saturate a single window. Reduce
+			// permits immediately but only shed queued arrivals if sustained.
+			d.severe++
+			g.shedding = d.severe >= 2
+		} else {
+			d.severe = 0
+			if g.busy == 0 && g.slow*10 < g.samples {
+				g.shedding = false
+			}
+		}
+	}
 	switch {
 	case g.busy >= 2 && g.busy*20 >= g.samples || g.samples >= 8 && g.slow*4 >= g.samples:
 		d.healthy = 0
 		d.congested++
 		if d.congested >= 2 || g.busy >= 4 && g.busy*2 >= g.samples {
-			g.Limit = max(d.floor, g.Limit-max(1, g.Limit/8))
+			step := max(1, g.Limit/8)
+			if g.shedding || d.severe > 0 {
+				step = max(1, g.Limit/2)
+			}
+			g.Limit = max(d.floor, g.Limit-step)
 		}
 	case g.busy == 0 && g.slow*10 < g.samples:
 		d.congested = 0
@@ -46,7 +68,11 @@ func (d *readController) adjust(g *lane, now time.Time, elapsed time.Duration, o
 		if d.healthy >= 2 {
 			switch {
 			case g.Waiting > 0:
-				g.Limit = min(g.max, g.Limit+min(2, g.Waiting))
+				step := 2
+				if d.adaptive {
+					step = max(step, g.Limit/4)
+				}
+				g.Limit = min(g.max, g.Limit+min(step, g.Waiting))
 			case g.Limit < d.start:
 				g.Limit++
 			case g.Limit > d.start && g.Active < g.Limit/2:
@@ -132,6 +158,10 @@ func (c *Proxy) EnableReadPool(origins string) error {
 	g.Limit = min(g.max, 24)
 	g.capacity = 640
 	g.dynamic = &readController{floor: max(1, g.Limit*2/3), start: g.Limit}
+	if c.p6 {
+		g.dynamic.adaptive = true
+		g.dynamic.floor = max(1, g.Limit/3)
+	}
 	c.pool = p
 	c.transport = &limitedTransport{c.limits, p}
 	return nil

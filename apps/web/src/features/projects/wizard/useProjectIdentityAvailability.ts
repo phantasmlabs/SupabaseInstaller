@@ -75,13 +75,17 @@ export function useProjectIdentityAvailability(
   const nameValid = isValidName(normalizedName)
   const slugValid = isValidSlug(slug)
   const projectsResolved = projects !== undefined
-  const projectSignature = projects === undefined
-    ? undefined
-    : JSON.stringify(projects.map((project) => [normalize(project.name), normalize(project.slug)]))
-  const existingProjects = useMemo(
-    () => projectSignature ? JSON.parse(projectSignature) as Array<[string, string]> : [],
-    [projectSignature],
-  )
+  const existing = useMemo(() => {
+    const names = new Set<string>()
+    const slugs = new Set<string>()
+    for (const project of projects ?? []) {
+      names.add(normalize(project.name))
+      slugs.add(normalize(project.slug))
+    }
+    return { names, slugs }
+  }, [projects])
+  const nameConflict = existing.names.has(normalizedName)
+  const slugConflict = existing.slugs.has(normalizedSlug)
   const [availability, setAvailability] = useState(() =>
     initialAvailability(nameValid, slugValid, error),
   )
@@ -113,12 +117,12 @@ export function useProjectIdentityAvailability(
       const next: ProjectIdentityAvailability = {
         name: !nameValid
           ? idle
-          : existingProjects.some(([projectName]) => projectName === normalizedName)
+          : nameConflict
             ? { status: 'conflict', message: `A server named “${trimmedName}” already exists` }
             : { status: 'available', message: 'Server name is available' },
         slug: !slugValid
           ? idle
-          : existingProjects.some(([, projectSlug]) => projectSlug === normalizedSlug)
+          : slugConflict
             ? { status: 'conflict', message: `The slug “${normalizedSlug}” is already in use` }
             : { status: 'available', message: 'Server slug is available' },
       }
@@ -126,7 +130,7 @@ export function useProjectIdentityAvailability(
     }, debounceMs)
 
     return () => window.clearTimeout(timer)
-  }, [error, existingProjects, nameValid, normalizedName, normalizedSlug, projectsResolved, slugValid, trimmedName])
+  }, [error, nameConflict, nameValid, normalizedSlug, projectsResolved, slugConflict, slugValid, trimmedName])
 
   return availability
 }

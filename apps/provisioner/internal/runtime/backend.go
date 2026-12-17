@@ -53,6 +53,7 @@ var testTemplateSourceFactory func(*projectfs.Root) templateSource
 type Backend struct {
 	projectFS                   *projectfs.Root
 	runner                      LifecycleRunner
+	bindRuntime                 func(slug string) (projectRuntime, error)
 	inspector                   HealthInspector
 	proxy                       proxy.Client
 	acceptanceInspectorFailOnce atomic.Bool
@@ -96,6 +97,7 @@ func NewBackend(projectFS *projectfs.Root, runner LifecycleRunner, inspector Hea
 		}
 	}
 	backend := &Backend{projectFS: projectFS, runner: runner, inspector: inspector, proxy: proxyClient, functions: NewFunctionService(projectFS, runner), templates: templates}
+	backend.bindRuntime = backend.bindComposeRuntime
 	if testTemplateSourceFactory != nil {
 		backend.provisionerImageRef = "supabase-provisioner:test"
 	}
@@ -302,35 +304,19 @@ func (backend *Backend) Lifecycle(ctx context.Context, request contracts.Lifecyc
 		return err
 	}
 	defer release()
-	runtime, err := backend.projectFS.CurrentRuntimeFiles(request.Slug)
+	project, err := backend.bindRuntime(request.Slug)
 	if err != nil {
 		return err
 	}
-	project := compose.ProjectRef{Slug: request.Slug, Dir: runtime.ProjectDir, ComposeFile: runtime.ComposeFile, EnvFile: runtime.EnvFile}
 	switch request.Action {
 	case contracts.LifecycleStart:
-		if err := backend.runner.UpDatabase(ctx, project); err != nil {
-			return err
-		}
-		if err := backend.runner.VerifyDatabaseBootstrap(ctx, project); err != nil {
-			return err
-		}
-		if err := backend.runner.SynchronizeDatabaseRolePasswords(ctx, project); err != nil {
-			return err
-		}
-		return backend.runner.UpServices(ctx, project, "auth", "auth-templates", "rest", "meta", "studio", "api-gw")
+		return project.Start(ctx)
 	case contracts.LifecycleStop:
-		return backend.runner.Stop(ctx, project)
+		return project.Stop(ctx)
 	case contracts.LifecycleRestart:
-		if err := backend.runner.Restart(ctx, project); err != nil {
-			return err
-		}
-		// Compose restart only affects containers that already exist. Ensure the
-		// auth template helper is recreated when an older runtime or manual
-		// cleanup removed it.
-		return backend.runner.UpServices(ctx, project, "auth-templates")
+		return project.Restart(ctx)
 	case contracts.LifecycleDeleteRuntime:
-		return backend.runner.DownRuntime(ctx, project)
+		return project.DownRuntime(ctx)
 	case contracts.LifecycleDeleteData:
 		if err := backend.projectFS.CheckReconcileProjectPath(request.Slug); err != nil {
 			return err
@@ -357,16 +343,16 @@ func (backend *Backend) Lifecycle(ctx context.Context, request contracts.Lifecyc
 		if metadata.ProjectID != "" && request.ProjectID != metadata.ProjectID {
 			return fmt.Errorf("server identity does not match deletion request")
 		}
-		if err := backend.runner.DownRuntime(ctx, project); err != nil {
+		if err := project.DownRuntime(ctx); err != nil {
 			return err
 		}
 		if err := backend.proxy.Remove(ctx, request.Slug); err != nil {
 			return fmt.Errorf("remove managed nginx site: %w", err)
 		}
-		// Down preserves volumes. Release the matching installed volume only
+		// DownRuntime preserves data. Release the matching database configuration only
 		// for confirmed data deletion, so the slug can be safely reused.
 		if metadata.Revision > 0 && metadata.ProjectID != "" && metadata.Slug == request.Slug {
-			if err := backend.runner.DeleteDatabaseConfig(ctx, project, metadata.ProjectID); err != nil {
+			if err := project.DeleteDatabaseConfig(ctx, metadata.ProjectID); err != nil {
 				return err
 			}
 		}

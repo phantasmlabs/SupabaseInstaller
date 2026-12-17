@@ -162,7 +162,8 @@ export interface AuthUser {
   phone: string;
   created_at: string;
   user_metadata: Record<string, unknown>;
-  identities: { provider: string }[];
+  last_sign_in_at?: string;
+  identities: { provider: string; created_at?: string; last_sign_in_at?: string }[];
 }
 export interface OAuthApp {
   client_id: string;
@@ -212,7 +213,30 @@ export interface FunctionSummary {
   current?: FunctionRelease
   previous?: FunctionRelease
 }
+export interface ServiceCapacity {
+  pool: number;
+  replicas: number;
+  surge: number;
+  cpuMillis: number;
+  memoryMiB: number;
+}
+
+export interface ProjectCapacity {
+  rest: ServiceCapacity;
+  auth: ServiceCapacity;
+  storage: ServiceCapacity;
+  functions: ServiceCapacity;
+  supavisor: ServiceCapacity;
+  gateway: ServiceCapacity;
+  operations: number;
+  reconnect: number;
+  otherDirect: number;
+  directClients: number;
+  externalClients: number;
+}
+
 export interface DatabaseConfig {
+  capacity?: ProjectCapacity;
   version: string;
   directPort: boolean;
   directPortNumber: number;
@@ -307,6 +331,7 @@ export interface RedactedFunctionsConfig {
   variables?: RedactedFunctionVariable[];
 }
 export interface RedactedDatabaseConfig {
+  capacity?: ProjectCapacity;
   version: string;
   directPort: boolean;
   directPortNumber: number;
@@ -370,16 +395,28 @@ export type UpdateProjectConfiguration = WithSecret<
   ProjectConfiguration,
   UpdateSecretInput
 >;
+export interface SocialCredentialInput {
+  appId: string;
+  appSecret: string;
+  publicKey?: string;
+  mode?: "publicKey" | "certificate";
+  appCert?: string;
+  platformCert?: string;
+  rootCert?: string;
+}
 export interface CreateProjectRequest {
+  social?: Partial<Record<"wechat" | "weibo" | "alipay" | "taobao" | "douyin" | "tiktok", SocialCredentialInput>>;
   name: string;
   slug: string;
   preset: Preset;
+  deployment?: { mode: "standalone" };
   configuration: CreateProjectConfiguration;
 }
 export interface ProjectDraft extends CreateProjectRequest {}
 
 export interface Project {
   id: string;
+  deployment?: { mode: "standalone" | "ha" };
   name: string;
   slug: string;
   domain: string;

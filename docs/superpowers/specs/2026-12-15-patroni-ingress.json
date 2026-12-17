@@ -1,0 +1,109 @@
+{
+  "lease": {
+    "agentSQL": {
+      "directBackendBlocked": true,
+      "tlsVerified": true,
+      "activePorts": [
+        6401,
+        null,
+        6402,
+        null
+      ]
+    },
+    "scope": "one-engine-synthetic",
+    "fault": "lease",
+    "privilegedMembership": false,
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 6614
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:154: independent mTLS witness pid=247 watching postmaster pid=56",
+      "joint_takeover_live_test.go:188: leader lease revoked after both replica pins",
+      "joint_takeover_live_test.go:169: lease loss with writable A: isolation refused, no promotion or writer grant",
+      "Patroni pre_promote approved reservation 7 before timeline 2; one-shot replay refused",
+      "joint_takeover_live_test.go:287: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:289: verified A -> B timeline 2, flush 67660312, one signed admission and C replayed both rows"
+    ],
+    "cleaned": true
+  },
+  "crash": {
+    "agentSQL": {
+      "directBackendBlocked": true,
+      "tlsVerified": true,
+      "activePorts": [
+        6401,
+        null,
+        6402,
+        null
+      ]
+    },
+    "scope": "one-engine-synthetic",
+    "fault": "crash",
+    "privilegedMembership": false,
+    "subscriptions": [
+      {
+        "host": "rt-a",
+        "disconnectedByServer": true,
+        "delivered": 11,
+        "otherUserHidden": true,
+        "gapReconciled": false
+      },
+      {
+        "host": "rt-b",
+        "disconnectedByServer": true,
+        "delivered": 21,
+        "otherUserHidden": true,
+        "gapReconciled": true
+      }
+    ],
+    "handoff": {
+      "exclusiveLease": true,
+      "seedReused": true,
+      "inactivePortsRefused": [
+        4000,
+        4001,
+        4999,
+        5432
+      ],
+      "handoffGapMs": 14882
+    },
+    "afterExpiry": {
+      "allClosed": true
+    },
+    "controller": [
+      "joint_takeover_live_test.go:154: independent mTLS witness pid=248 watching postmaster pid=68",
+      "joint_takeover_live_test.go:184: A stopped with live lease, waiting for natural etcd expiry",
+      "Patroni pre_promote approved reservation 7 before timeline 2; one-shot replay refused",
+      "joint_takeover_live_test.go:287: verified grant expiry while B still owns lease",
+      "joint_takeover_live_test.go:289: verified A -> B timeline 2, flush 67660312, one signed admission and C replayed both rows"
+    ],
+    "cleaned": true
+  }
+}

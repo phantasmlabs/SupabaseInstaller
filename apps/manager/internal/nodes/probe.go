@@ -43,11 +43,14 @@ func (p probe) AvailableContext(ctx context.Context, port int) (bool, error) {
 }
 
 func (s *Service) Resources(ctx context.Context, id string, generation int64) (contracts.HostResources, error) {
-	var result contracts.HostResources
-	if err := (probe{s, id, generation}).get(ctx, nodeidentity.ResourcesPath, &result); err != nil {
+	if generation < 1 || id == "local" || !nodeidentity.ValidName(id) {
+		return contracts.HostResources{}, ErrInvalid
+	}
+	result, err := s.inventory.Resources(ctx, id, generation)
+	if err != nil {
 		return contracts.HostResources{}, err
 	}
-	if result.CollectedAt.IsZero() || result.CPUCores < 1 || result.CPUPercent < 0 || result.CPUPercent > 100 || result.MemoryUsedBytes > result.MemoryTotalBytes || result.DiskUsedBytes > result.DiskTotalBytes {
+	if result.CollectedAt.IsZero() || result.CPUCores < 1 || !(result.CPUPercent >= 0 && result.CPUPercent <= 100) || result.MemoryUsedBytes > result.MemoryTotalBytes || result.DiskUsedBytes > result.DiskTotalBytes {
 		return contracts.HostResources{}, store.ErrNodeUnavailable
 	}
 	return result, nil

@@ -1,0 +1,33 @@
+# Fenced cluster resource only. Never combine with docker-compose.manager-ha.yml.
+services:
+  manager:
+    restart: "no"
+    stop_grace_period: 45s
+    environment:
+      MANAGER_MODE: cluster
+      MANAGER_RELOCATABLE: "1"
+      MANAGER_VOLUME_ID: ${MANAGER_VOLUME_ID:?provide the sealed control volume ID}
+      MANAGER_LISTEN_ADDR: 0.0.0.0:8443
+      SECURE_COOKIES: "true"
+      SSL_CERT_FILE: /run/manager-tls/ca-bundle.crt
+    ports: !override
+      - "${MANAGER_SITE_IP:?private address of this host}:8443:8443"
+    volumes:
+      - type: bind
+        source: /srv/sbi-manager
+        target: /var/lib/supabase-manager
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/sbi-manager/tls
+        target: /run/manager-tls
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, /usr/local/bin/manager, probe-pair]
+      timeout: 5s
+  oauth-gateway:
+    restart: "no"
+  oauth-gateway-b:
+    restart: "no"

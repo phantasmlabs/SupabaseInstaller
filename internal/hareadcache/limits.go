@@ -12,6 +12,7 @@ import (
 // Limits applies independent admission to origin calls. Cache hits and
 // followers of a coalesced miss do not consume origin capacity.
 type Limits struct {
+	resources   *shardResources
 	read, write *lane
 }
 
@@ -39,6 +40,7 @@ type LimitStats struct {
 type lane struct {
 	dynamic  *readController
 	capacity int
+	shedding bool
 	mu       sync.Mutex
 	LimitStats
 	max                 int
@@ -107,7 +109,11 @@ func (g *lane) acquire(ctx context.Context) bool {
 		g.mu.Unlock()
 		return true
 	}
-	if g.Waiting >= max(maxWaiting, g.capacity) {
+	depth := max(maxWaiting, g.capacity)
+	if g.shedding {
+		depth = min(depth, 2*g.Limit)
+	}
+	if g.Waiting >= depth {
 		g.QueueFull++
 		g.Rejected++
 		g.mu.Unlock()

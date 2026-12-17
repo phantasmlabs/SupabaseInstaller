@@ -1,0 +1,98 @@
+{
+  "units": "seconds since docker run of fresh worker",
+  "rounds": [
+    {
+      "round": 1,
+      "times": {
+        "boot": 0.202,
+        "responder": 0.687,
+        "verified": 0.834,
+        "images": 0.923,
+        "agent": 0.963,
+        "containerd": 2.554,
+        "joined": 3.841,
+        "pod": 5.377,
+        "http": 5.418
+      },
+      "archive": 2181120
+    },
+    {
+      "round": 2,
+      "times": {
+        "boot": 0.185,
+        "responder": 0.656,
+        "verified": 0.748,
+        "images": 0.809,
+        "agent": 0.879,
+        "containerd": 2.492,
+        "joined": 3.812,
+        "pod": 5.218,
+        "http": 6.305
+      },
+      "archive": 2181120
+    },
+    {
+      "round": 3,
+      "times": {
+        "boot": 0.157,
+        "responder": 0.606,
+        "verified": 0.7,
+        "images": 0.761,
+        "agent": 0.796,
+        "containerd": 2.679,
+        "joined": 3.562,
+        "pod": 5.001,
+        "http": 6.109
+      },
+      "archive": 2181120
+    },
+    {
+      "round": 1,
+      "rest": true,
+      "times": {
+        "boot": 0.17,
+        "responder": 0.658,
+        "verified": 0.811,
+        "images": 1.891,
+        "agent": 1.932,
+        "containerd": 4.113,
+        "joined": 5.368,
+        "pod": 8.746,
+        "http": 9.81
+      },
+      "archive": 152556544
+    },
+    {
+      "round": 2,
+      "rest": true,
+      "times": {
+        "boot": 0.18,
+        "responder": 0.696,
+        "verified": 0.836,
+        "images": 1.807,
+        "agent": 1.843,
+        "containerd": 3.816,
+        "joined": 5.218,
+        "pod": 8.801,
+        "http": 8.846
+      },
+      "archive": 152556544
+    },
+    {
+      "round": 3,
+      "rest": true,
+      "times": {
+        "boot": 0.19,
+        "responder": 0.641,
+        "verified": 0.73,
+        "images": 1.714,
+        "agent": 1.753,
+        "containerd": 3.957,
+        "joined": 4.914,
+        "pod": 7.677,
+        "http": 8.765
+      },
+      "archive": 152556544
+    }
+  ]
+}

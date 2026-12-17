@@ -52,6 +52,8 @@ func New(db *store.Store, ops *operation.Service, client Client) *Service {
 }
 
 type Overview struct {
+	RestoreCopy                bool                        `json:"restoreCopy,omitempty"`
+	Recovery                   bool                        `json:"recovery,omitempty"`
 	Enabled                    bool                        `json:"enabled"`
 	LocalPointEnabled          bool                        `json:"localPointEnabled"`
 	StorageCoordinationEnabled bool                        `json:"storageCoordinationEnabled"`
@@ -120,7 +122,7 @@ func (s *Service) List(ctx context.Context, id string) (Overview, error) {
 	}
 	endpoint := s.endpoint(binding)
 	reason, features := availability(probe, p, endpoint)
-	overview := Overview{Enabled: reason == "ready", Reason: reason, Jobs: jobs}
+	overview := Overview{RestoreCopy: features.RestoreCopy && p.Deployment.ValidateLocal() == nil, Enabled: reason == "ready", Reason: reason, Jobs: jobs}
 	if features.LocalPoints {
 		storageEnabled, sourceErr := s.db.CheckLocalBackupSource(probe, id, false)
 		overview.LocalPointEnabled = sourceErr == nil
@@ -304,4 +306,23 @@ func (s *Service) run(ctx context.Context, op operation.Operation, resumed bool)
 		}
 	}
 	_ = s.ops.Fail(finish, current.ID, step, errors.New(message))
+}
+
+func (s *Service) RestoreCopy(ctx context.Context, id, backup string) (string, error) {
+	list, e := s.List(ctx, id)
+	if e != nil || !list.RestoreCopy {
+		return "", ErrUnavailable
+	}
+	c, ok := s.client.(interface {
+		RestoreCopy(context.Context, contracts.DatabaseBackupRequest) (string, error)
+	})
+	if !ok {
+		return "", ErrUnavailable
+	}
+	for _, j := range list.Jobs {
+		if b := j.Backup; b != nil && b.ProjectID == id && b.BackupID == backup {
+			return c.RestoreCopy(ctx, b.DatabaseBackupRequest)
+		}
+	}
+	return "", ErrUnavailable
 }

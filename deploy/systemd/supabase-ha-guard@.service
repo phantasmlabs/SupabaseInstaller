@@ -1,0 +1,12 @@
+[Unit]
+Description=Recheck Supabase write lease for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=supabase-guard
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/supabase-ha/ha-guard.py --monitor %i
+TimeoutStartSec=6min

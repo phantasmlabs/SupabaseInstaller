@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Database, ExternalLink, Globe2, ServerCog, ShieldCheck } from 'lucide-react'
+import { Database, ExternalLink, ServerCog, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert } from '@/components/ui/alert'
@@ -32,6 +32,7 @@ export function OverviewPage() {
   // Studio is served from the project's public Domain. Keep the Site URL
   // fallback for legacy records that do not have a Domain yet.
   const studioURL = data.domain ? `https://${data.domain}` : data.siteUrl
+  const cluster = data.deployment?.mode === 'ha'
   const enabledServiceCount = Object.values(data.services).filter(Boolean).length
   return <main className="page project-overview-page" data-density="dashboard">
     <header className="project-overview-header">
@@ -42,23 +43,22 @@ export function OverviewPage() {
           <CopyButton value={studioURL} label="Project URL" />
         </div>
       </div>
-      <LifecycleActions project={data} onSyncOfficialRuntime={() => setSyncOpen(true)} />
+      {!cluster && <LifecycleActions project={data} onSyncOfficialRuntime={() => setSyncOpen(true)} />}
     </header>
     <section className="project-overview-hero" data-testid="project-overview-hero">
       <div className="project-overview-facts">
         <OverviewFact icon={<ShieldCheck />} label="Status" value={humanize(data.health)} detail={humanize(data.status)} />
         <OverviewFact icon={<ServerCog />} label="Compute" value="Self-hosted" detail={`${humanize(data.preset)} stack`} />
-        <OverviewFact icon={<Globe2 />} label="Supabase Studio" value={studioURL} detail={data.services.studio && data.status === 'RUNNING' ? <a href={studioURL} target="_blank" rel="noreferrer">Open Supabase Studio <ExternalLink /></a> : 'Studio unavailable while the project is stopped'} />
-        <OverviewFact icon={<Database />} label="Services" value={`${enabledServiceCount} active services`} detail="Components enabled for this project" />
-        <OverviewFact icon={<ServerCog />} label="Configuration" value={`Revision ${data.configurationRevision ?? 0}`} detail={`${data.slug} · ${humanize(data.preset)} preset`} />
+        <OverviewFact icon={<Database />} label="Primary Database" value={cluster ? 'Cluster' : 'Local Docker host'} detail={data.slug} />
+        <OverviewFact icon={<ServerCog />} label="Configuration" value={`Revision ${data.configurationRevision ?? 0}`} detail={`${enabledServiceCount} active services`} />
       </div>
-      <aside className="project-overview-runtime" aria-label="Runtime summary">
-        <div className="project-overview-runtime-grid" aria-hidden="true" />
-        <div className="project-overview-runtime-card"><span className="project-overview-runtime-icon"><Database /></span><div><strong>Primary Database</strong><p>Local Docker host</p><small>{data.domain} · {humanize(data.health)}</small></div></div>
-      </aside>
     </section>
     <section className="project-overview-services">
-      <div className="project-overview-section-heading"><div><h2>Services</h2><p>Components selected for this runtime.</p></div><span>{enabledServiceCount} active</span></div>
+      <div className="project-overview-section-heading"><div><h2>Services</h2></div>
+        {data.services.studio && data.status === 'RUNNING'
+          ? <a className="inline-flex items-center gap-1 text-primary" href={studioURL} target="_blank" rel="noreferrer">Open Supabase Studio <ExternalLink size={14} /></a>
+          : <span>Studio unavailable</span>}
+      </div>
       <Card data-testid="overview-services-card"><CardHeader className="sr-only"><CardTitle>Services</CardTitle><CardDescription>Components selected for this runtime.</CardDescription></CardHeader><CardContent className="p-0"><ServiceTable services={data.services} /></CardContent></Card>
     </section>
     <AlertDialog open={syncOpen} onOpenChange={setSyncOpen}>

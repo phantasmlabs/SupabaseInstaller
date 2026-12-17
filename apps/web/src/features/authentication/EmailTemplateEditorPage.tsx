@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { BookOpen, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { z } from "zod";
 import { useForm, type Resolver } from "react-hook-form";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -9,13 +10,14 @@ import {
   Toggle,
   useResetOnServerRevision,
 } from "../project/configuration/fields";
-import { mailerTemplateSchema } from "../project/configuration/schema";
+import { mailerTemplateSchema } from "../project/configuration/sharedSchema";
 import { defaultMailerConfiguration } from "../projects/projectSchema";
 import {
   useAuthenticationWorkspace,
   type AuthenticationWorkspaceContext,
 } from "./AuthenticationWorkspace";
 import { emailNotifications, emailTemplates } from "./EmailsPage";
+import { resolveMailer } from "./mailer";
 import type { EmailTemplateConfig, MailerConfig } from "../../api/types";
 
 type TemplateKey =
@@ -43,7 +45,8 @@ export function EmailTemplateEditorPage({
   const workspace = useAuthenticationWorkspace();
   const context = provided ?? workspace;
   const { templateKey: routeKey } = useParams();
-  const info = templateInfo(keyProp ?? routeKey ?? "");
+  const key = keyProp ?? routeKey ?? "";
+  const info = templateInfo(key);
   if (!info)
     return (
       <main className="page">
@@ -54,15 +57,18 @@ export function EmailTemplateEditorPage({
       </main>
     );
   const defaults = defaultMailerConfiguration();
+  const mailer = resolveMailer(context.auth.mailer);
   const initial = info.template
-    ? context.auth.mailer.templates[info.template]
-    : context.auth.mailer.notifications[info.notification!].template;
+    ? mailer.templates[info.template]
+    : mailer.notifications[info.notification!].template;
   const fallback = info.template
     ? defaults.templates[info.template]
     : defaults.notifications[info.notification!].template;
   return (
     <TemplateEditor
+      key={JSON.stringify([context.projectId, key])}
       context={context}
+      serverMailer={mailer}
       info={info}
       initial={initial}
       fallback={fallback}
@@ -70,22 +76,26 @@ export function EmailTemplateEditorPage({
   );
 }
 
+const editorSchema = mailerTemplateSchema.safeExtend({ enabled: z.boolean().optional() });
+
 function TemplateEditor({
   context,
+  serverMailer,
   info,
   initial,
   fallback,
 }: {
   context: AuthenticationWorkspaceContext;
+  serverMailer: MailerConfig;
   info: Info;
   initial: EmailTemplateConfig;
   fallback: EmailTemplateConfig;
 }) {
   const enabled = info.notification
-    ? context.auth.mailer.notifications[info.notification].enabled
+    ? serverMailer.notifications[info.notification].enabled
     : undefined;
   const form = useForm<EmailTemplateConfig & { enabled?: boolean }>({
-    resolver: zodResolver(mailerTemplateSchema) as Resolver<
+    resolver: zodResolver(editorSchema) as Resolver<
       EmailTemplateConfig & { enabled?: boolean }
     >,
     defaultValues: { ...initial, ...(info.notification ? { enabled } : {}) },
@@ -97,8 +107,24 @@ function TemplateEditor({
   );
   const [mode, setMode] = useState<"source" | "preview">("source");
   const body = form.watch("body") ?? "";
+  const sourceForm = useRef<HTMLFormElement>(null);
+  const focusedField = useRef<"subject" | "body">("body");
+  const insertVariable = (variable: string) => {
+    const field = focusedField.current;
+    const value = form.getValues(field);
+    const editor = sourceForm.current?.elements.namedItem(field);
+    const input = editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement
+      ? editor : undefined;
+    const start = input?.selectionStart ?? value.length;
+    const end = input?.selectionEnd ?? start;
+    form.setValue(field, value.slice(0, start) + variable + value.slice(end), {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    input?.setSelectionRange(start + variable.length, start + variable.length);
+  };
   const submit = (value: EmailTemplateConfig & { enabled?: boolean }) => {
-    const mailer = structuredClone(context.auth.mailer);
+    const mailer = structuredClone(serverMailer);
     const template = { subject: value.subject, body: value.body };
     if (info.template) mailer.templates[info.template] = template;
     else {
@@ -113,7 +139,13 @@ function TemplateEditor({
           ? { templates: { [info.template]: form.formState.dirtyFields } }
           : {
               notifications: {
-                [info.notification!]: form.formState.dirtyFields,
+                [info.notification!]: {
+                  enabled: form.formState.dirtyFields.enabled,
+                  template: {
+                    subject: form.formState.dirtyFields.subject,
+                    body: form.formState.dirtyFields.body,
+                  },
+                },
               },
             },
       },
@@ -186,13 +218,14 @@ function TemplateEditor({
         <h2>{info.notification ? "Content" : "Template"}</h2>
         <form
           id="email-template-form"
+          ref={sourceForm}
           className="auth-settings-card"
           onSubmit={form.handleSubmit(submit)}
         >
           <div className="border-b border-border p-7">
             <label className="grid gap-2 text-sm font-medium">
               Subject
-              <Input aria-label="Subject" {...form.register("subject")} />
+              <Input aria-label="Subject" {...form.register("subject")} onFocus={() => { focusedField.current = "subject"; }} />
             </label>
             {form.formState.errors.subject && (
               <p className="mt-2 text-sm text-destructive">
@@ -243,6 +276,7 @@ function TemplateEditor({
                   aria-label="HTML body"
                   spellCheck={false}
                   {...form.register("body")}
+                  onFocus={() => { focusedField.current = "body"; }}
                 />
               </div>
             )}
@@ -269,13 +303,7 @@ function TemplateEditor({
                   <button
                     type="button"
                     key={variable}
-                    onClick={() =>
-                      form.setValue(
-                        "body",
-                        `${body}${body ? "\n" : ""}${variable}`,
-                        { shouldDirty: true },
-                      )
-                    }
+                    onClick={() => insertVariable(variable)}
                   >
                     {variable}
                   </button>
@@ -289,10 +317,10 @@ function TemplateEditor({
               variant="outline"
               onClick={() => {
                 setMode("source");
-                form.reset({
-                  ...fallback,
-                  ...(info.notification ? { enabled: false } : {}),
-                });
+                form.reset(
+                  { ...fallback, ...(info.notification ? { enabled: form.getValues("enabled") } : {}) },
+                  { keepDefaultValues: true },
+                );
               }}
             >
               Reset template

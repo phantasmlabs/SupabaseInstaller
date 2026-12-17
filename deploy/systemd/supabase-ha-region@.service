@@ -1,0 +1,12 @@
+[Unit]
+Description=Recheck regional write authority and ingress for %i
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HA_SITE_CONFIG=/etc/supabase-ha-site/%i.json
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/supabase-ha/ha-site.py --monitor
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=true

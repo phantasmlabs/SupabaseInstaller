@@ -19,15 +19,18 @@ import (
 // Separate bounded read-only lanes for the opt-in, fixed commerce projection.
 // Never accept a SQL expression, column name, or host from a request.
 type orderReplica struct {
+	pipe                             *orderPipe
 	pool                             *pgxpool.Pool
 	inflight, until                  atomic.Int64
 	calls, failures, waitUS, queryUS atomic.Uint64
 }
 type orderReplicas struct {
-	nodes    []*orderReplica
-	turn     atomic.Uint64
-	slots    chan struct{}
-	rejected atomic.Uint64
+	admission    *lane
+	nodes        []*orderReplica
+	turn         atomic.Uint64
+	slots        chan struct{}
+	rejected     atomic.Uint64
+	primaryReads atomic.Uint64
 }
 
 func (c *Proxy) EnableOrderReplicas(ctx context.Context, dsns string) error {
@@ -60,7 +63,10 @@ func (c *Proxy) EnableOrderReplicas(ctx context.Context, dsns string) error {
 		cc.ConnectTimeout = time.Second
 		cc.DefaultQueryExecMode = pgx.QueryExecModeExec
 		cfg.MinConns = 0
-		cfg.MaxConns = 2
+		cfg.MaxConns = orderSessions
+		if c.p6 {
+			cfg.AfterConnect = prepareOrders
+		}
 		cfg.MaxConnLifetime = 15 * time.Minute
 		configs = append(configs, cfg)
 	}
@@ -78,19 +84,35 @@ func (c *Proxy) EnableOrderReplicas(ctx context.Context, dsns string) error {
 		}
 		r.nodes = append(r.nodes, &orderReplica{pool: pool})
 	}
+	if c.p6 {
+		for _, n := range r.nodes {
+			n.startPipe(ctx)
+		}
+	}
 	c.replicas = r
 	return nil
 }
 func (c *Proxy) CloseOrderReplicas() {
 	for _, n := range c.replicas.nodes {
+		if n.pipe != nil {
+			n.pipe.cancel()
+			n.pipe.workers.Wait()
+		}
 		n.pool.Close()
 	}
 }
 
 func (r *orderReplicas) stats() map[string]any {
-	m := map[string]any{"rejected": r.rejected.Load(), "pending": len(r.slots)}
+	m := map[string]any{"primary_reads": r.primaryReads.Load(), "rejected": r.rejected.Load(), "pending": len(r.slots)}
 	for i, n := range r.nodes {
-		m[fmt.Sprint(i)] = map[string]any{"active": n.inflight.Load(), "calls": n.calls.Load(), "failed": n.failures.Load(), "wait_us": n.waitUS.Load(), "query_us": n.queryUS.Load(), "cooldown": n.until.Load() > time.Now().UnixNano()}
+		stats := map[string]any{"active": n.inflight.Load(), "calls": n.calls.Load(), "failed": n.failures.Load(), "wait_us": n.waitUS.Load(), "query_us": n.queryUS.Load(), "cooldown": n.until.Load() > time.Now().UnixNano()}
+		if p := n.pipe; p != nil {
+			stats["flushes"] = p.flushes.Load()
+			stats["pipelined"] = p.pipelined.Load()
+			stats["expired"] = p.expired.Load()
+			stats["sessions"] = orderSessions
+		}
+		m[fmt.Sprint(i)] = stats
 	}
 	return m
 }
@@ -116,6 +138,9 @@ func (n *orderReplica) fetch(ctx context.Context, sub, claims string) ([]byte, e
 	n.inflight.Add(1)
 	defer n.inflight.Add(-1)
 	n.calls.Add(1)
+	if n.pipe != nil {
+		return n.pipe.read(ctx, sub, claims)
+	}
 	start := time.Now()
 	conn, err := n.pool.Acquire(ctx)
 	n.waitUS.Add(uint64(time.Since(start).Microseconds()))
@@ -137,7 +162,7 @@ func (n *orderReplica) fetch(ctx context.Context, sub, claims string) ([]byte, e
 	return data, err
 }
 
-func (r *orderReplicas) read(ctx context.Context, sub, auth string) ([]byte, bool) {
+func (r *orderReplicas) read(ctx context.Context, sub, auth string, fallback func(context.Context) ([]byte, bool)) ([]byte, bool) {
 	select {
 	case r.slots <- struct{}{}:
 		defer func() { <-r.slots }()
@@ -155,10 +180,23 @@ func (r *orderReplicas) read(ctx context.Context, sub, auth string) ([]byte, boo
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
+	// Retain the outer hard bound on all pending readers, including those
+	// queued here. The same one-second deadline covers admission and SQL.
+	if g := r.admission; g != nil {
+		if !g.acquire(ctx) {
+			r.rejected.Add(1)
+			return nil, false
+		}
+		defer g.returnOrderPermit()
+	}
 	var skip *orderReplica
 	for attempt := 0; attempt < 3; {
 		n := r.pick(skip)
 		if n == nil {
+			if fallback != nil && ctx.Err() == nil && r.pick(nil) == nil {
+				r.primaryReads.Add(1)
+				return fallback(ctx)
+			}
 			// Backpressure during a brief WAL replay spike. No connection is held.
 			select {
 			case <-ctx.Done():
@@ -173,6 +211,11 @@ func (r *orderReplicas) read(ctx context.Context, sub, auth string) ([]byte, boo
 		if err == nil {
 			return data, true
 		}
+		if err == errOrderCooling {
+			skip = n
+			attempt--
+			continue
+		}
 		n.failures.Add(1)
 		var dbErr *pgconn.PgError
 		if ctx.Err() != nil || (errors.As(err, &dbErr) && dbErr.Code != "PT503" && dbErr.Code != "40001" && dbErr.Code != "57P01") {
@@ -181,9 +224,17 @@ func (r *orderReplicas) read(ctx context.Context, sub, auth string) ([]byte, boo
 		pause := 200 * time.Millisecond
 		if dbErr != nil && dbErr.Code == "PT503" {
 			pause = 20 * time.Millisecond
+			if n.pipe != nil {
+				// Avoid sending an entire pipeline back into the same WAL gap.
+				pause *= time.Duration(attempt + 1)
+			}
 		}
 		n.until.Store(time.Now().Add(pause).UnixNano())
 		skip = n
+		if attempt == 3 && fallback != nil && ctx.Err() == nil {
+			r.primaryReads.Add(1)
+			return fallback(ctx)
+		}
 	}
 	return nil, false
 }

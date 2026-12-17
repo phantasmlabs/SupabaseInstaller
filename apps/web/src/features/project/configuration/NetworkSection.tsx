@@ -48,6 +48,7 @@ function deriveManagedTLSPaths(certificateName: string, siteURL: string) {
 }
 
 export function NetworkSection({
+  cluster,
   initial,
   revision,
   siteURL,
@@ -55,6 +56,7 @@ export function NetworkSection({
   onUploadTLS,
   tlsUploading = false,
 }: {
+  cluster?: boolean;
   initial: NetworkConfig;
   revision: number;
   siteURL: string;
@@ -154,7 +156,7 @@ export function NetworkSection({
               {network.httpsMode === "caddy" && <Alert className="mt-2">This project uses legacy Caddy. Configure an external reverse proxy first, then select External reverse proxy and save to migrate safely.</Alert>}
             </div>
             <ReadOnlyField label="API port" value={String(network.apiPort || "Manager allocated")} />
-            <ReadOnlyField label="Studio port" value={String(network.studioPort || "Manager allocated")} />
+            <ReadOnlyField label="Studio port" value={String(network.studioPort || (cluster ? "Disabled" : "Manager allocated"))} />
             <ReadOnlyField label="Direct database port" value={String(network.directDatabasePort || "Disabled")} />
             <ReadOnlyField label="Pooler port" value={String(network.poolerPort || "Manager allocated")} />
           </div>
@@ -164,9 +166,9 @@ export function NetworkSection({
 
       <SectionCard
         title="TLS certificate"
-        description="Choose the certificate pair used by the managed external Nginx site. Certificate files are optional when the pair has already been placed on the host."
+        description={cluster ? "Upload a matching PEM pair to serve the local API over HTTPS on 127.0.0.1:18443." : "Choose the certificate pair used by the managed external Nginx site. Certificate files are optional when the pair has already been placed on the host."}
       >
-        <div className="space-y-5">
+        <fieldset className="space-y-5">
           <Field>
             <FieldLabel htmlFor="tls-certificate-name">Certificate name</FieldLabel>
             <Input
@@ -181,7 +183,7 @@ export function NetworkSection({
               Use lowercase letters, digits, and hyphens. A name that already ends with the base-domain label is used as-is.
             </FieldDescription>
           </Field>
-          {resolvedTLSPaths && (
+          {!cluster && resolvedTLSPaths && (
             <p className="text-sm text-muted-foreground">
               Nginx will use <code>{resolvedTLSPaths.certificateFile}</code> and{" "}
               <code>{resolvedTLSPaths.privateKeyFile}</code>.
@@ -196,7 +198,7 @@ export function NetworkSection({
                 accept=".pem,.crt,application/x-pem-file"
                 onChange={(event) => setCertificate(event.target.files?.[0])}
               />
-              <FieldDescription>Optional. Upload with its matching private key to replace the host files.</FieldDescription>
+              <FieldDescription>{cluster ? "Upload with its matching private key." : "Optional. Upload with its matching private key to replace the host files."}</FieldDescription>
             </Field>
             <Field>
               <FieldLabel htmlFor="settings-tls-private-key">Private key (.key or .pem)</FieldLabel>
@@ -206,7 +208,7 @@ export function NetworkSection({
                 accept=".key,.pem,application/x-pem-file"
                 onChange={(event) => setPrivateKey(event.target.files?.[0])}
               />
-              <FieldDescription>Optional. Upload with the certificate; never returned after saving.</FieldDescription>
+              <FieldDescription>{cluster ? "Never returned after saving." : "Optional. Upload with the certificate; never returned after saving."}</FieldDescription>
             </Field>
           </div>
           {managedTLS ? (
@@ -215,14 +217,14 @@ export function NetworkSection({
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">
-              No project certificate is configured. The host default is used until you upload a replacement.
+              {cluster ? "No project certificate is configured." : "No project certificate is configured. The host default is used until you upload a replacement."}
             </p>
           )}
           <div className="flex justify-end">
             <Button
               type="button"
               disabled={
-                tlsUploading ||
+                (cluster && (!certificate || !privateKey)) || tlsUploading ||
                 network.httpsMode !== "external" ||
                 certificateName.trim() === "" ||
                 hasIncompleteTLSUpload
@@ -234,7 +236,7 @@ export function NetworkSection({
               Save TLS settings
             </Button>
           </div>
-        </div>
+        </fieldset>
       </SectionCard>
     </div>
   );

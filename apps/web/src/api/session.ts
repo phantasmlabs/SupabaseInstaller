@@ -1,10 +1,20 @@
-import { queryOptions } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { apiFetch, setCSRFToken } from './client'
 
 export interface SessionResponse {
   username: string
   mustChangePassword: boolean
   csrfToken: string
+  haPreflight?: boolean
+  elastic?: boolean
+  compute?: boolean
+  k3sSocial?: { studioPort?: string; storage?: string; cluster?: string; id: string; namespace: string; name: string; api: string; site: string }
+}
+
+// AuthenticatedShell owns the request. Observing the cached capability
+// should not rotate CSRF tokens or probe cluster routes on standalone.
+export function useHAPreflight() {
+  return useQuery({ ...sessionQueryOptions(), enabled: false }).data?.haPreflight === true
 }
 
 /** The sole session query definition; every observer shares CSRF synchronization. */

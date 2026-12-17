@@ -1,0 +1,176 @@
+[
+  [
+    {
+      "stage": "started",
+      "role": "a",
+      "cpu": 2,
+      "MiB": 4096
+    },
+    {
+      "stage": "started",
+      "role": "b",
+      "cpu": 2,
+      "MiB": 2048
+    },
+    {
+      "stage": "started",
+      "role": "w",
+      "cpu": 1,
+      "MiB": 1024
+    },
+    {
+      "stage": "synchronous",
+      "orders": 100
+    },
+    {
+      "stage": "started",
+      "role": "c",
+      "cpu": 2,
+      "MiB": 4096
+    },
+    {
+      "stage": "scale-out",
+      "seconds": 4.67
+    },
+    {
+      "stage": "peak-before-release",
+      "role": "c",
+      "bytes": 158035968
+    },
+    {
+      "stage": "scale-in"
+    },
+    {
+      "stage": "peak-before-fault",
+      "role": "a",
+      "bytes": 1449394176
+    },
+    {
+      "stage": "peak-before-fault",
+      "role": "b",
+      "bytes": 1291595776
+    },
+    {
+      "stage": "peak-before-fault",
+      "role": "w",
+      "bytes": 180146176
+    },
+    {
+      "stage": "primary-killed"
+    },
+    {
+      "stage": "promoted",
+      "seconds": 20.94,
+      "orders": 102
+    },
+    {
+      "stage": "memory",
+      "role": "b",
+      "peak": 1301315584
+    },
+    {
+      "stage": "memory",
+      "role": "w",
+      "peak": 182333440
+    }
+  ],
+  [
+    {
+      "stage": "started",
+      "role": "a",
+      "cpu": 2,
+      "MiB": 4096
+    },
+    {
+      "stage": "started",
+      "role": "b",
+      "cpu": 2,
+      "MiB": 2048
+    },
+    {
+      "stage": "started",
+      "role": "w",
+      "cpu": 1,
+      "MiB": 1024
+    },
+    {
+      "stage": "synchronous",
+      "orders": 100
+    },
+    {
+      "stage": "started",
+      "role": "c",
+      "cpu": 2,
+      "MiB": 4096
+    },
+    {
+      "stage": "scale-out",
+      "via": "a",
+      "seconds": 5.02
+    },
+    {
+      "stage": "peak-before-release",
+      "role": "c",
+      "bytes": 158126080
+    },
+    {
+      "stage": "scale-in",
+      "via": "a",
+      "seconds": 5.57
+    },
+    {
+      "stage": "peak-before-fault",
+      "role": "a",
+      "bytes": 1468502016
+    },
+    {
+      "stage": "peak-before-fault",
+      "role": "b",
+      "bytes": 1291042816
+    },
+    {
+      "stage": "peak-before-fault",
+      "role": "w",
+      "bytes": 177012736
+    },
+    {
+      "stage": "primary-killed"
+    },
+    {
+      "stage": "promoted",
+      "seconds": 18.54,
+      "orders": 102
+    },
+    {
+      "stage": "started",
+      "role": "c",
+      "cpu": 2,
+      "MiB": 4096
+    },
+    {
+      "stage": "scale-out",
+      "via": "b",
+      "seconds": 4.56
+    },
+    {
+      "stage": "peak-before-release",
+      "role": "c",
+      "bytes": 162189312
+    },
+    {
+      "stage": "scale-in",
+      "via": "b",
+      "seconds": 6.77
+    },
+    {
+      "stage": "memory",
+      "role": "b",
+      "peak": 1520414720
+    },
+    {
+      "stage": "memory",
+      "role": "w",
+      "peak": 177012736
+    }
+  ]
+]

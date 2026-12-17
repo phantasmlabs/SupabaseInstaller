@@ -1,0 +1,780 @@
+{
+  "seat": {
+    "cleaned": true,
+    "scope": "single-engine-arm64-lab",
+    "observations": [
+      {
+        "event": "three etcd members available"
+      },
+      {
+        "event": "one Supabase bootstrap completed"
+      },
+      {
+        "event": "Patroni adopted the seeded cluster"
+      },
+      {
+        "event": "independent physical replicas streaming"
+      },
+      {
+        "event": "two write routes healthy"
+      },
+      {
+        "event": "GoTrue migrated auth schema and issued both tokens"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000020000000000000004",
+        "bootstrapIdentity": true,
+        "confirmedRows": 1,
+        "etcdLeaderKey": "pg-a",
+        "event": "initial primary and both routes",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          1
+        ],
+        "replicas": [
+          "pg-b",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [],
+        "timeline": 2,
+        "writer": "pg-a"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000020000000000000005",
+        "bootstrapIdentity": true,
+        "confirmedRows": 2,
+        "etcdLeaderKey": "pg-a",
+        "event": "API restored without promotion",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          2
+        ],
+        "replicas": [
+          "pg-b",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-c"
+        ],
+        "timeline": 2,
+        "writer": "pg-a"
+      },
+      {
+        "elapsedMs": 43174,
+        "event": "seat A unavailable through confirmed write and JWT reads",
+        "stopped": [
+          "pg-a",
+          "dcs-a",
+          "writer-a"
+        ],
+        "successor": "pg-b"
+      },
+      {
+        "activeSlots": 1,
+        "archivedWAL": "000000030000000000000006",
+        "bootstrapIdentity": true,
+        "confirmedRows": 3,
+        "etcdLeaderKey": "pg-b",
+        "event": "both routes after seat loss",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          3
+        ],
+        "replicas": [
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-c"
+        ],
+        "timeline": 3,
+        "writer": "pg-b"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000030000000000000008",
+        "bootstrapIdentity": true,
+        "confirmedRows": 3,
+        "etcdLeaderKey": "pg-b",
+        "event": "fresh clone returned in standby role",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [],
+        "replicas": [
+          "pg-a",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-c"
+        ],
+        "timeline": 3,
+        "writer": "pg-b"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000030000000000000009",
+        "bootstrapIdentity": true,
+        "confirmedRows": 4,
+        "etcdLeaderKey": "pg-b",
+        "event": "recovered seat follows successor",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          4
+        ],
+        "replicas": [
+          "pg-a",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-a",
+          "pg-c"
+        ],
+        "timeline": 3,
+        "writer": "pg-b"
+      }
+    ],
+    "writes": [
+      {
+        "elapsedMs": 39,
+        "id": 1,
+        "path": "writer-a",
+        "stage": "before API interruption"
+      },
+      {
+        "elapsedMs": 171,
+        "id": 2,
+        "path": "writer-b",
+        "stage": "during API interruption"
+      },
+      {
+        "elapsedMs": 39,
+        "id": 3,
+        "path": "writer-b",
+        "stage": "full seat unavailable"
+      },
+      {
+        "elapsedMs": 481,
+        "id": 4,
+        "path": "writer-a",
+        "stage": "restored route"
+      }
+    ]
+  },
+  "partition": {
+    "cleaned": true,
+    "scope": "single-engine-arm64-lab",
+    "observations": [
+      {
+        "event": "three etcd members available"
+      },
+      {
+        "event": "one Supabase bootstrap completed"
+      },
+      {
+        "event": "Patroni adopted the seeded cluster"
+      },
+      {
+        "event": "independent physical replicas streaming"
+      },
+      {
+        "event": "two write routes healthy"
+      },
+      {
+        "event": "GoTrue migrated auth schema and issued both tokens"
+      },
+      {
+        "confirmedID": 3,
+        "event": "asynchronous commit with both standbys paused"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000020000000000000004",
+        "bootstrapIdentity": true,
+        "confirmedRows": 3,
+        "etcdLeaderKey": "pg-a",
+        "event": "async bootstrap",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          1,
+          2,
+          3
+        ],
+        "replicas": [
+          "pg-b",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [],
+        "timeline": 2,
+        "writer": "pg-a"
+      },
+      {
+        "ackAfterUnpauseMs": 171,
+        "confirmedID": 6,
+        "event": "strict synchronous commit waiting in SyncRep",
+        "waitingObservedMs": 108
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000020000000000000005",
+        "bootstrapIdentity": true,
+        "confirmedRows": 6,
+        "etcdLeaderKey": "pg-a",
+        "event": "strict synchronous before maintenance",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          4,
+          5,
+          6
+        ],
+        "replicas": [
+          "pg-b",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-b"
+        ],
+        "timeline": 2,
+        "writer": "pg-a"
+      },
+      {
+        "attempts": 1,
+        "current": "pg-c",
+        "event": "planned switch observed",
+        "newWriteMs": 44365,
+        "oldConnectionClosed": true,
+        "previous": "pg-a",
+        "replyReceived": false,
+        "slotSyncedBefore": true
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000030000000000000007",
+        "bootstrapIdentity": true,
+        "confirmedRows": 7,
+        "etcdLeaderKey": "pg-c",
+        "event": "old primary rejoined as standby",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          7
+        ],
+        "replicas": [
+          "pg-a",
+          "pg-b"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-b"
+        ],
+        "timeline": 3,
+        "writer": "pg-c"
+      },
+      {
+        "authenticatedGoTrueRead": true,
+        "event": "one write endpoint lost and returned",
+        "multiHostReconnect": true,
+        "sharedServiceName": true,
+        "unchangedLeader": "pg-c"
+      },
+      {
+        "event": "demoted standby retained an unsynchronized local slot",
+        "standby": "pg-a"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "00000003000000000000000A",
+        "bootstrapIdentity": true,
+        "confirmedRows": 8,
+        "etcdLeaderKey": "pg-c",
+        "event": "fresh clone returned in standby role",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          8
+        ],
+        "replicas": [
+          "pg-a",
+          "pg-b"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-b"
+        ],
+        "timeline": 3,
+        "writer": "pg-c"
+      },
+      {
+        "availableCandidate": "pg-b",
+        "event": "old primary killed without a promotion command",
+        "firstWriteAndAuthMs": 45636,
+        "observedPromotionMs": 34542,
+        "replayLagBytes": 1682576,
+        "slotSyncedBefore": true,
+        "stalePeer": "pg-a",
+        "stopped": "pg-c",
+        "stoppedMs": 471
+      },
+      {
+        "activeSlots": 1,
+        "archivedWAL": "00000004000000000000000B",
+        "bootstrapIdentity": true,
+        "confirmedRows": 10,
+        "etcdLeaderKey": "pg-b",
+        "event": "automatic takeover",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          7,
+          8,
+          9,
+          10
+        ],
+        "replicas": [
+          "pg-a"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-a"
+        ],
+        "timeline": 4,
+        "writer": "pg-b"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "00000004000000000000000E",
+        "bootstrapIdentity": true,
+        "confirmedRows": 10,
+        "etcdLeaderKey": "pg-b",
+        "event": "fresh clone returned in standby role",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [],
+        "replicas": [
+          "pg-a",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-a"
+        ],
+        "timeline": 4,
+        "writer": "pg-b"
+      },
+      {
+        "demotionObservedMs": 12963,
+        "event": "no writable member or write route after majority loss",
+        "failedWritePaths": 5,
+        "observedMs": 33906,
+        "stoppedMembers": [
+          "dcs-b",
+          "dcs-c"
+        ]
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000050000000000000010",
+        "bootstrapIdentity": true,
+        "confirmedRows": 11,
+        "etcdLeaderKey": "pg-b",
+        "event": "three-member DCS restored",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          11
+        ],
+        "replicas": [
+          "pg-a",
+          "pg-c"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-a",
+          "pg-c"
+        ],
+        "timeline": 5,
+        "writer": "pg-b"
+      },
+      {
+        "demotionObservedMs": 20435,
+        "demotionState": "stopped",
+        "event": "old primary isolated from all peers while container remained running",
+        "firstWriteAndAuthMs": 36041,
+        "observedPromotionMs": 34764,
+        "primaryStopTimeoutSeconds": 3,
+        "promoted": "pg-c",
+        "slotSyncedBefore": true,
+        "stoppedNetwork": "pg-b",
+        "ttlSeconds": 30
+      },
+      {
+        "activeSlots": 1,
+        "archivedWAL": "000000060000000000000011",
+        "bootstrapIdentity": true,
+        "confirmedRows": 13,
+        "etcdLeaderKey": "pg-c",
+        "event": "network partition takeover",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [
+          11,
+          12,
+          13
+        ],
+        "replicas": [
+          "pg-a"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-a"
+        ],
+        "timeline": 6,
+        "writer": "pg-c"
+      },
+      {
+        "activeSlots": 2,
+        "archivedWAL": "000000060000000000000013",
+        "bootstrapIdentity": true,
+        "confirmedRows": 13,
+        "etcdLeaderKey": "pg-c",
+        "event": "fresh clone returned in standby role",
+        "goTrueWriterDNS": "writer",
+        "logicalInsertIDs": [],
+        "replicas": [
+          "pg-a",
+          "pg-b"
+        ],
+        "routes": [
+          "writer-a",
+          "writer-b"
+        ],
+        "sameGoTrueUsers": true,
+        "samePrivateKey": true,
+        "sameTokensAndRLS": true,
+        "synchronizedSlotPeers": [
+          "pg-a"
+        ],
+        "timeline": 6,
+        "writer": "pg-c"
+      },
+      {
+        "authUsers": 2,
+        "confirmedRows": 13,
+        "elapsedMs": 4221,
+        "event": "independent offline physical copy accepted a private write",
+        "isolatedNetwork": true,
+        "samePrivateKey": true,
+        "sameSystemID": true,
+        "source": "pg-c",
+        "standaloneOnlyWrite": true,
+        "verifiedBackup": true
+      }
+    ],
+    "writes": [
+      {
+        "elapsedMs": 61,
+        "id": 1,
+        "path": "writer-a",
+        "stage": "async"
+      },
+      {
+        "elapsedMs": 64,
+        "id": 2,
+        "path": "writer-b",
+        "stage": "async"
+      },
+      {
+        "elapsedMs": 72,
+        "id": 3,
+        "path": "writer-a",
+        "stage": "async while peers paused"
+      },
+      {
+        "elapsedMs": 39,
+        "id": 4,
+        "path": "writer-a",
+        "stage": "strict"
+      },
+      {
+        "elapsedMs": 41,
+        "id": 5,
+        "path": "writer-b",
+        "stage": "strict"
+      },
+      {
+        "elapsedMs": 171,
+        "id": 6,
+        "path": "writer-a",
+        "stage": "resume strict peer"
+      },
+      {
+        "elapsedMs": 40,
+        "id": 7,
+        "path": "writer-b",
+        "stage": "planned"
+      },
+      {
+        "elapsedMs": 110,
+        "id": 8,
+        "path": "writer-a,writer-b",
+        "stage": "one route down"
+      },
+      {
+        "elapsedMs": 46,
+        "id": 9,
+        "path": "writer-a",
+        "stage": "before hard stop"
+      },
+      {
+        "elapsedMs": 76,
+        "id": 10,
+        "path": "writer-b",
+        "stage": "automatic takeover"
+      },
+      {
+        "elapsedMs": 51,
+        "id": 11,
+        "path": "writer-a",
+        "stage": "quorum recovered"
+      },
+      {
+        "elapsedMs": 150,
+        "id": 12,
+        "path": "writer-a",
+        "stage": "before network isolation"
+      },
+      {
+        "elapsedMs": 36,
+        "id": 13,
+        "path": "writer-b",
+        "stage": "network isolation"
+      }
+    ]
+  },
+  "existingTenant": {
+    "cleaned": true,
+    "scope": "one-engine-synthetic",
+    "realtimeRecovery": {
+      "action": "docker-on-failure",
+      "manualStart": false,
+      "restartCount": 3,
+      "retryLimit": 20,
+      "sameContainer": true
+    },
+    "pool": [
+      {
+        "host": "pool-a",
+        "primary": "pg-a",
+        "session": true,
+        "transaction": true
+      },
+      {
+        "host": "pool-b",
+        "primary": "pg-a",
+        "session": true,
+        "transaction": true
+      },
+      {
+        "host": "pool-a",
+        "primary": "pg-b",
+        "session": true,
+        "transaction": true
+      },
+      {
+        "host": "pool-b",
+        "primary": "pg-b",
+        "session": true,
+        "transaction": true
+      }
+    ],
+    "subscriptions": [
+      {
+        "delivered": 11,
+        "host": "rt-a",
+        "otherUserHidden": true,
+        "through": "pool-a"
+      },
+      {
+        "delivered": 21,
+        "host": "rt-a",
+        "otherUserHidden": true,
+        "through": "pool-b"
+      }
+    ],
+    "tenantMigration": {
+      "identityPreserved": true,
+      "retryChanged": false,
+      "target": "writer",
+      "templateRetained": "pg-a"
+    },
+    "gapReconciled": true,
+    "gapReadThrough": "PostgREST + original user JWT",
+    "takeover": {
+      "current": "pg-b",
+      "initial": "pg-a",
+      "pinnedTransactionsLost": [
+        5432,
+        6543
+      ],
+      "receiptsOnAllMembers": [
+        10,
+        11,
+        15,
+        20,
+        21
+      ],
+      "samePoolAndRealtimeContainers": true,
+      "verifiedIncludingRecloneMs": 61036,
+      "writerHost": "writer"
+    }
+  },
+  "newTenant": {
+    "cleaned": true,
+    "scope": "one-engine-synthetic",
+    "realtimeRecovery": {
+      "action": "docker-on-failure",
+      "manualStart": false,
+      "restartCount": 3,
+      "retryLimit": 20,
+      "sameContainer": true
+    },
+    "pool": [
+      {
+        "host": "pool-a",
+        "primary": "pg-a",
+        "session": true,
+        "transaction": true
+      },
+      {
+        "host": "pool-b",
+        "primary": "pg-a",
+        "session": true,
+        "transaction": true
+      },
+      {
+        "host": "pool-a",
+        "primary": "pg-b",
+        "session": true,
+        "transaction": true
+      },
+      {
+        "host": "pool-b",
+        "primary": "pg-b",
+        "session": true,
+        "transaction": true
+      }
+    ],
+    "subscriptions": [
+      {
+        "delivered": 11,
+        "host": "rt-a",
+        "otherUserHidden": true,
+        "through": "pool-a"
+      },
+      {
+        "delivered": 21,
+        "host": "rt-a",
+        "otherUserHidden": true,
+        "through": "pool-b"
+      }
+    ],
+    "gapReconciled": true,
+    "gapReadThrough": "PostgREST + original user JWT",
+    "takeover": {
+      "current": "pg-b",
+      "initial": "pg-a",
+      "pinnedTransactionsLost": [
+        5432,
+        6543
+      ],
+      "receiptsOnAllMembers": [
+        10,
+        11,
+        15,
+        20,
+        21
+      ],
+      "samePoolAndRealtimeContainers": true,
+      "verifiedIncludingRecloneMs": 63877,
+      "writerHost": "writer"
+    }
+  }
+}

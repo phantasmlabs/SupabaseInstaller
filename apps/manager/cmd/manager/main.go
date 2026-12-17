@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -244,6 +245,23 @@ func main() {
 	lifecycleManager := lifecycle.NewService(database, operations, provisionerClient)
 	lifecycleManager.Nodes = nodeService
 	var gateway *http.Server
+	binding := os.Getenv("K3S_SOCIAL_BINDING_FILE")
+	if projectFile := os.Getenv("CLUSTER_PROJECT_BINDING_FILE"); projectFile != "" {
+		if cfg.Mode != "cluster" || binding != "" || os.Getenv("HA_SOCIAL_SERVER_ID") != "" {
+			slog.Error("use one cluster project binding in cluster mode")
+			os.Exit(1)
+		}
+		if os.Getenv("SOCIAL_GATEWAY_ORIGIN") != "" {
+			binding = projectFile
+		} else if err := authAdmin.BindK3sProject(context.Background(), projectFile); err != nil {
+			slog.Error("cannot verify cluster project binding")
+			os.Exit(1)
+		}
+	}
+	if binding != "" && (os.Getenv("SOCIAL_GATEWAY_ORIGIN") == "" || os.Getenv("HA_SOCIAL_SERVER_ID") != "") {
+		slog.Error("K3s social login requires a separate gateway origin and one exclusive project binding")
+		os.Exit(1)
+	}
 	if origin := strings.TrimSuffix(os.Getenv("SOCIAL_GATEWAY_ORIGIN"), "/"); origin != "" {
 		u, err := url.Parse(origin)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || origin == strings.TrimSuffix(cfg.PublicOrigin, "/") {
@@ -252,7 +270,21 @@ func main() {
 		}
 		authAdmin.SocialOrigin = origin
 		endpoints := []string{"http://oauth-gateway:8081/health/ready"}
-		if cfg.Mode == "cluster" {
+		if binding != "" {
+			if err := authAdmin.BindK3sSocial(context.Background(), binding); err != nil {
+				slog.Error("cannot verify K3s Auth project binding")
+				os.Exit(1)
+			}
+			switch os.Getenv("K3S_SOCIAL_GATEWAYS") {
+			case "1":
+				authAdmin.K3sSingleGateway = true
+			case "", "2":
+				endpoints = append(endpoints, "http://oauth-gateway-b:8081/health/ready")
+			default:
+				slog.Error("K3S_SOCIAL_GATEWAYS must be 1 or 2")
+				os.Exit(1)
+			}
+		} else if cfg.Mode == "cluster" {
 			ha := authadmin.HAConnection{AdminIPs: os.Getenv("HA_SOCIAL_ADMIN_IPS"), ServerID: os.Getenv("HA_SOCIAL_SERVER_ID"), API: os.Getenv("HA_SOCIAL_API_ORIGIN"), Site: os.Getenv("HA_SOCIAL_SITE_ORIGIN"), Admin: os.Getenv("HA_SOCIAL_ADMIN_ORIGIN")}
 			if ip := os.Getenv("HA_SOCIAL_LOGIN_IP"); ip != "" {
 				ha.Egress = strings.TrimPrefix(origin, "https://") + ":" + ip
@@ -286,7 +318,7 @@ func main() {
 				}
 			}
 		}()
-		gateway = &http.Server{Handler: social.CallbackHandler(social.AuditHandler(social.ConfigHandler(authAdmin.SocialConfig, ledger), authAdmin.RecordSocialEvent), authAdmin.SocialConfig, authAdmin.CallbackReady), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+		gateway = &http.Server{Handler: authAdmin.SocialBridge(ledger), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 		probeClient := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		authAdmin.SocialReady = func(ctx context.Context) int {
 			probes := make(chan bool, len(endpoints))
@@ -303,16 +335,19 @@ func main() {
 		}
 	}
 	api := httpapi.NewRouter(httpapi.RouterOptions{
-		Backups:        backupManager,
-		Nodes:          nodeService,
-		HAReservations: database,
-		HACipher:       cipher,
-		Auth:           httpapi.AuthOptions{Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
-		Projects:       httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient},
-		HostResources:  provisionerClient,
-		Operations:     operations,
-		Configuration:  configurationManager,
-		Functions:      functionManager,
+		ClusterSocketDir: os.Getenv("CLUSTER_PROJECT_SOCKET_DIR"),
+		ComputeSocket:    os.Getenv("ELASTIC_COMPUTE_SOCKET"),
+		ElasticSnapshot:  os.Getenv("HA_ELASTIC_SNAPSHOT"),
+		Backups:          backupManager,
+		Nodes:            nodeService,
+		HAReservations:   database,
+		HACipher:         cipher,
+		Auth:             httpapi.AuthOptions{Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
+		Projects:         httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient},
+		HostResources:    provisionerClient,
+		Operations:       operations,
+		Configuration:    configurationManager,
+		Functions:        functionManager,
 	})
 	assets := webdist.Embedded()
 	if cfg.WebDistPath != "" {
@@ -365,7 +400,13 @@ func run(server, gateway *http.Server) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if gateway != nil {
-		listener, err := social.Listen(social.SocketPath)
+		var listener net.Listener
+		var err error
+		if addr := os.Getenv("SOCIAL_BRIDGE_ADDR"); addr != "" {
+			listener, err = social.ListenRemote(addr, social.BridgeTLSDir)
+		} else {
+			listener, err = social.Listen(social.SocketPath)
+		}
 		if err != nil {
 			slog.Error("social config listener failed", "error", err)
 			os.Exit(1)

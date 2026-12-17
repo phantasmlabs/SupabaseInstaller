@@ -1,4 +1,6 @@
-import { applyPreset, defaultConfiguration, normalizeCreateConfiguration, projectConfigurationSchema, projectSchema, redactedSecretSchema, updateSecretSchema, type ProjectConfigurationForm } from './projectSchema'
+import { defaultCapacity } from '../project/configuration/capacity'
+import { applyPreset, defaultConfiguration, normalizeCreateConfiguration, projectConfigurationSchema, projectSchema, redactedSecretSchema, type ProjectConfigurationForm } from './projectSchema'
+import { updateSecretSchema } from '../project/configuration/sharedSchema'
 import { toUpdateSecretInput } from '../../api/types'
 
 it('defaults a new project to official JWT expiry', () => {
@@ -24,6 +26,20 @@ it('accepts auth site URL and validates shared buffers and internal pool size', 
 function validProject() {
   return { name: 'Bee', slug: 'bee', preset: 'LIGHTWEIGHT' as const, configuration: { ...defaultConfiguration('LIGHTWEIGHT'), general: { domain: 'bee.example.com', siteUrl: 'https://example.com', supabaseVersion: 'self-hosted/v0.8.0' } } }
 }
+
+it('preserves legacy drafts and accepts explicit standalone placement', () => {
+  const draft = validProject()
+  expect(projectSchema.parse(draft)).not.toHaveProperty('deployment')
+  const deployment = { mode: 'standalone' }
+  expect(projectSchema.parse({ ...draft, deployment }).deployment).toEqual(deployment)
+})
+
+it.each([null, {}, { mode: '' }, { mode: 'ha' }, { mode: 'other' }, { mode: 'standalone', nodeId: 'local' }])(
+  'rejects unavailable or malformed deployment %j',
+  (deployment) => {
+    expect(projectSchema.safeParse({ ...validProject(), deployment }).success).toBe(false)
+  },
+)
 
 it.each(['LIGHTWEIGHT', 'STANDARD', 'FULL', 'CUSTOM'] as const)('default %s configuration matches create validation', (preset) => {
   const project = validProject()
@@ -168,4 +184,104 @@ it('rejects SMTP display-name addresses like Manager validation', () => {
   const configuration = validProject().configuration as any
   configuration.auth.smtp = { ...configuration.auth.smtp, enabled: true, host: 'smtp.example.com', username: 'bee', senderEmail: 'Bee <bee@example.com>', senderName: 'Bee', password: { action: 'replace', value: 'secret' } }
   expect(projectConfigurationSchema.safeParse(configuration).success).toBe(false)
+})
+
+it('preserves replacement values and erases update-only commands in every create secret container', () => {
+  for (const action of ['', 'retain', 'remove', 'replace']) {
+    for (const value of ['', ' abc ', '钥匙🔥\nsecond line']) {
+      const initial = structuredClone(validProject().configuration)
+      const input = { action, value }
+      const configuration = {
+        ...initial,
+        auth: {
+          ...initial.auth,
+          smtp: { ...initial.auth.smtp, password: input },
+          phone: { ...initial.auth.phone, secret: input },
+          oauth: { google: { enabled: false, clientId: '', secretSet: false, fields: {}, secret: input } },
+        },
+        storage: { ...initial.storage, secretAccessKey: input },
+        functions: { ...initial.functions, variables: [{ name: 'EXAMPLE', valueSet: false, value: input }] },
+      }
+      // Older clients could pass update markers to the create serializer.
+      const normalized = normalizeCreateConfiguration(configuration as unknown as ProjectConfigurationForm)
+      const expected = action === 'replace' ? { action, value } : { action: '' }
+      expect(normalized.auth.smtp.password).toEqual(expected)
+      expect(normalized.auth.phone.secret).toEqual(expected)
+      expect(normalized.auth.oauth.google.secret).toEqual(expected)
+      expect(normalized.storage.secretAccessKey).toEqual(expected)
+      expect(normalized.functions.variables[0].value).toEqual(expected)
+      expect(input).toEqual({ action, value })
+    }
+  }
+})
+
+it('accepts exactly unallocated or unique active ports and enforces the pooler alias in the create aggregate', () => {
+  const ports = [0, 8001, 8002, 8003, 8004, 8005]
+  for (const api of ports) {
+    for (const studio of ports) {
+      for (const transaction of ports) {
+        for (const session of ports) {
+          const configuration = defaultConfiguration('STANDARD')
+          Object.assign(configuration.network, { apiPort: api, studioPort: studio, poolerPort: session })
+          Object.assign(configuration.pooler, { transactionPort: transaction, sessionPort: session })
+          const allocated = [api, studio, transaction, session].filter(Boolean)
+          const valid = new Set(allocated).size === allocated.length && Boolean(transaction) === Boolean(session)
+          if (projectConfigurationSchema.safeParse(configuration).success !== valid) {
+            throw new Error(`Port case [${api}, ${studio}, ${transaction}, ${session}] disagrees with allocation rules`)
+          }
+          if (valid && session) {
+            configuration.network.poolerPort = 9000
+            expect(projectConfigurationSchema.safeParse(configuration).success).toBe(false)
+          }
+        }
+      }
+    }
+  }
+})
+
+it('shares compatible pinned runtime fields across all wizard presets', () => {
+  for (const preset of ['LIGHTWEIGHT', 'STANDARD', 'FULL', 'CUSTOM'] as const) {
+    const configuration = defaultConfiguration(preset)
+    for (const version of ['', '15', '16', '17', '18', 'latest']) {
+      const database = { ...configuration.database, version }
+      expect(projectConfigurationSchema.safeParse({ ...configuration, database }).success).toBe(version === '17')
+    }
+    for (const sharedBuffers of ['', '64MB', '256MiB', '0MB', '512 MB', 'foo']) {
+      const database = { ...configuration.database, sharedBuffers }
+      expect(projectConfigurationSchema.shape.database.safeParse(database).success).toBe(['', '64MB', '256MiB'].includes(sharedBuffers))
+    }
+    for (const internalDbPoolSize of [0, 1, 5, 100000, 100001, 1.5]) {
+      const pooler = { ...configuration.pooler, internalDbPoolSize }
+      expect(projectConfigurationSchema.shape.pooler.safeParse(pooler).success).toBe(
+        Number.isInteger(internalDbPoolSize) && internalDbPoolSize >= 1 && internalDbPoolSize <= 100000,
+      )
+    }
+    for (const jwtExpiry of [0, 1, 3600, 604800, 604801, 1.5]) {
+      const auth = { ...configuration.auth, jwtExpiry }
+      expect(projectConfigurationSchema.shape.auth.safeParse(auth).success).toBe(
+        Number.isInteger(jwtExpiry) && jwtExpiry >= 1 && jwtExpiry <= 604800,
+      )
+    }
+  }
+})
+
+it('maps every redacted marker to a valid explicit update command without plaintext', () => {
+  for (const configured of [true, false]) {
+    for (const intent of ['unchanged', 'remove'] as const) {
+      const command = toUpdateSecretInput({ action: '' }, configured, intent)
+      expect(command).toEqual({ action: configured ? (intent === 'remove' ? 'remove' : 'retain') : '' })
+      expect(updateSecretSchema.safeParse(command).success).toBe(true)
+      expect(redactedSecretSchema.safeParse(command).success).toBe(!configured)
+    }
+  }
+})
+
+it('preserves optional capacity on creation and checks it against active services', () => {
+  const project = validProject()
+  expect(normalizeCreateConfiguration(projectSchema.parse(project).configuration).database).not.toHaveProperty('capacity')
+  const capacity = defaultCapacity()
+  project.configuration.database.capacity = capacity
+  expect(normalizeCreateConfiguration(projectSchema.parse(project).configuration).database.capacity).toEqual(capacity)
+  capacity.directClients = project.configuration.database.maxConnections
+  expect(projectSchema.safeParse(project).success).toBe(false)
 })

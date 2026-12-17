@@ -1,35 +1,13 @@
-import { QueryClient, useQuery } from "@tanstack/react-query";
-import { Navigate, Outlet, createBrowserRouter } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Navigate, createBrowserRouter } from "react-router-dom";
 import { apiFetch } from "../api/client";
-import { sessionQueryOptions } from "../api/session";
-import { LoginPage } from "../features/auth/LoginPage";
-import { SetupPage } from "../features/auth/SetupPage";
-import { ProjectsPage } from "../features/projects/ProjectsPage";
-import { NewProjectPage } from "../features/projects/NewProjectPage";
-import { OverviewPage } from "../features/project/OverviewPage";
-import { ConfigurationPage } from "../features/project/ConfigurationPage";
-import { FunctionsPage } from "../features/project/FunctionsPage";
-import { FunctionSecretsPage } from "../features/project/FunctionSecretsPage";
-import { FunctionLogsPage } from "../features/project/FunctionLogsPage";
-import { FunctionsWorkspace } from "../features/project/FunctionsWorkspace";
-import {
-  ComingSoonPage,
-  ProjectLayout,
-} from "../features/project/ProjectLayout";
-import { AppShell } from "./AppShell";
-import { ManagerSettingsPage } from "../features/settings/ManagerSettingsPage";
-import {
-  AuthenticationWorkspace,
-  EmailsRoute,
-  EmailTemplateEditorRoute,
-  MultiFactorRoute,
-  RateLimitsRoute,
-  RetainedAuthenticationRedirect,
-  SignInProvidersRoute,
-  URLConfigurationRoute,
-} from "../features/authentication/AuthenticationWorkspace";
-import { AuthenticationUnavailablePage } from "../features/authentication/AuthenticationUnavailablePage";
-import { unsupportedAuthenticationRoutes } from "../features/authentication/navigation";
+
+const loadAuthentication = () => import("../features/authentication/AuthenticationWorkspace");
+const loadProjectLayout = () => import("../features/project/ProjectLayout");
+
+function LoadingWorkspace() {
+  return <div className="splash">Loading workspace…</div>;
+}
 
 function EntryGate() {
   const setup = useQuery({
@@ -42,79 +20,145 @@ function EntryGate() {
   return <Navigate to="/projects" replace />;
 }
 
-export function AuthenticatedShell() {
-  const session = useQuery({ ...sessionQueryOptions(), retry: false });
-  if (session.isLoading)
-    return <div className="splash">Loading workspace…</div>;
-  if (session.isError) return <Navigate to="/login" replace />;
-  return <AppShell />;
-}
+const comingSoon = async () => ({ Component: (await loadProjectLayout()).ComingSoonPage });
+const redirectToEmails = async () => ({ Component: (await loadAuthentication()).RetainedAuthenticationRedirect });
 
-export function createAppRouter(_queryClient: QueryClient) {
+export function createAppRouter() {
   return createBrowserRouter([
     { path: "/", element: <EntryGate /> },
-    { path: "/setup", element: <SetupPage /> },
-    { path: "/login", element: <LoginPage /> },
     {
-      element: <AuthenticatedShell />,
+      path: "/setup",
+      HydrateFallback: LoadingWorkspace,
+      lazy: async () => ({ Component: (await import("../features/auth/SetupPage")).SetupPage }),
+    },
+    {
+      path: "/login",
+      HydrateFallback: LoadingWorkspace,
+      lazy: async () => ({ Component: (await import("../features/auth/LoginPage")).LoginPage }),
+    },
+    {
+      HydrateFallback: LoadingWorkspace,
+      lazy: async () => ({ Component: (await import("./AppShell")).AuthenticatedShell }),
       children: [
-        { path: "/projects", element: <ProjectsPage /> },
-        { path: "/settings", element: <ManagerSettingsPage /> },
-        { path: "/projects/new", element: <NewProjectPage /> },
+        {
+          path: "/projects",
+          lazy: async () => ({ Component: (await import("../features/projects/ProjectsPage")).ProjectsPage }),
+        },
+        {
+          path: "/ha/nodes",
+          lazy: async () => ({ Component: (await import("../features/ha/HANodesPage")).HANodesPage }),
+        },
+        {
+          path: "/ha/clusters/:allocationId",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).HAClustersPage }),
+        },
+        {
+          path: "/ha/capacity",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).CapacityProject }),
+        },
+        {
+          path: "/ha/recovery/:recoveryId",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).RecoveryProject }),
+        },
+        {
+          path: "/ha/clusters",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).HAClustersPage }),
+        },
+        {
+          path: "/ha/backups",
+          lazy: async () => ({ Component: (await import("../features/ha/HABackupsPage")).HABackupsPage }),
+        },
+        {
+          path: "/ha/preflight",
+          lazy: async () => ({ Component: (await import("../features/ha/PreflightPage")).PreflightPage }),
+        },
+        {
+          path: "/settings",
+          lazy: async () => ({ Component: (await import("../features/settings/ManagerSettingsPage")).ManagerSettingsPage }),
+        },
+        {
+          path: "/projects/new",
+          lazy: async () => ({ Component: (await import("../features/projects/NewProjectPage")).NewProjectPage }),
+        },
         {
           path: "/projects/:projectId",
-          element: <ProjectLayout />,
+          lazy: async () => ({ Component: (await loadProjectLayout()).ProjectLayout }),
           children: [
             { index: true, element: <Navigate to="overview" replace /> },
-            { path: "overview", element: <OverviewPage /> },
-            { path: "table-editor", element: <ComingSoonPage /> },
-            { path: "sql-editor", element: <ComingSoonPage /> },
-            { path: "configuration", element: <ConfigurationPage /> },
+            {
+              path: "overview",
+              lazy: async () => ({ Component: (await import("../features/project/OverviewPage")).OverviewPage }),
+            },
+            { path: "storage", lazy: async () => ({ Component: (await import("../features/project/StudioLink")).StudioRedirect }) },
+            { path: "infrastructure", lazy: comingSoon },
+            { path: "table-editor", lazy: comingSoon },
+            { path: "sql-editor", lazy: comingSoon },
+            {
+              path: "configuration",
+              lazy: async () => ({ Component: (await import("../features/project/configuration/ConfigurationPage")).ConfigurationPage }),
+            },
             {
               path: "functions",
-              element: <FunctionsWorkspace />,
+              lazy: async () => ({ Component: (await import("../features/project/FunctionsWorkspace")).FunctionsWorkspace }),
               children: [
-                { index: true, element: <FunctionsPage /> },
-                { path: "secrets", element: <FunctionSecretsPage /> },
-                { path: ":functionName/logs", element: <FunctionLogsPage /> },
+                {
+                  index: true,
+                  lazy: async () => ({ Component: (await import("../features/project/FunctionsPage")).FunctionsPage }),
+                },
+                {
+                  path: "secrets",
+                  lazy: async () => ({ Component: (await import("../features/project/FunctionSecretsPage")).FunctionSecretsPage }),
+                },
+                {
+                  path: ":functionName/logs",
+                  lazy: async () => ({ Component: (await import("../features/project/FunctionLogsPage")).FunctionLogsPage }),
+                },
               ],
             },
             {
               path: "authentication",
-              element: <AuthenticationWorkspace />,
+              lazy: async () => ({ Component: (await loadAuthentication()).AuthenticationWorkspace }),
               children: [
                 { index: true, element: <Navigate to="emails" replace /> },
-                { path: "users", element: <RetainedAuthenticationRedirect /> },
+                { path: "users", lazy: async () => ({ Component: (await import("../features/project/StudioLink")).StudioRedirect }) },
                 {
                   path: "oauth-apps",
-                  element: <RetainedAuthenticationRedirect />,
+                  lazy: redirectToEmails,
                 },
                 {
                   path: "sign-in-providers",
-                  element: <SignInProvidersRoute />,
+                  lazy: async () => ({ Component: (await loadAuthentication()).SignInProvidersRoute }),
                 },
-                { path: "emails", element: <EmailsRoute /> },
+                {
+                  path: "emails",
+                  lazy: async () => ({ Component: (await loadAuthentication()).EmailsRoute }),
+                },
                 {
                   path: "emails/:templateKey",
-                  element: <EmailTemplateEditorRoute />,
+                  lazy: async () => ({ Component: (await loadAuthentication()).EmailTemplateEditorRoute }),
                 },
-                { path: "rate-limits", element: <RateLimitsRoute /> },
-                { path: "multi-factor", element: <MultiFactorRoute /> },
+                {
+                  path: "rate-limits",
+                  lazy: async () => ({ Component: (await loadAuthentication()).RateLimitsRoute }),
+                },
+                {
+                  path: "multi-factor",
+                  lazy: async () => ({ Component: (await loadAuthentication()).MultiFactorRoute }),
+                },
                 {
                   path: "url-configuration",
-                  element: <URLConfigurationRoute />,
+                  lazy: async () => ({ Component: (await loadAuthentication()).URLConfigurationRoute }),
                 },
-                ...unsupportedAuthenticationRoutes.map(([path, label]) => ({
-                  path,
-                  element: <AuthenticationUnavailablePage title={label} />,
-                })),
               ],
             },
-            { path: "logs", element: <ComingSoonPage /> },
-            { path: "backups", element: <ComingSoonPage /> },
-            { path: "advisors", element: <ComingSoonPage /> },
-            { path: "observability", element: <ComingSoonPage /> },
-            { path: "integrations", element: <ComingSoonPage /> },
+            { path: "logs", lazy: comingSoon },
+            {
+              path: "backups",
+              lazy: async () => ({ Component: (await import("../features/project/BackupsPage")).BackupsPage }),
+            },
+            { path: "advisors", lazy: comingSoon },
+            { path: "observability", lazy: comingSoon },
+            { path: "integrations", lazy: comingSoon },
             { path: "*", element: <NotFoundPage /> },
           ],
         },

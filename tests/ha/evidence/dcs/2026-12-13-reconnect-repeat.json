@@ -1,0 +1,342 @@
+{
+  "allocation": {
+    "configSHA256": "b80eb68862701faf31edccd592a193cda9ea16858a1b0c1187f4949e5cec90be",
+    "released": true,
+    "reopened": true,
+    "replayMatched": true,
+    "stageRemovedBeforeStart": true
+  },
+  "authUIDReadsClaimsWithoutGoTrue": false,
+  "bootstrapPolicy": "strict_sync",
+  "bootstrapSQL": {
+    "97-_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+    "98-webhooks.sql": "b584aaaa0c393f27218f81e01e76e1d07d42f947083249adcd6097ad471cde62",
+    "99-jwt.sql": "1cc94a4f16f6e2932b383cd68e211a96bcae298437ca4120d8a5106396c58465",
+    "99-logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+    "99-pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+    "99-realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88"
+  },
+  "cleaned": true,
+  "configSHA256": "bab1ac33ca4f7276057c633d294d000a5d7ab8843dabff432be7f2fb9f801a03",
+  "confirmedRows": 7,
+  "dcsTLS": {
+    "checkedMembers": [
+      "dcs-a",
+      "dcs-b",
+      "dcs-c"
+    ],
+    "clientAuth": true,
+    "configSHA256": "20e93fa6aac756d089bfe48cfd96de58e963689e268ec87288e8a9ad4a12f135",
+    "confirmedRows": 7,
+    "missingCertificateRejected": true,
+    "newLeader": "dcs-b",
+    "newTerm": 3,
+    "oldTerm": 2,
+    "peerAuth": true,
+    "plaintextRejected": true,
+    "recoveredWriter": "pg-b",
+    "sameVoters": true,
+    "stoppedLeader": "dcs-a",
+    "wrongPeerCARejected": true,
+    "wrongServerNameRejected": true
+  },
+  "etcd": "3.6.10",
+  "images": {
+    "envoyproxy/envoy:v1.39.6": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+    "public.ecr.aws/supabase/postgres:17.6.1.156": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f"
+  },
+  "independentVolumes": 9,
+  "observations": [
+    {
+      "event": "three etcd members available"
+    },
+    {
+      "event": "one Supabase bootstrap completed"
+    },
+    {
+      "event": "Patroni adopted the seeded cluster"
+    },
+    {
+      "event": "independent physical replicas streaming"
+    },
+    {
+      "event": "two write routes healthy"
+    },
+    {
+      "confirmedRows": 1,
+      "event": "first acknowledged row on both replicas",
+      "writer": "pg-a"
+    },
+    {
+      "confirmedRows": 2,
+      "event": "second write acknowledged with one standby stopped",
+      "stopped": "pg-c",
+      "synchronousStandby": "pg-b"
+    },
+    {
+      "confirmedRows": 2,
+      "event": "staged database bootstrap and replica restart verified",
+      "independentVolumes": 9,
+      "replicas": [
+        "pg-b",
+        "pg-c"
+      ],
+      "restartedReplica": "pg-c",
+      "routes": [
+        "writer-a",
+        "writer-b"
+      ],
+      "sameSystemID": true,
+      "sameVolumesAfterRestart": true,
+      "strictSyncAfterRestart": true,
+      "synchronousStandby": "pg-b",
+      "writer": "pg-a"
+    },
+    {
+      "checkedMembers": [
+        "dcs-a",
+        "dcs-b",
+        "dcs-c"
+      ],
+      "event": "client and peer TLS rejection controls passed"
+    },
+    {
+      "confirmedRows": 4,
+      "elected": "dcs-b",
+      "event": "etcd leader replaced with two voters",
+      "firstCommitMs": 4180,
+      "observedMs": 34376,
+      "stoppedVoter": "dcs-a"
+    },
+    {
+      "event": "seat A down, surviving route committed",
+      "firstCommitMs": 35668,
+      "writer": "pg-b"
+    },
+    {
+      "confirmedRows": 96,
+      "event": "all concurrent clients resumed through the surviving writer"
+    },
+    {
+      "event": "replacement A joined as a standby on fresh volumes",
+      "writer": "pg-b"
+    },
+    {
+      "demotionObservedMs": 16176,
+      "event": "no writable member or write route after majority loss",
+      "failedWritePaths": 5,
+      "observedMs": 35031,
+      "stoppedMembers": [
+        "dcs-b",
+        "dcs-c"
+      ]
+    },
+    {
+      "confirmedRows": 7,
+      "event": "authenticated quorum and all acknowledged rows restored",
+      "writer": "pg-b"
+    }
+  ],
+  "patroni": "4.1.0",
+  "replicas": [
+    "pg-a",
+    "pg-c"
+  ],
+  "restartedReplica": "pg-c",
+  "retryComparison": {
+    "coordinated": {
+      "allClientsWritingMs": 36954,
+      "attempts": 72,
+      "attemptsPerRow": 1.714,
+      "clients": 6,
+      "confirmedByClient": [
+        7,
+        7,
+        7,
+        7,
+        7,
+        7
+      ],
+      "confirmedRows": 42,
+      "firstNewWriteByClientMs": [
+        36954,
+        36911,
+        36748,
+        36831,
+        36870,
+        36790
+      ],
+      "firstNewWriteMs": 36748,
+      "maxClientGapMs": 37068,
+      "maxLogicalLatencyMs": 36917,
+      "p95Ms": 36759,
+      "p99Ms": 36917,
+      "peakRetriesPerSecond": 6,
+      "recoveredReceipts": 0,
+      "retries": 30,
+      "totalQueryMs": 13480,
+      "totalRetryWaitMs": 210144
+    },
+    "fencedMs": 308,
+    "fixed": {
+      "allClientsWritingMs": 35536,
+      "attempts": 432,
+      "attemptsPerRow": 8.0,
+      "clients": 6,
+      "confirmedByClient": [
+        9,
+        9,
+        9,
+        9,
+        9,
+        9
+      ],
+      "confirmedRows": 54,
+      "firstNewWriteByClientMs": [
+        35530,
+        35536,
+        35532,
+        35523,
+        35529,
+        35532
+      ],
+      "firstNewWriteMs": 35523,
+      "maxClientGapMs": 35645,
+      "maxLogicalLatencyMs": 35493,
+      "p95Ms": 35424,
+      "p99Ms": 35493,
+      "peakRetriesPerSecond": 18,
+      "recoveredReceipts": 0,
+      "retries": 378,
+      "totalQueryMs": 83410,
+      "totalRetryWaitMs": 134120
+    }
+  },
+  "routes": [
+    "writer-a",
+    "writer-b"
+  ],
+  "run": "sbi-ha-af571562da91cee5618ad4475387110b",
+  "sameSystemID": true,
+  "sameVolumesAfterRestart": true,
+  "scope": "single-engine-arm64-lab",
+  "seatLoad": {
+    "clients": 12,
+    "confirmedByClient": [
+      9,
+      7,
+      9,
+      7,
+      9,
+      7,
+      9,
+      7,
+      9,
+      7,
+      9,
+      7
+    ],
+    "confirmedRows": 96,
+    "maxClientGapMs": 37068,
+    "maxLogicalLatencyMs": 36917,
+    "p95Ms": 36674,
+    "p99Ms": 36917,
+    "recoveredReceipts": 0,
+    "retries": 408,
+    "verifiedAfterQuorumRecovery": true
+  },
+  "seatLoss": {
+    "confirmedRows": 6,
+    "firstCommitMs": 35668,
+    "freshClone": true,
+    "newTimeline": 3,
+    "observedReadyMs": 35561,
+    "oldDisksIsolated": true,
+    "oldTimeline": 2,
+    "promoted": "pg-b",
+    "rejoinedAsReplica": "pg-a",
+    "stoppedTogether": [
+      "pg-a",
+      "dcs-a",
+      "writer-a"
+    ]
+  },
+  "server": {
+    "generation": 1,
+    "managerKeysRestored": true,
+    "manifestSHA256": "7516cf36bc82bf29b97dbda42736e217fc5d2ad8310572db447543c8a574423f",
+    "projectKeysSentToDocker": false,
+    "releaseBlockedUntilRetirement": true,
+    "reopened": true,
+    "replayMatched": true,
+    "retired": true,
+    "retiredEnvelopeUnavailable": true,
+    "verifiedBeforeEachStart": true,
+    "wrongManagerKeyRejected": true
+  },
+  "staging": {
+    "artifactSHA256": [
+      "960524abf65398e54a162abe96b853f589cd54aa8d38dab890d7ad5e77f69bcd",
+      "e3d187ece368732dc01a02901094efe2071937863e5a3422dad9b2b8d35865b4",
+      "81e0882d37c925546a6d9de6f642fb1d3d19f743a831e296c51563fa2418b902"
+    ],
+    "attempt": "63dfca618c0a7ff6f2d3c3b805e62da3",
+    "elapsedMs": 161970,
+    "interruptedAfterSeed": true,
+    "interruptedSystemID": "7718534184364785704",
+    "released": true,
+    "reservation": "af571562da91cee5618ad4475387110b",
+    "rollbackEmpty": true,
+    "verifiedBeforeEachStart": true
+  },
+  "startedAtUTC": "2026-12-12T21:34:44Z",
+  "strictSyncAfterRestart": true,
+  "synchronousStandby": "pg-c",
+  "systemID": "7718534207168610344",
+  "totalVolumes": 11,
+  "writer": "pg-b",
+  "writes": [
+    {
+      "elapsedMs": 47,
+      "id": 1,
+      "path": "writer-a",
+      "stage": "staged strict bootstrap"
+    },
+    {
+      "elapsedMs": 40,
+      "id": 2,
+      "path": "writer-b",
+      "stage": "staged standby offline"
+    },
+    {
+      "elapsedMs": 39,
+      "id": 3,
+      "path": "writer-a",
+      "stage": "etcd leader offline"
+    },
+    {
+      "elapsedMs": 39,
+      "id": 4,
+      "path": "writer-b",
+      "stage": "etcd leader offline beyond lease TTL"
+    },
+    {
+      "elapsedMs": 41,
+      "id": 5,
+      "path": "writer-b",
+      "stage": "seat A offline"
+    },
+    {
+      "elapsedMs": 173,
+      "id": 6,
+      "path": "writer-a",
+      "stage": "rejoined route"
+    },
+    {
+      "elapsedMs": 74,
+      "id": 7,
+      "path": "writer-a",
+      "stage": "quorum recovered"
+    }
+  ]
+}

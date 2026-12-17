@@ -1,0 +1,80 @@
+"""Private, per-project PgBouncer. Only the co-located database uses loopback."""
+import re
+import secrets
+from urllib.parse import urlsplit
+
+IMAGE = "edoburu/pgbouncer:v1.24.1-p1"
+POOL_SIZES = {"authenticator":16, "supabase_auth_admin":8, "supabase_storage_admin":8}
+MAX_BACKENDS = sum(POOL_SIZES.values())
+MAX_CLIENTS = 256
+ROLES = {"authenticator":"PGRST_DB_URI", "supabase_auth_admin":"authURI",
+         "supabase_storage_admin":"storageURI"}
+
+
+def configure(data):
+    """Generate configuration inside the existing immutable database Secret."""
+    data.setdefault("stats.password",secrets.token_hex(32).encode())
+    users = []
+    for role, key in [*ROLES.items(), ("v3_stats","stats.password")]:
+        if role == "v3_stats":
+            password = data[key].decode()
+        else:
+            uri = urlsplit(data[key].decode())
+            if uri.username != role or uri.path != "/postgres":
+                raise ValueError("unexpected pool role or database")
+            password = uri.password
+        if not re.fullmatch("[0-9a-f]{64}", password or ""):
+            raise ValueError("invalid generated pool password")
+        users.append(f'"{role}" "{password}"')
+    # Keep each server role separate. Session clients use prepared statements,
+    # LISTEN and session state. PostgREST uses transaction-local JWT claims.
+    limits = []
+    for role, count in POOL_SIZES.items():
+        mode = "transaction" if role == "authenticator" else "session"
+        limits.append(f"{role} = pool_mode={mode} max_user_connections={count}")
+    config = f"""[databases]
+postgres = host=127.0.0.1 port=5432 dbname=postgres
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = 6432
+unix_socket_dir =
+auth_type = scram-sha-256
+auth_file = /pool/pool.users
+stats_users = v3_stats
+client_tls_sslmode = require
+client_tls_cert_file = /pool/server.crt
+client_tls_key_file = /pool/server.key
+server_tls_sslmode = disable
+pool_mode = session
+default_pool_size = {max(POOL_SIZES.values())}
+min_pool_size = 0
+reserve_pool_size = 0
+max_db_connections = {MAX_BACKENDS}
+max_client_conn = {MAX_CLIENTS}
+max_prepared_statements = 100
+query_wait_timeout = 10
+server_idle_timeout = 60
+ignore_startup_parameters = extra_float_digits,search_path
+log_connections = 0
+log_disconnections = 0
+
+[users]
+""" + "\n".join(limits)+"\n"
+    for key,value in (("pool.ini",config),("pool.users","\n".join(users)+"\n")):
+        if data.setdefault(key,value.encode()) != value.encode():
+            raise ValueError("database pool settings changed")
+
+
+def attach(pod,name,namespace,data):
+    configure(data)
+    pod["volumes"].append(dict(name="pool",secret=dict(secretName=name+"-pg-keys",
+        items=[dict(key=k,path=k) for k in ("pool.ini","pool.users","server.crt","server.key")])))
+    pod["containers"].append(dict(name="pgbouncer",image=IMAGE,imagePullPolicy="Never",
+        command=["/usr/bin/pgbouncer","/pool/pool.ini"],
+        ports=[dict(name="pool",containerPort=6432)],
+        securityContext=dict(runAsUser=70,runAsGroup=70,runAsNonRoot=True,readOnlyRootFilesystem=True,
+                             allowPrivilegeEscalation=False,capabilities={"drop":["ALL"]}),
+        resources=dict(requests=dict(cpu="50m",memory="32Mi")),
+        readinessProbe=dict(tcpSocket=dict(port=6432),periodSeconds=3,timeoutSeconds=2),
+        volumeMounts=[dict(name="pool",mountPath="/pool",readOnly=True)]))

@@ -54,10 +54,11 @@ it('deletes through the API, refreshes caches, toasts, and replaces route', asyn
   expect(screen.getByTestId('location')).toHaveTextContent('/projects/old')
 })
 
-it('shows an error toast and stays on the project when deletion fails', async () => {
+it.each([409, 422, 500])('keeps the current route and cache when deletion fails with %s', async (status) => {
   timeline.length = 0
   const queryClient = new QueryClient()
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'delete failed' } }), { status: 500, headers: { 'Content-Type': 'application/json' } })))
+  queryClient.setQueryData(['project', 'bee'], { fixture: true })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'delete failed' } }), { status, headers: { 'Content-Type': 'application/json' } })))
   const project = { id: 'bee', name: 'Bee', status: 'RUNNING', health: 'HEALTHY', services: {} } as never
   function CurrentLocation() { return <output data-testid="location">{useLocation().pathname}</output> }
   render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/projects/bee']}><LifecycleActions project={project} /><CurrentLocation /></MemoryRouter></QueryClientProvider>)
@@ -67,6 +68,7 @@ it('shows an error toast and stays on the project when deletion fails', async ()
   await user.click(screen.getByRole('button', { name: /delete permanently/i }))
   await waitFor(() => expect(screen.getByText('delete failed')).toBeInTheDocument())
   expect(timeline).toEqual(['toast:error'])
+  expect(queryClient.getQueryData(['project', 'bee'])).toEqual({ fixture: true })
   expect(screen.getByTestId('location')).toHaveTextContent('/projects/bee')
 })
 

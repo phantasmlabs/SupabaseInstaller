@@ -13,11 +13,11 @@ import type { Availability } from './wizard/types'
 const httpsPrefix = 'https://'
 
 function hostnameFromSiteURL(value: string) {
-  return value.replace(/^https?:\/\//, '')
+  return value.replace(/^https?:\/\//i, '')
 }
 
 function siteURLFromHostname(value: string) {
-  const hostname = value.trim().replace(/^https?:\/\//, '')
+  const hostname = value.trim().replace(/^https?:\/\//i, '')
   return hostname ? `${httpsPrefix}${hostname}` : ''
 }
 

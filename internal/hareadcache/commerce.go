@@ -75,6 +75,38 @@ func (c *Proxy) deliver(w http.ResponseWriter, p *page) {
 		send(w, p)
 		return
 	}
+	// Snapshot stock atomically but move JSON construction out of the
+	// shared order, catalog and invalidation lock for ordinary pages.
+	if c.p6 && len(p.spans) <= 64 {
+		var values [64]int64
+		var active uint64
+		c.mu.Lock()
+		for i := range p.spans {
+			if v, ok := c.stock[p.IDs[i]]; ok {
+				values[i] = v
+				active |= 1 << i
+			}
+		}
+		c.mu.Unlock()
+		if active == 0 {
+			send(w, p)
+			return
+		}
+		out := make([]byte, 0, len(p.Body)+16)
+		start := 0
+		for i, s := range p.spans {
+			if active&(1<<i) != 0 {
+				out = append(out, p.Body[start:s.start]...)
+				out = strconv.AppendInt(out, values[i], 10)
+				start = s.end
+			}
+		}
+		result := *p
+		result.Body = append(out, p.Body[start:]...)
+		c.overlays.Add(1)
+		send(w, &result)
+		return
+	}
 	var out []byte
 	start := 0
 	c.mu.Lock()

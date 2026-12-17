@@ -1,0 +1,1425 @@
+{
+  "reference": "2026-12-16-docker-p0.json",
+  "scenario": "Same fixture, TLS, 8 connections per pool, split reads. P0 baseline. 12 warm up, 96,192,384,768,1536 then recovery at 12. 503 backoff 50ms. Samples in seconds, successful latency in us. ok and errors indexed by category 0=products,1=orders,2=buy. Envoy admin on loopback for diagnostics.",
+  "profile": [
+    {
+      "cpu": 72.23838775730144,
+      "err": {},
+      "failed": 0,
+      "n": 96,
+      "ok": [
+        29178,
+        17330,
+        11643
+      ],
+      "orders_per_s": 1163.0549830203547,
+      "p50us": 13179,
+      "p95us": 40816,
+      "p99us": 84005,
+      "rps": 5808.881758792119,
+      "seat": "0-96",
+      "sec": 10.010704713,
+      "split": true,
+      "start": 0,
+      "success": 58151
+    },
+    {
+      "cpu": 67.2217790187475,
+      "err": {},
+      "failed": 0,
+      "n": 96,
+      "ok": [
+        37238,
+        22649,
+        14745
+      ],
+      "orders_per_s": 1473.4401291719166,
+      "p50us": 13136,
+      "p95us": 28796,
+      "p99us": 53960,
+      "rps": 7457.835450685553,
+      "seat": "1-96",
+      "sec": 10.007193172,
+      "split": true,
+      "start": 0,
+      "success": 74632
+    },
+    {
+      "cpu": 67.15048886200988,
+      "err": {},
+      "failed": 0,
+      "n": 384,
+      "ok": [
+        40457,
+        24250,
+        16298
+      ],
+      "orders_per_s": 1624.4777767429282,
+      "p50us": 54573,
+      "p95us": 72362,
+      "p99us": 127927,
+      "rps": 8074.047263778432,
+      "seat": "1-384",
+      "sec": 10.032762672,
+      "split": true,
+      "start": 0,
+      "success": 81005
+    },
+    {
+      "cpu": 75.98266478532554,
+      "err": {
+        "0/503": 16838,
+        "1/503": 10139
+      },
+      "failed": 26977,
+      "n": 384,
+      "ok": [
+        33658,
+        20228,
+        20196
+      ],
+      "orders_per_s": 2009.342031639281,
+      "p50us": 30855,
+      "p95us": 78581,
+      "p99us": 127765,
+      "rps": 7370.572211720203,
+      "seat": "0-384",
+      "sec": 10.05105138,
+      "split": true,
+      "start": 0,
+      "success": 74082
+    }
+  ],
+  "direct": "1-* bypasses Envoy, GETs explicitly round-robin B/C, writes use 3 REST writers. Includes PostgREST, RLS and replica pre-request checks. 0-* uses gateway. Docker CPU samples include the client.",
+  "cpu_samples": {
+    "0-96": {
+      "ab16-client": 58.6,
+      "ab16-gw2": 34.06,
+      "ab16-gw1": 34.92,
+      "ab16-gw0": 33.24,
+      "ab16-rest-ro-c": 112.22,
+      "ab16-rest-c": 17.3,
+      "ab16-rest-ro-b": 103.74,
+      "ab16-rest-b": 33.82,
+      "ab16-rest-ro-a": 4.02,
+      "ab16-rest-a": 17.08,
+      "pg-ab16-c": 88.88,
+      "pg-ab16-b": 92.34,
+      "pg-ab16-a": 114.01
+    },
+    "1-96": {
+      "ab16-client": 64.16,
+      "ab16-gw2": 0.38,
+      "ab16-gw1": 0.52,
+      "ab16-gw0": 0.34,
+      "ab16-rest-ro-c": 112.32,
+      "ab16-rest-c": 16.64,
+      "ab16-rest-ro-b": 114.59,
+      "ab16-rest-b": 17.6,
+      "ab16-rest-ro-a": 1.82,
+      "ab16-rest-a": 16.67,
+      "pg-ab16-c": 104.8,
+      "pg-ab16-b": 100.58,
+      "pg-ab16-a": 77.79
+    },
+    "1-384": {
+      "ab16-client": 64.09,
+      "ab16-gw2": 0.37,
+      "ab16-gw1": 0.5,
+      "ab16-gw0": 0.32,
+      "ab16-rest-ro-c": 124.33,
+      "ab16-rest-c": 17.42,
+      "ab16-rest-ro-b": 124.67,
+      "ab16-rest-b": 15.86,
+      "ab16-rest-ro-a": 1.97,
+      "ab16-rest-a": 18.35,
+      "pg-ab16-c": 112.46,
+      "pg-ab16-b": 109.72,
+      "pg-ab16-a": 81.44
+    },
+    "0-384": {
+      "ab16-client": 69.99,
+      "ab16-gw2": 41.61,
+      "ab16-gw1": 40.55,
+      "ab16-gw0": 42.06,
+      "ab16-rest-ro-c": 104.22,
+      "ab16-rest-c": 22.57,
+      "ab16-rest-ro-b": 106.55,
+      "ab16-rest-b": 22.62,
+      "ab16-rest-ro-a": 1.76,
+      "ab16-rest-a": 22.35,
+      "pg-ab16-c": 96.89,
+      "pg-ab16-b": 88.96,
+      "pg-ab16-a": 92.87
+    }
+  },
+  "gateway_counter_delta": {
+    "96": {
+      "cluster.rest-ro.retry.upstream_rq_503": 1,
+      "cluster.rest-ro.upstream_rq_retry": 1,
+      "cluster.rest-ro.upstream_rq_total": 46509,
+      "cluster.rest.upstream_rq_total": 11643
+    },
+    "384": {
+      "cluster.rest-ro.external.upstream_rq_503": 18142,
+      "cluster.rest-ro.upstream_cx_overflow": 52707,
+      "cluster.rest-ro.upstream_rq_503": 18142,
+      "cluster.rest-ro.upstream_rq_pending_overflow": 18142,
+      "cluster.rest-ro.upstream_rq_total": 53886,
+      "cluster.rest.upstream_rq_total": 20196,
+      "http.private_http.adaptive_concurrency.gradient_controller.rq_blocked": 8835
+    }
+  },
+  "orders_only": [
+    "pgbench (17.6)",
+    "transaction type: /tmp/buy.sql",
+    "scaling factor: 1",
+    "query mode: prepared",
+    "number of clients: 24",
+    "number of threads: 4",
+    "maximum number of tries: 1",
+    "duration: 8 s",
+    "number of transactions actually processed: 235561",
+    "number of failed transactions: 0 (0.000%)",
+    "latency average = 0.815 ms",
+    "initial connection time = 7.301 ms",
+    "tps = 29449.251576 (without initial connection time)"
+  ],
+  "sql": [
+    "\\set uid random(0,999)",
+    "\\set sku random(1,50000)",
+    "BEGIN;",
+    "SET LOCAL ROLE authenticated;",
+    "SELECT set_config('request.jwt.claims',json_build_object('sub',md5('sbi-'||:uid)::uuid, 'role','authenticated')::text,true);",
+    "SELECT public.sbi_buy(:sku,gen_random_uuid());",
+    "COMMIT;"
+  ],
+  "candidates": {
+    "candidate1": [
+      {
+        "cpu": 68.35400603419376,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          10555,
+          6572,
+          4259
+        ],
+        "orders_per_s": 1419.195453565545,
+        "p50us": 1537,
+        "p95us": 2997,
+        "p99us": 4113,
+        "rps": 7126.300532977869,
+        "seat": "candidate1",
+        "sec": 3.000996085,
+        "split": true,
+        "start": 0,
+        "success": 21386
+      },
+      {
+        "cpu": 73.38955940090156,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          24415,
+          14506,
+          9793
+        ],
+        "orders_per_s": 1397.1752966472445,
+        "p50us": 13204,
+        "p95us": 33034,
+        "p99us": 61095,
+        "rps": 6950.066108534042,
+        "seat": "candidate1",
+        "sec": 7.009141962,
+        "split": true,
+        "start": 0,
+        "success": 48714
+      },
+      {
+        "cpu": 72.83476503284487,
+        "err": {},
+        "failed": 0,
+        "n": 384,
+        "ok": [
+          36796,
+          21949,
+          14842
+        ],
+        "orders_per_s": 1476.8363700997945,
+        "p50us": 30080,
+        "p95us": 126000,
+        "p99us": 150417,
+        "rps": 7322.190942361783,
+        "seat": "candidate1",
+        "sec": 10.049860838,
+        "split": true,
+        "start": 0,
+        "success": 73587
+      },
+      {
+        "cpu": 79.71934513865686,
+        "err": {
+          "0/503": 24120,
+          "1/503": 14433,
+          "2/503": 3
+        },
+        "failed": 38556,
+        "n": 768,
+        "ok": [
+          17856,
+          10670,
+          16751
+        ],
+        "orders_per_s": 2762.508726299756,
+        "p50us": 26882,
+        "p95us": 195837,
+        "p99us": 242427,
+        "rps": 7466.90392219414,
+        "seat": "candidate1",
+        "sec": 6.063691253,
+        "split": true,
+        "start": 0,
+        "success": 45277
+      }
+    ],
+    "active96": [
+      {
+        "cpu": 68.88146911519199,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          10344,
+          6325,
+          4148
+        ],
+        "orders_per_s": 1382.0063933035076,
+        "p50us": 1549,
+        "p95us": 3130,
+        "p99us": 4554,
+        "rps": 6935.68637642216,
+        "seat": "active96",
+        "sec": 3.001433293,
+        "split": true,
+        "start": 0,
+        "success": 20817
+      },
+      {
+        "cpu": 73.64767139137982,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          24906,
+          15047,
+          10073
+        ],
+        "orders_per_s": 1436.7865611315667,
+        "p50us": 13334,
+        "p95us": 29684,
+        "p99us": 54832,
+        "rps": 7135.578726016853,
+        "seat": "active96",
+        "sec": 7.010783837,
+        "split": true,
+        "start": 0,
+        "success": 50026
+      },
+      {
+        "cpu": 72.53379059915271,
+        "err": {},
+        "failed": 0,
+        "n": 384,
+        "ok": [
+          34978,
+          21128,
+          13882
+        ],
+        "orders_per_s": 1381.1879385276495,
+        "p50us": 48319,
+        "p95us": 111856,
+        "p99us": 143375,
+        "rps": 6963.447733876468,
+        "seat": "active96",
+        "sec": 10.050768337,
+        "split": true,
+        "start": 0,
+        "success": 69988
+      },
+      {
+        "cpu": 79.89294078287053,
+        "err": {
+          "0/503": 23918,
+          "1/503": 14702,
+          "2/503": 12
+        },
+        "failed": 38632,
+        "n": 768,
+        "ok": [
+          16833,
+          10095,
+          16378
+        ],
+        "orders_per_s": 2703.901190866945,
+        "p50us": 40756,
+        "p95us": 185667,
+        "p99us": 270279,
+        "rps": 7149.538708736349,
+        "seat": "active96",
+        "sec": 6.057174003,
+        "split": true,
+        "start": 0,
+        "success": 43306
+      }
+    ],
+    "active120": [
+      {
+        "cpu": 68.36082127229889,
+        "err": {},
+        "failed": 0,
+        "n": 12,
+        "ok": [
+          10044,
+          6103,
+          3985
+        ],
+        "orders_per_s": 1327.8517095676077,
+        "p50us": 1613,
+        "p95us": 3260,
+        "p99us": 4588,
+        "rps": 6708.2335299912365,
+        "seat": "active120",
+        "sec": 3.001088127,
+        "split": true,
+        "start": 0,
+        "success": 20132
+      },
+      {
+        "cpu": 72.80069224113066,
+        "err": {},
+        "failed": 0,
+        "n": 96,
+        "ok": [
+          24402,
+          14527,
+          9694
+        ],
+        "orders_per_s": 1382.729771227151,
+        "p50us": 13579,
+        "p95us": 31691,
+        "p99us": 59456,
+        "rps": 6935.472422774682,
+        "seat": "active120",
+        "sec": 7.010769712,
+        "split": true,
+        "start": 0,
+        "success": 48623
+      },
+      {
+        "cpu": 72.67124671650839,
+        "err": {
+          "0/503": 2
+        },
+        "failed": 2,
+        "n": 384,
+        "ok": [
+          35656,
+          21188,
+          14165
+        ],
+        "orders_per_s": 1410.6626421559276,
+        "p50us": 61873,
+        "p95us": 87740,
+        "p99us": 126567,
+        "rps": 7071.637384881769,
+        "seat": "active120",
+        "sec": 10.041380254,
+        "split": true,
+        "start": 0,
+        "success": 71009
+      },
+      {
+        "cpu": 79.81620718462824,
+        "err": {
+          "0/503": 24034,
+          "1/503": 14605,
+          "2/503": 2
+        },
+        "failed": 38641,
+        "n": 768,
+        "ok": [
+          17223,
+          10472,
+          16386
+        ],
+        "orders_per_s": 2704.4057549909608,
+        "p50us": 57237,
+        "p95us": 169008,
+        "p99us": 272650,
+        "rps": 7275.29049711684,
+        "seat": "active120",
+        "sec": 6.059002045,
+        "split": true,
+        "start": 0,
+        "success": 44081
+      }
+    ]
+  },
+  "batches": {
+    "diag-a": {
+      "samples": [
+        {
+          "cpu": 68.61826697892272,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            9917,
+            6066,
+            3982
+          ],
+          "orders_per_s": 1326.8649867029585,
+          "p50us": 1608,
+          "p95us": 3321,
+          "p99us": 4906,
+          "rps": 6652.651797972016,
+          "seat": "diag-a",
+          "sec": 3.001058917,
+          "split": true,
+          "start": 0,
+          "success": 19965
+        },
+        {
+          "cpu": 73.8458430144459,
+          "err": {},
+          "failed": 0,
+          "n": 96,
+          "ok": [
+            35924,
+            21476,
+            14203
+          ],
+          "orders_per_s": 1419.0132263190576,
+          "p50us": 13367,
+          "p95us": 29444,
+          "p99us": 53942,
+          "rps": 7153.812859545412,
+          "seat": "diag-a",
+          "sec": 10.009068088,
+          "split": true,
+          "start": 0,
+          "success": 71603
+        },
+        {
+          "cpu": 72.50709363599513,
+          "err": {},
+          "failed": 0,
+          "n": 192,
+          "ok": [
+            34959,
+            20703,
+            14038
+          ],
+          "orders_per_s": 1400.684485931837,
+          "p50us": 30055,
+          "p95us": 49577,
+          "p99us": 97617,
+          "rps": 6954.531177478916,
+          "seat": "diag-a",
+          "sec": 10.022242797,
+          "split": true,
+          "start": 0,
+          "success": 69700
+        },
+        {
+          "cpu": 76.33120161561763,
+          "err": {
+            "0/503": 26189,
+            "1/503": 15746
+          },
+          "failed": 41935,
+          "n": 384,
+          "ok": [
+            46454,
+            28037,
+            28478
+          ],
+          "orders_per_s": 1892.2484657025113,
+          "p50us": 32676,
+          "p95us": 87374,
+          "p99us": 145638,
+          "rps": 6841.875562361188,
+          "seat": "diag-a",
+          "sec": 15.049820632,
+          "split": true,
+          "start": 0,
+          "success": 102969
+        },
+        {
+          "cpu": 83.20418637415719,
+          "err": {
+            "0/503": 56753,
+            "1/503": 34329,
+            "2/503": 4
+          },
+          "failed": 91086,
+          "n": 768,
+          "ok": [
+            24608,
+            14841,
+            32650
+          ],
+          "orders_per_s": 3246.142722590575,
+          "p50us": 21772,
+          "p95us": 119530,
+          "p99us": 185436,
+          "rps": 7168.258626525509,
+          "seat": "diag-a",
+          "sec": 10.058091338,
+          "split": true,
+          "start": 0,
+          "success": 72099
+        },
+        {
+          "cpu": 86.20654810024251,
+          "err": {
+            "0/503": 86811,
+            "1/503": 51906,
+            "2/503": 13045
+          },
+          "failed": 151762,
+          "n": 1536,
+          "ok": [
+            18362,
+            10946,
+            28783
+          ],
+          "orders_per_s": 2858.2564869607368,
+          "p50us": 57169,
+          "p95us": 188082,
+          "p99us": 264290,
+          "rps": 5768.647381580661,
+          "seat": "diag-a",
+          "sec": 10.070124963,
+          "split": true,
+          "start": 0,
+          "success": 58091
+        },
+        {
+          "cpu": 68.25610783487784,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            19800,
+            11927,
+            8153
+          ],
+          "orders_per_s": 1358.5235043873524,
+          "p50us": 1615,
+          "p95us": 3224,
+          "p99us": 4505,
+          "rps": 6645.151153559133,
+          "seat": "diag-a",
+          "sec": 6.001368378,
+          "split": true,
+          "start": 0,
+          "success": 39880
+        }
+      ],
+      "confirmed_orders": 130287,
+      "audit": [
+        "130287|0",
+        "130287|0",
+        "b|streaming|sync|0",
+        "c|streaming|async|0"
+      ]
+    },
+    "wide-a": {
+      "samples": [
+        {
+          "cpu": 68.90080428954424,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            9897,
+            6027,
+            3998
+          ],
+          "orders_per_s": 1332.255498869243,
+          "p50us": 1595,
+          "p95us": 3273,
+          "p99us": 4972,
+          "rps": 6638.617821028779,
+          "seat": "wide-a",
+          "sec": 3.000925876,
+          "split": true,
+          "start": 0,
+          "success": 19922
+        },
+        {
+          "cpu": 74.33494558645708,
+          "err": {},
+          "failed": 0,
+          "n": 96,
+          "ok": [
+            35953,
+            21764,
+            14342
+          ],
+          "orders_per_s": 1432.9572433271558,
+          "p50us": 13389,
+          "p95us": 28851,
+          "p99us": 54326,
+          "rps": 7199.655975241355,
+          "seat": "wide-a",
+          "sec": 10.008672671,
+          "split": true,
+          "start": 0,
+          "success": 72059
+        },
+        {
+          "cpu": 73.26742661152022,
+          "err": {},
+          "failed": 0,
+          "n": 192,
+          "ok": [
+            34862,
+            20993,
+            14182
+          ],
+          "orders_per_s": 1413.8714202049741,
+          "p50us": 30357,
+          "p95us": 52193,
+          "p99us": 92709,
+          "rps": 6982.3235549919455,
+          "seat": "wide-a",
+          "sec": 10.030615088,
+          "split": true,
+          "start": 0,
+          "success": 70037
+        },
+        {
+          "cpu": 72.67320040554242,
+          "err": {},
+          "failed": 0,
+          "n": 384,
+          "ok": [
+            50270,
+            30202,
+            20509
+          ],
+          "orders_per_s": 1362.171056542672,
+          "p50us": 64021,
+          "p95us": 94911,
+          "p99us": 180300,
+          "rps": 6706.977203214958,
+          "seat": "wide-a",
+          "sec": 15.056112007,
+          "split": true,
+          "start": 0,
+          "success": 100981
+        },
+        {
+          "cpu": 80.48609018780758,
+          "err": {
+            "0/503": 40654,
+            "1/503": 24670,
+            "2/503": 6
+          },
+          "failed": 65330,
+          "n": 768,
+          "ok": [
+            27380,
+            16452,
+            27384
+          ],
+          "orders_per_s": 2719.856763189257,
+          "p50us": 57606,
+          "p95us": 171079,
+          "p99us": 284688,
+          "rps": 7073.375666348456,
+          "seat": "wide-a",
+          "sec": 10.068177255,
+          "split": true,
+          "start": 0,
+          "success": 71216
+        },
+        {
+          "cpu": 87.1456152829997,
+          "err": {
+            "0/503": 86214,
+            "1/503": 52129,
+            "2/503": 10985
+          },
+          "failed": 149328,
+          "n": 1536,
+          "ok": [
+            18061,
+            10826,
+            30823
+          ],
+          "orders_per_s": 3059.2988263642574,
+          "p50us": 56201,
+          "p95us": 304850,
+          "p99us": 521604,
+          "rps": 5926.442361944321,
+          "seat": "wide-a",
+          "sec": 10.075184462,
+          "split": true,
+          "start": 0,
+          "success": 59710
+        },
+        {
+          "cpu": 68.44766559919097,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            20629,
+            12300,
+            8136
+          ],
+          "orders_per_s": 1355.7004835105274,
+          "p50us": 1592,
+          "p95us": 3159,
+          "p99us": 4448,
+          "rps": 6842.654910934097,
+          "seat": "wide-a",
+          "sec": 6.001325587,
+          "split": true,
+          "start": 0,
+          "success": 41065
+        }
+      ],
+      "confirmed_orders": 119374,
+      "audit": [
+        "119374|0",
+        "119374|0",
+        "b|streaming|sync|8",
+        "c|streaming|async|8"
+      ]
+    },
+    "wide-b": {
+      "samples": [
+        {
+          "cpu": 69.30294906166219,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            9737,
+            6050,
+            3972
+          ],
+          "orders_per_s": 1322.153336975584,
+          "p50us": 1622,
+          "p95us": 3331,
+          "p99us": 5200,
+          "rps": 6577.146975151199,
+          "seat": "wide-b",
+          "sec": 3.004190126,
+          "split": true,
+          "start": 0,
+          "success": 19759
+        },
+        {
+          "cpu": 73.8827801876324,
+          "err": {},
+          "failed": 0,
+          "n": 96,
+          "ok": [
+            35559,
+            21443,
+            14272
+          ],
+          "orders_per_s": 1425.6940447981171,
+          "p50us": 13333,
+          "p95us": 30138,
+          "p99us": 54499,
+          "rps": 7119.879298552481,
+          "seat": "wide-b",
+          "sec": 10.010562962,
+          "split": true,
+          "start": 0,
+          "success": 71274
+        },
+        {
+          "cpu": 72.7750277805839,
+          "err": {},
+          "failed": 0,
+          "n": 192,
+          "ok": [
+            35488,
+            21141,
+            14157
+          ],
+          "orders_per_s": 1412.4694639681259,
+          "p50us": 29956,
+          "p95us": 49625,
+          "p99us": 98405,
+          "rps": 7062.447091647084,
+          "seat": "wide-b",
+          "sec": 10.022871546,
+          "split": true,
+          "start": 0,
+          "success": 70786
+        },
+        {
+          "cpu": 72.78242113777299,
+          "err": {},
+          "failed": 0,
+          "n": 384,
+          "ok": [
+            53109,
+            31615,
+            20945
+          ],
+          "orders_per_s": 1392.4059125665588,
+          "p50us": 62694,
+          "p95us": 87185,
+          "p99us": 129911,
+          "rps": 7024.785885652695,
+          "seat": "wide-b",
+          "sec": 15.042309007,
+          "split": true,
+          "start": 0,
+          "success": 105669
+        },
+        {
+          "cpu": 79.18174507438681,
+          "err": {
+            "0/503": 38221,
+            "1/503": 23211
+          },
+          "failed": 61432,
+          "n": 768,
+          "ok": [
+            27369,
+            16409,
+            26277
+          ],
+          "orders_per_s": 2608.978372201061,
+          "p50us": 55278,
+          "p95us": 187226,
+          "p99us": 298196,
+          "rps": 6955.587771227511,
+          "seat": "wide-b",
+          "sec": 10.071758463,
+          "split": true,
+          "start": 0,
+          "success": 70055
+        },
+        {
+          "cpu": 85.84924827305973,
+          "err": {
+            "0/503": 84314,
+            "1/503": 50361,
+            "2/503": 9572
+          },
+          "failed": 144247,
+          "n": 1536,
+          "ok": [
+            17921,
+            10733,
+            31217
+          ],
+          "orders_per_s": 3103.9404153689443,
+          "p50us": 55550,
+          "p95us": 309181,
+          "p99us": 518503,
+          "rps": 5953.038940594998,
+          "seat": "wide-b",
+          "sec": 10.057216255,
+          "split": true,
+          "start": 0,
+          "success": 59871
+        },
+        {
+          "cpu": 69.15824915824916,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            20600,
+            12607,
+            8444
+          ],
+          "orders_per_s": 1407.092983794008,
+          "p50us": 1575,
+          "p95us": 3119,
+          "p99us": 4266,
+          "rps": 6940.647781620586,
+          "seat": "wide-b",
+          "sec": 6.001024877,
+          "split": true,
+          "start": 0,
+          "success": 41651
+        }
+      ],
+      "confirmed_orders": 119284,
+      "audit": [
+        "119284|0",
+        "119284|0",
+        "b|streaming|sync|56",
+        "c|streaming|async|56"
+      ]
+    },
+    "diag-b": {
+      "samples": [
+        {
+          "cpu": 69.02210314802412,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            10150,
+            6030,
+            3974
+          ],
+          "orders_per_s": 1324.2868347167332,
+          "p50us": 1598,
+          "p95us": 3264,
+          "p99us": 4718,
+          "rps": 6716.073695742587,
+          "seat": "diag-b",
+          "sec": 3.00086046,
+          "split": true,
+          "start": 0,
+          "success": 20154
+        },
+        {
+          "cpu": 73.95076674737692,
+          "err": {},
+          "failed": 0,
+          "n": 96,
+          "ok": [
+            35711,
+            21897,
+            14336
+          ],
+          "orders_per_s": 1431.9446593726523,
+          "p50us": 13343,
+          "p95us": 29487,
+          "p99us": 51970,
+          "rps": 7186.0928134700125,
+          "seat": "diag-b",
+          "sec": 10.011560088,
+          "split": true,
+          "start": 0,
+          "success": 71944
+        },
+        {
+          "cpu": 72.65830467327534,
+          "err": {},
+          "failed": 0,
+          "n": 192,
+          "ok": [
+            35142,
+            21138,
+            14229
+          ],
+          "orders_per_s": 1419.2038779308602,
+          "p50us": 30005,
+          "p95us": 50698,
+          "p99us": 91756,
+          "rps": 7032.584596881512,
+          "seat": "diag-b",
+          "sec": 10.02604363,
+          "split": true,
+          "start": 0,
+          "success": 70509
+        },
+        {
+          "cpu": 75.99946066203735,
+          "err": {
+            "0/503": 27705,
+            "1/503": 16493
+          },
+          "failed": 44198,
+          "n": 384,
+          "ok": [
+            46532,
+            28159,
+            29696
+          ],
+          "orders_per_s": 1973.2378554023073,
+          "p50us": 32091,
+          "p95us": 84483,
+          "p99us": 144470,
+          "rps": 6936.300512253524,
+          "seat": "diag-b",
+          "sec": 15.049376799,
+          "split": true,
+          "start": 0,
+          "success": 104387
+        },
+        {
+          "cpu": 83.72703412073491,
+          "err": {
+            "0/503": 58421,
+            "1/503": 35604,
+            "2/503": 127
+          },
+          "failed": 94152,
+          "n": 768,
+          "ok": [
+            23355,
+            13950,
+            32693
+          ],
+          "orders_per_s": 3252.361051868713,
+          "p50us": 22671,
+          "p95us": 115207,
+          "p99us": 192332,
+          "rps": 6963.532527106909,
+          "seat": "diag-b",
+          "sec": 10.052082004,
+          "split": true,
+          "start": 0,
+          "success": 69998
+        },
+        {
+          "cpu": 87.56249362309968,
+          "err": {
+            "0/503": 89070,
+            "1/503": 52943,
+            "2/503": 14459
+          },
+          "failed": 156472,
+          "n": 1536,
+          "ok": [
+            18762,
+            11169,
+            28773
+          ],
+          "orders_per_s": 2862.2600268530027,
+          "p50us": 54869,
+          "p95us": 167823,
+          "p99us": 255814,
+          "rps": 5839.714753983897,
+          "seat": "diag-b",
+          "sec": 10.052545796,
+          "split": true,
+          "start": 0,
+          "success": 58704
+        },
+        {
+          "cpu": 69.00958466453675,
+          "err": {},
+          "failed": 0,
+          "n": 12,
+          "ok": [
+            20532,
+            12339,
+            8375
+          ],
+          "orders_per_s": 1395.49952728799,
+          "p50us": 1591,
+          "p95us": 3128,
+          "p99us": 4300,
+          "rps": 6872.689373435277,
+          "seat": "diag-b",
+          "sec": 6.001435211,
+          "split": true,
+          "start": 0,
+          "success": 41246
+        }
+      ],
+      "confirmed_orders": 132076,
+      "audit": [
+        "132076|0",
+        "132076|0",
+        "b|streaming|sync|0",
+        "c|streaming|async|0"
+      ]
+    }
+  },
+  "totals": [
+    {
+      "n": 96,
+      "diag": {
+        "read": 5744,
+        "qps": 7170,
+        "buy": 1425,
+        "p95": 29.47,
+        "p99": 52.96,
+        "fail_pct": 0.0,
+        "failed": 0
+      },
+      "wide": {
+        "read": 5730,
+        "qps": 7160,
+        "buy": 1429,
+        "p95": 29.49,
+        "p99": 54.41,
+        "fail_pct": 0.0,
+        "failed": 0
+      }
+    },
+    {
+      "n": 192,
+      "diag": {
+        "read": 5584,
+        "qps": 6994,
+        "buy": 1410,
+        "p95": 50.14,
+        "p99": 94.69,
+        "fail_pct": 0.0,
+        "failed": 0
+      },
+      "wide": {
+        "read": 5609,
+        "qps": 7022,
+        "buy": 1413,
+        "p95": 50.91,
+        "p99": 95.56,
+        "fail_pct": 0.0,
+        "failed": 0
+      }
+    },
+    {
+      "n": 384,
+      "diag": {
+        "read": 4956,
+        "qps": 6889,
+        "buy": 1933,
+        "p95": 85.93,
+        "p99": 145.05,
+        "fail_pct": 29.3479,
+        "failed": 86133
+      },
+      "wide": {
+        "read": 5489,
+        "qps": 6866,
+        "buy": 1377,
+        "p95": 91.05,
+        "p99": 155.11,
+        "fail_pct": 0.0,
+        "failed": 0
+      }
+    },
+    {
+      "n": 768,
+      "diag": {
+        "read": 3817,
+        "qps": 7066,
+        "buy": 3249,
+        "p95": 117.37,
+        "p99": 188.88,
+        "fail_pct": 56.5897,
+        "failed": 185238
+      },
+      "wide": {
+        "read": 4350,
+        "qps": 7014,
+        "buy": 2664,
+        "p95": 179.15,
+        "p99": 291.44,
+        "fail_pct": 47.2934,
+        "failed": 126762
+      }
+    },
+    {
+      "n": 1536,
+      "diag": {
+        "read": 2944,
+        "qps": 5804,
+        "buy": 2860,
+        "p95": 177.95,
+        "p99": 260.05,
+        "fail_pct": 72.5207,
+        "failed": 308234
+      },
+      "wide": {
+        "read": 2858,
+        "qps": 5940,
+        "buy": 3082,
+        "p95": 307.02,
+        "p99": 520.05,
+        "fail_pct": 71.0567,
+        "failed": 293575
+      }
+    },
+    {
+      "n": 12,
+      "diag": {
+        "read": 5382,
+        "qps": 6759,
+        "buy": 1377,
+        "p95": 3.18,
+        "p99": 4.4,
+        "fail_pct": 0.0,
+        "failed": 0
+      },
+      "wide": {
+        "read": 5510,
+        "qps": 6892,
+        "buy": 1381,
+        "p95": 3.14,
+        "p99": 4.36,
+        "fail_pct": 0.0,
+        "failed": 0
+      }
+    }
+  ],
+  "limits": {
+    "diag": [
+      60,
+      24,
+      66,
+      84
+    ],
+    "candidate1": [
+      60,
+      108,
+      129,
+      168
+    ],
+    "active96": [
+      96,
+      72,
+      129,
+      168
+    ],
+    "active120": [
+      120,
+      48,
+      129,
+      168
+    ],
+    "wide": [
+      120,
+      72,
+      129,
+      168
+    ],
+    "units": "per Envoy REST read active, pending, admission floor, ceiling respectively"
+  },
+  "sustained": {
+    "sample": {
+      "cpu": 71.44206920987362,
+      "err": {
+        "0/503": 2,
+        "2/503": 10
+      },
+      "failed": 12,
+      "n": 384,
+      "ok": [
+        195241,
+        117346,
+        77910
+      ],
+      "orders_per_s": 1297.4726560475492,
+      "p50us": 63351,
+      "p95us": 112419,
+      "p99us": 176783,
+      "rps": 6503.134126153251,
+      "seat": "hold384",
+      "sec": 60.047508236,
+      "split": true,
+      "start": 0,
+      "success": 390497
+    },
+    "audit": [
+      "77910|0",
+      "77910|0",
+      "b|streaming|sync|56",
+      "c|streaming|async|56"
+    ],
+    "gateway_counters": [
+      {
+        "cluster.rest-ro.external.upstream_rq_503": 2,
+        "cluster.rest-ro.upstream_cx_overflow": 119316,
+        "cluster.rest-ro.upstream_cx_pool_overflow": 0,
+        "cluster.rest-ro.upstream_rq_503": 2,
+        "cluster.rest-ro.upstream_rq_active_overflow": 0,
+        "cluster.rest-ro.upstream_rq_pending_failure_eject": 0,
+        "cluster.rest-ro.upstream_rq_pending_overflow": 1,
+        "cluster.rest-ro.upstream_rq_retry": 0,
+        "cluster.rest-ro.upstream_rq_retry_overflow": 0,
+        "cluster.rest-ro.upstream_rq_timeout": 0,
+        "cluster.rest-ro.upstream_rq_total": 99391,
+        "cluster.rest.external.upstream_rq_503": 7,
+        "cluster.rest.upstream_cx_overflow": 0,
+        "cluster.rest.upstream_cx_pool_overflow": 0,
+        "cluster.rest.upstream_rq_503": 7,
+        "cluster.rest.upstream_rq_active_overflow": 0,
+        "cluster.rest.upstream_rq_pending_failure_eject": 0,
+        "cluster.rest.upstream_rq_pending_overflow": 7,
+        "cluster.rest.upstream_rq_retry": 0,
+        "cluster.rest.upstream_rq_retry_overflow": 0,
+        "cluster.rest.upstream_rq_timeout": 0,
+        "cluster.rest.upstream_rq_total": 24647,
+        "http.private_http.adaptive_concurrency.gradient_controller.burst_queue_size": 16,
+        "http.private_http.adaptive_concurrency.gradient_controller.concurrency_limit": 129,
+        "http.private_http.adaptive_concurrency.gradient_controller.gradient": 1685,
+        "http.private_http.adaptive_concurrency.gradient_controller.min_rtt_calculation_active": 1,
+        "http.private_http.adaptive_concurrency.gradient_controller.min_rtt_msecs": 104,
+        "http.private_http.adaptive_concurrency.gradient_controller.rq_blocked": 0,
+        "http.private_http.adaptive_concurrency.gradient_controller.sample_rtt_msecs": 93
+      },
+      {
+        "cluster.rest-ro.upstream_cx_overflow": 100505,
+        "cluster.rest-ro.upstream_cx_pool_overflow": 0,
+        "cluster.rest-ro.upstream_rq_active_overflow": 0,
+        "cluster.rest-ro.upstream_rq_pending_failure_eject": 0,
+        "cluster.rest-ro.upstream_rq_pending_overflow": 0,
+        "cluster.rest-ro.upstream_rq_retry": 0,
+        "cluster.rest-ro.upstream_rq_retry_overflow": 0,
+        "cluster.rest-ro.upstream_rq_timeout": 0,
+        "cluster.rest-ro.upstream_rq_total": 105688,
+        "cluster.rest.external.upstream_rq_503": 3,
+        "cluster.rest.upstream_cx_overflow": 0,
+        "cluster.rest.upstream_cx_pool_overflow": 0,
+        "cluster.rest.upstream_rq_503": 3,
+        "cluster.rest.upstream_rq_active_overflow": 0,
+        "cluster.rest.upstream_rq_pending_failure_eject": 0,
+        "cluster.rest.upstream_rq_pending_overflow": 3,
+        "cluster.rest.upstream_rq_retry": 0,
+        "cluster.rest.upstream_rq_retry_overflow": 0,
+        "cluster.rest.upstream_rq_timeout": 0,
+        "cluster.rest.upstream_rq_total": 26371,
+        "http.private_http.adaptive_concurrency.gradient_controller.burst_queue_size": 14,
+        "http.private_http.adaptive_concurrency.gradient_controller.concurrency_limit": 129,
+        "http.private_http.adaptive_concurrency.gradient_controller.gradient": 1266,
+        "http.private_http.adaptive_concurrency.gradient_controller.min_rtt_calculation_active": 1,
+        "http.private_http.adaptive_concurrency.gradient_controller.min_rtt_msecs": 84,
+        "http.private_http.adaptive_concurrency.gradient_controller.rq_blocked": 0,
+        "http.private_http.adaptive_concurrency.gradient_controller.sample_rtt_msecs": 99
+      },
+      {
+        "cluster.rest-ro.upstream_cx_overflow": 102028,
+        "cluster.rest-ro.upstream_cx_pool_overflow": 0,
+        "cluster.rest-ro.upstream_rq_active_overflow": 0,
+        "cluster.rest-ro.upstream_rq_pending_failure_eject": 0,
+        "cluster.rest-ro.upstream_rq_pending_overflow": 0,
+        "cluster.rest-ro.upstream_rq_retry": 0,
+        "cluster.rest-ro.upstream_rq_retry_overflow": 0,
+        "cluster.rest-ro.upstream_rq_timeout": 0,
+        "cluster.rest-ro.upstream_rq_total": 107509,
+        "cluster.rest.upstream_cx_overflow": 0,
+        "cluster.rest.upstream_cx_pool_overflow": 0,
+        "cluster.rest.upstream_rq_active_overflow": 0,
+        "cluster.rest.upstream_rq_pending_failure_eject": 0,
+        "cluster.rest.upstream_rq_pending_overflow": 0,
+        "cluster.rest.upstream_rq_retry": 0,
+        "cluster.rest.upstream_rq_retry_overflow": 0,
+        "cluster.rest.upstream_rq_timeout": 0,
+        "cluster.rest.upstream_rq_total": 26892,
+        "http.private_http.adaptive_concurrency.gradient_controller.burst_queue_size": 14,
+        "http.private_http.adaptive_concurrency.gradient_controller.concurrency_limit": 129,
+        "http.private_http.adaptive_concurrency.gradient_controller.gradient": 1309,
+        "http.private_http.adaptive_concurrency.gradient_controller.min_rtt_calculation_active": 1,
+        "http.private_http.adaptive_concurrency.gradient_controller.min_rtt_msecs": 89,
+        "http.private_http.adaptive_concurrency.gradient_controller.rq_blocked": 0,
+        "http.private_http.adaptive_concurrency.gradient_controller.sample_rtt_msecs": 102
+      }
+    ],
+    "postgrest_restarts": 0
+  }
+}

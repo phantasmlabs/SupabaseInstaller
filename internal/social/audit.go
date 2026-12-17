@@ -35,7 +35,7 @@ func (e AuditEvent) Valid() bool {
 	return false
 }
 
-// This endpoint is mounted only on the Manager's private Unix socket.
+// This endpoint is mounted only on the Manager's private bridge.
 func AuditHandler(base http.Handler, record func(context.Context, AuditEvent) error) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", base)
@@ -60,7 +60,7 @@ func (b *Bridge) record(event AuditEvent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	body, _ := json.Marshal(event)
-	req, _ := http.NewRequestWithContext(ctx, "POST", "http://manager/audit", bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, "POST", b.origin+"/audit", bytes.NewReader(body))
 	res, err := b.client.Do(req)
 	if err == nil {
 		defer res.Body.Close()

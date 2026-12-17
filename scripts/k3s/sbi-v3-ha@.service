@@ -1,0 +1,24 @@
+[Unit]
+Description=Supabase V3 PostgreSQL HA controller for %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/sbi/v3/%i.env
+StateDirectory=sbi/v3/%i
+StateDirectoryMode=0700
+WorkingDirectory=/opt/sbi/scripts/k3s
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/v3.py watch --state /var/lib/sbi/v3/%i --authorize-cluster ${CLUSTER_UID} --kubeconfig ${KUBECONFIG} --management ${MANAGEMENT}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+Environment=HOME=/var/lib/sbi/v3/%i
+
+[Install]
+WantedBy=multi-user.target

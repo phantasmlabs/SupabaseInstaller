@@ -54,3 +54,27 @@ it('marks a configured variable for removal and allows undo before save', async 
     value: { action: 'remove' },
   })
 })
+
+it.each(['SERVER_TOKEN', 'PRIVATE_VALUE', 'FEATURE_FLAG'])('makes remove and undo local to the configured variable %s', async (name) => {
+  const user = userEvent.setup()
+  const initial = configured()
+  initial.variables.unshift({ name, valueSet: true, value: { action: '' } })
+  const original = structuredClone(initial)
+  const onSave = vi.fn()
+  render(<FunctionsSection initial={initial} revision={1} enabled onSave={onSave} />)
+  expect(screen.getByLabelText(`Value for ${name}`)).toHaveValue('')
+  await user.click(screen.getByRole('button', { name: `Remove variable ${name}` }))
+  expect(screen.getByLabelText(`Value for ${name}`)).toBeDisabled()
+  expect(screen.getByLabelText('Value for EXISTING_SECRET')).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: `Undo removal ${name}` }))
+  expect(onSave).not.toHaveBeenCalled()
+  expect(screen.getByLabelText(`Value for ${name}`)).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: `Remove variable ${name}` }))
+  await user.click(screen.getByRole('button', { name: 'Save Functions' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
+  expect(onSave.mock.calls[0][0].value.variables).toEqual([
+    { ...original.variables[0], value: { action: 'remove' } },
+    original.variables[1],
+  ])
+  expect(initial).toEqual(original)
+})

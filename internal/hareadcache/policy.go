@@ -33,11 +33,15 @@ var publicRelation = regexp.MustCompile(`^[a-z_][a-z_0-9]{0,62}$`)
 // followers of an in-flight request. Never use a request as an authorization
 // oracle for subsequent requests.
 func (p Policy) Key(r *http.Request, now time.Time) (string, bool) {
+	return p.key(r, now, p.subject)
+}
+
+func (p Policy) key(r *http.Request, now time.Time, subject func(string, int64) string) (string, bool) {
 	if !p.mayRead(r, p.Relation) {
 		return "", false
 	}
 	page, ok := catalogPage(r.URL.RawQuery)
-	if !ok || p.subject(r.Header.Get("Authorization"), now.Unix()) == "" {
+	if !ok || subject(r.Header.Get("Authorization"), now.Unix()) == "" {
 		return "", false
 	}
 
