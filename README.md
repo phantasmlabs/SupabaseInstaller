@@ -1,5 +1,7 @@
 # Supabase Manager Installer
 
+[Supabase V3 最终方案与真机验收基线](docs/supabase-v3.md) · [K3s V3 操作手册](docs/operations/k3s-v3.md)
+
 Supabase Manager is a two-container control plane for isolated, pinned
 Self-hosted Supabase servers. Manager is the only public HTTP endpoint;
 Provisioner is private and is the only process with Docker Socket access.
