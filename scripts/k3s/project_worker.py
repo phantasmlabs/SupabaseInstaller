@@ -52,6 +52,27 @@ def sources(config):
     return result
 
 
+def enable_dispatcher(items):
+    config = items[0]
+    data = config["data"]
+    source = data["main.index.ts"]
+    require(source.count("envVars:[]") == 1 and source.count("if(!await authorized(req))") == 1)
+    # Pass only dedicated user variables. Never copy the verifier or the host environment.
+    source = source.replace("envVars:[]", 'envVars:Object.entries(Deno.env.toObject()).filter(([k])=>/^SBI_FN_[A-Z][A-Z0-9_]{0,62}$/.test(k)).map(([k,v])=>[k.slice(7),v])')
+    import v3_function_logs
+    import v3_dispatcher
+    source = v3_dispatcher.with_public_key(source)
+    data["main.index.ts"] = v3_function_logs.instrument(source).replace("if(!await authorized(req))",
+        'if(Deno.env.get("HA_VERIFY_JWT")!=="false" && !await authorized(req))')
+    old = config["metadata"]["name"]
+    current = config["metadata"]["name"] = old[:-16] + digest(data)[:16]
+    for item in items:
+        if item["kind"] == "Deployment":
+            for vol in item["spec"]["template"]["spec"].get("volumes", []):
+                if vol.get("configMap", {}).get("name") == old:
+                    vol["configMap"]["name"] = current
+
+
 class Project:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -69,6 +90,10 @@ class Project:
                 job.update(status="FAILED", finishedAt=now())
         if self.id.startswith("ha.k3s-"):
             self.call = release.kubectl(cfg["kubeconfig"], cfg["namespace"])
+            if cfg.get("v3View") and cfg.get("readOnly"):
+                import compute_reads
+                if Path(cfg["kubeconfig"]) == compute_reads.VIEW:
+                    self.call = compute_reads.wrap(cfg["kubeconfig"], cfg["namespace"], self.call)
             require(re.fullmatch(workloads.LABEL, cfg["application"]) and
                     re.fullmatch(workloads.LABEL, cfg["namespace"]) and cfg["uid"] and cfg["cluster"])
 
@@ -94,8 +119,76 @@ class Project:
         pod = dep["spec"]["template"]["spec"]
         roles = {c["name"] for c in pod["containers"]}
         known = {name: name in roles for name in ("auth", "storage", "realtime")}
+        if cfg.get("v3View"):
+            require(cfg.get("independentApps") and cfg.get("readOnly"))
+            return self.v3_view(dep)
+        if cfg.get("independentApps"):
+            for role in known:
+                ref = cfg["application"] + "-" + role
+                app = self.get("deployment/" + ref)
+                identity = app["metadata"]
+                require(identity["namespace"] == cfg["namespace"] and identity["name"] == ref
+                        and identity["annotations"]["supabase-manager.io/elastic-install"] == self.id[7:]
+                        and not identity.get("deletionTimestamp"))
+                known[role] = any(c["name"] == role for c in app["spec"]["template"]["spec"]["containers"])
         known["database"] = True
         return dict(services=known)
+
+    def v3_view(self, database):
+        # Read only the bound deployments. Never resolve Secret references or forward arbitrary env values.
+        cfg = self.cfg
+        ready, values, names = {}, {}, []
+        allowed = {"auth": {"GOTRUE_DISABLE_SIGNUP", "GOTRUE_JWT_EXP", "GOTRUE_DB_MAX_POOL_SIZE",
+                            "GOTRUE_MAILER_AUTOCONFIRM", "GOTRUE_MFA_TOTP_ENROLL_ENABLED",
+                            "GOTRUE_RATE_LIMIT_EMAIL_SENT", "GOTRUE_EXTERNAL_EMAIL_ENABLED"},
+                   "storage": {"STORAGE_BACKEND", "FILE_SIZE_LIMIT", "ENABLE_IMAGE_TRANSFORMATION"},
+                   "rest": {"PGRST_DB_SCHEMAS", "PGRST_DB_POOL", "PGRST_DB_ANON_ROLE"}}
+        roles = ["pg", "auth", "storage", "realtime", "functions", "rest"]
+        if "studio" in cfg.get("runtimeServices", []):
+            roles.append("studio")
+        for role in roles:
+            ref = cfg["application"] + "-" + role
+            dep = database if role == "pg" else self.get("deployment/" + ref)
+            meta, spec, status = dep["metadata"], dep["spec"], dep.get("status", {})
+            require(meta["namespace"] == cfg["namespace"] and meta["name"] == ref
+                    and meta["annotations"]["supabase-manager.io/elastic-install"] == self.id[7:]
+                    and not meta.get("deletionTimestamp"))
+            containers = spec["template"]["spec"]["containers"]
+            key = "database" if role == "pg" else role
+            container, = [c for c in containers if c["name"] == ("postgres" if role == "pg" else role)]
+            desired = spec.get("replicas", 1)
+            ready[key] = (desired > 0 and status.get("observedGeneration", 0) >= meta["generation"]
+                          and status.get("readyReplicas", 0) >= desired and status.get("updatedReplicas", 0) >= desired)
+            if role == "pg":
+                values["pool"] = "PgBouncer" if any(c["name"] == "pgbouncer" for c in containers) else "Unknown"
+                if values["pool"] == "PgBouncer":
+                    ready["pgbouncer"] = ready[key]
+            if role == "studio":
+                require(sum(c["name"] == "meta" for c in containers) == 1)
+                ready["postgresMeta"] = ready[key]
+            if role == "functions":
+                require(meta["uid"] == cfg["uid"])
+                values["bulkRefs"] = str(bool(container.get("envFrom"))).lower()
+            for entry in container.get("env", []):
+                name = entry["name"]
+                if role == "functions" and entry.get("valueFrom", {}).get("secretKeyRef"):
+                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name):
+                        names.append(name)
+                if name in allowed.get(role, ()) and re.fullmatch(r"[A-Za-z0-9_., -]{1,256}", entry.get("value", "")):
+                    values[name] = entry["value"]
+        if cfg.get("gateway") == "nginx":
+            values["gateway"] = "Nginx"
+            host = cfg["gatewayHost"]
+            require(re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", host))
+            # Verify the local HTTPS listener and API-key challenge without any API key.
+            try:
+                response = subprocess.run(["/usr/bin/curl", "-q", "--noproxy", "*", "--max-time", "3",
+                    "--resolve", host + ":443:127.0.0.1", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+                    "https://" + host + "/rest/v1/"], timeout=4, capture_output=True)
+                ready["gateway"] = response.returncode == 0 and response.stdout == b"401"
+            except (OSError, subprocess.TimeoutExpired):
+                ready["gateway"] = False
+        return dict(services=ready, settings=dict(values=values, secrets=sorted(names)))
 
     def functions(self, req):
         cfg = self.cfg
@@ -105,18 +198,30 @@ class Project:
         ref = "deployment/" + app + "-functions"
         dep = self.get(ref)
         meta = dep["metadata"]
-        require(meta["uid"] == cfg["uid"] and meta["namespace"] == cfg["namespace"] and
-                meta["labels"]["app.kubernetes.io/managed-by"] == "supabase-manager")
+        require(meta["uid"] == cfg["uid"] and meta["namespace"] == cfg["namespace"]
+                and not meta.get("deletionTimestamp"))
+        labels = meta.get("labels", {})
+        if cfg.get("independentApps"):
+            # V3 pins ownership on the Deployment, workload labels on its pod template.
+            require(meta["annotations"]["supabase-manager.io/elastic-install"] == self.id[7:])
+            template = dep["spec"]["template"]["metadata"]["labels"]
+            require(all(template.get(k) == v for k, v in dep["spec"]["selector"]["matchLabels"].items()))
+            require(all(labels.get(k, v) == v for k, v in template.items()))
+            labels = template
         pod = dep["spec"]["template"]["spec"]
         containers = pod["containers"]
-        require(meta["labels"]["app.kubernetes.io/instance"] == app and
-                meta["labels"]["app.kubernetes.io/component"] == "functions")
+        require(labels.get("app.kubernetes.io/managed-by") == "supabase-manager" and
+                labels.get("app.kubernetes.io/instance") == app and
+                labels.get("app.kubernetes.io/component") == "functions")
         require(len(containers) == 1 and containers[0]["name"] == "functions")
         volumes = pod["volumes"]
         index = next(i for i, v in enumerate(volumes) if v["name"] == "source")
         current = volumes[index]["configMap"]["name"]
         config = self.config(current)
         files = sources(config)
+        if req["action"] in ("logs", "clearLogs") and cfg.get("functionLogs"):
+            import v3_function_logs
+            return v3_function_logs.handle(self, req, files, dep)
         # Pin rollback pointers to the deployment revision in the same atomic patch.
         annotations = meta.get("annotations", {})
         pointers = json.loads(annotations.get("sbi.local/function-history", "{}"))
@@ -133,9 +238,11 @@ class Project:
                     row["previous"] = dict(sha256=digest(sources(old)[name]), deployedAt=old["metadata"]["creationTimestamp"])
                 rows.append(row)
             return dict(functions=rows)
-        name = req["name"]
+        name = req.get("name", "upgrade-dispatcher")
         require(re.fullmatch(workloads.LABEL, name) and name not in ("main", "health"))
-        if action == "deploy":
+        if action == "upgradeDispatcher":
+            require(cfg.get("functionWrite") and cfg.get("dispatcherEnv"))
+        elif action == "deploy":
             if files.get(name) == req["files"]:
                 return {}
             if name in files:
@@ -159,6 +266,8 @@ class Project:
                     require(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,62}\.ts", module))
                     (directory / module).write_text(text, encoding="utf8")
             items = workloads.render(cfg["namespace"], app, "unused", root)["items"]
+        if cfg.get("dispatcherEnv"):
+            enable_dispatcher(items)
         new = items[0]
         target = new["metadata"]["name"]
         existing = self.call("get", "configmap/" + target, "--ignore-not-found", "-o", "json", timeout=5)
@@ -203,6 +312,39 @@ class Project:
         if self.id.startswith("ha.k3s-"):
             require(all(req[k] == self.cfg[k] for k in ("cluster", "namespace", "application")))
         action = req["action"]
+        if action == "settings" and self.cfg.get("v3View"):
+            import v3_manager_settings
+            try:
+                return v3_manager_settings.handle(self, req)
+            except v3_manager_settings.ManagedSetting as error:
+                return dict(managedSetting=str(error))
+            except v3_manager_settings.StaleRevision:
+                return dict(staleSettings=True)
+        if self.cfg.get("functionLogs") and action in ("logs", "clearLogs"):
+            return self.functions(req)
+        if self.cfg.get("functionWrite") and action == "upgradeDispatcher":
+            require(self.cfg.get("dispatcherEnv"))
+            return self.functions(req)
+        if self.cfg.get("functionWrite") and action in ("deploy", "delete", "rollback"):
+            with self.lock:
+                return self.functions(req)
+        if self.cfg.get("v3View") and action in ("readKey", "changeKeys"):
+            if (req.get("name") == "databasePassword" or req.get("change", {}).get("key") == "database"):
+                if not self.cfg.get("rotationSocket"):
+                    require(action == "readKey")
+                    return dict(secret="")
+                import v3_rotation
+                return v3_rotation.operation(self.cfg, req)
+            require(self.cfg.get("authKeysSocket"))
+            import v3_auth_keys
+            return v3_auth_keys.operation(self.cfg, req)
+        if action in ("history", "backup", "loginReport") and self.cfg.get("backupSocket"):
+            import v3_manager_backup
+            return v3_manager_backup.operation(self.cfg, req)
+        if self.cfg.get("readOnly"):
+            if action == "history":
+                return dict(backupDisabled=True, jobs=self.jobs)
+            require(action in ("services", "list"))
         if action == "services":
             return self.services()
         if action not in ("backup", "history"):
@@ -247,5 +389,8 @@ if __name__ == "__main__":
         address.unlink()
     with socketserver.UnixStreamServer(str(address), Handler) as server:
         server.project = project
+        if project.cfg.get("snapshot"):
+            import v3_manager_snapshot
+            threading.Thread(target=v3_manager_snapshot.publish, args=(project,), daemon=True).start()
         os.chmod(address, 0o660)
         server.serve_forever()

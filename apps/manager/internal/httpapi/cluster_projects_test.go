@@ -148,3 +148,24 @@ func TestClusterProjectGuards(t *testing.T) {
 	admin.request(t, "POST", path+"/backups", "{}", 503, "CLUSTER_UNAVAILABLE")
 	admin.request(t, "POST", "/api/projects/ha.monitor-prod.shop/backups", "{}", 409, "READ_ONLY")
 }
+
+func TestProjectReadiness(t *testing.T) {
+	services := map[string]bool{"auth": true}
+	if projectReadiness(services) != "UNKNOWN" {
+		t.Fatal("partial state")
+	}
+	for _, key := range []string{"database", "gateway", "rest", "functions", "realtime", "storage", "studio"} {
+		services[key] = true
+	}
+	if projectReadiness(services) != "HEALTHY" {
+		t.Fatal("complete state")
+	}
+	services["studio"] = false
+	if projectReadiness(services) != "DEGRADED" {
+		t.Fatal("optional service")
+	}
+	services["gateway"] = false
+	if projectReadiness(services) != "UNHEALTHY" {
+		t.Fatal("gateway down")
+	}
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh private V3 executor credentials for %i
+After=k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/v3_rotation_rbac.py %i
+Environment=HOME=/tmp
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/sbi/rotation /etc/sbi/auth-keys
+ProtectHome=yes
+PrivateDevices=yes
+UMask=0077

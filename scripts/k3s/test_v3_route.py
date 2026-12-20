@@ -28,6 +28,17 @@ class ReadRoute(unittest.TestCase):
         self.writer["streams"]=[[self.reader,"10.0.1.3"]]
         self.assertFalse(eligible(self.row))
 
+    def test_lag_boundary_across_wal_segment_and_high_word_rollovers(self):
+        def lsn(value):
+            return f"{value >> 32:X}/{value & 0xffffffff:X}"
+        for flush in (1 << 24, 1 << 32, (1 << 48) + 1):
+            writer = dict(self.writer, flush=lsn(flush))
+            for budget in (0, 1, 1024, 1 << 20):
+                for lag in range(0, 2 * budget + 2, max(1, budget // 16)):
+                    row = dict(self.row, replay=lsn(flush - lag))
+                    self.assertEqual(route.eligible(row, writer, self.reader, "10.0.1.2", budget),
+                                     lag <= budget, (flush, budget, lag))
+
     def test_local_rest_has_separate_tls_and_no_listen(self):
         pod={"containers":[],"volumes":[]}
         route.attach(pod,self.record)
@@ -52,7 +63,7 @@ class ReadRoute(unittest.TestCase):
 
     @patch.object(route.core_pg,"sql")
     def test_lag_isolate_rejoin_drain_and_failover(self,sql):
-        pod=dict(metadata={},status=dict(podIP="10.0.1.2",conditions=[dict(type="Ready",status="True")]))
+        pod=dict(metadata={"uid":"read-1"},status=dict(podIP="10.0.1.2",conditions=[dict(type="Ready",status="True")]))
         def call(verb,*args,**kwargs):
             if verb=="get":
                 return json.dumps(dict(items=[pod]))
@@ -63,7 +74,7 @@ class ReadRoute(unittest.TestCase):
         self.row["paused"]="paused"
         self.assertEqual(run([self.reader])["routes"],[])
         self.row["paused"]="not paused"
-        self.assertEqual(run([self.reader])["routes"],[dict(name=self.reader,ip="10.0.1.2")])
+        self.assertEqual(run([self.reader])["routes"],[dict(name=self.reader,ip="10.0.1.2",uid="read-1")])
         pod["status"]["conditions"]=[]
         self.assertEqual(run([self.reader])["routes"],[])
         self.assertEqual(run([])["retain"],[])
@@ -107,6 +118,56 @@ httpMock.request=opts=>{
 """
         import os
         subprocess.run(["node","-e",script],env={**os.environ,"PRIMARY":"10.0.0.2"},check=True,timeout=10)
+
+
+    @unittest.skipUnless(shutil.which("node"), "local Node unavailable")
+    def test_reader_connection_lease(self):
+        # Exercise actual sockets on ephemeral loopback ports only.
+        proxy = (route.PROXY.replace("http.createServer((req,res)", "const data=http.createServer((req,res)")
+                 .replace("http.createServer(async", "const admin=http.createServer(async")
+                 .replace("port:3000", "port:backend.address().port")
+                 .replace("3000,'0.0.0.0'", "0,'127.0.0.1'").replace("9091,'127", "0,'127"))
+        script = proxy + """
+const assert=require('node:assert/strict')
+let connections=0
+const backend=http.createServer((req,res)=>res.end(req.headers.authorization))
+backend.on('connection',()=>connections++)
+backend.listen(0,'127.0.0.1',async()=>{
+  const url=s=>'http://127.0.0.1:'+s.address().port
+  const update=async(uid,ttl=20000,failover=false)=>{
+    const routes=uid?[{name:'reader',ip:'127.0.0.1',uid}]:[]
+    const r=await fetch(url(admin),{method:'POST',body:JSON.stringify({routes,retain:[],ttl,failover})})
+    assert.equal(r.status,200)
+    return (await r.json()).healthy
+  }
+  const read=async authorization=>{
+    const r=await fetch(url(data)+'/orders',{headers:{authorization}})
+    assert.equal(r.headers.get('x-sbi-read-source'),'reader')
+    assert.equal(await r.text(),authorization)
+  }
+  await update('a')
+  for(let i=0;i<200;i++)await read('user'+i)
+  assert.equal(connections,1)
+  await update('a')
+  await read('same')
+  assert.equal(connections,1)
+  await update('b')
+  await read('replacement')
+  assert.equal(connections,2)
+  await update(null)
+  await update('b')
+  await read('rejoined')
+  assert.equal(connections,3)
+  await update('b',1)
+  await new Promise(resolve=>setTimeout(resolve,10))
+  await update('b')
+  await read('renewed')
+  assert.equal(connections,4)
+  assert.deepEqual(await update('b',10000,true),[])
+  for(const s of [backend,admin,data]){s.close();s.closeAllConnections()}
+})
+"""
+        subprocess.run(["node","-e",script], check=True, timeout=15)
 
 
 if __name__=="__main__":

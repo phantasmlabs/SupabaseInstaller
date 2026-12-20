@@ -8,7 +8,7 @@ export function ProjectLayout() {
   const { projectId = '' } = useParams()
   const { pathname } = useLocation()
   const binding = useQuery({...sessionQueryOptions(), enabled:false}).data?.k3sSocial
-  if (binding?.namespace === 'docker' && binding.id === projectId && /\/configuration\/?$/.test(pathname)) return <Outlet key={projectId} />
+  if (projectId.startsWith('ha.k3s-') && binding?.id === projectId && /\/configuration\/?$/.test(pathname)) return <Outlet key={projectId} />
   if (projectId.startsWith('ha.') && /\/(overview|configuration|infrastructure)\/?$/.test(pathname)) {
     if (projectId.startsWith('ha.recovery-')) return <RecoveryProject />
     if (/^ha\.[a-f0-9]{32}$/.test(projectId)) return <HAClustersPage />

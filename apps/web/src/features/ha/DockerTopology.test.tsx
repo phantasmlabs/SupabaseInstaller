@@ -23,3 +23,17 @@ it('follows the current writer and separates proxy placement from the Manager pa
   await user.click(screen.getByRole('button',{name:'Nodes'}))
   expect(screen.queryByText('Traffic')).toBeNull()
 })
+
+it('keeps mixed V3 nodes visible in both layers without fabricating Docker capacity', async () => {
+  const user = userEvent.setup()
+  render(<DockerTopology snapshot={{
+    runtime:'k3s', application:'lab', namespace:'lab', cluster:'v3', at:1, stale:false, signal:'hold', reason:'', pending:0, events:[],
+    nodes:[{name:'testserver', ready:true, schedulable:true, control:true, workloads:[{role:'rest',running:1,ready:1}]}],
+    services:[{role:'rest',desired:1,ready:1,rps:null,managed:false}],
+    database:{pool:'pg',primary:'testserver',replicas:[],phase:'healthy',failures:0},
+  }}/>)
+  expect(screen.getAllByRole('button',{name:/testserver/})).toHaveLength(2)
+  expect(screen.queryByText(/Auto · Worker 3/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button',{name:'Services'}))
+  expect(screen.getByRole('button',{name:/REST API/})).toBeVisible()
+})

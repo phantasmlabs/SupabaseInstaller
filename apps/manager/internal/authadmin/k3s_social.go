@@ -56,7 +56,7 @@ func (s *Service) K3sProject() map[string]string {
 	}
 	b := s.k3s.binding
 	out := map[string]string{"cluster": b.Cluster, "id": s.K3sID(), "name": b.Name, "namespace": b.Namespace, "api": b.API, "site": b.Site}
-	if b.Namespace == "docker" && b.StudioPort == 18092 {
+	if b.StudioPort == 18092 {
 		out["studioPort"] = "18092"
 	}
 	if b.StorageIP != "" {

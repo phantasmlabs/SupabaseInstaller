@@ -96,6 +96,14 @@ func TestK3sPrivateBridgeIsolationAndRecovery(t *testing.T) {
 	if err != nil || !status.Enabled || writes != 1 {
 		t.Fatal("failed to register", err)
 	}
+	for _, drift := range []bool{true, false} {
+		remote["enabled"] = !drift
+		current, err := s.Social(ctx, id, "wechat", nil)
+		if err != nil || current.NeedsSync != drift || (current.LoginURL == "") != drift ||
+			current.Revision != status.Revision || writes != 1 {
+			t.Fatalf("readback did not reflect the bound writer, drift=%t: %v", drift, err)
+		}
+	}
 	c, err := s.SocialConfig(ctx, id, "wechat")
 	if err != nil {
 		t.Fatal(err)

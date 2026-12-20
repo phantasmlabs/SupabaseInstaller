@@ -23,11 +23,18 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,version=lab.OLD):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
     peers=[prefix+"-b",prefix+"-c"] if ha_verify else []
+    if mixed_mib is not None:
+        assert starter and 1024 <= mixed_mib <= 4096
+    if worker_memory:
+        assert evolving and not starter and not recovery and not readers
+    if starter:
+        assert evolving and not readers and not recovery
+        peers=[prefix+"-b",prefix+"-w"]
     extra=[prefix+"-r"+str(i+1) for i in range(readers)]
     if recovery:
         extra.append(prefix+"-restore")
@@ -38,22 +45,48 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False):
         stack.callback(lab.docker,"network","rm",network)
         gateway=lab.docker("network","inspect","-f","{{(index .IPAM.Config 0).Gateway}}",network)
         stack.enter_context(checks.minio(certs,prefix))
+        guard=secrets.token_hex(16)
         def launch(node,images):
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
             script='ip route add default via "$1"; shift; '
+            if starter and node==server:
+                opts.append("--cluster-init")
             if node!=server:
                 addr=lab.docker("inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",server)
-                opts=["agent","--server","https://"+addr+":6443","--token-file","/run/token"]
+                opts=(opts if starter else ["agent"])+["--server","https://"+addr+":6443","--token-file","/run/token"]
+                if starter or worker_memory:
+                    opts+=["--node-taint","supabase-manager.io/join="+guard+":NoSchedule"]
+                if mixed_mib and node==peers[0]:
+                    opts+=["--node-label","supabase-manager.io/compact-mixed=true",
+                           "--kubelet-arg=kube-reserved=memory=320Mi","--kubelet-arg=system-reserved=memory=256Mi"]
+                if starter and node==peers[1]:
+                    opts+=["--disable-apiserver","--disable-controller-manager","--disable-scheduler"]
                 script+='until test -s /run/token; do sleep .1; done; '
-            cid=lab.docker("run","-d","--pull=never","--network",network,"--name",node,"--hostname",node,
-                "--privileged","--cpus","2","--memory","4g","--memory-swap","4g","--tmpfs","/run","--tmpfs","/var/run",
-                "--entrypoint","sh","rancher/k3s:"+lab.OLD,"-ec",script+'exec k3s "$@"',"boot",gateway,*opts,"--node-name",node)
+            limit=worker_memory if worker_memory and node==app else "4g"
+            if mixed_mib and node == peers[0]:
+                limit = f"{mixed_mib}m"
+            if starter and witness_mib and node == peers[1]:
+                limit = f"{witness_mib}m"
+            env=[]
+            if mixed_mib and node==peers[0]:
+                env=["-e","GOGC=25","-e","GOMEMLIMIT=320MiB","-e","GOMAXPROCS=2","-e","GODEBUG=disablethp=1"]
+            cid=lab.docker("run",*env,"-d","--pull=never","--network",network,"--name",node,"--hostname",node,
+                "--privileged","--cpus","2","--memory",limit,"--memory-swap",limit,"--tmpfs","/run","--tmpfs","/var/run",
+                "--entrypoint","sh","rancher/k3s:"+version,"-ec",script+'exec k3s "$@"',"boot",gateway,*opts,"--node-name",node)
             stack.callback(lab.docker,"rm","-fv",cid)
             if node!=server:
-                token=lab.docker("exec",server,"cat","/var/lib/rancher/k3s/server/agent-token")
+                token=lab.docker("exec",server,"cat","/var/lib/rancher/k3s/server/"+("token" if starter else "agent-token"))
                 p8_upgrade.docker("exec","-i",node,"sh","-ec","umask 077; cat >/run/key; mv /run/key /run/token",data=token.encode())
             lab.wait(lambda:lab.runtime_ready(cid))
-            if evolving and node==db:
+            if mixed_mib and node==peers[0]:
+                lab.docker("exec","-d",cid,"sh","-ec", """
+cd /sys/fs/cgroup
+while true; do
+  awk -v used="$(cat memory.current)" '$1=="inactive_file" {print int((used-$2)/1048576)}' memory.stat >>/run/working-set
+  sleep 0.5
+done
+""")
+            if evolving and (node==db or starter and node==peers[0] and not mixed_mib):
                 with applications.result().open("rb") as f:
                     lab.docker("exec","-i",cid,"ctr","images","import","-",stdin=f,timeout=240)
             archive=images.result()
@@ -75,6 +108,12 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False):
             database=workers.submit(save_images,"data",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,*([workloads.REST_IMAGE] if readers else []))
             applications=workers.submit(save_images,"apps",elastic_services.SOCIAL_AUTH,elastic_services.IMAGES["storage"],
                 elastic_services.IMAGES["realtime"],workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE,v3_metrics.PROMETHEUS)
+            if mixed_mib:
+                mixed_images=workers.submit(save_images,"mixed",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,
+                                            workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE)
+                pause=workers.submit(save_images,"pause")
+            if worker_memory:
+                worker_images=workers.submit(save_images,"worker",workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE)
             tasks=[workers.submit(launch,server,applications if server==app else database)]
             lab.wait(registered)
             if not evolving:
@@ -100,7 +139,29 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False):
                     single=argparse.Namespace(**dict(vars(args),single=True,application_node=db,replica_node=[],reader_node=[],read_policy=None))
                     v3.install(call,single,journal,lab_aliases=True)
                     print("single node ready",flush=True)
-                    def join():
+                    def join(only=None):
+                        if starter or worker_memory:
+                            roles=[(app,"worker")] if worker_memory else [(peers[1],"witness"),(peers[0],"mixed")]
+                            for n,role in roles:
+                                if only and role != only:
+                                    continue
+                                images = worker_images if worker_memory else database
+                                if mixed_mib:
+                                    images = mixed_images if role=="mixed" else pause
+                                launch(n,images)
+                                # A pause-only import can finish before node registration.
+                                def registered_member():
+                                    try:
+                                        return bool(call("get","node/"+n,"--ignore-not-found","-o","name").strip())
+                                    except RuntimeError:
+                                        return False
+                                lab.wait(registered_member,seconds=90)
+                                call("wait","node/"+n,"--for=condition=Ready","--timeout=90s")
+                                import cluster_join
+                                ip=lab.docker("inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",n)
+                                cluster_join._admit(call,n,ip,guard,journal.read()["operation"],role)
+                                print("admitted",role,flush=True)
+                            return
                         with ThreadPoolExecutor(3+readers) as pool:
                             jobs=[pool.submit(launch,n,applications if n==app else database) for n in [app,*peers,*extra]]
                             for job in jobs:

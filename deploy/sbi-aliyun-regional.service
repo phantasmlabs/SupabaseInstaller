@@ -1,0 +1,27 @@
+[Unit]
+Description=Supabase Manager regional Aliyun bridge (read-only until separate RAM delegation)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+Group=sbi-manager
+StateDirectory=sbi-aliyun-regional
+StateDirectoryMode=0700
+RuntimeDirectory=sbi-inventory
+RuntimeDirectoryMode=0710
+UMask=0077
+EnvironmentFile=/etc/sbi/manager/inventory.env
+EnvironmentFile=-/etc/sbi/manager/deployment.env
+Environment=PATH=/opt/sbi/bin:/usr/local/bin:/usr/sbin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/aliyun_console.py --regional-bridge ${SBI_REGION} --role ${SBI_RAM_ROLE} --socket /run/sbi-inventory/control.sock --state /var/lib/sbi-aliyun-regional/state --gid ${SBI_MANAGER_GID}
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+# DynamicUser hides other services' private state before resolving this symlink.
+InaccessiblePaths=/etc/sbi -/var/lib/supabase-manager
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -11,6 +11,26 @@ ROLES = {"authenticator":"PGRST_DB_URI", "supabase_auth_admin":"authURI",
          "supabase_storage_admin":"storageURI"}
 
 
+def rest_pool_per_replica(peak):
+    """Split the transaction backend quota at the HPA ceiling, not each CPU sample."""
+    if type(peak) is not int or not 1 <= peak <= POOL_SIZES["authenticator"]:
+        raise ValueError("invalid REST replica ceiling")
+    return min(8, POOL_SIZES["authenticator"] // peak)
+
+
+def fits_rest_budget(spec, peak):
+    """Count one rollout pod, one listener per pod and the other service pools."""
+    containers = spec["template"]["spec"]["containers"]
+    rolling = spec.get("strategy", {}).get("rollingUpdate", {})
+    if len(containers) != 1 or rolling.get("maxSurge") != 1:
+        return False
+    values = [e.get("value") for e in containers[0].get("env", []) if e["name"] == "PGRST_DB_POOL"]
+    if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,8}", str(values[0])):
+        return False
+    reserve = MAX_BACKENDS - POOL_SIZES["authenticator"]
+    return peak > 0 and (peak + 1) * (int(values[0]) + 1) + reserve < MAX_CLIENTS
+
+
 def configure(data):
     """Generate configuration inside the existing immutable database Secret."""
     data.setdefault("stats.password",secrets.token_hex(32).encode())

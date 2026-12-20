@@ -111,3 +111,52 @@ class IndependentApps(unittest.TestCase):
         c.owned.return_value["spec"]["template"]["spec"]["nodeName"]="other"
         with self.assertRaisesRegex(ValueError,"binding"):
             apps.reconnect(c)
+
+    def test_fast_probes_only_on_managed_mixed_rest(self):
+        for role, port in (("mixed", 3001), ("mixed", 3002), (None, 3001)):
+            with self.subTest(role=role, port=port):
+                identity = dict(app=dict(name="app"), starterRole=role)
+                c = Mock(record=dict(name="shop", identity=identity), next="shop-pg-g2")
+                def probe(path, failures):
+                    return dict(httpGet=dict(path=path, port=port), periodSeconds=5,
+                                failureThreshold=failures)
+                rest = dict(name="rest", startupProbe=probe("/live", 30),
+                            readinessProbe=probe("/ready", 2), livenessProbe=probe("/live", 2))
+                pod = dict(nodeName="app", containers=[rest])
+                c.owned.return_value = dict(metadata=dict(resourceVersion="42"),
+                    spec=dict(template=dict(metadata={}, spec=pod)))
+                apps.reconnect(c)
+                for call in c.call.call_args_list:
+                    changes = json.loads(call.args[-1])[2:]
+                    if role and port == 3001 and call.args[1].endswith("-rest"):
+                        self.assertEqual([(p["path"].split("0/")[-1], p["value"]) for p in changes],
+                            [("startupProbe/periodSeconds", 1), ("startupProbe/failureThreshold", 150),
+                             ("readinessProbe/periodSeconds", 2)])
+                    else:
+                        self.assertEqual(changes, [])
+
+    def test_status_conflict_refreshes_cas_without_replaying_template_change(self):
+        for change in ({}, {"uid":"replacement"}, {"generation":2},
+                       {"annotations":{"changed":"true"}}, {"resourceVersion":"42"}):
+            with self.subTest(change=change):
+                c = Mock(record={"name":"shop","identity":{"app":{"name":"app"}}}, next="shop-pg-g2")
+                attempts = []
+                def owned(ref):
+                    meta = dict(uid="rest", generation=1, resourceVersion="42")
+                    if ref.endswith("-rest") and attempts:
+                        meta.update({"resourceVersion":"43", **change})
+                    return dict(metadata=meta, spec=dict(template=dict(metadata={}, spec=dict(nodeName="app"))))
+                def call(op, ref, *args):
+                    if ref.endswith("-rest"):
+                        attempts.append(json.loads(args[-1])[0]["value"])
+                        if len(attempts)==1:
+                            raise ValueError("conflict")
+                c.owned.side_effect = owned
+                c.call.side_effect = call
+                if change:
+                    with self.assertRaisesRegex(ValueError, "conflict"):
+                        apps.reconnect(c)
+                    self.assertEqual(attempts, ["42"])
+                else:
+                    apps.reconnect(c)
+                    self.assertEqual(attempts, ["42","43"])

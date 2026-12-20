@@ -1,4 +1,5 @@
 import copy
+import json
 
 from pathlib import Path
 import sys
@@ -90,6 +91,49 @@ class Evolve(unittest.TestCase):
             self.assertIn("realtime-dev/health",probe.args[-2])
             self.assertNotIn("POST",probe.args[-2])
             self.assertEqual(probe.args[-1],"10.43.0.7")
+
+    def test_rest_probe_checks_each_live_pod_and_retries_stale_status(self):
+        def pod(name,ready):
+            return dict(metadata=dict(name=name,namespace="lab"),
+                        status=dict(conditions=[dict(type="Ready",status=ready)]))
+        pods = [pod("a","True"),pod("b","False")]
+        seen=[]
+        def call(*args,**opts):
+            if args[1]=="pods":
+                return json.dumps(dict(items=pods)).encode()
+            if args[0]=="get":
+                seen.append(args[1])
+                if len(seen)==3:
+                    raise ValueError("stale ready")
+        def check(probe):
+            self.assertFalse(probe())
+            pods[1]=pod("b","True")
+            self.assertFalse(probe())
+            self.assertTrue(probe())
+        with patch.object(ev.core_pg,"wait",side_effect=check):
+            ev._rest_ready(call,"shop")
+        self.assertEqual(seen[-2:],["--raw=/api/v1/namespaces/lab/pods/"+n+":3001/proxy/ready" for n in "ab"])
+
+    def test_pair_checks_rest_after_unfreeze_even_on_rollback(self):
+        for step,final in (("freeze","cancelled"),("committed","complete")):
+            j=Journal(step)
+            j.data["name"]="shop"
+            j.data["evolution"]["writer"]={"primary":"shop-pg"}
+            j.data["evolution"]["ha"]["identity"].update(starterRole="mixed",witness=None)
+            call=Mock()
+            with patch.object(ev.core_pg,"wait"),patch("starter_evolve.guard"),patch.object(ev,"_rules"),patch.object(ev,"_gate"), \
+                 patch.object(ev,"_guard",return_value=({"primary":"shop-pg"},{})), \
+                 patch.object(ev.core_pg,"sql",return_value=ev.core_pg.SYNC), \
+                 patch.object(ev.v3_apps,"wait_tenant"),patch.object(ev.v3_expand,"undo"):
+                advance=ev.rollback if step=="freeze" else ev.advance
+                call.side_effect=RuntimeError("REST not ready")
+                with self.assertRaisesRegex(RuntimeError,"REST not ready"):
+                    advance(call,j)
+                self.assertNotEqual(j.read()["evolution"]["phase"],final)
+                call.side_effect=None
+                advance(call,j)
+                call.assert_called_with("rollout","status","deployment/shop-rest","--timeout=120s")
+                self.assertEqual(j.read()["evolution"]["phase"],final)
 
     def test_after_commit_recovery_only_completes_remaining_steps(self):
         j=Journal("committed")

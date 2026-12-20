@@ -120,6 +120,8 @@ case "${1:-}" in
       render) exec /usr/bin/python3 -I -B "$dir/workloads.py" "$@" ;;
       dashboard) shift; exec /usr/bin/python3 -I -B "$dir/dashboard.py" "$@" ;;
       database) shift; exec /usr/bin/python3 -I -B "$dir/database.py" "$@" ;;
+      aliyun-console) shift; exec python3 -I -B "$dir/aliyun_console.py" "$@" ;;
+      aliyun) shift; exec python3 -I -B "$dir/aliyun_auto.py" "$@" ;;
       v3) shift; exec /usr/bin/python3 -I -B "$dir/v3.py" "$@" ;;
       elastic) shift; exec /usr/bin/python3 -I -B "$dir/elastic.py" "$@" ;;
       cores) shift; exec /usr/bin/python3 -I -B "$dir/cores.py" "$@" ;;
@@ -129,6 +131,7 @@ case "${1:-}" in
       core-shrink) shift; exec /usr/bin/python3 -I -B "$dir/core_shrink.py" "$@" ;;
       core-failover) shift; exec /usr/bin/python3 -I -B "$dir/core_failover.py" "$@" ;;
       ess-identity) shift; exec /usr/bin/python3 -I -B "$dir/ess_identity.py" "$@" ;;
+      v3-ess-cycle) shift; exec /usr/bin/python3 -I -B "$dir/v3_ess_cycle.py" "$@" ;;
       ess-cycle) shift; exec /usr/bin/python3 -I -B "$dir/ess_cycle.py" "$@" ;;
       compute) shift; exec /usr/bin/python3 -I -B "$dir/compute.py" "$@" ;;
       keda) shift; exec /usr/bin/python3 -I -B "$dir/keda.py" "$@" ;;
@@ -136,7 +139,7 @@ case "${1:-}" in
       evolve) shift; exec /usr/bin/python3 -I -B "$dir/evolve.py" "$@" ;;
       migrate) shift; exec /usr/bin/python3 -I -B "$dir/migration.py" "$@" ;;
       deploy|rollback) exec /usr/bin/python3 -I -B "$dir/release.py" "$@" ;;
-      -h|--help) echo 'k3s pack|verify|init|join-server|join-agent|render|deploy|rollback|evolve|migrate|keda|autoscale|elastic|v3|compute|ess-identity|ess-cycle|cores|core-postgres|core-failover|core-shrink|social-gateway|social-resize|database|dashboard [options] (see docs/operations/k3s.md)' ;;
+      -h|--help) echo 'k3s pack|verify|init|join-server|join-agent|render|deploy|rollback|evolve|migrate|keda|autoscale|elastic|v3|aliyun|aliyun-console|compute|ess-identity|ess-cycle|cores|core-postgres|core-failover|core-shrink|social-gateway|social-resize|database|dashboard [options] (see docs/operations/k3s.md)' ;;
       *) die 'unknown K3s action; use k3s --help' ;;
     esac
     exit 0 ;;

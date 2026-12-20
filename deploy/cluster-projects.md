@@ -12,6 +12,31 @@ Use the existing cluster Manager with its node service enabled. For a Manager-pr
 
 ## Local worker
 
+For V3 installations with separate Auth, Storage and Realtime Deployments, set
+`"independentApps": true` in the worker configuration. The worker checks the
+installation annotation on each Deployment and checks the Functions pod
+template labels and Deployment UID. Allow GET on these application Deployments
+in addition to the database and Functions Deployments.
+
+For inventory only, also set `"readOnly": true`. In this mode the worker only
+lists services, functions and backup status. Omit the four PostgreSQL fields.
+The backup page reports disabled and the worker rejects mutations. Grant only
+GET on the kube-system namespace, the five named Deployments and the active
+source ConfigMap. Update the ConfigMap grant after an external release.
+For V3 read-only settings, also set `"v3View": true` and add GET on
+`<application>-rest` to the same named deployment rule. The six Deployments
+are pg, auth, realtime, storage, functions and rest. No Secret or log access
+is required. The API reports the observed replica readiness, explicit
+non-sensitive settings and individual Function secret environment names.
+For a local Nginx API gateway requiring an API key on /rest/v1/, set
+`"gateway": "nginx"` and `"gatewayHost": "api.example.com"`. The worker checks
+the certificate and expects HTTP 401 through 127.0.0.1:443 without sending a
+credential. Omit these fields for other ingress configurations.
+An unreported component is not necessarily stopped.
+
+This flag applies to the project socket. Manager's direct Auth and Storage
+integrations still use the bound service credential.
+
 Run one supervised Linux process per project with the scripts directory from this checkout. Give it a private, persistent state directory (0700) and a shared socket directory owned by the supervisor account (2750, setgid to the Manager socket group). Only the worker should be able to write the socket directory. Do not expose the socket over the network.
 
 Example private JSON configuration with illustrative identifiers
@@ -41,3 +66,25 @@ python3 -I -B scripts/k3s/project_worker.py /etc/sbi/shop/worker.json /run/sbi-p
 Set CLUSTER_PROJECT_SOCKETS to /run/sbi-projects and CLUSTER_PROJECT_GID to the numeric socket group ID. Include deploy/docker-compose.cluster-projects.yml in the existing Compose invocation. For a native Manager set CLUSTER_PROJECT_SOCKET_DIR directly. Manager never needs kubeconfig or PostgreSQL credentials.
 
 Verify the project identity in GET /api/projects before testing writes. Check the Users directory, the Functions list and the backup history. Test an upload on a disposable project and verify the rollout in Infrastructure before sending traffic. Retain referenced immutable ConfigMaps for rollback. Check the backup receipt and test restoration separately in isolation. A successful receipt means pg_verifybackup passed, not that a restore has been tested. The worker keeps up to 50 status records and does not remove repository contents. An interrupted operation is marked failed on restart. Inspect the repository before retrying.
+
+### V3 project capabilities
+
+Keep `readOnly`, `independentApps` and `v3View` enabled on the bound worker. Grant individual capabilities only after checking the namespace UID, project ownership and RBAC. The Manager itself needs no Kubernetes API access.
+
+* `runtimeWrite` enables versioned settings through `v3_manager_settings.py`. Install the shared schema from `deploy/local-workers/settings.py` as `v3_fields.py` alongside the worker. Re-read after HTTP 409. Database migrations, storage backend changes and key rotation require separate procedures.
+* `functionWrite` enables project function releases. Use `dispatcherEnv` with the compatible dispatcher. `functionLogs` exposes recent invocation metadata from verified running pods. Clearing the Manager view advances a cutoff. It does not erase Kubernetes logs.
+* `v3_manager_snapshot.py` supplies topology and metrics. Configure `runtimeServices` to reflect installed components. Use `v3_studio.py` for Studio and Meta with Nginx session checks. Forward loopback ports 18080 and 18092 using the same browser host. Keep the raw upstream port 18093 private.
+* `backupSocket` delegates creation to the project-specific `v3_manager_backup@.service`. Verify the backup separately from a restore and copy it off-host for disaster recovery.
+* `v3_analytics.py` renders experimental single-node resources at zero replicas. Logflare 1.14.2 exceeded 384 MiB at startup on TestServer. Keep this disabled pending capacity and ingestion validation. The separate database volume persists at zero replicas. No application log forwarding is enabled by the manifest.
+
+### Isolated V3 credential operations
+
+These services are opt-in for a verified single writer. They must run independently of Manager and the public gateway. Do not connect them to a migrated writer or reuse the original bootstrap Secret to redeploy a rotated workload.
+
+1. Install the Python modules in `/opt/sbi/scripts/k3s` and the corresponding service and timer units. The project worker also imports `v3_rotation.py`, `v3_auth_keys.py` and `v3_dispatcher.py`. The signing executor requires Python cryptography. Install the pinned `internal/contracts/social-audit.sql` beside the backup service for the aggregate login report.
+2. With the project binding in `/etc/sbi/manager/binding`, run `v3_rotation_rbac.py PROJECT --install` as the installation identity. Enable `v3_rotation_refresh@PROJECT.timer` and check its service logs. This issues separate one-hour ServiceAccount credentials. Both accounts can get and create Secrets in the project namespace. Only the database account can exec into the verified PG pod. The refresh job follows its controlled replacement.
+3. Verify the writer and PgBouncer settings with `v3_database_probe.py`. For signing, install the managed Nginx inclusion point with `v3_auth_gateway.install()` on the supported private configuration file after backing it up. Apply the V3 dispatcher upgrade before enabling key migration. Confirm the original API challenge and the authenticated request path.
+4. Enable `v3_rotation@PROJECT` and `v3_auth_keys@PROJECT`. Set worker `rotationSocket` and `authKeysSocket` to `/run/sbi-rotation-PROJECT/control.sock` and `/run/sbi-auth-keys-PROJECT/control.sock` respectively. Keep the state directories private. A queued operation is not a successful rollout. Inspect the journal status in the matching service state directory and verify clients before removing any historical credentials.
+5. Rehearse on a disposable project first. Signing changes invalidate older asymmetric sessions after the overlap window. Database password changes affect Studio and Realtime and may interrupt reconnects. Retain the original backup and all referenced immutable Secrets. Never restore only a journal or only a credential without reconciling the database and consumers.
+
+The login report covers explicitly attributed social audit events for the last 30 days. A zero-row report is valid. The provider configuration API alone does not establish a working public OAuth callback or a consent page. PostgreSQL restart settings, immutable pool configuration, external certificates and moving data to a new bucket require separate maintenance.

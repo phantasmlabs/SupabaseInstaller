@@ -30,6 +30,7 @@ function headers(src){
 }
 function expire(){
   if(performance.now()>=until){
+    for(const p of pool) if(p.agent)p.agent.destroy()
     pool=[]
     for(const [req,peer] of pending) if(peer!==writer) req.destroy(new Error('expired'))
   }
@@ -45,13 +46,13 @@ http.createServer((req,res)=>{
   requests++
   const peer=pool.length ? pool[cursor++ % pool.length] : writer
   const out=http.request({host:peer.ip,port:3000,path:req.url,method:req.method,headers:headers(req.headers),
-                          agent:false,signal:AbortSignal.timeout(15000)},up=>{
+                          agent:peer.agent || false,signal:AbortSignal.timeout(15000)},up=>{
     up.on('error',()=>res.destroy())
     res.writeHead(up.statusCode,{...headers(up.headers),'x-sbi-read-source':peer.name,'cache-control':'no-store'})
     up.pipe(res)
   })
   pending.set(out,peer)
-  res.on('close',()=>{pending.delete(out);out.destroy()})
+  res.on('close',()=>{pending.delete(out);if(!res.writableFinished)out.destroy()})
   out.on('error',()=>res.headersSent ? res.destroy() : res.writeHead(503).end())
   out.end()
 }).listen(3000,'0.0.0.0')
@@ -60,17 +61,24 @@ http.createServer(async(req,res)=>{
     let raw=''
     for await(const buf of req)raw+=buf
     const {routes,retain,ttl,failover}=JSON.parse(raw)
-    if(!routes.every(r=>net.isIPv4(r.ip)) || !(ttl>0 && ttl<=20000)) throw Error()
-    pool=routes
+    if(!routes.every(r=>net.isIPv4(r.ip)) || !Array.isArray(retain) || !(ttl>0 && ttl<=20000)) throw Error()
+    expire()
+    const previous=pool
+    // Reuse sockets only within an uninterrupted lease for the same reader Pod.
+    pool=failover ? [] : routes.map(({name,ip,uid})=>
+      previous.find(p=>p.name===name && p.ip===ip && p.uid===uid) ||
+      {name,ip,uid,agent:uid ? new http.Agent({keepAlive:true,maxFreeSockets:8,timeout:15000}) : false})
+    const retired=previous.filter(p=>!pool.includes(p))
     until=performance.now()+ttl
     const draining=[]
     for(const [r,p] of pending){
-      if(p===writer || routes.some(t=>p.ip===t.ip && p.name===t.name))continue
+      if(p===writer || pool.includes(p))continue
       if(failover || retain.includes(p.name)) r.destroy(new Error('isolated'))
       draining.push(r)
     }
     // Normal retirement admits no new calls and lets in-flight requests finish.
     while(draining.some(r=>pending.has(r)))await new Promise(resolve=>setTimeout(resolve,25))
+    for(const p of retired) if(p.agent)p.agent.destroy()
     res.end(JSON.stringify({epoch,requests,active:pending.size,healthy:pool.map(r=>r.name)}))
   }catch{res.writeHead(400).end()}
 }).listen(9091,'127.0.0.1')
@@ -154,7 +162,7 @@ def sample(call,record,readers,max_lag_bytes=1048576):
             ip=str(ipaddress.IPv4Address(pod["status"]["podIP"]))
             row=json.loads(core_pg.sql(bounded,name,"supabase_admin",db_promote._STATUS))
             if eligible(row,writer,name,ip,max_lag_bytes):
-                return dict(ip=ip,name=name)
+                return dict(ip=ip,name=name,uid=pod["metadata"]["uid"])
         except (KeyError,ValueError,TypeError,RuntimeError,OSError):
             return None
     routes=[]

@@ -1,5 +1,6 @@
-"""Read-only P3 workload observations and debounce for P4 compute capacity."""
+"""Workload observation, project HPA backpressure and compute capacity debounce."""
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import re
@@ -207,3 +208,347 @@ def decide(observation, previous, now, up_windows=3, down_windows=12, cooldown=3
     limit = up_windows if signal == "up" else down_windows
     state.update(signal=signal, windows=min(count, limit))
     return (signal if count >= limit else "hold"), state
+
+
+def _project_cpu(call, namespace, name, pair, seats):
+    """Require both an active HPA and fresh usage for the exact running replicas."""
+    selector = f"{topology.INSTANCE}={name},{topology.MANAGER}=supabase-manager"
+    replicas = topology._items(call, "replicasets", "-l", selector)
+    pods = topology._items(call, "pods", "-l", selector)
+    from urllib.parse import quote
+    page = json.loads(call("get", "--raw", "/apis/metrics.k8s.io/v1beta1/namespaces/" + namespace +
+                          "/pods?labelSelector=" + quote(selector, safe="")))
+    samples = {m["metadata"]["name"]: m for m in page["items"]}
+    if page.get("metadata", {}).get("continue") or len(samples) != len(page["items"]):
+        raise ValueError("incomplete pod metrics")
+    now = datetime.now(timezone.utc)
+    result = {}
+    for role in compute_nodes.ROLES:
+        dep, hpa = pair[role]
+        spec, status = hpa["spec"], hpa["status"]
+        count = dep["spec"]["replicas"]
+        conditions = {c["type"]: c["status"] for c in status["conditions"]}
+        configured, = spec["metrics"]
+        observed, = status["currentMetrics"]
+        target = configured["resource"]["target"]["averageUtilization"]
+        reported = observed["resource"]["current"]["averageUtilization"]
+        if not (all(conditions.get(k) == "True" for k in ("AbleToScale", "ScalingActive"))
+                and status["currentReplicas"] == status["desiredReplicas"] == count
+                and len(seats) <= spec.get("minReplicas", 1) <= count <= spec["maxReplicas"] <= 8
+                and configured["type"] == observed["type"] == "Resource"
+                and configured["resource"]["name"] == observed["resource"]["name"] == "cpu"
+                and configured["resource"]["target"]["type"] == "Utilization"
+                and type(target) is int and 30 <= target <= 90 and type(reported) is int and reported >= 0):
+            raise ValueError("application HPA inactive or changing")
+        owners = {r["metadata"]["uid"] for r in replicas if _owner(r, "Deployment") == dep["metadata"]["uid"]}
+        members = [p for p in pods if p["metadata"]["labels"].get(topology.COMPONENT) == role]
+        if len(members) != count or {p["spec"]["nodeName"] for p in members} != {s["name"] for s in seats}:
+            raise ValueError("application pods changing")
+        requested = used = 0
+        stamps = []
+        for pod in members:
+            meta = pod["metadata"]
+            row = samples[meta["name"]]
+            usage, = row["containers"]
+            container, = pod["spec"]["containers"]
+            stamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+            created = datetime.fromisoformat(meta["creationTimestamp"].replace("Z", "+00:00"))
+            cpu = _quantity(container["resources"]["requests"]["cpu"], "cpu")
+            if not (_owner(pod, "ReplicaSet") in owners and not meta.get("deletionTimestamp")
+                    and topology._ready(pod) and pod["status"]["phase"] == "Running"
+                    and usage["name"] == container["name"] == role and cpu > 0
+                    and created <= stamp and -5 <= (now - stamp).total_seconds() <= 60):
+                raise ValueError("stale or unrelated application sample")
+            requested += cpu
+            stamps.append(stamp.timestamp())
+            used += _quantity(usage["usage"]["cpu"], "cpu")
+        result[role] = dict(replicas=count, minimum=spec.get("minReplicas", 1), maximum=spec["maxReplicas"],
+                            target=target, reported=reported, measured=round(100 * used / requested, 2),
+                            sampledAt=min(stamps))
+    return result
+
+
+def project_observe(call, namespace, name, anchor, operation, workers, proactive, controls=None):
+    """Manager HPA mode is explicitly selected. Never fall back to unrelated KEDA metrics."""
+    import project_balance
+    result = dict(signal="hold", reason="application autoscaler or placement unavailable")
+    try:
+        pair, seats = project_balance.ess_inspect(call, namespace, name, anchor, operation=operation)
+        if not all(any(all(w[k] == s[k] for k in ("name", "ip", "uid")) for s in seats) for w in workers):
+            return dict(result, reason="ESS worker missing from project placement")
+        if controls is not None:
+            # Reuse the exact ownership/placement-checked snapshot. Recovery
+            # needs no CPU samples, only a healthy writer and a valid target.
+            controls.update(pair)
+        stats = _project_cpu(call, namespace, name, pair, seats)
+        result.update(applications=stats, hosts=len(seats))
+        if any(len(seats) >= v["maximum"] for v in stats.values()):
+            result.update(reason="no replica headroom for another host")
+        else:
+            hot = [v["sampledAt"] for v in stats.values() if v["replicas"] == v["maximum"]
+                   and min(v["reported"], v["measured"]) > v["target"]]
+            if proactive and hot:
+                return dict(result, signal="up", sampledAt=min(hot),
+                            reason="application CPU high at replica ceiling")
+            result.update(reason="within application capacity")
+        if all(v["replicas"] == v["minimum"] and max(v["reported"], v["measured"]) < v["target"] * .35
+               for v in stats.values()):
+            return dict(result, signal="down", sampledAt=min(v["sampledAt"] for v in stats.values()),
+                        reason="both applications idle at minimum")
+        return result
+    except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError, OverflowError):
+        return result
+
+
+def _pool_sample(call, namespace, name, operation):
+    """Follow the writer Service across failover. Never scrape a standby by prefix."""
+    import http.client
+    import ipaddress
+    from cluster_join import OWNER
+    ref = name + "-pg"
+    items = topology._items(call, "services,endpointslices.discovery.k8s.io")
+    service, = [o for o in items if o["kind"] == "Service" and o["metadata"]["name"] == ref]
+    meta = service["metadata"]
+    if (meta["namespace"] != namespace or meta["name"] != ref or meta.get("deletionTimestamp")
+            or meta["annotations"][OWNER] != operation or not meta["uid"]
+            or not service["spec"].get("selector") or service["spec"]["type"] != "ClusterIP"):
+        raise ValueError("unexpected database Service")
+    page, = [p for p in items if p["kind"] == "EndpointSlice" and p["addressType"] == "IPv4"
+             and p["metadata"]["namespace"] == namespace and p.get("endpoints")
+             and p["metadata"]["labels"].get("kubernetes.io/service-name") == ref]
+    owner, = [o for o in page["metadata"]["ownerReferences"] if o.get("controller")]
+    endpoint, = page["endpoints"]
+    target = endpoint["targetRef"]
+    if (owner["kind"] != "Service" or owner["uid"] != meta["uid"]
+            or page["metadata"].get("deletionTimestamp") or target["kind"] != "Pod"
+            or target["namespace"] != namespace or not target["uid"]
+            or endpoint["conditions"].get("ready") is not True or endpoint["conditions"].get("terminating")
+            or not any(p["name"] == "metrics" and p["port"] == 9187 for p in page["ports"])):
+        raise ValueError("database endpoint not stable")
+    address, = endpoint["addresses"]
+    ip = ipaddress.IPv4Address(address)
+    if not any(ip in network for network in compute_nodes.PRIVATE):
+        raise ValueError("unexpected database address")
+    conn = http.client.HTTPConnection(str(ip), 9187, timeout=2)
+    try:
+        conn.request("GET", "/metrics")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("database metrics unavailable")
+        raw = response.read(32769)
+        if len(raw) > 32768:
+            raise ValueError("truncated database metrics")
+    finally:
+        conn.close()
+    fields = {"sbi_pg_up", "sbi_pool_up", "sbi_pool_waiting",
+              "sbi_pool_transactions_total", "sbi_pool_wait_seconds_total"}
+    values = {}
+    for line in raw.decode().splitlines():
+        key, _, value = line.partition(" ")
+        if key in fields:
+            if key in values or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value):
+                raise ValueError("invalid database metric")
+            values[key] = float(value)
+    if (fields != values.keys() or values["sbi_pg_up"] != 1 or values["sbi_pool_up"] != 1
+            or not all(math.isfinite(x) for x in values.values())
+            or not values["sbi_pool_waiting"].is_integer()
+            or not values["sbi_pool_transactions_total"].is_integer()):
+        raise ValueError("incomplete database metrics")
+    return dict(uid=target["uid"], waiting=int(values["sbi_pool_waiting"]),
+                transactions=int(values["sbi_pool_transactions_total"]), seconds=values["sbi_pool_wait_seconds_total"])
+
+
+def guard_project(call, namespace, name, operation, observation, previous, now):
+    """Counter deltas detect queues that cleared between polls. No cloud calls here."""
+    import http.client
+    try:
+        state = _pool_sample(call, namespace, name, operation)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, http.client.HTTPException):
+        return dict(observation, signal="hold", reason="writer pool metrics unavailable",
+                    database=dict(status="unknown")), {}
+    state.update(at=now, recovery=0)
+    wait = None
+    if (previous.get("uid") == state["uid"] and 0 <= now-previous["at"] <= 90
+            and state["transactions"] >= previous["transactions"] and state["seconds"] >= previous["seconds"]):
+        delta = state["transactions"] - previous["transactions"]
+        wait = 1000 * (state["seconds"] - previous["seconds"]) / max(delta, 1)
+        if not math.isfinite(wait):
+            return dict(observation, signal="hold", reason="invalid pool counters", database=dict(status="unknown")), {}
+    if state["waiting"] or (wait is not None and wait >= 2):
+        status = "queued"
+    elif wait is None:
+        status = "baseline"
+    elif previous.get("recovery", 0) < 2:
+        state["recovery"] = previous.get("recovery", 0) + int(now - previous["at"] >= 5 and wait < 1)
+        if wait >= 1:
+            state["recovery"] = 0
+        status = "recovering" if state["recovery"] < 2 else "healthy"
+    else:
+        state["recovery"] = 2
+        status = "healthy"
+    result = dict(observation, database=dict(status=status, waiting=state["waiting"],
+                                            meanWaitMs=None if wait is None else round(wait, 3)))
+    if wait is not None and 5 <= now - previous["at"] <= 20:
+        result["database"]["transactionsPerSecond"] = round(delta / (now - previous["at"]), 2)
+    if status != "healthy":
+        result.update(signal="hold", reason="writer pool " + status)
+    return result, state
+
+
+PRESSURE = "supabase-manager.io/writer-pressure"
+
+
+def guard_rest_growth(call, name, operation, controls, result, preview, *, fast=False, grace=False):
+    """Tune growth only. The annotation and policy change commit together.
+
+    Bind recovery to this controller, HPA UID and exact frozen spec so that
+    restarts, manual edits and replacement objects cannot steal ownership.
+    """
+    result["restGrowth"] = "unavailable"
+    if "rest" not in controls:
+        return
+    _, hpa = controls["rest"]
+    spec, meta = hpa["spec"], hpa["metadata"]
+    target = name + "-rest"
+    up = spec.get("behavior", {}).get("scaleUp", {})
+    if (not meta.get("uid") or not meta.get("resourceVersion") or meta["name"] != target
+            or spec.get("scaleTargetRef") != dict(apiVersion="apps/v1", kind="Deployment", name=target)
+            or not up):
+        return
+    policy = up.get("selectPolicy", "Max")
+    marker = meta["annotations"].get(PRESSURE)
+    status = result["database"]["status"]
+    path = "/metadata/annotations/" + PRESSURE.replace("/", "~1")
+    field = "/spec/behavior/scaleUp/selectPolicy"
+    patch = [dict(op="test", path="/metadata/"+k, value=meta[k]) for k in ("uid", "resourceVersion")]
+
+    owner = hashlib.sha256(json.dumps([operation, meta["uid"]]).encode()).hexdigest() + "."
+
+    def stamp(frozen):
+        return owner + hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
+
+    # Only the known Manager defaults are reversible. The native HPA still
+    # decides the replica count and target. Never change scale-down behavior.
+    def timing(window, period):
+        return dict(up, stabilizationWindowSeconds=window,
+                    policies=[dict(type="Pods", value=1, periodSeconds=period)])
+
+    def modified(new_up):
+        return dict(spec, behavior=dict(spec["behavior"], scaleUp=new_up))
+
+    normal = timing(15, 30)
+    accelerated = timing(0, 15)
+    stats = result.get("applications", {}).get("rest")
+    room = stats and stats["replicas"] < stats["maximum"]
+    # Pod metrics can lead HPA status by one sync cycle. Arm the faster
+    # policy before the target is crossed, but never force replica changes.
+    # A sudden transaction burst can precede the first metrics-server CPU
+    # sample. Only arm faster timing; the HPA alone decides whether to grow.
+    burst = result["database"].get("transactionsPerSecond", 0) >= 40
+    hot = (fast and status == "healthy" and room
+           and (burst or stats["measured"] >= .7 * stats["target"]))
+    scale_path = "/spec/behavior/scaleUp"
+
+    if policy == "Disabled":
+        if marker != stamp(spec):
+            result["restGrowth"] = "external"
+            return
+        result.update(restGrowth="frozen", signal="hold", reason="REST growth held for writer recovery")
+        if status != "healthy":
+            return
+        patch.extend([dict(op="remove", path=path), dict(op="replace", path=field, value="Max")])
+        action = "restore"
+    elif policy == "Max" and up in (normal, accelerated):
+        active = up == accelerated
+        result["restGrowth"] = "accelerated" if active else "normal"
+        if active and marker != stamp(spec):
+            result["restGrowth"] = "external"
+            return
+        if not active and marker is not None:
+            if not isinstance(marker, str) or not marker.startswith(owner):
+                result["restGrowth"] = "external"
+                return
+            patch.append(dict(op="remove", path=path))
+            action = "clear"
+        elif status == "queued" and (room or active):
+            frozen = dict(normal, selectPolicy="Disabled")
+            patch.append(dict(op="add", path=path, value=stamp(modified(frozen))))
+            patch.append(dict(op="replace", path=scale_path, value=frozen) if active else
+                         dict(op="add", path=field, value="Disabled"))
+            action = "freeze"
+        elif hot and not active:
+            patch.extend([dict(op="add", path=path, value=stamp(modified(accelerated))),
+                          dict(op="replace", path=scale_path, value=accelerated)])
+            action = "accelerate"
+        elif active and grace and not stats and status == "healthy":
+            result["restGrowth"] = "grace"
+            return
+        elif active and not hot:
+            patch.extend([dict(op="remove", path=path),
+                          dict(op="replace", path=scale_path, value=normal)])
+            action = "normalize"
+        else:
+            return
+    else:
+        result["restGrowth"] = "external"
+        return
+    result["restGrowth"] = action
+    if not preview:
+        resource = "horizontalpodautoscaler/" + target
+
+        def apply():
+            call("patch", resource, "--type=json", "-p", json.dumps(patch), "-o", "json")
+
+        try:
+            apply()
+        except ValueError:
+            # HPA status changes resourceVersion during sampling. Retry once
+            # only for unchanged inputs. Never replay across a scaling decision.
+            fresh = json.loads(call("get", resource, "-o", "json"))
+            current = fresh["metadata"]
+            if (not current.get("resourceVersion") or current["resourceVersion"] == meta["resourceVersion"]
+                    or any(current.get(k) != meta.get(k) for k in
+                           ("uid", "generation", "annotations", "labels", "deletionTimestamp"))
+                    or fresh.get("spec") != spec or any(
+                        fresh.get("status", {}).get(k) != hpa.get("status", {}).get(k)
+                        for k in ("currentReplicas", "desiredReplicas"))):
+                raise
+            patch[1]["value"] = current["resourceVersion"]
+            apply()
+
+
+def prewarm_rest(call, name, operation, controls, result, preview):
+    """Admit one extra REST pod at burst onset. Never change the HPA floor."""
+    from cluster_join import OWNER
+    db = result.get("database", {})
+    stats = result.get("applications", {}).get("rest")
+    if (result.get("restGrowth") not in ("accelerate", "restore") or db.get("status") != "healthy"
+            or db.get("transactionsPerSecond", 0) < 40 or not stats
+            or stats["replicas"] != stats["minimum"] or stats["minimum"] >= stats["maximum"]):
+        return
+    dep, hpa = controls["rest"]
+    target = name + "-rest"
+    meta = dep["metadata"]
+    current = stats["minimum"]
+    if (meta.get("name") != target or not meta.get("uid") or not meta.get("resourceVersion")
+            or meta.get("annotations", {}).get(OWNER) != operation or dep["spec"].get("paused")
+            or hpa["metadata"].get("annotations", {}).get(OWNER) != operation
+            or dep["spec"]["replicas"] != current or dep.get("status", {}).get("readyReplicas") != current):
+        return
+    result["restPrewarm"] = current + 1
+    if preview:
+        return
+    # A simultaneous HPA change or rollout wins. Do not retry the scale write.
+    patch = [dict(op="test", path="/metadata/"+key, value=meta[key]) for key in ("uid", "resourceVersion")]
+    patch.extend([dict(op="test", path="/spec/replicas", value=current),
+                  dict(op="replace", path="/spec/replicas", value=current + 1)])
+    resource = "deployment/" + target
+    try:
+        call("patch", resource, "--type=json", "-p", json.dumps(patch), "-o", "json")
+    except ValueError:
+        fresh = json.loads(call("get", resource, "-o", "json"))
+        if (fresh["metadata"]["uid"] != meta["uid"] or fresh["spec"]["replicas"] <= current
+                or fresh["metadata"].get("annotations", {}).get(OWNER) != operation):
+            raise
+        result.pop("restPrewarm")
+        result["restAlreadyScaled"] = fresh["spec"]["replicas"]

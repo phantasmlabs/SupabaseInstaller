@@ -253,7 +253,7 @@ export interface PoolerConfig {
   maxClientConnections: number;
 }
 export interface NetworkConfig {
-  gateway: "envoy" | "kong";
+  gateway: "envoy" | "kong" | "nginx";
   /** Legacy snapshots may still report caddy until explicitly migrated. */
   httpsMode: "external" | "caddy";
   managedTls?: {
@@ -340,7 +340,7 @@ export interface RedactedDatabaseConfig {
   extensions?: string[];
 }
 export interface RedactedNetworkConfig {
-  gateway: "envoy" | "kong";
+  gateway: "envoy" | "kong" | "nginx";
   /** Legacy snapshots may still report caddy until explicitly migrated. */
   httpsMode: "external" | "caddy";
   managedTls?: {

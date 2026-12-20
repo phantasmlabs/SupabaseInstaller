@@ -217,6 +217,12 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 	if domain != "" {
 		status.ProjectURL = "https://" + domain
 	}
+	// A restored GoTrue database can predate the Manager configuration.
+	// Do not advertise a working login URL until the bound writer agrees.
+	// Keep the saved revision so an operator can reconcile with an explicit save.
+	if input == nil && strings.HasPrefix(id, k3sPrefix) && status.Enabled && !status.NeedsSync {
+		status.NeedsSync = !s.CallbackReady(ctx, id, old)
+	}
 	if status.Enabled && !status.NeedsSync && status.ProjectURL != "" {
 		status.LoginURL = status.ProjectURL + "/auth/v1/authorize?provider=custom%3A" + provider
 	}

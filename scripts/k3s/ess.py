@@ -116,7 +116,7 @@ class Inventory:
         tags = {t["Key"]: t["Value"] for t in entries}
         return len(tags) == len(entries) and self.tags().items() <= tags.items()
 
-    def diagnose(self):
+    def diagnose(self, max_workers=2):
         """Read the empty group's prerequisites even before an image or a rule exists."""
         group = self.group_row()
         issues = _group_issues(group)
@@ -126,8 +126,9 @@ class Inventory:
         members = self.rows("ScalingInstances", **args)
         if group.get("TotalCapacity") != 0 or members:
             issues.append("group is not empty; reconcile membership first")
-        if group.get("MaxSize") != 2:
-            issues.append("expected MaxSize=2 for the initial lab")
+        require(type(max_workers) is int and 1 <= max_workers <= 99, "invalid worker limit")
+        if group.get("MaxSize") != max_workers:
+            issues.append(f"expected MaxSize={max_workers} for the initial lab")
         valid_rule = (len(rules) == 1 and _plus_one(rules[0], self.group)
                       and matches(rules[0].get("ScalingRuleAri"), "ari:acs:ess:" + re.escape(self.cfg["region"]) +
                                   r":[0-9]+:scalingrule/asr-[a-z0-9]+"))
@@ -394,9 +395,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Read-only initial ESS inventory", allow_abbrev=False)
     for option in ("profile", "region", "group-id", "cluster-uid"):
         parser.add_argument("--" + option, required=True)
+    parser.add_argument("--max-workers", type=int, default=2)
     args = parser.parse_args()
     try:
-        report = Inventory(args.profile, args.region, args.group_id, args.cluster_uid).diagnose()
+        report = Inventory(args.profile, args.region, args.group_id, args.cluster_uid).diagnose(args.max_workers)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
     print(json.dumps(report))

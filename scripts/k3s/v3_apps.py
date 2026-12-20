@@ -71,6 +71,8 @@ def install(call, name, namespace, owner, origin, config, data, create, node, al
                 values[key["key"]] = data[key["key"]]
             if env["name"]=="DB_HOST":
                 env["value"] = host
+            if role=="storage" and env["name"]=="GLOBAL_S3_FORCE_PATH_STYLE" and config.get("ossVirtualHost"):
+                env["value"] = "false"
         if role=="realtime":
             app["command"]=["sh","-ec",REALTIME_BOOT]
             app["env"].extend(dict(name=k,value=v) for k,v in
@@ -114,15 +116,62 @@ def reconnect(controller):
         ref="deployment/"+controller.record["name"]+"-"+role
         obj=controller.owned(ref)
         template=obj["spec"]["template"]
-        require(template["spec"]["nodeName"]==controller.record["identity"]["app"]["name"],
-                "unexpected application binding")
+        app = controller.record["identity"]["app"]
+        pod = template["spec"]
+        if role == "rest" and "nodeName" not in pod and controller.record["identity"].get("starterRole"):
+            # Project placement replaces nodeName with an ordered list of pinned seats.
+            import compute_nodes
+            seats = json.loads(obj["metadata"]["annotations"].get("supabase-manager.io/project-placement","[]"))
+            live = {n["name"]:n for n in compute_nodes.discover(controller.call)}
+            terms = [dict(matchFields=[dict(key="metadata.name",operator="In",values=[n["name"]])])
+                     for n in seats]
+            require(len(seats)>=2 and seats[0]==app and
+                    all(n=={k:live[n["name"]][k] for k in ("name","ip","uid")} for n in seats) and
+                    pod.get("affinity")==dict(nodeAffinity=dict(requiredDuringSchedulingIgnoredDuringExecution=
+                        dict(nodeSelectorTerms=terms))), "unexpected managed REST binding")
+        else:
+            require(pod["nodeName"]==app["name"], "unexpected application binding")
         annotations=template["metadata"].get("annotations",{})
         if annotations.get(key)==controller.next:
             return
         # Test the exact resource version, preserving unrelated annotations and changes.
         patch=[dict(op="test",path="/metadata/resourceVersion",value=obj["metadata"]["resourceVersion"]),
                dict(op="add",path="/spec/template/metadata/annotations",value={**annotations,key:controller.next})]
-        controller.call("patch",ref,"--type=json","-p",json.dumps(patch))
+        # A newly connected REST process should enter rotation as soon as
+        # /ready passes. Preserve the 150 s startup budget and liveness policy.
+        if role == "rest" and controller.record["identity"].get("starterRole") == "mixed":
+            for i, container in enumerate(pod.get("containers", [])):
+                if container.get("name") != "rest":
+                    continue
+                for probe, path, failures, seconds, threshold in (
+                        ("startupProbe", "/live", 30, 1, 150),
+                        ("readinessProbe", "/ready", 2, 2, 2)):
+                    cfg = container.get(probe, {})
+                    http = cfg.get("httpGet", {})
+                    if (http.get("path"), http.get("port"), cfg.get("periodSeconds"),
+                            cfg.get("failureThreshold")) != (path, 3001, 5, failures):
+                        continue
+                    prefix = f"/spec/template/spec/containers/{i}/{probe}"
+                    patch.append(dict(op="replace", path=prefix+"/periodSeconds", value=seconds))
+                    if failures != threshold:
+                        patch.append(dict(op="replace", path=prefix+"/failureThreshold", value=threshold))
+        try:
+            controller.call("patch",ref,"--type=json","-p",json.dumps(patch))
+        except (ValueError, RuntimeError):
+            # A readiness update during placement discovery can invalidate
+            # the CAS. Retry once only after proving the spec never changed.
+            # A lost response after a successful patch changes generation,
+            # so the next reconciliation checks the marker instead.
+            fresh = controller.owned(ref)
+            old, new = obj["metadata"], fresh["metadata"]
+            if (not old.get("uid") or not old.get("generation")
+                    or any(old.get(k) != new.get(k) for k in
+                           ("uid", "generation", "labels", "annotations"))
+                    or fresh["spec"] != obj["spec"]
+                    or new["resourceVersion"] == old["resourceVersion"]):
+                raise
+            patch[0]["value"] = new["resourceVersion"]
+            controller.call("patch",ref,"--type=json","-p",json.dumps(patch))
     with ThreadPoolExecutor(4) as workers:
         list(workers.map(refresh,("rest","auth","storage","realtime")))
 

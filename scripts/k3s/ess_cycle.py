@@ -83,6 +83,8 @@ def expire_untrusted(pool, cloud, now):
     cloud.check_inventory([])
     require(cloud.check_group()["TotalCapacity"] == 0, "ESS capacity not empty")
     pool.data.update(pending=None, history={"lastChange": now})
+    if "heldCents" in w:
+        c.ess_budget.settle(pool.data, w, pool.cfg["ecs"]["maxHourlyCents"], now)
     pool.event("removing-complete", w, now)
     return "identity-timeout-released"
 

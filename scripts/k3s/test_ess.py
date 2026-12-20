@@ -155,6 +155,19 @@ class GroupTest(unittest.TestCase):
             self.assertEqual(fetch.call_count, 2)
             console.assert_not_called()
 
+    def test_worker_connect_timeout_does_not_cache_a_pin(self):
+        import ess_identity
+        self.cloud.identity_anchor = "10.0.0.1"
+        with patch.object(ess_identity.socket, "create_connection", side_effect=TimeoutError()), \
+                patch.object(ess_identity.time, "monotonic", side_effect=[0, 6]), \
+                patch.object(self.cloud, "console_key") as console:
+            with self.assertRaises(ess.IdentityPending):
+                self.cloud.worker_key(self.w["id"], self.w["ip"])
+            self.assertFalse(self.cloud.has_pin(self.w))
+            console.assert_not_called()
+        with patch.object(ess_identity, "fetch", return_value="verified"):
+            self.assertEqual(self.cloud.worker_key(self.w["id"], self.w["ip"]), "verified")
+
     def test_public_image_is_ess_only(self):
         image = "ubuntu_26_04_x64_20G_alibase_20261126.vhd"
         spec = dict(fixtures.CONFIG, imageId=image)

@@ -1,0 +1,289 @@
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import project_scaling as scaling
+from cluster_join import OWNER
+
+POLICY = dict(scaling.DEFAULT,enabled=True)
+
+
+class ScalingTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.args = SimpleNamespace(project="shop", namespace="shop-ns", namespace_uid="ns",
+                                    operation="a"*32, state=Path(tmp.name))
+        self.console = SimpleNamespace(args=self.args, binding={"cluster":"kube","project":"shop"})
+        self.controller = scaling.Controller(self.console)
+        self.identity = ["ns","db",self.args.operation,"anchor"]
+        self.nodes = [dict(name="anchor",uid="uid",ip="10.0.0.1",ready=True)]
+        self.deployments = {}
+        self.metrics = []
+        for role in scaling.ROLES:
+            name = "shop-"+role
+            container = dict(name=role, resources=dict(requests={"cpu":"100m"}))
+            if role == "rest":
+                container["env"] = [dict(name="PGRST_DB_POOL", value="8")]
+            pod = dict(nodeName="anchor",containers=[container])
+            meta = dict(name=name,namespace="shop-ns",uid="uid-"+role, annotations={OWNER:self.args.operation})
+            self.deployments[name] = dict(metadata=meta,spec=dict(replicas=1,strategy=dict(rollingUpdate=dict(maxSurge=1)),template=dict(spec=pod)))
+            self.metrics.append(dict(metadata=dict(name=name+"-123"),containers=[dict(name=role,usage={"cpu":"2m"})]))
+        self.hpas = {}
+        self.operations = []
+        mock = patch.object(scaling.cluster_join, "_guard", self.guard)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def guard(self, args, action, **params):
+        return scaling.guard(args,self.call,self.nodes,self.identity,dict(action=action,**params))
+
+    def call(self, action, ref, *args, body=None):
+        if action=="get":
+            if ref=="horizontalpodautoscalers.autoscaling":
+                return json.dumps(dict(items=list(self.hpas.values())))
+            if ref=="--raw":
+                self.assertIn("metrics.k8s.io",args[0])
+                return json.dumps(dict(items=self.metrics))
+            return json.dumps(self.deployments[ref.split("/")[1]])
+        obj = json.loads(body)
+        dry = "--dry-run=server" in args or "dryRun=All" in args[0]
+        if action=="create":
+            name = obj["metadata"]["name"]
+            self.assertEqual(obj["kind"],"HorizontalPodAutoscaler")
+            self.assertNotIn(name,self.hpas)
+            if not dry:
+                obj["metadata"].update(uid="hpa-"+name,resourceVersion="2")
+                self.hpas[name]=obj
+        elif action=="patch":
+            name=ref.split("/")[1]
+            self.assertEqual([op["value"] for op in obj[:2]],["hpa-"+name,"2"])
+            self.assertEqual(obj[2]["path"],"/spec")
+            if not dry:
+                self.hpas[name]["spec"]=obj[2]["value"]
+                for op in obj[3:]:
+                    self.assertEqual(op["path"],"/metadata/annotations/"+scaling.FLOOR.replace("/","~1"))
+                    annotations=self.hpas[name]["metadata"]["annotations"]
+                    if op["op"]=="remove":
+                        del annotations[scaling.FLOOR]
+                    else:
+                        annotations[scaling.FLOOR]=op["value"]
+        else:
+            self.assertEqual((action,ref),("delete","--raw"))
+            name=args[0].split("?")[0].split("/")[-1]
+            self.assertIn("/horizontalpodautoscalers/",args[0])
+            self.assertEqual(obj["preconditions"],dict(uid="hpa-"+name,resourceVersion="2"))
+            if not dry:
+                del self.hpas[name]
+        if not dry:
+            self.operations.append((action,name))
+        return json.dumps(obj).encode()
+
+    def plan(self,**changes):
+        return self.controller.request(dict(POLICY,action="scalingPlan",**changes))["preview"]
+
+    def apply(self,plan):
+        return self.controller.request(dict(action="scalingApply",approval=plan["approval"]))
+
+    def test_budget_boundary_for_every_replica_limit(self):
+        spec = self.deployments["shop-rest"]["spec"]
+        env = spec["template"]["spec"]["containers"][0]["env"]
+        for peak in range(1, 9):
+            for size in range(257):
+                env[0]["value"] = str(size)
+                remaining = 256 - 16 - (peak + 1) * (size + 1)
+                self.assertEqual(scaling.v3_pool.fits_rest_budget(spec, peak),
+                                 size > 0 and remaining >= 1, (peak, size))
+
+    def test_over_budget_at_apply_cannot_write_hpa(self):
+        plan = self.plan(maxReplicas=8)
+        spec = self.deployments["shop-rest"]["spec"]
+        spec["template"]["spec"]["containers"][0]["env"][0]["value"] = "26"
+        with self.assertRaisesRegex(ValueError, "budget"):
+            self.apply(plan)
+        with self.assertRaisesRegex(ValueError, "budget"):
+            self.plan(maxReplicas=8)
+        spec["replicas"] = 8
+        with self.assertRaisesRegex(ValueError, "budget"):
+            self.plan(maxReplicas=2)
+        self.assertFalse(self.operations)
+        self.plan(enabled=False)
+
+    def test_preview_apply_redeploy_disable_preserve_workloads(self):
+        original=deepcopy(self.deployments)
+        plan=self.plan()
+        self.assertFalse(self.operations)
+        self.assertEqual(self.apply(plan),dict(policy=POLICY))
+        with self.assertRaises(ValueError):
+            self.apply(plan)
+        self.assertEqual(len(self.hpas),2)
+        self.controller=scaling.Controller(self.console)
+        self.assertEqual(self.controller.request({"action":"scalingStatus"}),dict(policy=POLICY))
+        self.apply(self.plan(cpuPercent=55,maxReplicas=5))
+        for hpa in self.hpas.values():
+            self.assertEqual(hpa["spec"]["maxReplicas"],5)
+            self.assertEqual(hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"],55)
+        self.apply(self.plan(enabled=False))
+        self.assertFalse(self.hpas)
+        self.assertEqual(original,self.deployments)
+
+    def test_refuse_billing_and_unsafe_values(self):
+        for bad in (dict(maxWorkers=1),dict(budgetCents=1),dict(enabled=1),dict(minReplicas=True),
+                    dict(minReplicas=0),dict(maxReplicas=9),dict(minReplicas=4),dict(cpuPercent=99),
+                    dict(provider="aliyun")):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                self.plan(**bad)
+        self.assertFalse(self.operations)
+
+    def test_expired_replaced_or_foreign(self):
+        old=self.plan()
+        new=self.plan()
+        with self.assertRaises(ValueError):
+            self.apply(old)
+        with patch.object(scaling.time,"time",return_value=new["expires"]),self.assertRaises(ValueError):
+            self.apply(new)
+        self.deployments["shop-rest"]["metadata"]["uid"]="changed"
+        with self.assertRaises(ValueError):
+            self.apply(new)
+        self.deployments["shop-rest"]["metadata"]["annotations"][OWNER]="foreign"
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.assertFalse(self.operations)
+
+    def test_preserve_placement_and_manual_capacity(self):
+        self.nodes.append(dict(name="worker",ip="10.0.0.2",uid="uid2",ready=True))
+        for dep in self.deployments.values():
+            dep["metadata"]["annotations"][scaling.PLACEMENT]=json.dumps(self.nodes)
+            del dep["spec"]["template"]["spec"]["nodeName"]
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.apply(self.plan(minReplicas=2))
+        self.assertEqual(self.hpas["shop-rest"]["spec"]["minReplicas"],2)
+
+    def test_explicit_floor_supersedes_ess_temporary_floor(self):
+        self.apply(self.plan(minReplicas=2))
+        for hpa in self.hpas.values():
+            hpa["metadata"]["annotations"][scaling.FLOOR]="1"
+        self.apply(self.plan(minReplicas=2,cpuPercent=50))
+        for hpa in self.hpas.values():
+            self.assertEqual(hpa["metadata"]["annotations"][scaling.FLOOR],"1")
+        self.apply(self.plan(minReplicas=3))
+        for hpa in self.hpas.values():
+            self.assertNotIn(scaling.FLOOR,hpa["metadata"]["annotations"])
+
+    def test_no_metrics_or_other_hpa(self):
+        self.metrics.pop()
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.hpas["other"]=dict(metadata={"name":"other"},spec={"scaleTargetRef":{"name":"shop-rest"}})
+        with self.assertRaises(ValueError):
+            self.plan(enabled=False)
+        self.assertFalse(self.operations)
+
+    def test_mutable_counts_do_not_invalidate_proof(self):
+        self.apply(self.plan())
+        change=self.plan(maxReplicas=4)
+        self.deployments["shop-functions"]["spec"]["replicas"]=2
+        self.hpas["shop-rest"]["status"]={"desiredReplicas":2}
+        self.apply(change)
+        self.assertEqual(self.hpas["shop-rest"]["spec"]["maxReplicas"],4)
+
+    def test_roll_back_first_controller_on_partial_pair_failure(self):
+        original = self.call
+        def failing(action,ref,*args,body=None):
+            if action=="create" and "--dry-run=server" not in args and json.loads(body)["metadata"]["name"]=="shop-functions":
+                raise ValueError("admission rejected")
+            return original(action,ref,*args,body=body)
+        self.call=failing
+        with self.assertRaisesRegex(ValueError, "admission rejected"):
+            self.apply(self.plan())
+        self.assertFalse(self.hpas)
+        self.assertEqual(self.operations,[("create","shop-rest"),("delete","shop-rest")])
+        self.assertFalse(self.controller.request({"action":"scalingStatus"})["policy"]["enabled"])
+
+    def pooled(self, pool=8):
+        app, _ = scaling.workloads._rest("shop-api",pool)
+        app.update(name="rest", resources={"requests":{"cpu":"100m"}}, readinessProbe={"httpGet":{"path":"/ready"}})
+        app["env"] += scaling.workloads._env(PGRST_DB_PREPARED_STATEMENTS="false",PGRST_DB_CHANNEL_ENABLED="false")
+        obj = self.deployments["shop-rest"]
+        obj["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"]=0
+        obj["spec"]["template"]["spec"]["containers"]=[app]
+        obj["metadata"].update(resourceVersion="11",generation=2)
+        obj["status"]=dict(observedGeneration=2, replicas=1, updatedReplicas=1, readyReplicas=1, availableReplicas=1)
+        original = self.call
+        def kube(action,ref,*args,body=None):
+            if action=="rollout":
+                self.assertEqual((ref,args[0]),("status","deployment/shop-rest"))
+                return self.rollout()
+            if action=="patch" and ref=="deployment/shop-rest":
+                ops=json.loads(body)
+                meta=obj["metadata"]
+                self.assertEqual([op["value"] for op in ops[:2]], [meta["uid"],meta["resourceVersion"]])
+                new = deepcopy(obj)
+                for op in ops[2:]:
+                    parent = new
+                    *path, key = op["path"].split("/")[1:]
+                    for step in path:
+                        parent = parent[int(step)] if isinstance(parent,list) else parent[step]
+                    key = key.replace("~1","/")
+                    if op["op"]=="remove":
+                        del parent[key]
+                    else:
+                        parent[key]=op["value"]
+                if "--dry-run=server" not in args:
+                    new["metadata"]["resourceVersion"]=str(int(meta["resourceVersion"])+1)
+                    obj.update(new)
+                return json.dumps(new)
+            return original(action,ref,*args,body=body)
+        self.rollout=lambda: None
+        self.call=kube
+        return obj
+
+    def test_v3_hpa_ceiling_manages_only_pool_and_restores(self):
+        obj = self.pooled()
+        before = deepcopy(obj["spec"])
+        preview = self.plan(maxReplicas=4)
+        self.assertEqual(obj["spec"],before)
+        self.apply(preview)
+        self.assertEqual(obj["metadata"]["annotations"][scaling.POOL],"4")
+        env = obj["spec"]["template"]["spec"]["containers"][0]["env"]
+        self.assertEqual(next(e["value"] for e in env if e["name"]=="PGRST_DB_POOL"),"4")
+        version=obj["metadata"]["resourceVersion"]
+        self.apply(self.plan(maxReplicas=4))
+        self.assertEqual(obj["metadata"]["resourceVersion"],version)
+        self.apply(self.plan(maxReplicas=2))
+        self.assertEqual(obj["spec"],before)
+
+    def test_rollback_v3_and_hpas_on_failed_rollout(self):
+        obj=self.pooled()
+        before=deepcopy(obj["spec"])
+        self.apply(self.plan(maxReplicas=2))
+        def fail():
+            raise ValueError("REST rollout failed")
+        self.rollout=fail
+        with self.assertRaisesRegex(ValueError,"rollout failed"):
+            self.apply(self.plan(maxReplicas=4))
+        self.assertEqual(obj["spec"],before)
+        self.assertNotIn(scaling.POOL,obj["metadata"]["annotations"])
+        self.assertTrue(all(h["spec"]["maxReplicas"]==2 for h in self.hpas.values()))
+
+    def test_operator_pool_and_in_progress_release(self):
+        obj=self.pooled(6)
+        before=deepcopy(obj)
+        self.apply(self.plan(maxReplicas=4))
+        self.assertEqual(obj,before)
+        obj["metadata"]["annotations"][scaling.POOL]="6"
+        obj["status"]["availableReplicas"]=0
+        with self.assertRaisesRegex(ValueError,"existing REST rollout"):
+            self.plan(maxReplicas=4)
+
+    def test_quota_never_overbooks_at_any_hpa_ceiling(self):
+        for peak in range(1,9):
+            per=scaling.v3_pool.rest_pool_per_replica(peak)
+            self.assertTrue(1 <= per <= 8)
+            self.assertLessEqual(per*peak,16)
+            self.assertTrue(per==8 or (per+1)*peak>16)

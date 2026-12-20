@@ -25,6 +25,10 @@ func revealClusterKey(w http.ResponseWriter, r *http.Request, o RouterOptions, c
 		if err == nil && kind == "databasePassword" && result.Secret == "" {
 			result.Secret = mountedClusterKey(cmd, kind)
 		}
+		if err != nil && kind == "databasePassword" {
+			writeError(w, 503, "KEY_UNAVAILABLE", "Cannot verify the active database credential")
+			return
+		}
 		if err != nil || result.Secret == "" {
 			writeError(w, 404, "SECRET_NOT_FOUND", "Migrate auth keys before revealing this key")
 			return
@@ -45,7 +49,14 @@ func mountedClusterKey(cmd clusterCommand, kind string) string {
 		ID, Cluster string
 		Values      map[string]string
 	}
-	data, err := os.ReadFile("/run/runtime-keys.json")
+	path := "/run/runtime-keys.json"
+	if cmd.Namespace != "docker" {
+		if cmd.Namespace == "" || os.Getenv("CREDENTIALS_DIRECTORY") == "" {
+			return ""
+		}
+		path = os.Getenv("CREDENTIALS_DIRECTORY") + "/runtime-keys.json"
+	}
+	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &keys) != nil || keys.ID != cmd.Project || keys.Cluster != cmd.Cluster || keys.Values[kind] == "" {
 		return ""
 	}

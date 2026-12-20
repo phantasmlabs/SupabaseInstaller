@@ -71,6 +71,54 @@ class ProjectWorkerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.request("services")
 
+    def test_v3_runtime_redacts_and_checks_readiness(self):
+        self.p.cfg.update(readOnly=True, independentApps=True, v3View=True, gateway="nginx", gatewayHost="shop.test")
+        for role in ("pg","auth","rest","storage","realtime","functions"):
+            name = "shop-" + role
+            meta = dict(name=name, namespace="prod", uid="123", generation=2,
+                        annotations={"supabase-manager.io/elastic-install":self.p.id[7:]})
+            env = [dict(name="PASSWORD", value="never-return-this")]
+            if role == "auth":
+                env.append(dict(name="GOTRUE_DISABLE_SIGNUP", value="true"))
+            if role == "functions":
+                env.append(dict(name="KEY", valueFrom=dict(secretKeyRef=dict(name="never-return-this"))))
+            c = dict(name="postgres" if role=="pg" else role, env=env)
+            self.resources["deployment/"+name] = dict(metadata=meta, spec=dict(template=dict(spec=dict(containers=[c]))),
+                status=dict(observedGeneration=2, readyReplicas=int(role!="rest"), updatedReplicas=1))
+        with patch.object(worker.subprocess, "run", return_value=SimpleNamespace(returncode=0,stdout=b"401")):
+            result = self.request("services")
+        self.assertNotIn("never-return-this", json.dumps(result))
+        self.assertEqual(result["settings"]["secrets"], ["KEY"])
+        self.assertEqual(result["settings"]["values"]["GOTRUE_DISABLE_SIGNUP"], "true")
+        self.assertTrue(result["services"]["gateway"] and result["services"]["functions"])
+        self.assertFalse(result["services"]["rest"])
+        self.resources["deployment/shop-rest"]["metadata"]["namespace"]="foreign"
+        with self.assertRaises(ValueError):
+            self.request("services")
+
+    def test_read_only_independent_apps(self):
+        self.p.cfg.update(readOnly=True, independentApps=True)
+        for role in ("pg", "auth", "storage", "realtime"):
+            name = "shop-" + role
+            meta = dict(name=name, namespace="prod", annotations={"supabase-manager.io/elastic-install": self.p.id[7:]})
+            self.resources["deployment/"+name] = dict(metadata=meta,
+                spec=dict(template=dict(spec=dict(containers=[dict(name=role)]))))
+        self.assertTrue(all(self.request("services")["services"].values()))
+        self.assertTrue(self.request("history")["backupDisabled"])
+        fn = self.dep["metadata"]
+        del fn["labels"]
+        fn["annotations"] = {"supabase-manager.io/elastic-install": self.p.id[7:]}
+        self.assertEqual(self.request("list")["functions"], [])
+        fn["annotations"]["supabase-manager.io/elastic-install"] = "foreign"
+        with self.assertRaises(ValueError):
+            self.request("list")
+        for action in ("deploy", "backup", "delete", "rollback"):
+            with self.assertRaises(ValueError):
+                self.request(action)
+        meta["namespace"] = "foreign"
+        with self.assertRaises(ValueError):
+            self.request("services")
+
     def test_backup(self):
         with patch.object(worker.threading, "Thread"):
             result = self.request("backup")

@@ -21,8 +21,7 @@ function useStudio(projectId: string) {
   const data = project.data
   const host = window.location.hostname
   if (cluster) {
-    const available = config?.configuration?.services?.studio !== false && binding?.id === projectId && binding.namespace === 'docker' &&
-      binding.studioPort && host === '127.0.0.1' && window.location.protocol === 'http:'
+    const available = config?.configuration?.services?.studio !== false && binding?.id === projectId && binding.studioPort === '18092' && host === '127.0.0.1' && window.location.protocol === 'http:'
     return { url: available ? 'http://127.0.0.1:' + binding.studioPort + '/project/default' : '', loading: false }
   }
   const domain = data?.domain

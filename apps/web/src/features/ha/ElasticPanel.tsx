@@ -1,3 +1,4 @@
+import type { Member } from './StarterRoles'
 import { useQuery } from '@tanstack/react-query'
 import { apiFetch } from '@/api/client'
 import { sessionQueryOptions } from '@/api/session'
@@ -6,13 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 export interface Snapshot {
-  runtime?: 'docker'
+  runtime?: 'docker' | 'k3s'
   infrastructure?: {role: string; instances: string[]; desired: number}[]
   metrics?: {name: string; service: string; cpu: number; memory: number}[]
   controller?: string
   application: string; namespace: string; cluster: string; at: number; stale: boolean
   signal: 'up' | 'down' | 'hold'; reason: string; pending: number
-  nodes: {name: string; control: boolean; ready: boolean; schedulable: boolean; workloads?: {role: string; running: number; ready: number}[]}[]
+  nodes: {name: string; role?: Member['role']; control: boolean; ready: boolean; schedulable: boolean; workloads?: {role: string; running: number; ready: number}[]}[]
   services: {role: string; desired: number; ready: number; managed: boolean; rps: number | null}[]
   connections?: {pool: number; required: number; budget: number}
   compute?: {min: number; max: number; pending: string; reserved: number; monthly: number | null; month: string}

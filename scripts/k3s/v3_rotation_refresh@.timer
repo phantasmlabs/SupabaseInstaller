@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew short-lived K3s credentials for %i
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

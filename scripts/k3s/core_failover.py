@@ -116,8 +116,8 @@ class Controller:
         self.nodes = [db["node"], *identity["cores"]]
         if self.v3:
             layout = record["identity"]
-            require(not self.starter and not self.origin and db.get("supabase")
-                    and len({n["uid"] for n in self.nodes})==3
+            require(self.starter == bool(layout.get("starterRole")) and not self.origin and db.get("supabase")
+                    and len({n["uid"] for n in self.nodes})==(2 if self.starter else 3)
                     and list(map(compute.pin,self.nodes))==list(map(compute.pin,[layout["db"],*layout["replicas"]])),
                     "V3 requires three distinct pinned database nodes")
         self.s = db.setdefault("failover", dict(generation=db.get("single",{}).get("generation",0), primary=self.base, anchor=self.nodes[0],
@@ -128,6 +128,9 @@ class Controller:
         self.next = self.base+"-g"+str(self.s["generation"]+1)
 
         self.prepared = self.v3 and bool(self.s.get("receiverNames"))
+        if self.v3 and self.starter:
+            require(self.prepared and len(self.s["receiverNames"]) == 1 and not self.warm,
+                    "strict starter requires one prepared receiver")
         self.term = self.next
         if self.prepared and self.s["phase"] in ("promote","rebuild","replicate","route","returning","finish"):
             self.next = self.s["winner"]
@@ -160,18 +163,29 @@ class Controller:
 
     def guard(self):
         if self.v3:
-            # These three independent read-only requests must all succeed before
-            # any action. Never share authorization results between ticks.
+            # Check voter ownership and readiness against the same node snapshot.
+            # Re-fetch on every guard, including the last check before opening HBA.
             with ThreadPoolExecutor(3) as pool:
-                live = pool.submit(compute.nodes.discover,self.call)
-                health = pool.submit(self.call,"get","--raw=/readyz")
+                if self.starter:
+                    import starter_evolve
+                    require(self.record["identity"].get("witness"),"independent witness required for failover")
+                    live = pool.submit(starter_evolve.checked_voters,self.call,self.record["identity"],self.owner,
+                                       offline=self.s["anchor"]["name"] if self.transport else None)
+                else:
+                    live = pool.submit(compute.nodes.discover,self.call)
+                    health = pool.submit(self.call,"get","--raw=/readyz")
                 namespaces = json.loads(self.call("get","namespace/kube-system",
                     "namespace/"+self.record["namespace"],"-o","json"))["items"]
                 identities = {ns["metadata"]["name"]:ns["metadata"]["uid"] for ns in namespaces}
                 require(identities.get("kube-system")==self.record["cluster"] and
-                        identities.get(self.record["namespace"])==self.record["identity"]["namespaceUID"] and
-                        health.result().strip()==b"ok","control plane or project identity changed")
-                inventory = {n["name"]:n for n in live.result()}
+                        identities.get(self.record["namespace"])==self.record["identity"]["namespaceUID"],
+                        "control plane or project identity changed")
+                if self.starter:
+                    inventory = {name:n for name,(n,_) in live.result().items()}
+                    starter_evolve.live_witness(self.call,self.record["identity"])
+                else:
+                    require(health.result().strip()==b"ok","control plane or project identity changed")
+                    inventory = {n["name"]:n for n in live.result()}
         else:
             require(self.get("namespace/kube-system")["metadata"]["uid"]==self.record["cluster"]
                     and self.call("get","--raw=/readyz").strip()==b"ok", "control plane unavailable")
@@ -263,7 +277,7 @@ class Controller:
         rows = self.pair(armed)
         if any(row["receiver"] is not None for row in rows.values()):
             return False
-        choose(rows,armed,quorum_floor=True)
+        choose(rows,armed,starter=self.starter,quorum_floor=True)
         return True
 
     def observe(self):
@@ -416,7 +430,8 @@ class Controller:
         idx = 0 if self.warm or winner.endswith("-b") else 1
         if self.prepared:
             idx = self.s["receiverNames"].index(winner)
-            self.s["nextReceivers"]=[self.s["receiverNames"][1-idx],self.term+"-c"]
+            self.s["nextReceivers"]=([self.term+"-b"] if self.starter else
+                                      [self.s["receiverNames"][1-idx],self.term+"-c"])
         node = self.s["followers"][idx]
         path = str(pg.ROOT/self.owner/winner)
         require(self.owned("deployment/"+winner)["spec"]["template"]["spec"]["volumes"][0]["hostPath"]["path"]==path,
@@ -442,6 +457,10 @@ class Controller:
         require(status["system"]==self.system and status["started"]==armed["started"][winner],"candidate restarted")
         if status["recovery"]:
             require(status["receiver"] is None and status["replay"]==self.s["flush"],"WAL changed")
+            if self.v3 and self.starter:
+                # Election and promotion can be separated by a controller
+                # restart. The old election cannot authorize a paused or lagging copy.
+                choose({winner:status},armed,starter=True)
             require(self.sql(winner,"SELECT pg_promote(true,15)")=="t","promotion uncertain")
             status = self.sample(winner)
         parent = status["history"].strip().splitlines()[-1].split()
@@ -451,7 +470,11 @@ class Controller:
             self.open_hba(winner,active=False)
             elastic_host.create(self.call,"Service",winner,self.owner,spec=dict(selector={"sbi-writer":winner},
                     ports=[dict(port=5432,targetPort=5432)]))
-        self.save(phase="replicate" if self.prepared else "rebuild")
+        # On the strict pair there is no surviving replica to redirect. Go
+        # straight to the fenced-host return path. Older journals may still
+        # resume at replicate, which performs the same transition.
+        phase = "replicate" if self.prepared else "rebuild"
+        self.save(phase="returning" if self.prepared and self.starter else phase)
 
     def open_hba(self,name,active):
         # HBA is local-only during recovery, replication-only until a second
@@ -563,7 +586,15 @@ pg_ctl -D data reload >/dev/null
             def source(suffix):
                 return (f"host={host} hostaddr={address} port=5432 user=sbi_stream application_name=sbi_{suffix} "
                         "sslmode=verify-full sslrootcert=/replica/ca passfile=/tmp/pass")
-            peer,retired = self.s["nextReceivers"]
+            if self.starter:
+                # No surviving synchronous copy. Keep the new primary behind
+                # replication-only HBA until the fenced host has been reseeded.
+                if self.s["phase"]=="replicate":
+                    self.save(phase="returning")
+                    return
+                retired, = self.s["nextReceivers"]
+            else:
+                peer,retired = self.s["nextReceivers"]
             if self.s["phase"]=="replicate":
                 require(self.owned("deployment/"+peer)["metadata"]["uid"]==self.s["armed"]["uids"][peer],
                         "surviving standby replaced")
@@ -578,8 +609,8 @@ pg_ctl -D data reload >/dev/null
             require(keys["metadata"]["uid"]==self.record["database"]["uid"] and keys["immutable"],
                     "writer credentials replaced")
             data={k:base64.b64decode(v,validate=True) for k,v in keys["data"].items()}
-            ha.standby(self.call,retired,self.s["remaining"][1],self.owner,self.base+"-stream",
-                       source("c"),self.system,True,v3=True,prepared=(self.record,data))
+            ha.standby(self.call,retired,self.s["remaining"][-1],self.owner,self.base+"-stream",
+                       source("b" if self.starter else "c"),self.system,True,v3=True,prepared=(self.record,data))
             self.save(phase="finish")
             return
         for suffix,node in zip(("b","c"),self.s["remaining"]):
@@ -613,7 +644,9 @@ pg_ctl -D data reload >/dev/null
         if getattr(self,"origin",None):
             self.call("rollout","status","deployment/"+self.next,"--timeout=180s")
         primary = lambda q:self.sql(self.next,q)
-        solo = self.starter and self.s.get("external") and self.s["phase"]=="route"
+        strict = self.prepared and self.starter
+        require(not strict or self.s["phase"]=="finish", "starter standby must be rebuilt before routing")
+        solo = self.starter and not strict and self.s.get("external") and self.s["phase"]=="route"
         if self.prepared:
             require(primary("""SELECT system_identifier FROM pg_control_system()
                 WHERE NOT pg_is_in_recovery() AND current_setting('fsync')='on'
@@ -624,7 +657,7 @@ pg_ctl -D data reload >/dev/null
         else:
             require(primary("SELECT system_identifier FROM pg_control_system() WHERE NOT pg_is_in_recovery()")==self.system
                     and primary("SHOW synchronous_standby_names")==("" if solo else ha.SYNC),"new primary mismatch")
-        if self.starter or (self.v3 and not self.prepared):
+        if not self.prepared and (self.starter or self.v3):
             require(primary("""SELECT current_setting('fsync')='on' AND current_setting('full_page_writes')='on'
                 AND current_setting('synchronous_commit') IN ('on','remote_apply')""")=="t",
                     "unsafe writer durability")
@@ -639,11 +672,15 @@ pg_ctl -D data reload >/dev/null
         db_promote._lsn(floor)
         for suffix in ("b","c")[:len(followers)]:
             self.wait(lambda:self.replayed(suffix, floor))
-        if self.prepared and degraded:
+        if self.prepared and (degraded or strict):
             winner = self.owned("deployment/"+self.next)
             require(winner["metadata"]["uid"]==self.s["armed"]["uids"][self.next] and
                     winner["spec"]["template"]["spec"]["nodeName"]==self.s["leader"]["name"],
                     "promoted writer replaced")
+            if strict:
+                # Rebuilding and waiting for WAL can outlive a witness lease.
+                # Revalidate after the wait, before making the writer reachable.
+                self.guard()
             self.open_hba(self.next,active=True)
         svc = self.owned("service/"+self.base)
         labels = {"sbi-writer":self.next}
@@ -672,7 +709,7 @@ pg_ctl -D data reload >/dev/null
             ready = [a["targetRef"]["uid"] for subset in endpoints.get("subsets",[]) for a in subset.get("addresses",[])]
             return ready==[pods[0]["metadata"]["uid"]]
         self.wait(routed)
-        if self.v3 and self.s["phase"]=="route":
+        if self.v3 and (self.s["phase"]=="route" or strict):
             import v3_apps
             v3_apps.reconnect(self)
         def route_app(role):

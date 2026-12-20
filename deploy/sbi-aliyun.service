@@ -1,0 +1,24 @@
+[Unit]
+Description=Supabase Installer Aliyun bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=sbi-aliyun
+SupplementaryGroups=sbi-aliyun-console
+WorkingDirectory=/opt/sbi
+UMask=0077
+RuntimeDirectory=sbi-aliyun
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+StateDirectory=sbi-aliyun
+StateDirectoryMode=0700
+EnvironmentFile=/etc/sbi/aliyun.env
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/aliyun_console.py --state /var/lib/sbi-aliyun --socket /run/sbi-aliyun/control.sock --gid 10001 --bundle ${SBI_OFFLINE_DIR} --digest ${SBI_BUNDLE_DIGEST} --role ${SBI_RAM_ROLE}
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

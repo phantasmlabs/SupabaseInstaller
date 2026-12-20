@@ -1,6 +1,6 @@
 """Single-writer K3s compute pool. Existing workers are parked, never deleted."""
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import hashlib
 import ipaddress
 import json
@@ -21,6 +21,7 @@ import checkpoint
 import compute_nodes as nodes
 import ecs
 import ess
+import ess_budget
 import ess_stage
 import ess_firewall
 from scaling_group import ScalingGroup
@@ -45,6 +46,13 @@ CLOUD_PINS = ("ecs-console", "ecs-identity")
 def provider(cfg, *, signed_identity=False):
     if "ess" in cfg:
         require("anchor" in cfg and "ecsTemplates" not in cfg, "ESS needs an anchor and a fixed configuration")
+        if cfg["ess"] == {}:
+            from project_ess_cloud import WorkerQuote
+            WorkerQuote(cfg["ecs"], cfg["cluster"])
+            require(ecs.matches(cfg["ecs"]["imageId"], ess.PUBLIC_IMAGE)
+                    and cfg.get("join", {}).get("knownHosts") == "ecs-identity",
+                    "new ESS groups require signed worker identity")
+            return None
         cloud = ess.ESS(cfg["ecs"], cfg["cluster"], cfg["ess"])
         if signed_identity:
             require(cloud.stage_public and cfg["join"]["knownHosts"] in CLOUD_PINS,
@@ -94,7 +102,7 @@ def validate(cfg):
         require(isinstance(join, dict) and set(join) == {"server", "digest", "tokenFile", "identityFile", "knownHosts"}
                 and re.fullmatch(r"https://[A-Za-z0-9][A-Za-z0-9.-]*:6443", join["server"])
                 and re.fullmatch("[a-f0-9]{64}", join["digest"]), "invalid join settings")
-        if join.get("knownHosts") in CLOUD_PINS:
+        if join.get("knownHosts") in CLOUD_PINS and cfg.get("ess") != {}:
             require(isinstance(cloud, ess.ESS) and cloud.stage_public, "cloud pinning requires ESS Ubuntu")
         for key in ("identityFile", "knownHosts", "tokenFile"):
             if key == "knownHosts" and join[key] in CLOUD_PINS:
@@ -117,8 +125,10 @@ def initial_policy(cluster, inventory, *, starter=False):
     return cfg
 
 
-def credentials(cfg):
+def credentials(cfg, *, ephemeral=False):
     for key in ("identityFile", "knownHosts", "tokenFile"):
+        if ephemeral and key == "tokenFile":
+            continue
         if key == "knownHosts" and cfg[key] in CLOUD_PINS:
             continue
         path = Path(cfg[key])
@@ -126,6 +136,8 @@ def credentials(cfg):
         require(path.resolve(strict=True) == path and stat.S_ISREG(info.st_mode) and
                 info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) in (0o600, 0o400)
                 and info.st_nlink == 1 and info.st_size, "expected private " + key)
+    if ephemeral:
+        return None
     token = Path(cfg["tokenFile"]).read_bytes()
     require(len(token) <= 4096 and re.fullmatch(rb"K10[0-9a-f]{64}::[!-~]+\n?", token), "invalid join token")
     return token
@@ -135,7 +147,8 @@ class BootstrapUncertain(ValueError):
     pass
 
 
-def join_worker(cfg, name, ip, *, server=False, stage_instance=None, worker_bundle=None):
+def join_worker(cfg, name, ip, *, server=False, stage_instance=None, worker_bundle=None, ephemeral_kubeconfig=None):
+    require(not ephemeral_kubeconfig or not server, "bootstrap credentials are agent-only")
     require(re.fullmatch("sbi-[0-9a-f]{16}", name) and
             any(ipaddress.ip_address(ip) in net for net in nodes.PRIVATE), "invalid worker endpoint")
     require(cfg["knownHosts"] not in CLOUD_PINS, "missing pinned worker key")
@@ -153,17 +166,39 @@ def join_worker(cfg, name, ip, *, server=False, stage_instance=None, worker_bund
            "-oGlobalKnownHostsFile=/dev/null", "-oConnectTimeout=10", "-i", cfg["identityFile"],
            "root@" + ip, remote]
     try:
-        token = credentials(cfg)
+        token = credentials(cfg, ephemeral=bool(ephemeral_kubeconfig))
         with tempfile.TemporaryDirectory(dir="/tmp") if worker_bundle else nullcontext(None) as private:
             if private:
                 cmd[1:1] = ess_stage.multiplex(Path(private)/"ssh")
             if stage_instance is not None:
                 require(not server and ess.ESS.node_name(stage_instance) == name, "wrong ESS target")
                 ess_stage.stage(cmd[:-1], stage_instance, cfg["digest"], worker_bundle[0] if worker_bundle else ess_stage.ROOT)
+            if ephemeral_kubeconfig:
+                result = subprocess.run(["k3s", "token", "create", "--ttl", "15m",
+                                         "--kubeconfig", str(ephemeral_kubeconfig)],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, timeout=30)
+                require(result.returncode == 0 and re.fullmatch(
+                    rb"K10[0-9a-f]{64}::[a-z0-9]{6}\.[a-z0-9]{16}\n?", result.stdout),
+                    "unable to issue short-lived K3s agent credential")
+                token = result.stdout
             subprocess.run(cmd, input=token, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=600, check=True)
     except (OSError, subprocess.SubprocessError):
         raise BootstrapUncertain("worker bootstrap failed or uncertain; check SSH trust and retry this operation") from None
+
+
+def wait_schedulable(call, name, ip):
+    # Ready can precede removal of startup taints. Never uncordon or tolerate them.
+    deadline = time.monotonic() + 60
+    live = nodes.verify(call, name, ip)
+    uid = live["uid"]
+    while not live["schedulable"]:
+        require(not live["cordoned"], "worker cordoned during join")
+        require(time.monotonic() < deadline, "worker not schedulable after 60s")
+        time.sleep(1)
+        live = nodes.verify(call, name, ip, uid)
+    return live
 
 
 def pin(worker):
@@ -174,11 +209,20 @@ def timestamp(now):
     return time.strftime("%Y-%m", time.gmtime(now))
 
 
-def decision(obs, previous, now, cfg):
+def decision(obs, previous, now, cfg, *, min_interval=5):
+    # Polling metrics-server twice can return the same CPU observation.
+    # A cached observation cannot advance the purchase or retirement window.
+    stamp = obs.get("sampledAt")
+    if (stamp is not None and previous.get("signal") == obs["signal"]
+            and stamp <= previous.get("sampledAt", -1) and now >= previous["lastSample"]):
+        return "hold", dict(previous)
     # Proactive mode requires ten elapsed minutes of low demand. A sample
     # count alone is unsafe when tick is invoked more often than run.
     action, history = capacity.decide(obs, previous, now, cfg.get("upWindows", 3),
-                                      cfg.get("downWindows", 12), cfg.get("cooldown", 300))
+                                      cfg.get("downWindows", 12), cfg.get("cooldown", 300),
+                                      min_interval=min_interval)
+    if stamp is not None and history["signal"] == obs["signal"] and history["lastSample"] == now:
+        history["sampledAt"] = stamp
     if cfg.get("proactive") and history["signal"] == "down":
         history["idleSince"] = previous.get("idleSince", now) if previous.get("signal") == "down" and (
             0 <= now - previous.get("lastSample", now) <= 90) else now
@@ -210,7 +254,14 @@ def observe_run(call, namespace, name, uid, interval):
 class Pool:
     def __init__(self, call, journal, cfg, ns, app, cloud=None):
         self.call, self.journal, self.cfg, self.ns, self.app, self.cloud = call, journal, cfg, ns, app, cloud
+        self.project_hpa = None
+        self.db_aware_hpa = False
+        self.fast_rest_hpa = False
+        self.prewarm_rest = False
+        self.no_purchase = False
+        self.project_ips = set()
         self.manage_peers = False
+        self.ephemeral_kubeconfig = None
         self.worker_bundle = None
         self.group = cloud if isinstance(cloud, ScalingGroup) else None
         self.data = journal.read() if journal else None
@@ -221,10 +272,17 @@ class Pool:
         require((identity, ns, app) == (self.data["identity"], self.data["namespace"], self.data["name"]),
                 "policy or application changed; restore the original controller configuration")
 
+        if "essBinding" in self.data:
+            binding = self.data["essBinding"]
+            self.cfg = cfg = dict(cfg, ecs=binding["ecs"], ess=binding["ess"])
+            self.group = self.cloud = provider(cfg)
+
         if "limits" in self.data:
             limits = self.data["limits"]
             self.cfg = dict(cfg, **compute_control.limits(cfg, limits["maxNodes"], limits["maxMonthlyCents"]))
 
+        if "scalingWindows" in self.data:
+            self.cfg = dict(self.cfg, **compute_control.deployment_windows(self.data["scalingWindows"]))
         selected = self.data.get("template", "default")
         if selected != "default":
             require(selected in cfg.get("ecsTemplates", {}), "unknown resource template")
@@ -283,11 +341,115 @@ class Pool:
             peers.append(joining)
         ess_firewall.refresh(self.cfg["cluster"], self.cfg["anchor"]["ip"], peers)
 
+    def project_inventory(self):
+        """Count only pinned project members outside the separately budgeted ESS pool."""
+        from cluster_join import OWNER, PROJECT, ROLE
+        db = json.loads(self.call("get", "deployment/" + self.app + "-pg", "-o", "json"))["metadata"]
+        require(db["namespace"] == self.ns and db["name"] == self.app + "-pg" and db["uid"]
+                and not db.get("deletionTimestamp") and db["annotations"][OWNER] == self.project_hpa,
+                "project identity changed")
+        entries = nodes._inventory(self.call)
+        inventory = {n["name"]:n for n, _ in entries}
+        anchor = self.cfg["anchor"]
+        managed = self.data["workers"] + ([self.data["pending"]["worker"]] if self.data["pending"] else [])
+        protected = []
+        permanent = []
+        for n, obj in entries:
+            if n["name"] == anchor["name"] or any(n["name"] == w["name"] for w in managed):
+                continue
+            labels = obj["metadata"]["labels"]
+            role = labels.get(ROLE, "worker")
+            require(labels.get(PROJECT) == self.project_hpa and n["ready"] and n["ip"]
+                    and ((n["control"] and role in ("mixed", "standby", "witness"))
+                         or (not n["control"] and role == "worker")), "unverified project node")
+            if n["control"]:
+                protected.append({k:n[k] for k in ("name", "ip", "uid")})
+            if n["schedulable"] and role in ("mixed", "worker"):
+                permanent.append(n)
+        if self.data.get("cores"):
+            require(sorted(map(pin, protected)) == sorted(map(pin, self.data["cores"])), "core binding changed")
+        self.check_cores(inventory, protected)
+        self.project_ips = {c["ip"] for c in protected}
+        # maxWorkers in Manager is maxNodes - minNodes. Manually admitted nodes
+        # never consume a paid worker slot and are never eligible for release.
+        return inventory, 1 + len(permanent) + self.cfg["maxNodes"] - self.cfg["minNodes"]
+
+    def demand(self, controls=None):
+        proactive = self.cfg.get("proactive", False)
+        if not self.project_hpa:
+            return capacity.observe(self.call, self.ns, self.app, proactive=proactive)
+        pending = self.data["pending"]
+        workers = [w for w in self.data["workers"] if not pending or w["id"] != pending["worker"].get("id")]
+        return capacity.project_observe(self.call, self.ns, self.app, self.cfg["anchor"],
+                                        self.project_hpa, workers, proactive, controls=controls)
+
+    def guarded_demand(self, now, preview=False):
+        controls = {} if self.db_aware_hpa and self.project_hpa and not self.data["pending"] else None
+        obs = self.demand(controls) if controls is not None else self.demand()
+        if not self.project_hpa:
+            return obs
+        result, state = capacity.guard_project(self.call, self.ns, self.app, self.project_hpa,
+                                               obs, self.data.get("poolGuard", {}), now)
+        if controls is not None:
+            # Missing application metrics during a scale transition must not
+            # refresh this lease. Never extend it across a writer change.
+            previous = self.data.get("poolGuard", {})
+            last_hot = previous.get("restHotAt")
+            grace = (last_hot is not None and 0 <= now - last_hot <= 25
+                     and previous.get("uid") == state.get("uid") and self.fast_rest_hpa
+                     and result["database"]["status"] == "healthy")
+            capacity.guard_rest_growth(self.call, self.app, self.data["operation"], controls, result, preview,
+                                       fast=self.fast_rest_hpa, grace=grace)
+            if self.prewarm_rest:
+                capacity.prewarm_rest(self.call, self.app, self.project_hpa, controls, result, preview)
+            if result["restGrowth"] in ("accelerate", "accelerated"):
+                state["restHotAt"] = now
+            elif grace and result["restGrowth"] in ("grace", "unavailable"):
+                state["restHotAt"] = last_hot
+        if not preview:
+            self.data["poolGuard"] = state
+            if self.data["pending"]:
+                self.save()
+        return result
+
+    def place(self, worker, remove=False):
+        import project_balance
+        project_balance.ess_change(self.call, self.ns, self.app, worker, self.cfg["anchor"],
+                                   operation=self.project_hpa, remove=remove)
+
+    def join(self, w, info):
+        w["ip"] = info["ip"]
+        self.save()
+        self.refresh_peers(joining=w["ip"])
+        options = {}
+        if self.ephemeral_kubeconfig:
+            options["ephemeral_kubeconfig"] = self.ephemeral_kubeconfig
+        if isinstance(self.cloud, ess.ESS) and self.cloud.stage_public:
+            options["stage_instance"] = w["id"]
+            if self.worker_bundle:
+                options["worker_bundle"] = self.worker_bundle
+        join = self.cfg["join"]
+        if join.get("knownHosts") in CLOUD_PINS:
+            try:
+                key = self.cloud.worker_key(w["id"], w["ip"])
+            except ess.IdentityPending:
+                return False
+            with tempfile.NamedTemporaryFile(mode="w") as hosts:
+                hosts.write(w["ip"] + " " + key + "\n")
+                hosts.flush()
+                join_worker(dict(join, knownHosts=hosts.name), w["name"], w["ip"], **options)
+        else:
+            join_worker(join, w["name"], w["ip"], **options)
+        live = wait_schedulable(self.call, w["name"], w["ip"])
+        w["uid"] = live["uid"]
+        return True
+
     def advance(self, now):
         op = self.data["pending"]
         action, w = op["action"], op["worker"]
         base = self.call, self.ns, self.app
         if action == "creating":
+            require(not self.no_purchase, "purchases disabled for this process")
             # Reuse the persisted token if the creation reply was lost.
             require(0 <= now - w["started"] < 1800, "stale create attempt; reconcile cloud inventory")
             if self.group is not None:
@@ -313,35 +475,25 @@ class Pool:
                 return action
             require(w.get("ip", info["ip"]) == info["ip"], "worker address changed")
             if "anchor" in self.cfg:
-                require(info["ip"] not in {self.cfg["anchor"]["ip"], *(n["ip"] for n in self.data.get("cores", []))},
+                require(info["ip"] not in {*self.project_ips, self.cfg["anchor"]["ip"], *(n["ip"] for n in self.data.get("cores", []))},
                         "initial server or core protected")
-            w["ip"] = info["ip"]
-            self.save()
-            self.refresh_peers(joining=w["ip"])
-            options = {}
-            if isinstance(self.cloud, ess.ESS) and self.cloud.stage_public:
-                options["stage_instance"] = w["id"]
-                if self.worker_bundle:
-                    options["worker_bundle"] = self.worker_bundle
-            join = self.cfg["join"]
-            if join.get("knownHosts") in CLOUD_PINS:
-                try:
-                    key = self.cloud.worker_key(w["id"], w["ip"])
-                except ess.IdentityPending:
-                    return action
-                with tempfile.NamedTemporaryFile(mode="w") as hosts:
-                    hosts.write(w["ip"] + " " + key + "\n")
-                    hosts.flush()
-                    join_worker(dict(join, knownHosts=hosts.name), w["name"], w["ip"], **options)
-            else:
-                join_worker(join, w["name"], w["ip"], **options)
-            live = nodes.verify(self.call, w["name"], w["ip"])
-            require(live["schedulable"], "worker not schedulable")
-            w["uid"] = live["uid"]
+            if self.project_hpa and w.get("uid"):
+                nodes.verify(self.call, *pin(w))
+            elif not self.join(w, info):
+                return action
+            if self.project_hpa:
+                self.save()
+                self.place(w)
             self.data["workers"].append(w)
         elif action == "resuming":
             nodes.resume(*base, *pin(w))
+            if self.project_hpa:
+                self.place(w)
         elif action == "draining":
+            if self.project_hpa and not op.get("evacuated"):
+                self.place(w, remove=True)
+                op["evacuated"] = True
+                self.save()
             if not nodes.drain(*base, *pin(w)):
                 return action
             if "id" in w:
@@ -367,6 +519,8 @@ class Pool:
             if not nodes.remove(*base, *pin(w), released=True):
                 return action
             original, = [item for item in self.data["workers"] if pin(item) == pin(w) and item["id"] == w["id"]]
+            if "ess" in self.cfg:
+                ess_budget.settle(self.data, original, self.cfg["ecs"]["maxHourlyCents"], now)
             self.data["workers"].remove(original)
         else:
             raise ValueError("unknown checkpoint phase")
@@ -375,6 +529,7 @@ class Pool:
         return action + "-complete"
 
     def pause(self, paused, now):
+        require(paused or self.cfg.get("ess") != {}, "unbound ESS controller")
         require(paused or not self.data.get("shrinking"), "core retirement incomplete")
         require(paused or not self.data.get("coreBuild") or self.data["coreBuild"].get("complete"),
                 "core enrollment incomplete")
@@ -421,18 +576,31 @@ class Pool:
 
     def tick(self, now, preview=False):
         cfg, data = self.cfg, self.data
-        if data.get("paused"):
+        if data.get("paused") and not (preview and self.project_hpa):
             return dict(action="paused", pending=(data["pending"] or {}).get("action"))
-        inventory = {n["name"]: n for n in nodes.discover(self.call)}
+        require(cfg.get("ess") != {}, "unbound ESS controller")
+        ceiling = cfg["maxNodes"]
+        if self.project_hpa:
+            inventory, ceiling = self.project_inventory()
+        else:
+            inventory = {n["name"]: n for n in nodes.discover(self.call)}
         if "anchor" in cfg:
             anchor = cfg["anchor"]
             live = inventory.get(anchor["name"])
             require(live and live["control"] and live["ready"] and live["schedulable"]
                     and pin(live) == pin(anchor), "initial server unavailable or replaced")
-            self.check_cores(inventory, data.get("cores", []))
+            if not self.project_hpa:
+                self.check_cores(inventory, data.get("cores", []))
         active = sum(n["schedulable"] for n in inventory.values())
+        allocated = len(inventory)
+        if self.project_hpa:
+            # A cordoned or retiring paid host still consumes a worker slot.
+            allocated = active + sum(not inventory[w["name"]]["schedulable"]
+                                     for w in data["workers"] if w["name"] in inventory)
         result = dict(active=active, action="hold")
         pending = data["pending"]
+        if preview and data.get("paused"):
+            return dict(result, **self.guarded_demand(now, preview), paused=True, ceiling=ceiling)
         if preview and pending:
             return dict(result, action="reconcile", pending=pending["action"])
         if pending and (pending["action"] == "provisioning" or
@@ -452,7 +620,7 @@ class Pool:
                     return dict(result, action="joining")
                 if not data.get("purchases", True):
                     return dict(result, reason="purchases revoked; reconcile existing operation")
-                require(len(inventory) < cfg["maxNodes"] and timestamp(now) == data["month"],
+                require(allocated < ceiling and timestamp(now) == data["month"],
                         "capacity limit or reservation expired; reconcile pending creation")
             else:
                 instance = self.inspect_worker(worker)
@@ -461,8 +629,10 @@ class Pool:
                     return dict(result, action="removing")
                 require(active - int(inventory[worker["name"]]["schedulable"]) >= cfg["minNodes"],
                         "capacity floor")
-            obs = capacity.observe(self.call, self.ns, self.app, proactive=cfg.get("proactive", False))
+            obs = self.guarded_demand(now, preview)
             if obs["signal"] != ("up" if creating else "down"):
+                if self.project_hpa:
+                    return dict(result, **obs)
                 return dict(result, reason="pending cloud change requires current demand")
         if pending and pending["action"] in ("creating", "joining", "releasing", "removing"):
             result["action"] = self.advance(now)
@@ -476,7 +646,7 @@ class Pool:
             if not pending or pending["action"] != "removing":
                 self.refresh_peers()
             nodes.prefer_removal(self.call, self.ns, self.app, {w["name"]: w["uid"] for w in pool})
-        obs = capacity.observe(self.call, self.ns, self.app, proactive=cfg.get("proactive", False))
+        obs = self.guarded_demand(now, preview)
         result.update(obs)
         if pending:
             if pending["action"] == "draining" and obs["signal"] != "down":
@@ -489,17 +659,21 @@ class Pool:
                 require(active - int(inventory[w["name"]]["schedulable"]) >= cfg["minNodes"], "capacity floor")
             result["action"] = self.advance(now)
             return result
-        action, history = decision(obs, data["history"], now, cfg)
+        # Faster HPA polling must not compress the default 15s ESS windows.
+        action, history = decision(obs, data["history"], now, cfg,
+                                   min_interval=15 if self.fast_rest_hpa else 5)
         if not preview:
             data["history"] = history
             self.save()
-        if action == "up" and active < cfg["maxNodes"]:
+        if action == "up" and active < ceiling:
             spare = next((w for w in cfg["workers"] if inventory[w["name"]]["cordoned"]), None)
             if spare:
                 if preview:
                     return dict(result, action="resume", worker=spare["name"])
                 self.start("resuming", spare, now)
-            elif self.cloud and len(inventory) < cfg["maxNodes"]:
+            elif self.cloud and allocated < ceiling:
+                if self.no_purchase:
+                    return dict(result, reason="purchases disabled for this process", requested="create")
                 if not data.get("purchases", True):
                     return dict(result, reason="purchases revoked")
                 if preview:
@@ -528,7 +702,7 @@ class Pool:
         else:
             observed = {(w["id"], w["operation"], w["hostname"], w["ip"]) for w in self.cloud.inventory()}
             require(known == observed, "cloud inventory drift; reconcile before creating")
-        credentials(cfg["join"])
+        credentials(cfg["join"], ephemeral=bool(self.ephemeral_kubeconfig))
         if isinstance(self.cloud, ess.ESS) and self.cloud.stage_public:
             if self.worker_bundle:
                 ess_stage.verify(self.worker_bundle[1], self.worker_bundle[0])
@@ -539,22 +713,45 @@ class Pool:
         month = timestamp(now)
         require(month >= data["month"], "clock moved backwards")
         reserved = data["reserved"] if month == data["month"] else len(known) * rate * 744
-        total = reserved + rate * 744
+        if "ess" in cfg:
+            reserved, _ = ess_budget.current(data, rate, now)
+            total = reserved + ess_budget.next_reservation(rate, now)
+        else:
+            total = reserved + rate * 744
         require(total <= cfg["maxMonthlyCents"], "monthly budget exceeded")
         return dict(month=month, reservedCents=reserved, afterCents=total,
                     remainingCents=cfg["maxMonthlyCents"] - total)
 
     def reserve(self, now):
+        require(not self.no_purchase, "purchases disabled for this process")
         budget = self.budget(now)
+        entry = {}
+        if "ess" in self.cfg:
+            _, self.data["estimatedCents"] = ess_budget.current(self.data, self.cfg["ecs"]["maxHourlyCents"], now)
+            entry["heldCents"] = budget["afterCents"] - budget["reservedCents"]
         self.data.update(month=budget["month"], reserved=budget["afterCents"])
         operation = secrets.token_hex(16)
-        self.start("creating", dict(name="sbi-" + operation[:16], operation=operation, started=now), now)
+        self.start("creating", dict(name="sbi-" + operation[:16], operation=operation, started=now, **entry), now)
 
 
 def poll_delay(cloud, action, interval):
     if isinstance(cloud, ess.ESS) and cloud.identity_anchor and action in ("provisioning", "joining"):
         return 1
     return interval
+
+
+def controller_client(args, namespace):
+    cli = release.kubectl(args.kubeconfig, namespace)
+    if args.action == "run" and args.project_hpa:
+        try:
+            import compute_reads
+        except ModuleNotFoundError as error:
+            # Old bundles may only have the CLI adapter.
+            if error.name != "compute_reads":
+                raise
+        else:
+            return compute_reads.wrap(args.kubeconfig, namespace, cli)
+    return cli
 
 
 def main():
@@ -566,7 +763,15 @@ def main():
     p.add_argument("--cores", type=Path)
     p.add_argument("--policy", type=Path)
     p.add_argument("--kubeconfig")
+    p.add_argument("--no-purchase", action="store_true", help="report sustained demand without reserving or submitting purchases")
+    p.add_argument("--prewarm-rest", action="store_true", help="add one REST replica at the start of a healthy transaction burst")
+    p.add_argument("--fast-rest-hpa", action="store_true", help="shorten Manager REST scale-up delays under load")
+    p.add_argument("--db-aware-hpa", action="store_true", help="suspend Manager REST HPA growth during writer pool pressure")
+    p.add_argument("--project-hpa", help="bind Manager CPU autoscaling to this elastic-install operation ID")
     p.add_argument("--manager-socket", type=Path)
+    p.add_argument("--start-paused", action="store_true", help="initialize a paused ESS ledger and restrict the socket to project policies")
+    p.add_argument("--ephemeral-join-token", action="store_true", help="issue short-lived agent credentials at ESS bootstrap")
+    p.add_argument("--manager-uid", type=int, help="owner of the restricted project ESS socket")
     p.add_argument("--manage-ess-peers", action="store_true", help="maintain the dedicated private nftables set")
     p.add_argument("--authorize-ecs", help="explicitly authorize paid lifecycle for this cluster UID")
     p.add_argument("--cluster-uid", help="pin the read-only observer to this Kubernetes cluster")
@@ -579,8 +784,19 @@ def main():
         require(not a.starter or a.action=="initial-policy", "--starter requires initial-policy")
         require(not a.signed_identity or a.action in ("run", "tick", "plan", "ess-check"),
                 "signed identity requires an ESS lifecycle command")
+        require(not a.ephemeral_join_token or a.start_paused, "temporary join credentials require paused ESS startup")
+        require(not a.start_paused or (a.action == "run" and a.manager_socket and a.authorize_ecs),
+                "paused ESS startup requires an authorized controller and a socket")
+        require(a.manager_uid is None or (a.start_paused and 0 <= a.manager_uid < 2**31),
+                "invalid ESS control user")
         require(not a.manage_ess_peers or (a.action == "run" and a.authorize_ecs),
                 "managed firewall requires an authorized run")
+        require(not a.prewarm_rest or a.fast_rest_hpa, "--prewarm-rest requires --fast-rest-hpa")
+        require(not a.fast_rest_hpa or a.db_aware_hpa, "--fast-rest-hpa requires --db-aware-hpa")
+        require(not a.db_aware_hpa or (a.project_hpa and a.action in ("plan", "run", "tick")),
+                "--db-aware-hpa requires --project-hpa and plan, run or tick")
+        require(a.project_hpa is None or (a.action in ("tick", "plan", "run", "ess-check")
+                and re.fullmatch("[a-f0-9]{32}", a.project_hpa)), "invalid Manager HPA binding")
         workloads.render(a.namespace, a.name, "unused")
         if a.action == "observe-run":
             require(a.cluster_uid and re.fullmatch(r"[A-Za-z0-9-]{1,64}", a.cluster_uid)
@@ -608,7 +824,7 @@ def main():
                 print(json.dumps(pool.pause(a.action == "pause", time.time())))
             return
         require(a.kubeconfig and 5 <= a.interval <= 60, "explicit kubeconfig and 5..60 second interval required")
-        call = release.kubectl(a.kubeconfig, a.namespace)
+        call = controller_client(a, a.namespace)
         def cluster():
             return json.loads(call("get", "namespace/kube-system", "-o", "json"))["metadata"]["uid"]
         if a.action == "initial-policy":
@@ -621,6 +837,8 @@ def main():
         require(a.policy and a.state, "missing --policy or --state")
         cfg = json.loads(a.policy.read_text(), object_pairs_hook=unique)
         validate(cfg)
+        require(not a.project_hpa or ("ess" in cfg and not cfg["workers"] and cfg.get("proactive")),
+                "Manager HPA requires a dedicated proactive ESS policy")
         if a.action == "bind-cores":
             require(a.cores and cluster() == cfg["cluster"], "expected --cores and matching cluster")
             cores = json.loads(a.cores.read_text(), object_pairs_hook=unique)
@@ -634,17 +852,21 @@ def main():
             info = a.policy.lstat()
             require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
                     "expected a trusted ECS policy")
-            system = release.kubectl(a.kubeconfig, "kube-system")
+            system = controller_client(a, "kube-system")
             cloud = provider(cfg, signed_identity=a.signed_identity)
         else:
-            require(not a.starter or a.action=="initial-policy", "--starter requires initial-policy")
-        require(not a.signed_identity and not a.authorize_ecs, "unexpected ECS authorization")
+            require(not a.signed_identity and not a.authorize_ecs, "unexpected ECS authorization")
         if a.action in ("plan", "ess-check"):
             require(cluster() == cfg["cluster"], "wrong Kubernetes cluster")
             class Snapshot:
                 def read(self):
                     return checkpoint.snapshot(a.state)
             pool = Pool(call, Snapshot() if a.state.exists() else None, cfg, a.namespace, a.name, cloud)
+            pool.project_hpa = a.project_hpa
+            pool.db_aware_hpa = a.db_aware_hpa
+            pool.fast_rest_hpa = a.fast_rest_hpa
+            pool.prewarm_rest = a.prewarm_rest
+            pool.no_purchase = a.no_purchase
             if cloud:
                 pool.claim(system, preview=True)
             if a.action == "ess-check":
@@ -653,7 +875,11 @@ def main():
                 inventory = nodes.discover(call)
                 require(any(n["control"] and n["ready"] and pin(n) == pin(cfg["anchor"]) for n in inventory),
                         "initial server unavailable or replaced")
-                require(len(inventory) < pool.cfg["maxNodes"], "no room for another worker")
+                if pool.project_hpa:
+                    live, limit = pool.project_inventory()
+                    require(sum(n["schedulable"] for n in live.values()) < limit, "no room for another worker")
+                else:
+                    require(len(inventory) < pool.cfg["maxNodes"], "no room for another worker")
                 budget = pool.budget(time.time())
                 print(json.dumps(dict(preview=True, group=cloud.group, budget=budget,
                                       writePermissions="not tested")))
@@ -672,16 +898,37 @@ def main():
                 "Manager socket requires an anchored run as root")
         def factory(journal):
             pool = Pool(call, journal, cfg, a.namespace, a.name, cloud)
+            pool.project_hpa = a.project_hpa
+            pool.db_aware_hpa = a.db_aware_hpa
+            pool.fast_rest_hpa = a.fast_rest_hpa
+            pool.prewarm_rest = a.prewarm_rest
+            pool.no_purchase = a.no_purchase
             pool.manage_peers = a.manage_ess_peers
+            if a.ephemeral_join_token:
+                pool.ephemeral_kubeconfig = a.kubeconfig
             return pool
-        with checkpoint.locked(owner) as lock, compute_control.serve(a.manager_socket, a.state, factory, cfg):
+        with checkpoint.locked(owner) as lock, ExitStack() as stack:
+            if a.start_paused:
+                require((isinstance(cloud, ess.ESS) or cfg.get("ess") == {}) and cfg["maxNodes"] > cfg["minNodes"],
+                        "expected a dedicated ESS group with worker capacity")
+                with checkpoint.locked(a.state, blocking=True) as journal:
+                    initial = factory(journal)
+                    if journal.read() is None:
+                        initial.pause(True, time.time())
+                    else:
+                        try:
+                            ess_budget.migrate(initial, time.time())
+                        except (OSError, ValueError):
+                            print("ESS reconciliation deferred; prior reservation retained", flush=True)
+            stack.enter_context(compute_control.serve(a.manager_socket, a.state, factory, cfg,
+                                ess_only=a.start_paused, uid=10001 if a.manager_uid is None else a.manager_uid))
             while True:
                 with (checkpoint.locked(a.state, blocking=True) if anchored else nullcontext(lock)) as journal:
                     pool = factory(journal)
                     if not pool.data.get("paused"):
                         require(cluster() == cfg["cluster"], "wrong Kubernetes cluster")
                     try:
-                        if cloud and not pool.data.get("paused"):
+                        if pool.cloud and not pool.data.get("paused"):
                             pool.claim(system)
                         result = pool.tick(time.time())
                     except (ValueError, TypeError, KeyError, IndexError) as error:
@@ -694,7 +941,7 @@ def main():
                 print(json.dumps(dict(result, at=time.time())), flush=True)
                 if a.action == "tick":
                     break
-                time.sleep(poll_delay(cloud, result["action"], a.interval))
+                time.sleep(poll_delay(pool.cloud, result["action"], a.interval))
     except (ValueError, OSError, TypeError, KeyError, IndexError) as error:
         p.error(str(error))
 

@@ -1,7 +1,12 @@
+import { StandardEntry } from './StandardEntry'
+import { memberLabel, StarterStatus } from './StarterRoles'
+import './ClusterControls.css'
+import { ProjectScaling } from './ProjectScaling'
+import { AddServer, ServerProgress, WorkerActions, useProjectServers } from './AddServer'
 import { NodeTopology, SnapshotTopology } from './NodeTopology'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
-import { Navigate, Link, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { apiFetch } from '@/api/client'
 import { sessionQueryOptions, useHAPreflight } from '@/api/session'
 import { NotFoundPage } from '@/app/router'
@@ -143,9 +148,13 @@ function ClusterSummary({ allocation, servers, inventory }: { allocation: HAAllo
 export function CapacityProject() {
   const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
   const [params] = useSearchParams()
+  const { pathname } = useLocation()
   const { projectId } = useParams()
   const login = session?.k3sSocial
   const bound = login && login.id === projectId ? login : undefined
+  const serverAccess = !!(session?.haPreflight && session.projectServers && !session.mustChangePassword && bound)
+  const servers = useProjectServers(serverAccess ? bound?.id : undefined, bound?.cluster)
+  const live = serverAccess && servers.isSuccess ? servers.data : undefined
   const components = useQuery({
     queryKey: ['project-services', bound?.id], enabled: !!bound && !!session?.haPreflight, retry: false,
     queryFn: () => apiFetch<{ services: Record<string, boolean> }>('/api/projects/' + bound?.id + '/services'),
@@ -156,12 +165,28 @@ export function CapacityProject() {
   const snapshot = useElasticSnapshot(enabled && !!session?.elastic)
   const policy = useComputePolicy(enabled && !!session?.compute)
   if (!enabled || (projectId && !bound && !monitor)) return <NotFoundPage />
-  const s = session.elastic && snapshot.data && workloadKey(snapshot.data) === target && (!bound || bound.cluster === snapshot.data.cluster) ? snapshot.data : undefined
+  const saved = session.elastic && snapshot.data && workloadKey(snapshot.data) === target && (!bound || bound.cluster === snapshot.data.cluster) ? snapshot.data : undefined
+  // The live project inventory owns membership. Retain older workload samples only for matching nodes.
+  const starter = live?.starter
+  const liveDB = starter?.primary && starter.standby ? {
+    primary: starter.primary, replicas: [starter.standby],
+    phase: starter.phase, failures: saved?.database?.failures ?? 0, pool: saved?.database?.pool ?? '',
+    links: [{name:starter.standby, mode:starter.synchronous ? 'sync' : 'Unconfirmed', lag:null}],
+  } : undefined
+  const s = saved && live && saved.cluster === live.cluster && saved.runtime !== 'docker' ? {
+    ...saved, database: liveDB ?? saved.database, nodes: live.nodes.map(node => {
+      const previous = saved.nodes.find(n => n.name === node.name)
+      return { ...previous, ...node, control: node.control ?? previous?.control ?? false,
+        schedulable: node.schedulable ?? previous?.schedulable ?? false, workloads: node.workloads ?? previous?.workloads }
+    }),
+  } : saved
   const c = session.compute && policy.data && workloadKey(policy.data) === target ? policy.data : undefined
   if (!projectId && login && target === login.namespace + '/' + login.name && (!s || login.cluster === s.cluster)) return <Navigate replace to={'/projects/' + login.id + '/overview'} />
   if (!projectId && (s || c)) return <Navigate replace to={'/projects/ha.monitor-' + encodeURIComponent(target.replace('/', '.')) + '/overview'} />
   const workload = s ?? c ?? (bound && { namespace: bound.namespace, application: bound.name })
   const refresh = () => {
+    if (bound) void components.refetch()
+    if (serverAccess) void servers.refetch()
     if (session.elastic) void snapshot.refetch()
     if (session.compute) void policy.refetch()
   }
@@ -170,21 +195,40 @@ export function CapacityProject() {
     {snapshot.isLoading || policy.isLoading ? <AsyncState variant="loading" /> :
       <AsyncState variant="error" title="Cluster unavailable" description="Check the connected workload and try again." onRetry={refresh} />}
   </main>
+  const database = starter?.synchronous && starter.primary && starter.standby
+    ? {primary:starter.primary, replicas:[starter.standby]} : undefined
+  const topology = live && !s && <NodeTopology database={database} name={workload.application} nodes={live.nodes.map(n => ({
+    ...n, detail: memberLabel(n) + ' · ' + n.ip,
+    extra: n.schedulable == null ? 'Scheduling unknown' : n.schedulable ? 'Scheduling enabled' : 'Scheduling paused',
+  }))} />
   const settings = c && <ComputePanel target={target} />
   const stale = s && (snapshot.isError || s.stale)
   return <ClusterWorkspace key={target} name={workload.application}
-    detail={['Cluster', workload.namespace, s?.cluster].filter(Boolean).join(' · ')}
+    detail={<span className="cc-meta">
+      <span title={s?.cluster || bound?.cluster}>Cluster · {workload.namespace}</span>
+      {s && <time dateTime={new Date(s.at * 1000).toISOString()}>Updated {new Date(s.at * 1000).toLocaleTimeString()}</time>}
+    </span>}
     actions={<div className="cluster-refresh">
-      {s && <time dateTime={new Date(s.at * 1000).toISOString()}>Sampled {new Date(s.at * 1000).toLocaleTimeString()}</time>}
-      <Button variant="outline" disabled={snapshot.isFetching || policy.isFetching} onClick={refresh}><RefreshCw />Refresh</Button>
+      <Button className="cc-refresh" variant="outline" aria-label="Refresh" title="Refresh" disabled={snapshot.isFetching || policy.isFetching || servers.isFetching} onClick={refresh}>
+        <RefreshCw className={snapshot.isFetching || policy.isFetching || servers.isFetching ? 'animate-spin' : ''} />
+      </Button>
+      {bound && serverAccess && /\/overview\/?$/.test(pathname) &&
+        <>
+          <ProjectScaling key={'scale-'+bound.id} projectId={bound.id} name={bound.name} refresh={refresh} />
+          <AddServer cloud={session.aliyun} key={bound.id} projectId={bound.id} name={bound.name} state={servers} />
+        </>}
     </div>}
     notice={<>
+      {bound && live?.nodes.map(node => <WorkerActions key={[node.uid,node.name,node.ip].join("/")} projectId={bound.id} node={node} state={servers} />)}
+      {serverAccess && servers.isError && <p role="alert">Live server inventory unavailable.</p>}
+      {bound && <StarterStatus starter={starter}/>}
+      {bound && <ServerProgress state={servers}/>}
       {stale && <p role="alert" className="cluster-alert">Historical snapshot · Refresh before making changes.</p>}
       {snapshot.isError && !s && <p role="alert">Cluster metrics unavailable.</p>}
       {policy.isError && <p role="alert">Scaling controller unavailable.</p>}
     </>}
     panels={{
-      overview: <>{s ? <ClusterOverview snapshot={s} historical={!!stale} /> : c && <Facts title="Scaling policy" rows={[
+      overview: <>{bound && live?.starter?.entry && <StandardEntry key={bound.id} projectId={bound.id} data={live} refresh={() => servers.refetch()} />}{topology}{s ? <ClusterOverview snapshot={s} historical={!!stale} /> : c && <Facts title="Scaling policy" rows={[
         ['Automatic scaling', c.paused ? 'Paused' : 'On'], ['Node range', c.minNodes + ' – ' + c.maxNodes],
         ['Managed workers', c.workers], ['Live metrics', 'No snapshot connected'],
       ]} />}
@@ -192,7 +236,7 @@ export function CapacityProject() {
           ...Object.fromEntries(s?.infrastructure?.filter(i => ['studio', 'meta'].includes(i.role)).map(i => [i.role === 'meta' ? 'postgresMeta' : 'studio', i.desired > 0]) ?? []),
           ...Object.fromEntries(s?.services.map(v => [v.role.toLowerCase(), v.desired > 0]) ?? []) }} />
       </>,
-      infrastructure: s ? <><SnapshotTopology snapshot={s} historical={!!stale} /><ElasticPanel /></> : settings,
+      infrastructure: s ? <><SnapshotTopology snapshot={s} historical={!!stale} /><ElasticPanel /></> : <>{topology}{settings}</>,
       settings: <><Facts title="Project details" rows={[
         ['Namespace', workload.namespace], ['Application', workload.application], ['Cluster', s?.cluster ?? 'Not reported'],
       ]} />{settings}</>,

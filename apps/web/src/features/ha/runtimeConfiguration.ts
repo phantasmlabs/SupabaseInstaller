@@ -45,15 +45,15 @@ export async function readConfiguration(id:string): Promise<ConfigurationSnapsho
   config.auth.mfa.totpEnrollEnabled = v.totp === 'true'
   config.auth.redirectUrls = v.redirect ? v.redirect.split(',') : []
   config.realtime={maxConnections:Number(v['realtime.maxConnections']),databasePoolSize:Number(v['realtime.databasePoolSize']),logLevel:v['realtime.logLevel'] as typeof config.realtime.logLevel}
-  config.pooler={transactionPort:18543,sessionPort:18432,poolSize:Number(v['pooler.poolSize']),maxClientConnections:Number(v['pooler.maxClientConnections']),internalDbPoolSize:Number(v['pooler.internalDbPoolSize'])}
+  config.pooler={transactionPort:Number(v['pooler.transactionPort'] ?? 18543),sessionPort:Number(v['pooler.sessionPort'] ?? 18432),poolSize:Number(v['pooler.poolSize']),maxClientConnections:Number(v['pooler.maxClientConnections']),internalDbPoolSize:Number(v['pooler.internalDbPoolSize'])}
   if (v['database.capacity']) config.database.capacity=JSON.parse(v['database.capacity'])
   config.database.maxConnections=Number(v['database.maxConnections'])
   config.database.sharedBuffers=v['database.sharedBuffers']
   config.storage.uploadFileSizeLimit = Number(v.fileLimit)*1048576
-  config.network.gateway = v['network.gateway']==='kong' ? 'kong' : 'envoy'
-  config.network.apiPort = 18089
-  config.network.poolerPort = config.services.supavisor ? 18432 : 0
-  config.network.directDatabasePort = config.services.directDb ? 18433 : 0
+  config.network.gateway = v['network.gateway']==='nginx' ? 'nginx' : v['network.gateway']==='kong' ? 'kong' : 'envoy'
+  config.network.apiPort = Number(v['network.apiPort'] ?? 18089)
+  config.network.poolerPort = Number(v['network.poolerPort'] ?? (config.services.supavisor ? 18432 : 0))
+  config.network.directDatabasePort = Number(v['network.directDatabasePort'] ?? (config.services.directDb ? 18433 : 0))
   config.network.httpsMode = 'external'
   if (v.tlsName) config.network.managedTls = {certificateName:v.tlsName,certificateFile:'/etc/nginx/ssl/project.pem',privateKeyFile:'/etc/nginx/ssl/project.key'}
   config.storage.s3CompatibleApi = false

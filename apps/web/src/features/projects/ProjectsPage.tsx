@@ -1,6 +1,6 @@
 import { ComputePanel } from '@/features/ha/ComputePanel'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
+import { Cloud, ChevronDown, Terminal, ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
 import { useProjectInventory, type ProjectRow } from "./useProjectInventory"
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/app/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -31,8 +32,25 @@ export function ProjectsPage() {
 
   return (
     <main className="page projects-page space-y-5" data-density="dashboard">
-      <PageHeader title="Projects" className="projects-heading"
-        actions={<Link className={buttonVariants()} to="/projects/new"><Plus data-icon="inline-start" />New project</Link>}
+      <PageHeader title="Projects" className="projects-heading flex-wrap"
+        actions={<>
+          {session && !session.mustChangePassword && (session.sshDeploy || session.aliyun) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger className={buttonVariants({ variant: 'outline' })}>
+                Deploy project <ChevronDown />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {session.sshDeploy && <DropdownMenuItem render={<Link to="/ha/nodes?add=ssh" />}>
+                  <Terminal />Existing server (SSH)
+                </DropdownMenuItem>}
+                {session.aliyun && <DropdownMenuItem render={<Link to="/aliyun" />}>
+                  <Cloud />Alibaba Cloud
+                </DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Link className={buttonVariants()} to="/projects/new"><Plus data-icon="inline-start" />New project</Link>
+        </>}
       />
       <Card data-testid="projects-card" className="project-list">
         <div className="project-toolbar">

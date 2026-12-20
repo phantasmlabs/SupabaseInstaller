@@ -20,7 +20,8 @@ type LoginReport struct {
 }
 
 func (r LoginReport) Valid() bool {
-	if r.Days == nil || len(r.Days) > 124 {
+	// A rolling 30-day window spans up to 31 UTC dates across six providers.
+	if r.Days == nil || len(r.Days) > 31*6 {
 		return false
 	}
 	seen := map[string]bool{}

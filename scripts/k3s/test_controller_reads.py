@@ -1,0 +1,85 @@
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+import compute_reads as reads
+import release
+import starter_controller
+
+
+class ControllerReads(unittest.TestCase):
+    def test_gets_only_and_scoped_credentials(self):
+        for args in (('replace','-f','-'), ('exec','deployment/demo-pg'),
+                     ('get','secrets','-o','json'), ('get','secret/demo-s3','-o','json'),
+                     ('get','secret/other-controller','-o','json'),
+                     ('get','deployment/demo-pg-../bad','-o','json'),
+                     ('get','namespace/other','-o','json'), ('get','--raw=/api/v1/secrets'),
+                     ('get','--raw=/readyz?verbose')):
+            self.assertIsNone(reads.controller_routes('lab','demo',args))
+        cli = Mock()
+        for config in (reads.VIEW, Path('/other')):
+            self.assertIs(reads.wrap(config,'lab',cli,controller='demo'),cli)
+
+    def test_offline_loader_still_rejects_other_servers(self):
+        cfg = dict(contexts=[dict(name="ctx",context=dict(cluster="main",user="reader"))],
+                   clusters=[dict(name="main",cluster={"server":"https://other:6443",
+                                                       "certificate-authority-data":""})],
+                   users=[dict(name="reader",user={"client-certificate-data":"","client-key-data":""})],
+                   **{"current-context":"ctx"})
+        with patch.dict("sys.modules",yaml=None), patch.object(reads.subprocess,'run') as run, \
+                patch.object(reads.ssl,'create_default_context') as tls:
+            run.return_value.stdout=json.dumps(cfg).encode()
+            self.assertIsNone(reads.connection(reads.LOCAL))
+            self.assertIsNone(reads.connection(reads.VIEW))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs['stdout'],reads.subprocess.PIPE)
+            self.assertEqual(run.call_args.kwargs['stderr'],reads.subprocess.DEVNULL)
+            tls.assert_not_called()
+
+    def test_member_gets_always_fresh_and_mutations_use_cli_once(self):
+        binding=dict(name='demo',namespace='lab')
+        conn=Mock()
+        response=conn.getresponse.return_value
+        response.status=200
+        def payload():
+            path=conn.request.call_args.args[1]
+            self.assertEqual(conn.request.call_args.args[0],'GET')
+            if path=='/readyz':
+                return b'ok'
+            name=path.split('/')[-1]
+            if name=='nodes' or name.startswith('pods?'):
+                kind='NodeList' if name=='nodes' else 'PodList'
+                return json.dumps(dict(kind=kind,metadata={},items=[])).encode()
+            return json.dumps(dict(metadata=dict(name=name,resourceVersion=str(conn.request.call_count)))).encode()
+        response.read.side_effect=lambda _:payload()
+        with patch.object(reads.os,'memfd_create',create=True), patch.object(reads.Path,'stat'), \
+                patch.object(reads,'connection',return_value=conn) as open_tls, \
+                patch.object(release.subprocess,'run') as cli:
+            cli.return_value.returncode=0
+            cli.return_value.stdout=b'fallback'
+            call=starter_controller.Member(release.kubectl(str(reads.LOCAL),'lab'),binding,'a').call
+            def get(*args):
+                return json.loads(call('get',*args,'-o','json'))
+            versions=[]
+            for _ in range(2):
+                versions.append(get('secret/demo-controller')['metadata']['resourceVersion'])
+                self.assertEqual(call('get','--raw=/readyz'),b'ok')
+                call('get','--raw=/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases/a')
+                get('nodes')
+                get('pods','-l','sbi-standby=demo-pg-b')
+                for refs in (('namespace/kube-system','namespace/lab'),
+                             ('secret/demo-pg-keys','secret/demo-pg-stream','service/demo-pg','deployment/demo-pg')):
+                    self.assertEqual([i['metadata']['name'] for i in get(*refs)['items']],
+                                     [r.split('/')[1] for r in refs])
+            self.assertNotEqual(*versions)
+            cli.assert_not_called()
+            open_tls.assert_called_once()
+            self.assertEqual(conn.request.call_count,22)
+            call('replace','-f','-',body=b'{}')
+            cli.assert_called_once()
+            self.assertEqual(cli.call_args.kwargs['input'],b'{}')
+            response.status=403
+            self.assertEqual(call('get','namespace/kube-system','namespace/lab','-o','json'),b'fallback')
+            self.assertEqual(cli.call_count,2)
+            conn.close.assert_called_once()

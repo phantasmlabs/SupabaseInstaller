@@ -4,6 +4,7 @@ set -euo pipefail
 script_dir=$(cd "$(dirname "$0")" && pwd)
 source "$script_dir/bootstrap.sh"
 sandbox=$(mktemp -d)
+sandbox=$(cd "$sandbox" && pwd -P)
 trap 'rm -rf -- "$sandbox"' EXIT
 assets=$sandbox/assets
 package=$sandbox/bundle
@@ -52,6 +53,7 @@ common=(--bundle "$package" --digest "$hash")
 join=(--server https://10.0.0.5:6443 --token-file "$sandbox/token")
 
 check_host() { :; }
+map_k3s_runc() { :; }
 check_new_host() { [[ ! -e $data ]] || fail 'already installed'; }
 hostname() { echo Example; }
 flock() { :; }
@@ -71,7 +73,7 @@ env() {
   fi
   if [[ $4 == "$tmp/kubectl" ]]; then
     [[ $(readlink "$4") == "$binary" ]] || exit 1
-    if [[ $role != join-agent ]]; then [[ $5 == "--kubeconfig=$config/k3s.yaml" ]] || exit 1; fi
+    if [[ $role != join-agent && $witness != true ]]; then [[ $5 == "--kubeconfig=$config/k3s.yaml" ]] || exit 1; fi
     [[ $* == *"get node example"* ]] || exit 1
     if [[ $role == join-agent ]]; then [[ $* == *kubelet.kubeconfig* ]] || exit 1; fi
     echo True
@@ -125,6 +127,85 @@ echo bad >>"$ess_root/offline/workloads.tar"
 reject corrupt join-agent --bundle "$ess_root/offline" --digest "$hash" "${join[@]}"
 [[ ! -e $sandbox/corrupt/calls && ! -e $sandbox/corrupt/state/identity ]]
 run_host b join-agent "${common[@]}" "${join[@]}"
+guard=1234567890abcdef1234567890abcdef
+run_host guarded join-agent "${common[@]}" "${join[@]}" --join-guard "$guard"
+grep -q -- "--node-taint supabase-manager.io/join=$guard:NoSchedule" "$sandbox/guarded/k3s-agent.service"
+reject guarded join-agent "${common[@]}" "${join[@]}"
+reject guarded-server join-server "${common[@]}" "${join[@]}" --join-guard "$guard"
+reject guarded-invalid join-agent "${common[@]}" "${join[@]}" --join-guard bad
+worker_images() {
+  printf '%s\n' docker.io/rancher/mirrored-pause:3.6
+  if [[ ! -f $units/missing ]]; then printf '%s\n' test:v1; fi
+}
+ess_root="$sandbox/ssh"
+mkdir "$ess_root"
+cp -R "$package" "$ess_root/offline"
+parent=$(printf '%064d' 9)
+echo "$parent" >"$ess_root/.ssh-release"
+cleanup_args=(--bundle "$ess_root/offline" --digest "$hash" "${join[@]}" --join-guard "$guard" --cleanup-worker --parent-digest "$parent")
+reject nonworker join-server "${cleanup_args[@]}"
+reject unmarked join-agent "${common[@]}" "${join[@]}" --join-guard "$guard" --cleanup-worker --parent-digest "$parent"
+reject bad-witness join-agent --witness "${cleanup_args[@]}"
+reject mixed-agent join-agent --mixed "${cleanup_args[@]}"
+reject mixed-witness join-server --mixed --witness --starter "${cleanup_args[@]}"
+small_mixed_host() { [[ $member == mixed ]]; }
+for member in standby witness mixed large; do
+  original=$ess_root
+  ess_root="$sandbox/ssh-$member"
+  mkdir "$ess_root"
+  cp -R "$package" "$ess_root/offline"
+  echo "$parent" >"$ess_root/.ssh-release"
+  profile=(--starter)
+  if [[ $member == mixed || $member == large ]]; then profile+=(--mixed); fi
+  if [[ $member == witness ]]; then
+    profile+=(--witness)
+    python3 - "$ess_root/offline" <<'PYTHON'
+from pathlib import Path
+import json,sys
+root=Path(sys.argv[1])
+manifest=root/'manifest.json'
+doc=json.loads(manifest.read_bytes())
+doc['files'].pop('workloads.tar')
+(root/'workloads.tar').unlink()
+manifest.write_text(json.dumps(doc,sort_keys=True,separators=(',',':'))+'\n')
+PYTHON
+  fi
+  md=$(sha256sum "$ess_root/offline/manifest.json"|cut -d' ' -f1)
+  run_host "$member" join-server "${profile[@]}" --bundle "$ess_root/offline" --digest "$md" "${join[@]}" --join-guard "$guard" --cleanup-worker --parent-digest "$parent"
+  grep -q -- "--node-taint supabase-manager.io/join=$guard:NoSchedule" "$sandbox/$member/k3s.service"
+  if [[ $member == witness ]]; then
+    grep -q -- "--disable-apiserver" "$sandbox/$member/k3s.service"
+    [[ ! -e $sandbox/$member/data/agent/images/workloads.tar ]]
+  fi
+  if [[ $member == mixed ]]; then
+    grep -q -- 'compact-mixed=true' "$sandbox/$member/k3s.service"
+    grep -q -- 'kube-reserved=memory=320Mi' "$sandbox/$member/k3s.service"
+  else
+    ! grep -q -- 'compact-mixed' "$sandbox/$member/k3s.service"
+  fi
+  ess_root=$original
+done
+mkdir "$sandbox/clean"
+touch "$sandbox/clean/missing"
+reject clean join-agent "${cleanup_args[@]}"
+cmp "$ess_root/offline/workloads.tar" "$assets/workloads.tar"
+mv "$sandbox/clean/missing" "$sandbox/clean/recovered"
+run_host clean join-agent "${cleanup_args[@]}"
+for name in workloads.tar "k3s-airgap-images-$cpu.tar.zst"; do
+  [[ ! -e $ess_root/offline/$name ]]
+  cmp "$sandbox/clean/data/agent/images/$name" "$assets/$name"
+done
+[[ ! -e $ess_root/offline/k3s && -f $ess_root/offline/manifest.json ]]
+[[ $(cat "$sandbox/clean/state/parent-digest") == "$parent" ]]
+touch "$ess_root/offline/user-file"
+run_host clean join-agent "${cleanup_args[@]}"
+[[ -e $ess_root/offline/user-file && $(wc -l <"$sandbox/clean/calls") == 1 ]]
+ln -s "$sandbox/token" "$ess_root/offline/workloads.tar"
+reject clean join-agent "${cleanup_args[@]}"
+[[ -L $ess_root/offline/workloads.tar && -s $sandbox/token ]]
+unlink "$ess_root/offline/workloads.tar"
+echo corrupt >> "$sandbox/clean/data/agent/images/workloads.tar"
+reject clean join-agent "${cleanup_args[@]}"
 run_host small init --starter "${common[@]}"
 grep -q -- 'node-monitor-grace-period=22s' "$sandbox/small/k3s.service"
 grep -q '^GOGC=25$' "$sandbox/small/k3s.service.env"

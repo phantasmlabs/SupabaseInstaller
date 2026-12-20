@@ -103,6 +103,7 @@ export function NetworkSection({
               </label>
               <Select
                 value={network.gateway}
+                disabled={initial.gateway === "nginx"}
                 onValueChange={(value) =>
                   form.setValue("gateway", value as NetworkConfig["gateway"], {
                     shouldDirty: true,
@@ -120,6 +121,7 @@ export function NetworkSection({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  {initial.gateway === "nginx" && <SelectItem value="nginx">Nginx</SelectItem>}
                   <SelectItem value="envoy">Envoy (recommended)</SelectItem>
                   <SelectItem value="kong">Kong (advanced)</SelectItem>
                 </SelectContent>
@@ -166,7 +168,7 @@ export function NetworkSection({
 
       <SectionCard
         title="TLS certificate"
-        description={cluster ? "Upload a matching PEM pair to serve the local API over HTTPS on 127.0.0.1:18443." : "Choose the certificate pair used by the managed external Nginx site. Certificate files are optional when the pair has already been placed on the host."}
+        description={initial.gateway === "nginx" ? "TLS is managed by the external Nginx site." : cluster ? "Upload a matching PEM pair to serve the local API over HTTPS on 127.0.0.1:18443." : "Choose the certificate pair used by the managed external Nginx site. Certificate files are optional when the pair has already been placed on the host."}
       >
         <fieldset className="space-y-5">
           <Field>

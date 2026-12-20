@@ -13,10 +13,10 @@ import elastic_pg as pg
 
 def hba(call, identity):
     peers = identity["replicas"]
-    require(len(peers) == 2, "two synchronous candidates required")
+    require(len(peers) == (1 if identity.get("starterRole") else 2), "unexpected synchronous candidates")
     nodes = [identity["db"], *peers]
     for field in ("name", "uid", "ip"):
-        require(len({node[field] for node in nodes}) == 3, "distinct database nodes required")
+        require(len({node[field] for node in nodes}) == len(nodes), "distinct database nodes required")
     networks = []
     for peer in peers:
         node = json.loads(call("get", "node/"+peer["name"], "-o", "json"))

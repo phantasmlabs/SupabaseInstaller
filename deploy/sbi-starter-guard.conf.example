@@ -1,0 +1,7 @@
+# Limit enrollment to the project journal and root-managed private subnet policy.
+# Substitute the verified project slug for PROJECT.
+[Service]
+RuntimeMaxSec=5500
+BindReadOnlyPaths=/etc/sbi/starter-join.json:/run/sbi-starter-trust.json
+Environment=SBI_STARTER_TRUST=/run/sbi-starter-trust.json
+ReadWritePaths=/var/lib/sbi-starter-join /var/lib/sbi/v3/PROJECT

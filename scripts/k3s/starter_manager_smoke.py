@@ -1,0 +1,149 @@
+"""V3 single to starter, no external servers or host kubeconfig."""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_pg
+import p8_control as lab
+import v3_smoke
+from compute import require
+
+
+def verify(call, args, journal, join, *, pause_witness=False):
+    def sql(name, query):
+        return core_pg.sql(call, name, "supabase_admin", query)
+    b, w = args.replica_node
+    def sample(stage):
+        stats=lab.docker("exec",b,"sh","-ec","""
+cd /sys/fs/cgroup
+cat memory.max memory.peak memory.current
+awk '$1=="inactive_file" || $1=="anon" {print $2}' memory.stat
+awk '$1=="oom" || $1=="oom_kill" {print $2}' memory.events
+if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 0; fi
+""")
+        limit,peak,current,anon,inactive,oom,killed,high=map(int,stats.split())
+        print(stage,"MiB",dict(limit=limit>>20,peak=peak>>20,working=(current-inactive)>>20,
+                                 anon=anon>>20,workingPeak=high,oom=oom,kills=killed),flush=True)
+        require(not oom and not killed, "out of memory")
+    def traffic(expected):
+        pods=json.loads(call("get","pods","-o","json"))["items"]
+        for role in ("rest","functions"):
+            pod,=[p for p in pods if p["metadata"]["name"].startswith("shop-"+role+"-")
+                  and p["spec"]["nodeName"]==b and not p["metadata"].get("deletionTimestamp")]
+            url="http://"+pod["status"]["podIP"]+(":3000/starter_orders?order=id.desc&limit=1" if role=="rest" else ":9000/health")
+            body=lab.docker("exec",args.database_node,"sh","-ec",
+                            'for i in $(seq 1 20);do wget -q -T 5 -O- "$1"; echo; done',"check",url)
+            replies=body.strip().splitlines()
+            require(len(replies)==20 and all((json.loads(x)==[{"id":expected}] if role=="rest" else x=="ok")
+                                             for x in replies), "mixed endpoint mismatch")
+    sql("shop-pg", "CREATE TABLE starter_orders(id int PRIMARY KEY); INSERT INTO starter_orders SELECT generate_series(1,100); GRANT SELECT ON starter_orders TO anon; NOTIFY pgrst,'reload schema'")
+    join("mixed")
+    sample("import")
+    print("two nodes joined", flush=True)
+    import starter_evolve
+    import v3_evolve
+    import v3
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import cluster_join
+    import project_balance
+    before = journal.read()
+    cfg = SimpleNamespace(cluster=args.authorize_cluster,project="shop",namespace="lab",
+                          namespace_uid=before["identity"]["namespaceUID"],operation=before["operation"],
+                          server=before["identity"]["db"]["ip"],kubeconfig="lab")
+    with patch.object(cluster_join.release,"kubectl",return_value=call):
+        peer, = [n for n in cluster_join.status(cfg) if n["name"]==b]
+        project_balance.apply(cfg,peer)
+        print("REST and Functions endpoints distributed",flush=True)
+    traffic(100)
+    sample("applications")
+    starter_evolve.start(call, journal, b, None, role="mixed", preview=True)
+    require(before == journal.read(), "preview changed journal")
+    starter_evolve.start(call, journal, b, None, role="mixed")
+    live = v3_evolve.active(journal)
+
+    def state():
+        return live.read()["database"]["failover"]
+
+    def arm(generation):
+        try:
+            v3.reconcile(call, live)
+        except (ValueError, RuntimeError) as error:
+            print("waiting", str(error)[:100], flush=True)
+            return False
+        return state()["generation"] == generation and bool(state().get("armed"))
+
+    try:
+        v3.reconcile(call,live)
+    except ValueError as exc:
+        require("independent witness required" in str(exc), "unexpected controller error")
+    else:
+        raise ValueError("automatic failover allowed without a witness")
+    require(not state().get("armed"), "armed without a witness")
+    require(sql("shop-pg", "SHOW synchronous_commit") in ("on","remote_apply"), "unsafe durability")
+    sql("shop-pg", "INSERT INTO starter_orders VALUES (101)")
+    peer, = state()["receiverNames"]
+    lab.wait(lambda: sql(peer, "SELECT count(*) FROM starter_orders WHERE pg_is_in_recovery()") == "101")
+    require(sql(peer,"SHOW shared_buffers")=="48MB" and sql(peer,"SHOW work_mem")=="1MB", "missing compact settings")
+    traffic(101)
+    sample("synchronous")
+    print("two-node synchronous replication verified, adding witness", flush=True)
+    join("witness")
+    before = journal.read()
+    require(not starter_evolve.start(call,journal,b,w,role="mixed",preview=True)["freeze"],"unexpected freeze")
+    require(before == journal.read(), "witness preview changed journal")
+    starter_evolve.start(call, journal, b, w, role="mixed")
+    require(state() == before["evolution"]["ha"]["database"]["failover"], "failover state replaced")
+    lab.wait(lambda: arm(0), 120)
+    if pause_witness:
+        # A stale cached Ready status must never substitute for a live voter.
+        # Keep A and B running so the two-voter majority can answer API reads.
+        print("pausing witness to check lease expiry", flush=True)
+        lab.docker("pause",w)
+        try:
+            time.sleep(27)
+            try:
+                v3.reconcile(call,live)
+            except ValueError as exc:
+                require(any(message in str(exc) for message in
+                        ("witness heartbeat expired", "starter voter unavailable")),
+                        "unexpected witness error: "+str(exc))
+                print("voter check rejected",str(exc),flush=True)
+            else:
+                raise ValueError("automatic controller accepted an absent witness")
+            require(state()["generation"]==0 and state()["phase"]=="watch",
+                    "unexpected transition without witness")
+        finally:
+            lab.docker("unpause",w)
+        lab.wait(lambda: arm(0),120)
+        starter_evolve.live_witness(call, live.read()["identity"])
+    print("101 rows replicated, stopping writer", flush=True)
+    call("scale", "deployment/shop-pg", "--replicas=0")
+    started = time.monotonic()
+    lab.wait(lambda: arm(1), 240)
+    require(state()["anchor"]["name"] == b, "wrong writer")
+    writer = state()["primary"]
+    require(sql(writer, "SELECT count(*) FROM starter_orders") == "101", "lost rows")
+    require(sql(writer, "SHOW synchronous_commit") in ("on","remote_apply") and
+            sql(writer, "SHOW shared_buffers")=="48MB", "unsafe promoted writer")
+    sql(writer, "INSERT INTO starter_orders VALUES (102)")
+    old, = state()["receiverNames"]
+    lab.wait(lambda: sql(old, "SELECT count(*) FROM starter_orders WHERE pg_is_in_recovery()") == "102")
+    for role in ("rest","functions","realtime"):
+        call("rollout","status","deployment/shop-"+role,"--timeout=120s")
+    traffic(102)
+    sample("promoted")
+    print("takeover, rejoin and 102 rows confirmed", round(time.monotonic()-started,1), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mixed-mib", type=int, default=2048)
+    parser.add_argument("--pause-witness", action="store_true")
+    options = parser.parse_args()
+    from functools import partial
+    v3_smoke.run(partial(verify,pause_witness=options.pause_witness),
+                 evolving=True, starter=True, mixed_mib=options.mixed_mib)

@@ -24,14 +24,23 @@ def encode(data):
     return {k:base64.b64encode(v).decode() for k,v in data.items()}
 
 
-def plan(call,args):
+def plan(call,args,*,storage=None):
     single=getattr(args,"single",False)
     require(single==(args.database_node==args.application_node),"only --single permits colocated application and database")
     require(not single or not getattr(args,"replica_node",None),"single cannot include replicas")
     require(re.fullmatch(r"https://[a-zA-Z0-9.-]+(:[0-9]+)?",args.project_origin),"HTTPS project origin required")
     config=services.options(args)
     require(config.get("shared"),"shared object storage required")
-    config["ca"]="ca.crt" in services.shared_files(args.s3_files)
+    if storage is None:
+        storage=services.shared_files(args.s3_files)
+    config["ca"]="ca.crt" in storage
+    # Preserve identity equality for existing path-style deployments.
+    endpoint=base64.b64decode(storage.get("GLOBAL_S3_ENDPOINT",""))
+    oss=re.fullmatch(rb"https://s3\.oss-([a-z0-9-]+)-internal\.aliyuncs\.com",endpoint)
+    if oss:
+        require(oss[1]==base64.b64decode(storage["REGION"]),"OSS S3 region mismatch")
+        require(b"." not in base64.b64decode(storage["GLOBAL_S3_BUCKET"]),"invalid OSS bucket")
+        config["ossVirtualHost"]=True
     workloads.render(args.namespace,args.name,args.name+"-api",args.functions_dir)
     def get(ref):
         return json.loads(call("get",ref,"-o","json"))
@@ -135,15 +144,26 @@ def fast_stop(pod):
             container["command"][2]="process.once('SIGTERM',()=>process.exit(0))\n"+container["command"][2]
 
 
+def compact_mixed(pod, layout):
+    # The same candidate becomes the writer in-place. Keep A and other profiles unchanged.
+    if (layout.get("starterRole") == "mixed" and layout.get("compactMixed")
+            and pod["nodeName"] == layout["replicas"][0]["name"]):
+        db = pod["containers"][0]
+        for option in ("shared_buffers=48MB", "work_mem=1MB", "maintenance_work_mem=32MB",
+                       "autovacuum_work_mem=16MB", "jit=off", "max_parallel_workers_per_gather=0"):
+            db["command"].extend(["-c", option])
+
+
 def attach_writer(pod,record,data):
     """Recreate the original private pool and telemetry on the elected writer."""
     import v3_metrics,v3_pool
     db=pod["containers"][0]
     rules,=[e for e in db["env"] if e["name"]=="RULES"]
     replication=[r for r in rules["value"].splitlines() if r.startswith("hostssl replication sbi_stream ")]
-    require(len(set(replication))==2,"missing replication networks")
+    require(len(set(replication))==(1 if record["identity"].get("starterRole") else 2),"missing replication networks")
     rules["value"]="\n".join(client_rules(record["identity"])+replication+read_rules(record["identity"]))
     db["command"].extend(["-c","max_connections=100","-c","wal_sender_timeout=2s","-c","wal_keep_size=256MB"])
+    compact_mixed(pod,record["identity"])
     require({"monitor.password","stats.password","pool.ini","pool.users"}<=data.keys(),"missing pool or monitoring keys")
     v3_pool.attach(pod,record["name"],record["namespace"],data)
     v3_metrics.attach(pod,record["name"],record["namespace"],data)
@@ -219,7 +239,8 @@ exec postgres """+launch.rstrip()+" -c hba_file=/tmp/v3-hba -c max_connections=1
 
 def install(call,args,journal,*,lab_aliases=False):
     import v3_apps,v3_metrics
-    identity=plan(call,args)
+    storage=services.shared_files(args.s3_files)
+    identity=plan(call,args,storage=storage)
     ns,name=args.namespace,args.name
     record=journal.read()
     if not record:
@@ -234,7 +255,7 @@ def install(call,args,journal,*,lab_aliases=False):
     require((record["identity"],record["name"],record["namespace"])==(identity,name,ns),"deployment identity changed")
     owner=record["operation"]
     node=identity["app"]["name"]
-    create(call,"Secret",name+"-s3",owner,immutable=True,data=services.shared_files(args.s3_files))
+    create(call,"Secret",name+"-s3",owner,immutable=True,data=storage)
     data=database(call,args,journal,record)
     if identity.get("replicas"):
         v3_sync.setup(call,record,journal,data)
@@ -279,7 +300,9 @@ def install(call,args,journal,*,lab_aliases=False):
 
 
 def reconcile(call,journal,transport=None):
-    import core_failover
+    import core_failover,v3_evolve
+    if isinstance(journal,v3_evolve.Target):
+        require("pairedController" not in journal.root.read(),"use paired controller for this journal")
     record=journal.read()
     require(record and record.get("installed") and record["identity"].get("replicas"),
             "completed V3 HA installation required")
@@ -317,16 +340,28 @@ def watch(argv):
     p.add_argument("--authorize-cluster",required=True)
     p.add_argument("--kubeconfig",required=True,action="append")
     p.add_argument("--management",type=Path)
+    p.add_argument("--initialize-pair",action="store_true",help="Bind a completed mixed HA project to a replicated controller journal and exit")
     args=p.parse_args(argv)
     require(args.state.is_absolute(),"absolute --state directory required")
     transport=core_fence.management(args.management) if args.management else None
     with checkpoint.locked(args.state,reader_journal=True) as journal:
         import v3_evolve
-        journal=v3_evolve.active(journal)
+        root=journal
+        journal=v3_evolve.active(root)
         record=journal.read()
         require(record and record.get("installed") and record.get("cluster")==args.authorize_cluster
                 and record["identity"].get("replicas"),"wrong cluster or incomplete HA installation")
         clients=[release.kubectl(k,record["namespace"]) for k in args.kubeconfig]
+        if args.initialize_pair or "pairedController" in root.read():
+            import starter_controller as pair
+            require(len(clients)==1,"use one local control plane per paired controller")
+            if args.initialize_pair:
+                print(json.dumps(pair.initialize(clients[0],root,journal)))
+                return
+            binding=root.read()["pairedController"]
+            require(binding and binding["operation"]==record["operation"],"incomplete controller binding")
+            pair.activate(clients[0],binding,record)
+            return pair.watch(pair.Member(clients[0],binding,record["identity"]["db"]["name"],journal),transport)
         import threading
         stop=threading.Event()
         watcher=None
@@ -358,6 +393,9 @@ def main():
     if sys.argv[1:2]==["recovery"]:
         import v3_recovery
         return v3_recovery.main(sys.argv[2:])
+    if sys.argv[1:2]==["controller-peer"]:
+        import starter_controller
+        return starter_controller.peer(sys.argv[2:])
     if sys.argv[1:2]==["watch"]:
         return watch(sys.argv[2:])
     if sys.argv[1:2]==["migrate"]:

@@ -378,6 +378,7 @@ export const poolerSchema = projectConfigurationSchema.shape.pooler;
 // Legacy Caddy snapshots remain readable in settings so operators can switch
 // them to external mode; the create-project aggregate still rejects Caddy.
 export const networkSchema = projectConfigurationSchema.shape.network.extend({
+  gateway: z.enum(["envoy", "kong", "nginx"]),
   httpsMode: z.enum(["external", "caddy"]),
 });
 export { secretAction };

@@ -11,6 +11,19 @@ import ess_identity as identity
 
 
 class SignedWorker(unittest.TestCase):
+    def test_connect_timeout_is_pending_then_uses_fresh_proof(self):
+        from unittest.mock import MagicMock
+        conn = MagicMock()
+        conn.__enter__.return_value.recv.return_value = b"proof\n"
+        with patch.object(identity.socket, "create_connection", side_effect=[TimeoutError(), conn]), \
+                patch.object(identity.time, "sleep"), patch.object(identity, "verify", return_value="pin") as verify:
+            self.assertEqual(identity.fetch("i-host", "10.0.0.2", "region", "123"), "pin")
+            verify.assert_called_once()
+        with patch.object(identity.socket, "create_connection", side_effect=TimeoutError()), \
+                patch.object(identity.time, "monotonic", side_effect=[0,6]):
+            with self.assertRaises(ConnectionError):
+                identity.fetch("i-host", "10.0.0.2", "region", "123")
+
     def test_render(self):
         script = base64.b64decode(identity.userdata("10.0.1.44"))
         self.assertIn(b'ANCHOR = "10.0.1.44"', script)

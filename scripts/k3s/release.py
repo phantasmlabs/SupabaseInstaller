@@ -26,6 +26,7 @@ def kubectl(config, namespace):
             # Admission errors can include function source or secret values.
             raise ValueError("kubectl " + " ".join(args) + " failed; check RBAC, events and pod status")
         return result.stdout
+    call.kube_target = (Path(config), namespace)
     return call
 
 

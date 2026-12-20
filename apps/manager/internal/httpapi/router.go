@@ -14,20 +14,23 @@ import (
 )
 
 type RouterOptions struct {
-	ClusterSocketDir string
-	ElasticSnapshot  string
-	ComputeSocket    string
-	HAReservations   hapreflight.ReservationStore
-	HACipher         *secrets.Cipher
-	Backups          *backups.Service
-	Nodes            *nodes.Service
-	Auth             AuthOptions
-	Projects         ProjectOptions
-	HostResources    HostResourcesProvider
-	Operations       *operation.Service
-	Configuration    *configuration.Orchestrator
-	Config           *configuration.Orchestrator
-	Functions        *managerfunctions.Service
+	ClusterSocketDir     string
+	ElasticSnapshot      string
+	ComputeSocket        string
+	AliyunSocket         string
+	SSHDeploySocket      string
+	ProjectServersSocket string
+	HAReservations       hapreflight.ReservationStore
+	HACipher             *secrets.Cipher
+	Backups              *backups.Service
+	Nodes                *nodes.Service
+	Auth                 AuthOptions
+	Projects             ProjectOptions
+	HostResources        HostResourcesProvider
+	Operations           *operation.Service
+	Configuration        *configuration.Orchestrator
+	Config               *configuration.Orchestrator
+	Functions            *managerfunctions.Service
 }
 
 func NewRouter(options RouterOptions) http.Handler {
@@ -35,18 +38,53 @@ func NewRouter(options RouterOptions) http.Handler {
 	options.Auth.haPreflight = options.Nodes != nil
 	options.Auth.elastic = options.Nodes != nil && options.ElasticSnapshot != ""
 	options.Auth.compute = options.ComputeSocket != ""
+	options.Auth.sshDeploy = options.SSHDeploySocket != ""
+	options.Auth.aliyun = options.AliyunSocket != ""
 	if admin := options.Projects.AuthAdmin; admin != nil {
 		options.Auth.k3sSocial = admin.K3sProject()
 	}
+	b := options.Auth.k3sSocial
+	options.Auth.projectServers = options.ProjectServersSocket != "" && clusterID.MatchString(b["id"]) && b["namespace"] != "docker" && b["cluster"] != ""
 	RegisterAuthRoutes(public, options.Auth)
 
 	protected := http.NewServeMux()
+	if b := options.Auth.k3sSocial; b["studioPort"] == "18092" && b["namespace"] != "docker" {
+		protected.HandleFunc("GET /api/host/studio-session", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if user, ok := IdentityFromContext(r.Context()); !ok || user.MustChangePassword {
+				w.WriteHeader(403)
+				return
+			}
+			w.WriteHeader(204)
+		})
+	}
+	if options.Auth.projectServers {
+		handler := projectServersHandler(options.ProjectServersSocket, b)
+		protected.HandleFunc("GET /api/projects/{id}/servers", handler)
+		protected.HandleFunc("POST /api/projects/{id}/servers", handler)
+	}
+	if options.Auth.sshDeploy {
+		local := ""
+		if options.Auth.k3sSocial != nil {
+			local = options.Auth.k3sSocial["name"]
+		}
+		handler := sshDeployHandler(options.SSHDeploySocket, local)
+		protected.HandleFunc("GET /api/host/ssh-deploy", handler)
+		protected.HandleFunc("POST /api/host/ssh-deploy", handler)
+	}
+	if options.Auth.aliyun {
+		handler := aliyunHandler(options.AliyunSocket)
+		protected.HandleFunc("GET /api/host/aliyun", handler)
+		protected.HandleFunc("POST /api/host/aliyun", handler)
+	}
 	if options.Auth.compute {
 		handler := computeHandler(options.ComputeSocket)
 		protected.HandleFunc("GET /api/host/compute", handler)
 		protected.HandleFunc("POST /api/host/compute", handler)
 	}
-	if options.Auth.k3sSocial != nil && options.Projects.AuthAdmin.SocialOrigin != "" {
+	// A bound project can still show provider state before a public OAuth
+	// origin exists. AuthAdmin refuses activation until the origin is ready.
+	if options.Auth.k3sSocial != nil {
 		h := projectHandlers{options.Projects}
 		const path = "/api/elastic/auth/social"
 		protected.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {

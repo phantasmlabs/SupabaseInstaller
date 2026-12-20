@@ -45,6 +45,10 @@ export function createAppRouter() {
           lazy: async () => ({ Component: (await import("../features/projects/ProjectsPage")).ProjectsPage }),
         },
         {
+          path: "/aliyun",
+          lazy: async () => ({ Component: (await import("../features/aliyun/AliyunPage")).AliyunPage }),
+        },
+        {
           path: "/ha/nodes",
           lazy: async () => ({ Component: (await import("../features/ha/HANodesPage")).HANodesPage }),
         },

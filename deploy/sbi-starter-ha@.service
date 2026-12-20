@@ -1,0 +1,23 @@
+[Unit]
+Description=Strict two-copy V3 database controller for %i
+After=k3s.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/sbi/manager/join.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/var/lib/sbi/v3/%i
+WorkingDirectory=/opt/sbi/scripts/k3s
+ExecStart=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/v3.py watch --state /var/lib/sbi/v3/%i --authorize-cluster ${SBI_JOIN_CLUSTER} --kubeconfig /etc/rancher/k3s/k3s.yaml
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sbi/v3/%i
+
+[Install]
+WantedBy=multi-user.target

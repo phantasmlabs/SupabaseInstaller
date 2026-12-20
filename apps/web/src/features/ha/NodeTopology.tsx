@@ -1,3 +1,4 @@
+import { memberLabel } from './StarterRoles'
 import { DockerTopology } from "./DockerTopology"
 import { useState } from 'react'
 import { Database, Network, Server, X } from 'lucide-react'
@@ -9,9 +10,9 @@ type Node = { workloads?: Snapshot['nodes'][number]['workloads']; name: string; 
 type Props = { name: string; nodes: Node[]; database?: Pick<NonNullable<Snapshot['database']>, 'primary' | 'replicas'> & Partial<Snapshot['database']>; heartbeat?: boolean; historical?: boolean }
 
 export function SnapshotTopology({ snapshot, historical }: { snapshot: Snapshot; historical?: boolean }) {
-  if (snapshot.runtime === "docker" && snapshot.controller) return <DockerTopology snapshot={snapshot} historical={historical} />
+  if (snapshot.runtime === "k3s" || snapshot.controller) return <DockerTopology snapshot={snapshot} historical={historical} />
   return <NodeTopology name={snapshot.application} database={snapshot.database} historical={historical || snapshot.stale}
-    nodes={snapshot.nodes.map(n => ({ ...n, detail: snapshot.runtime === 'docker' ? 'Docker' : n.control ? 'Control plane' : 'Worker',
+    nodes={snapshot.nodes.map(n => ({ ...n, detail: snapshot.runtime === 'docker' ? 'Docker' : memberLabel(n),
       extra: snapshot.runtime === 'docker' ? n.schedulable ? 'Elastic worker' : 'Database node' : n.schedulable ? 'Scheduling enabled' : 'Scheduling paused' }))} />
 }
 

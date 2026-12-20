@@ -47,6 +47,14 @@ chmod 600 /tmp/server.key /etc/postgresql-custom/pgsodium_root.key
 if [ ! -d data ]; then
   test -f first
   test ! -e staging
+  # Prove same-container signalling works before creating any PGDATA.
+  sleep 5 &
+  probe=$!
+  if ! kill -USR1 "$probe"; then
+    echo 'PostgreSQL signal probe denied. Check K3s AppArmor runtime mapping.' >&2
+    exit 74
+  fi
+  wait "$probe" 2>/dev/null || :
   initdb --no-locale -E UTF8 -U supabase_admin --auth-local=trust --auth-host=scram-sha-256 -D staging >/dev/null
   export POSTGRES_HOST=/tmp POSTGRES_USER=supabase_admin POSTGRES_DB=postgres JWT_EXP=3600
   POSTGRES_PASSWORD="$(cat /keys/admin)"

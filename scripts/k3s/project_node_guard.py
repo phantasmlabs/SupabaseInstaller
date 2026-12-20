@@ -1,0 +1,70 @@
+"""Socket-activated local K3s adapter. No caller-selected commands or paths."""
+from argparse import Namespace
+import json
+import os
+from pathlib import Path
+import re
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import cluster_join as join
+import project_balance
+import project_drain
+import project_scaling
+
+
+def handle(args, req):
+    call, nodes, identity = join._cluster(args)
+    if req == {"action":"starterStatus"} or req.get("action")=="starterStart":
+        import project_starter
+        if req["action"]=="starterStatus":
+            return project_starter.status(args,call,nodes)
+        return project_starter.start(args,call,nodes,req)
+    if req.get("action")=="entryDeploy":
+        import project_starter
+        return project_starter.entry_deploy(args,call,nodes,req)
+    operations = {"drainCheck":project_drain.preflight, "drainMove":project_drain.drain,
+                  "drainRollback":project_drain.rollback, "drainFinish":project_drain.finish}
+    if req.get("action") in operations and set(req)=={"action","worker"}:
+        worker = req["worker"]
+        if set(worker)!={"name","ip","uid"} or not worker["uid"] or worker["ip"]==args.server:
+            raise ValueError("Invalid worker identity")
+        join._private(worker["ip"])
+        return operations[req["action"]](args,worker)
+    if req.get("action")=="forgetReleased":
+        return join.forget_released(call,args,req)
+    if req == {"action":"inventory"}:
+        return nodes, identity
+    if req == {"action":"placementCheck"}:
+        return project_balance.preflight(args)
+    if req == {"action":"placementMinimum"}:
+        return project_balance.minimum(args)
+    if req.get("action") in ("scalingCheck","scalingDeploy"):
+        return project_scaling.guard(args,call,nodes,identity,req)
+    if req.get('action') in ('starterJoin','starterPreview'):
+        try:
+            return join.starter_request(args,req,nodes)
+        except join.ssh.CheckFailure as exc:
+            return dict(error=str(exc))
+    if req == {"action":"issue"}:
+        return join._token(args).decode()
+    if (req.get("action")=="admit" and tuple(req["identity"])==identity
+            and re.fullmatch("[0-9a-f]{32}",req["guard"])):
+        join._private(req["ip"])
+        worker = join._admit(call,req["name"],req["ip"],req["guard"],identity[2])
+        try:
+            return project_balance.apply(args, worker)
+        except Exception as exc:
+            print("Placement failed:", type(exc).__name__,file=sys.stderr)
+            return dict(worker, placementFailed=True)
+    raise ValueError("Invalid project operation")
+
+
+if __name__=="__main__":
+    args = Namespace(kubeconfig="/etc/rancher/k3s/k3s.yaml", **{
+        k:os.environ["SBI_JOIN_"+k.upper()] for k in
+        ("cluster","namespace","namespace_uid","operation","project","server")})
+    try:
+        print(json.dumps(handle(args,json.loads(sys.stdin.buffer.readline(65537)))))
+    except Exception as exc:
+        print(type(exc).__name__,file=sys.stderr)
+        sys.exit(1)

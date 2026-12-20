@@ -4,7 +4,7 @@ type Section = 'overview' | 'infrastructure' | 'settings'
 
 export function ClusterWorkspace({ name, detail, panels, notice, actions }: {
   name: string
-  detail: string
+  detail: ReactNode
   panels: Partial<Record<Section, ReactNode>>
   notice?: ReactNode
   actions?: ReactNode

@@ -1,7 +1,7 @@
 import { StudioLink } from '../features/project/StudioLink'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { Boxes, ChevronsUpDown, Code2, Database, DatabaseBackup, LayoutDashboard, LogOut, Plus, Search, ServerCog, Settings, ShieldCheck, UserCircle } from 'lucide-react'
+import { Cloud, Boxes, ChevronsUpDown, Code2, Database, DatabaseBackup, LayoutDashboard, LogOut, Plus, Search, ServerCog, Settings, ShieldCheck, UserCircle } from 'lucide-react'
 import { Link, matchPath, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { apiFetch, setCSRFToken } from '../api/client'
 import {
@@ -103,7 +103,7 @@ export function AppShell() {
             {!isProjectRoute && <span className="edition-label">{clusterEdition ? 'Cluster' : 'Standalone'}</span>}
           </div>
           {isProjectRoute && projectId && <StudioLink projectId={projectId} />}
-          {clusterEdition && !isProjectRoute && <nav aria-label="Workspace" className="workspace-nav">
+          {(clusterEdition || session?.sshDeploy || session?.aliyun) && !isProjectRoute && <nav aria-label="Workspace" className="workspace-nav">
             <NavLink to="/projects">Projects</NavLink>
             <NavLink to="/ha/nodes">Servers</NavLink>
             <NavLink to="/settings">Settings</NavLink>
@@ -113,6 +113,7 @@ export function AppShell() {
                 <UserCircle /><span>Account</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="bottom" align="end">
+                {session?.aliyun && <DropdownMenuItem render={<NavLink to="/aliyun" />}><Cloud /> Alibaba Cloud</DropdownMenuItem>}
                 <DropdownMenuItem render={<NavLink to="/settings" />}><ServerCog /> Manager settings</DropdownMenuItem>
                 <DropdownMenuItem variant="destructive" disabled={logout.isPending} onClick={() => logout.mutate()}><LogOut /> Sign out</DropdownMenuItem>
               </DropdownMenuContent>

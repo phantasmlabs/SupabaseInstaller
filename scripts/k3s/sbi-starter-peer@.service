@@ -1,0 +1,20 @@
+[Unit]
+Description=Elastic HA paired controller for %i
+After=k3s.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/opt/sbi/scripts/k3s
+ExecStart=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/v3.py controller-peer --binding /etc/sbi/manager/%i-controller.json --kubeconfig /etc/rancher/k3s/k3s.yaml
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

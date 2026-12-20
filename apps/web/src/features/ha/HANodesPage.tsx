@@ -1,14 +1,19 @@
+import { memberLabel, StarterStatus } from './StarterRoles'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, Server, ShieldCheck } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiFetch } from '@/api/client'
-import { useHAPreflight } from '@/api/session'
+import { Link, useSearchParams } from 'react-router-dom'
+import { AddServer, ServerProgress, useProjectServers, WorkerActions } from './AddServer'
+import { SSHDeploy } from './SSHDeploy'
+import { CloudInventory, BoundProject } from './ServerInventory'
+import { useHAPreflight, sessionQueryOptions } from '@/api/session'
 import type { HostResources } from '@/api/types'
 import { NotFoundPage } from '@/app/router'
 import { AsyncState } from '@/components/app/AsyncState'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { HANavigation } from './HANavigation'
@@ -128,22 +133,62 @@ function InviteNode({ refresh, close }: { refresh: () => void; close: () => void
 
 export function HANodesPage() {
   const enabled = useHAPreflight()
+  const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
+  const [params, setParams] = useSearchParams()
+  const adding = params.get('add') === 'ssh'
+  function setAdding(open: boolean) {
+    const next = new URLSearchParams(params)
+    if (open) next.set('add', 'ssh')
+    else next.delete('add')
+    setParams(next, { replace: true })
+  }
+  const binding = session?.projectServers && !session.mustChangePassword ? session.k3sSocial : undefined
+  const live = useProjectServers(binding?.id,binding?.cluster)
+  const fleet = !!(binding || session?.sshDeploy || session?.aliyun)
   const [show, setShow] = useState(false)
   const list = useQuery({ queryKey: ['ha-nodes', 'list'], queryFn: ({ signal }) => readNodes(signal),
     enabled, retry: false, gcTime: 0, refetchInterval: interval })
-  if (!enabled) return <NotFoundPage />
+  if (!enabled && !fleet) return <NotFoundPage />
   return <main className="page min-w-0 space-y-5 [overflow-wrap:anywhere]" data-density="dashboard">
-    <HANavigation />
-    <PageHeader title="Nodes" eyebrow="Cluster inventory" description="Heartbeat and resource samples refresh every 30 seconds."
+    {enabled && <HANavigation />}
+    <PageHeader className={fleet ? 'flex-wrap [&_[data-slot=page-header-actions]]:max-w-full [&_[data-slot=page-header-actions]]:flex-wrap' : undefined} title={fleet ? "Servers" : "Nodes"} eyebrow="Cluster inventory" description={binding ? "Join an existing server to this project or drain a worker before retiring it." : enabled ? "Heartbeat and resource samples refresh every 30 seconds." : "Review deployments and manage connected servers."}
       actions={<>
-        <Button variant="outline" disabled={list.isFetching} onClick={() => void list.refetch()}><RefreshCw />Refresh nodes</Button>
-        {!show && <Button onClick={() => setShow(true)}>Invite node</Button>}
+        {session?.aliyun && <Link className={buttonVariants({variant:"outline"})} to="/aliyun">Alibaba Cloud</Link>}
+        {enabled && <Button variant="outline" disabled={list.isFetching || live.isFetching} onClick={() => { void list.refetch(); if(binding) void live.refetch() }}><RefreshCw />Refresh nodes</Button>}
+        {session?.sshDeploy && !adding && !session.mustChangePassword && <Button onClick={()=>setAdding(true)}>Deploy via SSH</Button>}
+        {enabled && !show && <Button onClick={() => setShow(true)}>Invite node</Button>}
       </>} />
+    {fleet && session?.mustChangePassword && <p role="alert"><Link to="/settings" className="underline">Change your password</Link> to manage deployments.</p>}
+    {binding && <Card>
+      <CardHeader><CardTitle className="flex flex-wrap items-center justify-between gap-2">
+        <Link className="hover:underline" to={'/projects/'+encodeURIComponent(binding.id)+'/overview'}>{binding.name} · Cluster servers</Link>
+        <div className="flex items-center gap-2">{live.isSuccess && <Badge variant="outline">{live.data.nodes.filter(n=>n.ready).length} / {live.data.nodes.length} ready</Badge>}<AddServer projectId={binding.id} name={binding.name} state={live}/></div>
+      </CardTitle></CardHeader>
+      <CardContent className="divide-y text-sm">
+        <StarterStatus starter={live.data?.starter}/>
+        <ServerProgress state={live}/>
+        {live.isLoading && <p>Loading cluster servers…</p>}
+        {live.isError && <p role="alert">Cluster inventory unavailable. <Button variant="outline" onClick={()=>live.refetch()}>Retry</Button></p>}
+        {live.data?.nodes.map(n=><div key={[n.uid,n.name,n.ip].join("/")} className="py-3">
+          {n.uid && !n.control && (!n.role || n.role === 'worker') && ((n.ready ? n.drainable : n.removable) || (live.data?.phase==='failed' && n.uid===live.data.resumeUID)) ? <WorkerActions projectId={binding.id} state={live} node={n}/> :
+            <div className="flex items-center gap-3 px-3">
+              {n.control ? <ShieldCheck className="size-4 text-primary" /> : <Server className="size-4 text-muted-foreground" />}
+              <div className="min-w-0 flex-1"><strong className="font-medium">{n.name}</strong>
+                <p className="mt-1 text-xs text-muted-foreground">{memberLabel(n)} · <span className="font-mono">{n.ip}</span></p>
+              </div>
+              <Badge variant={n.ready?'secondary':'destructive'}>{n.ready ? 'Ready' : 'Offline'}</Badge>
+            </div>}
+        </div>)}
+      </CardContent>
+    </Card>}
+    {session?.sshDeploy && !session.mustChangePassword && <SSHDeploy cloud={!!session.aliyun} adding={adding} close={()=>setAdding(false)} />}
+    {fleet && !session?.mustChangePassword && session?.k3sSocial && <BoundProject binding={session.k3sSocial} />}
+    {session?.aliyun && !session.mustChangePassword && <CloudInventory binding={binding} live={live} />}
     {show && <InviteNode close={() => setShow(false)} refresh={() => void list.refetch()} />}
     {list.isLoading && <AsyncState variant="loading" />}
     {list.isError && <AsyncState variant="error" title="Node inventory unavailable" description="Check the Manager connection." onRetry={() => void list.refetch()} />}
     {list.isSuccess && (list.data.length ? <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-label="Node resources">
       {list.data.map(node => <NodeStatus key={node.id + ':' + node.generation} node={node} />)}
-    </section> : <p>No registered nodes yet.</p>)}
+    </section> : binding ? null : <p>No registered nodes yet.</p>)}
   </main>
 }

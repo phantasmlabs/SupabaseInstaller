@@ -48,16 +48,20 @@ type clusterCommand struct {
 	Files       map[string]string           `json:"files,omitempty"`
 }
 type clusterReply struct {
-	Secret      string                              `json:"secret,omitempty"`
-	Cleared     *contracts.FunctionLogCleanupResult `json:"cleared,omitempty"`
-	LogPage     *contracts.FunctionLogPage          `json:"logPage,omitempty"`
-	Settings    *clusterSettings                    `json:"settings,omitempty"`
-	Services    map[string]bool                     `json:"services,omitempty"`
-	Project     string                              `json:"project"`
-	Error       string                              `json:"error"`
-	OperationID string                              `json:"operationId,omitempty"`
-	Functions   []clusterFunction                   `json:"functions,omitempty"`
-	Jobs        []clusterJob                        `json:"jobs,omitempty"`
+	ManagedSetting string                              `json:"managedSetting,omitempty"`
+	LoginReport    *contracts.LoginReport              `json:"loginReport,omitempty"`
+	StaleSettings  bool                                `json:"staleSettings,omitempty"`
+	BackupDisabled bool                                `json:"backupDisabled,omitempty"`
+	Secret         string                              `json:"secret,omitempty"`
+	Cleared        *contracts.FunctionLogCleanupResult `json:"cleared,omitempty"`
+	LogPage        *contracts.FunctionLogPage          `json:"logPage,omitempty"`
+	Settings       *clusterSettings                    `json:"settings,omitempty"`
+	Services       map[string]bool                     `json:"services,omitempty"`
+	Project        string                              `json:"project"`
+	Error          string                              `json:"error"`
+	OperationID    string                              `json:"operationId,omitempty"`
+	Functions      []clusterFunction                   `json:"functions,omitempty"`
+	Jobs           []clusterJob                        `json:"jobs,omitempty"`
 }
 type clusterJob struct {
 	BackupID    string     `json:"backupId,omitempty"`
@@ -161,7 +165,7 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			writeError(w, 409, "READ_ONLY", "Connect this project to a verified management endpoint to enable this operation.")
 			return
 		}
-		if !clusterID.MatchString(id) {
+		if !clusterID.MatchString(id) || (len(segments) == 2 && segments[1] == "servers") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -228,23 +232,33 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			b := o.Projects.AuthAdmin.K3sProject()
 			cmd.Cluster, cmd.Namespace, cmd.Application = b["cluster"], b["namespace"], b["name"]
 		}
+		if k3s && path == "auth/login-report" && r.Method == http.MethodGet {
+			cmd.Action = "loginReport"
+			result, err := runClusterCommand(ctx, o.ClusterSocketDir, cmd)
+			if err != nil || result.LoginReport == nil || !result.LoginReport.Valid() {
+				writeError(w, http.StatusServiceUnavailable, "LOGIN_REPORT_UNAVAILABLE", "Login report unavailable")
+				return
+			}
+			writeJSON(w, http.StatusOK, result.LoginReport)
+			return
+		}
 		if k3s && len(segments) > 1 && segments[1] == "storage" {
 			clusterStorage(w, r, o.Projects.AuthAdmin, id, segments[2:])
 			return
 		}
-		if k3s && cmd.Namespace == "docker" && path == "secrets/databasePassword/rotate" && r.Method == "POST" {
+		if k3s && path == "secrets/databasePassword/rotate" && r.Method == "POST" {
 			changeClusterKeys(w, r, o, cmd, "database")
 			return
 		}
-		if k3s && cmd.Namespace == "docker" && (path == "auth-keys/migrate" || path == "auth-keys/rotate-api" || path == "auth-keys/rotate-signing") && r.Method == "POST" {
+		if k3s && (path == "auth-keys/migrate" || path == "auth-keys/rotate-api" || path == "auth-keys/rotate-signing") && r.Method == "POST" {
 			changeClusterKeys(w, r, o, cmd, segments[2])
 			return
 		}
-		if k3s && cmd.Namespace == "docker" && len(segments) == 4 && segments[1] == "secrets" && segments[3] == "reveal" && r.Method == "POST" {
+		if k3s && len(segments) == 4 && segments[1] == "secrets" && segments[3] == "reveal" && r.Method == "POST" {
 			revealClusterKey(w, r, o, cmd, segments[2])
 			return
 		}
-		if k3s && cmd.Namespace == "docker" && path == "functions/logs/clear" && r.Method == "POST" {
+		if k3s && path == "functions/logs/clear" && r.Method == "POST" {
 			cmd.Action = "clearLogs"
 			result, err := runClusterCommand(ctx, o.ClusterSocketDir, cmd)
 			if err != nil || result.Cleared == nil {
@@ -254,7 +268,7 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			writeJSON(w, 200, result.Cleared)
 			return
 		}
-		if k3s && cmd.Namespace == "docker" && len(segments) == 4 && segments[1] == "functions" && segments[3] == "logs" && r.Method == "GET" {
+		if k3s && len(segments) == 4 && segments[1] == "functions" && segments[3] == "logs" && r.Method == "GET" {
 			q := r.URL.Query()
 			query := contracts.FunctionLogQuery{Limit: 200, Before: q.Get("before"), After: q.Get("after"), Level: q.Get("level"), Search: q.Get("search")}
 			if q.Get("limit") != "" {
@@ -279,7 +293,7 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			writeJSON(w, 200, result.LogPage)
 			return
 		}
-		if k3s && cmd.Namespace == "docker" && path == "runtime-settings" && (r.Method == "GET" || r.Method == "PUT") {
+		if k3s && path == "runtime-settings" && (r.Method == "GET" || r.Method == "PUT") {
 			cmd.Action = "settings"
 			if r.Method == "PUT" {
 				var change clusterChange
@@ -291,6 +305,25 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 				cmd.Change = &change
 			}
 			result, err := runClusterCommand(ctx, o.ClusterSocketDir, cmd)
+			if err == nil && cmd.Change != nil && result.ManagedSetting != "" {
+				messages := map[string]string{
+					"database":     "Database and connection pool changes require a coordinated maintenance window for this project.",
+					"ingress":      "This project uses an external HTTPS gateway. Manage its domain and certificate on the gateway.",
+					"storage":      "Changing this storage connection requires a separate migration. The current bucket and credentials were preserved.",
+					"verification": "The connected project requires JWT verification for Edge Functions.",
+					"services":     "This service is managed independently of this project. No services were changed.",
+				}
+				if message, ok := messages[result.ManagedSetting]; ok {
+					writeError(w, 409, "MANAGED_SETTING", message)
+				} else {
+					fail()
+				}
+				return
+			}
+			if err == nil && cmd.Change != nil && result.StaleSettings {
+				writeError(w, 409, "STALE_SETTING", "Refresh settings and retry")
+				return
+			}
 			if err != nil || result.Settings == nil {
 				fail()
 				return
@@ -341,6 +374,10 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 					return
 				}
 				writeJSON(w, 202, map[string]string{"projectId": id, "operationId": result.OperationID})
+				return
+			}
+			if result.BackupDisabled {
+				writeJSON(w, 200, map[string]any{"enabled": false, "reason": "disabled", "jobs": result.Jobs})
 				return
 			}
 			if result.Jobs == nil {
@@ -489,7 +526,15 @@ func clusterCards(ctx context.Context, o RouterOptions) ([]clusterCard, error) {
 	deployment := contracts.ProjectDeployment{Mode: contracts.DeploymentModeHA}
 	if admin := o.Projects.AuthAdmin; admin != nil {
 		if b := admin.K3sProject(); b != nil {
-			cards = append(cards, clusterCard{ID: b["id"], Name: b["name"], Slug: b["name"], Domain: strings.TrimPrefix(b["api"], "https://"), Health: "UNKNOWN", Deployment: deployment, Services: map[string]bool{"auth": true}})
+			card := clusterCard{ID: b["id"], Name: b["name"], Slug: b["name"], Domain: strings.TrimPrefix(b["api"], "https://"), Health: "UNKNOWN", Deployment: deployment, Services: map[string]bool{"auth": true}}
+			if b["namespace"] != "docker" && o.ClusterSocketDir != "" {
+				result, err := runClusterCommand(ctx, o.ClusterSocketDir, clusterCommand{Action: "services", Project: b["id"], Namespace: b["namespace"], Application: b["name"], Cluster: b["cluster"]})
+				if err == nil && len(result.Services) > 0 {
+					card.Services = result.Services
+					card.Health = projectReadiness(result.Services)
+				}
+			}
+			cards = append(cards, card)
 		}
 	}
 	if o.HAReservations == nil {
@@ -524,4 +569,22 @@ func clusterCards(ctx context.Context, o RouterOptions) ([]clusterCard, error) {
 		cards = append(cards, card)
 	}
 	return cards, nil
+}
+
+// Only a complete worker response can establish that the core stack is ready.
+func projectReadiness(services map[string]bool) string {
+	for _, key := range []string{"database", "auth", "gateway", "rest", "functions", "realtime", "storage"} {
+		if _, ok := services[key]; !ok {
+			return "UNKNOWN"
+		}
+	}
+	if !services["database"] || !services["gateway"] {
+		return "UNHEALTHY"
+	}
+	for _, ready := range services {
+		if !ready {
+			return "DEGRADED"
+		}
+	}
+	return "HEALTHY"
 }

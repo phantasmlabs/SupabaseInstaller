@@ -48,6 +48,8 @@ def _guard(call, record):
     require(system.isdigit(),"unsafe single primary")
     identity = dict(system=system, cores=layout["replicas"], deployment=obj["metadata"]["uid"],
                     service=svc["metadata"]["uid"])
+    if layout.get("starterRole"):
+        identity["starter"] = True
     if "expansion" in record:
         require(record["database"]["replication"]["identity"] == identity,"expansion writer replaced")
     return name,identity,str(ipaddress.ip_address(svc["spec"]["clusterIP"]))
@@ -105,7 +107,7 @@ def prepare(call,ha_record,journal,data):
         # Never attach an old timeline, even when reusing the same nodes after cancel.
         prefix = name+"-x"+secrets.token_hex(5)
         require(len(prefix)<=61,"project name too long")
-        record["expansion"] = dict(refs=[prefix+"-b",prefix+"-c"],uids={})
+        record["expansion"] = dict(refs=[prefix+"-"+suffix for suffix in ("b","c")[:len(peers)]],uids={})
         record["database"] = dict(node=record["identity"]["db"],uid=record["keysUID"],
             supabase=True,phase="bound",replication=dict(identity=identity))
         journal.write(record)

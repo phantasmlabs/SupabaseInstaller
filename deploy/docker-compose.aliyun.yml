@@ -1,0 +1,14 @@
+# Optional. No CLI credentials or installation ledger mounted in Manager.
+services:
+  manager:
+    environment:
+      ALIYUN_SOCKET: /run/sbi-aliyun/control.sock
+    group_add:
+      - "10001"
+    volumes:
+      - type: bind
+        source: /run/sbi-aliyun
+        target: /run/sbi-aliyun
+        read_only: true
+        bind:
+          create_host_path: false

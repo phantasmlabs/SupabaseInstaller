@@ -120,6 +120,28 @@ def phase(journal,value):
     print("evolution",value,file=sys.stderr,flush=True)
 
 
+def _rest_ready(call, name):
+    # Deployment status can still reflect the probe before the write freeze.
+    # Check every live PostgREST admin endpoint after database reconnect.
+    selector = "app.kubernetes.io/instance="+name+",app.kubernetes.io/component=rest"
+    def probe():
+        try:
+            pods = json.loads(call("get","pods","-l",selector,"-o","json"))["items"]
+            current = [p for p in pods if not p["metadata"].get("deletionTimestamp")]
+            if not current:
+                return False
+            for p in current:
+                meta = p["metadata"]
+                if not any(c["type"]=="Ready" and c["status"]=="True" for c in p["status"].get("conditions",[])):
+                    return False
+                call("get", "--raw=/api/v1/namespaces/"+meta["namespace"]+"/pods/"+meta["name"]+":3001/proxy/ready",timeout=5)
+            return True
+        except (ValueError,RuntimeError,TimeoutError):
+            return False
+    core_pg.wait(probe)
+    call("rollout", "status", "deployment/"+name+"-rest", "--timeout=120s")
+
+
 def rollback(call,journal):
     r=journal.read()
     e=r["evolution"]
@@ -135,12 +157,14 @@ def rollback(call,journal):
         v3_expand.undo(call,e["ha"],Target(journal))
         _rules(call,r,"both")
         _gate(call,r,False)
-        if e["undoFrom"] in ("apps","freeze"):
+        if e["undoFrom"] in ("apps","freeze") and not e["ha"]["identity"].get("starterRole"):
             v3_relocate.move(call,r,e["ha"]["identity"],e["bindings"],rollback=True)
         _rules(call,r,"single")
         _gate(call,r,False)
     if e["undoFrom"] in ("apps","freeze"):
         v3_apps.wait_tenant(call,r["name"])
+        if e["ha"]["identity"].get("starterRole"):
+            _rest_ready(call,r["name"])
     phase(journal,"cancelled")
 
 
@@ -149,6 +173,9 @@ def advance(call,journal):
     e=r["evolution"]
     h=e["ha"]
     target=h["identity"]
+    if target.get("starterRole"):
+        import starter_evolve
+        starter_evolve.guard(call,target,r["operation"],allow_pair=True)
     writer,data=_guard(call,r)
     require(writer==e["writer"],"original database changed")
     step=e["phase"]
@@ -161,7 +188,7 @@ def advance(call,journal):
         _rules(call,r,"both")
         _gate(call,r,False)
         v3_expand.prepare(call,h,Target(journal),data)
-        phase(journal,"apps")
+        phase(journal,"freeze" if target.get("starterRole") else "apps")
     elif step=="apps":
         v3_relocate.move(call,r,target,e["bindings"])
         phase(journal,"freeze")
@@ -188,6 +215,8 @@ def advance(call,journal):
             import v3_reads
             v3_reads.install(call,h,data)
         v3_apps.wait_tenant(call,r["name"])
+        if target.get("starterRole"):
+            _rest_ready(call,r["name"])
         phase(journal,"complete")
     else:
         raise ValueError("unknown evolution phase")

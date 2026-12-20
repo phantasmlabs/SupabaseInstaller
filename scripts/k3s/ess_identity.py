@@ -76,10 +76,12 @@ def fetch(ident, ip, region, account):
         try:
             connection = socket.create_connection(address, timeout=3)
             break
-        except ConnectionRefusedError:
+        except (ConnectionRefusedError, TimeoutError) as exc:
             # cloud-init has not started the responder yet. No cloud re-query needed.
             if time.monotonic() >= deadline:
-                raise
+                # A new ECS can silently drop SYNs before cloud-init listens.
+                # Only connection setup is retriable here, never a failed proof.
+                raise ConnectionError("identity responder not listening") from exc
             time.sleep(0.25)
     with connection as conn:
         conn.sendall(challenge.encode()+b"\n")

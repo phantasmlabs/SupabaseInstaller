@@ -33,11 +33,11 @@ export function NewProjectPage() {
     <PageHeader title="New project" description="Choose how to deploy this project." />
     <nav aria-label="Installation mode" className="grid gap-4 sm:grid-cols-2">
       <Link className="deployment-choice" to="/projects/new?mode=single">
-        <Database /><strong>Single server</strong>
+        <Database /><strong>Single Server</strong>
         <p>Run Supabase on one server with Docker.</p>
       </Link>
       <Link className="deployment-choice" to="/ha/preflight">
-        <Network /><strong>Cluster</strong>
+        <Network /><strong>Elastic HA</strong>
         <p>Plan a three-node HA cluster (lab). Scaling is available with a configured controller.</p>
       </Link>
     </nav>

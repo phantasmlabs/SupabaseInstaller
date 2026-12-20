@@ -478,3 +478,23 @@ class ReadOnlyObserver(TestCase):
                 pool = c.Pool(None, None, cfg, "lab", "shop")
                 pool.tick(100, preview=True)
                 self.assertEqual(obs.call_args.kwargs["proactive"], enable)
+
+
+class SchedulingDelay(TestCase):
+    @mock.patch.object(c.time, "sleep")
+    @mock.patch.object(c.nodes, "verify")
+    def test_wait_same_node_only(self, verify, sleep):
+        pending = dict(uid="u", schedulable=False, cordoned=False)
+        ready = dict(pending, schedulable=True)
+        verify.side_effect = [pending, pending, ready]
+        self.assertEqual(c.wait_schedulable(None, "n", "10.0.0.1"), ready)
+        self.assertEqual(verify.call_args_list[1:], [mock.call(None,"n","10.0.0.1","u")]*2)
+        verify.side_effect = [pending, ValueError("identity mismatch")]
+        with self.assertRaisesRegex(ValueError,"identity mismatch"):
+            c.wait_schedulable(None,"n","10.0.0.1")
+        verify.side_effect = [dict(pending, cordoned=True)]
+        with self.assertRaisesRegex(ValueError,"cordoned"):
+            c.wait_schedulable(None,"n","10.0.0.1")
+        verify.side_effect = [pending]
+        with mock.patch.object(c.time,"monotonic",side_effect=[0,60]), self.assertRaisesRegex(ValueError,"60s"):
+            c.wait_schedulable(None,"n","10.0.0.1")

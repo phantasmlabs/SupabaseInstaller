@@ -228,3 +228,22 @@ it('groups capacity and database monitoring for one workload and keeps unrelated
   expect(screen.getAllByText('Shop')).toHaveLength(2)
   expect(screen.queryByText('Atlas')).toBeNull()
 })
+
+it.each([[true, true], [true, false], [false, true], [false, false]])(
+  'offers only enabled server deployments (ssh %s, cloud %s)', async (sshDeploy, aliyun) => {
+    const client = new QueryClient()
+    client.setQueryData(['session'], { sshDeploy, aliyun, mustChangePassword: false })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ projects: [] })))
+    render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
+    const trigger = screen.queryByRole('button', { name: 'Deploy project' })
+    if (!sshDeploy && !aliyun) return expect(trigger).toBeNull()
+    await userEvent.setup().click(trigger!)
+    await screen.findByRole("menu")
+    const ssh = screen.queryByRole('menuitem', { name: /SSH/ })
+    const cloud = screen.queryByRole('menuitem', { name: 'Alibaba Cloud' })
+    if (sshDeploy) expect(ssh).toHaveAttribute('href', '/ha/nodes?add=ssh')
+    else expect(ssh).toBeNull()
+    if (aliyun) expect(cloud).toHaveAttribute('href', '/aliyun')
+    else expect(cloud).toBeNull()
+  },
+)

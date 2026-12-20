@@ -8,6 +8,9 @@ export interface SessionResponse {
   haPreflight?: boolean
   elastic?: boolean
   compute?: boolean
+  aliyun?: boolean
+  sshDeploy?: boolean
+  projectServers?: boolean
   k3sSocial?: { studioPort?: string; storage?: string; cluster?: string; id: string; namespace: string; name: string; api: string; site: string }
 }
 

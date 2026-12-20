@@ -1,0 +1,27 @@
+[Unit]
+Description=Isolated database credential worker for V3 project %i
+After=k3s.service
+ConditionPathExists=/etc/sbi/rotation/%i.kubeconfig
+ConditionPathExists=/var/lib/sbi/v3/%i/checkpoint.json
+
+[Service]
+Type=simple
+RuntimeDirectory=sbi-rotation-%i
+RuntimeDirectoryMode=0711
+StateDirectory=sbi-rotation-%i
+StateDirectoryMode=0700
+Environment=HOME=/tmp
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/v3_rotation.py --binding /etc/sbi/manager/binding --state /var/lib/sbi/v3/%i --history /var/lib/sbi-rotation-%i --socket /run/sbi-rotation-%i/control.sock --group sbi-view --kubeconfig /etc/sbi/rotation/%i.kubeconfig
+Restart=on-failure
+RestartSec=15
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sbi/v3/%i
+ProtectHome=yes
+PrivateDevices=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
