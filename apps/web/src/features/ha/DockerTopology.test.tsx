@@ -37,3 +37,19 @@ it('keeps mixed V3 nodes visible in both layers without fabricating Docker capac
   await user.click(screen.getByRole('button',{name:'Services'}))
   expect(screen.getByRole('button',{name:/REST API/})).toBeVisible()
 })
+
+it('shows observed mixed-node database containers separately from replication health', () => {
+  render(<DockerTopology snapshot={{
+    runtime:'k3s', application:'lab', namespace:'lab', cluster:'v3', at:1, stale:false, signal:'hold', reason:'', pending:0, events:[],
+    nodes:[
+      {name:'a', ready:true, schedulable:true, control:true, workloads:[{role:'postgres',running:1,ready:1}]},
+      {name:'b', role:'mixed', ready:true, schedulable:true, control:true, workloads:[
+        {role:'rest',running:1,ready:1}, {role:'postgres',running:1,ready:1}, {role:'pgbouncer',running:0,ready:0},
+      ]},
+    ],
+    services:[], database:{pool:'pg',primary:'a',replicas:['b'],phase:'degraded',failures:0,links:[{name:'b',mode:'Unconfirmed',lag:null}]},
+  }}/>)
+  expect(screen.getAllByRole('button',{name:'PgBouncer · Not running'})).toHaveLength(2)
+  expect(screen.getByRole('button',{name:'a replicates to b'})).toHaveTextContent('Unconfirmed · Lag unknown')
+  expect(screen.getAllByRole('button',{name:'PostgreSQL'})).toHaveLength(4)
+})

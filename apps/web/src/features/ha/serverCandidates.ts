@@ -3,9 +3,9 @@ import { apiFetch } from '@/api/client'
 import type { CloudState } from '../aliyun/AliyunPage'
 import type { useProjectServers } from './AddServer'
 
-export function useCloudInventory() {
+export function useCloudInventory(enabled=true) {
   return useQuery({
-    queryKey: ['host-aliyun'], gcTime: 0, retry: false,
+    enabled, queryKey: ['host-aliyun'], gcTime: 0, retry: false,
     queryFn: ({signal}) => apiFetch<CloudState>('/api/host/aliyun', {signal}),
     refetchInterval: q => q.state.data?.busy ? 2500 : 30000,
   })

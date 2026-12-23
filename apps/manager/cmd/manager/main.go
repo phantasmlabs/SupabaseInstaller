@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -358,8 +359,20 @@ func main() {
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	ready := func(ctx context.Context) bool {
+		return provisionerReady(ctx, cfg.ProvisionerURL, provisionerHTTP)
+	}
+	if os.Getenv("MANAGER_PROJECT_ONLY") == "1" {
+		project := authAdmin.K3sProject()
+		path := os.Getenv("PROJECT_SERVERS_SOCKET")
+		if cfg.Mode != "cluster" || project["id"] == "" || !filepath.IsAbs(path) {
+			slog.Error("project-only Manager requires a bound cluster and project socket")
+			os.Exit(1)
+		}
+		ready = func(ctx context.Context) bool { return projectReady(ctx, path, project) }
+	}
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, request *http.Request) {
-		if err := database.DB().PingContext(request.Context()); err != nil || !provisionerReady(request.Context(), cfg.ProvisionerURL, provisionerHTTP) {
+		if err := database.DB().PingContext(request.Context()); err != nil || !ready(request.Context()) {
 			http.Error(w, "dependencies unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -382,6 +395,26 @@ func randomID() string {
 		panic("secure random source unavailable: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(value)
+}
+
+func projectReady(ctx context.Context, path string, project map[string]string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	msg := map[string]any{"project": project["name"], "namespace": project["namespace"], "cluster": project["cluster"], "id": project["id"], "request": map[string]string{"action": "status"}}
+	if conn.SetDeadline(deadline) != nil || json.NewEncoder(conn).Encode(msg) != nil {
+		return false
+	}
+	var reply struct {
+		Cluster string
+		Nodes   []json.RawMessage
+	}
+	return json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&reply) == nil && reply.Cluster == project["cluster"] && len(reply.Nodes) > 0
 }
 
 func provisionerReady(ctx context.Context, baseURL string, client *http.Client) bool {

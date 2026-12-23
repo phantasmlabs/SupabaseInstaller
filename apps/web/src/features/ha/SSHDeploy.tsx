@@ -47,8 +47,8 @@ export function Credentials({ storage, hint }: {storage:boolean;hint?:string}) {
   </>
 }
 
-export async function readKey(form:HTMLFormElement) {
-  const input=form.elements.namedItem('privateKey')
+export async function readKey(form:HTMLFormElement, field='privateKey') {
+  const input=form.elements.namedItem(field)
   const file=input instanceof HTMLInputElement && input.files?.[0]
   if (!(file instanceof File) || !file.size || file.size>=32768) throw new APIError(400, 'INVALID_KEY_FILE', 'Select a private key file under 32 KiB.')
   return new Promise<string>((resolve,reject)=>{

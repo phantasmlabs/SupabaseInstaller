@@ -13,13 +13,13 @@ const user = userEvent.setup()
 const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
 const upload = () => user.upload(screen.getByLabelText(/SSH private key/),new File(['key'],'test.pem'))
 
-function mount(enabled = true, cloud = false, starter?:object) {
+function mount(enabled = true, cloud = false, starter?:object, mixed = false) {
   const client = new QueryClient()
   client.setQueryData(['session'],{ aliyun:cloud, projectServers:enabled, haPreflight:true, k3sSocial:{id:project, name:'shop', namespace:'prod'} })
   const commands: object[] = []
   const policy = {enabled:false,minReplicas:1,maxReplicas:3,cpuPercent:70,maxWorkers:0,budgetCents:0}
   let preview = {...policy, approval, expires:Math.floor(Date.now()/1000)+120}
-  const base = { starter, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true}], ssh:true, aliyun:true }
+  const base = { starter, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
   vi.stubGlobal('fetch', vi.fn(async (url:string, init:RequestInit) => {
     if (cloud && url === '/api/host/aliyun') return Response.json({
       connected:true,region:'cn-hangzhou',inventory:['primary','spare','paused'].map((name,i)=>({
@@ -40,7 +40,12 @@ function mount(enabled = true, cloud = false, starter?:object) {
     if (req.action === 'drainFingerprint') return Response.json({fingerprint})
     if (req.action === 'drain') return Response.json({...base,busy:true,phase:'draining',progress:'Moving workloads'})
     if (req.action === 'drainFinish') return Response.json({...base,nodes:[{uid:req.uid,name:req.node,ip:req.host,ready:false,removable:true}],phase:'draining',busy:true,progress:'Final checks'})
-    if (req.action === 'fingerprint') return Response.json({fingerprint})
+    if (req.action === 'fingerprint') return Response.json({fingerprint:req.host==='10.0.0.14'?'SHA256:'+'b'.repeat(43):fingerprint})
+    if (req.action === 'haPlan') return Response.json({...base,haPlan:{
+      approval,expires:Math.floor(Date.now()/1000)+120,
+      targets:req.targets.map(({privateKey:_,...rest}: Record<string,string>)=>rest),
+    }})
+    if (req.action === 'haApply') return Response.json({...base,phase:'joining',busy:true,haStage:req.targets[0].role,progress:'Installing voters'})
     if (req.action === 'plan') return Response.json({...base,phase:'planned',plan:{
       ...(req.provider === 'ssh' ? ssh : aliyun), provider:req.provider, role:req.role, approval, expires:Math.floor(Date.now()/1000)+120,
     }})
@@ -240,4 +245,43 @@ it('keeps the witness locked without confirmed synchronization', async () => {
   expect(screen.getByRole('radio',{name:'DB standby'})).toBeDisabled()
   expect(screen.getByRole('radio',{name:'Mixed node'})).toBeDisabled()
   expect(screen.queryByText('Automatic failover enabled')).toBeNull()
+})
+
+
+it.each([true,false])('previews and confirms one HA rollout with existing standby = %s', async existing => {
+  const privateKey = '-----BEGIN OPENSSH PRIVATE KEY-----\ntest-secret\n-----END OPENSSH PRIVATE KEY-----'
+  const {commands,client} = mount(true,true,existing ?
+    {phase:'awaiting-witness',available:true,synchronous:true,standby:'b'} : {phase:'single',available:true},existing)
+  await click('Set up Elastic HA')
+  const inputs = screen.getAllByLabelText('Server IPv4')
+  expect(inputs).toHaveLength(existing?1:2)
+  await screen.findAllByRole('option',{name:/spare/})
+  await user.selectOptions(screen.getAllByRole('combobox')[0], 'i-test-1/10.0.0.12')
+  if (!existing) {
+    await user.type(inputs[1],'10.0.0.12')
+    await click('Check fingerprints')
+    expect(await screen.findByText(/Use a different server/)).toBeVisible()
+    await user.clear(inputs[1])
+    await user.type(inputs[1],'10.0.0.14')
+  }
+  await click('Check fingerprints')
+  for (const input of await screen.findAllByLabelText(/SSH private key/))
+    await user.upload(input,new File([privateKey],'test.pem'))
+  await user.click(screen.getByLabelText(/I verified the fingerprint/))
+  await click('Preview plan')
+  const deploy = await screen.findByRole('button',{name:'Deploy Elastic HA'})
+  expect(commands).not.toContainEqual(expect.objectContaining({action:'haApply'}))
+  await user.click(deploy)
+  await screen.findByText(/Installing voters/)
+  const targets = existing ? [{...ssh,privateKey,role:'witness'}] :
+    [{...ssh,privateKey,role:'mixed'},{...ssh,host:'10.0.0.14',fingerprint:'SHA256:'+'b'.repeat(43),privateKey,role:'witness'}]
+  expect(commands.slice(-2)).toEqual([{action:'haPlan',targets},{action:'haApply',approval,targets}])
+  expect(JSON.stringify(client.getQueryData(['project-servers',project]))).not.toContain('test-secret')
+})
+
+it('keeps manual joins available when HA entry prerequisites are missing', async () => {
+  mount(true,false,{phase:'single',available:true,entry:{phase:'blocked',message:'Configure HTTPS first.'}})
+  expect(await screen.findByText('Configure HTTPS first.')).toBeVisible()
+  expect(screen.getByRole('button',{name:'Set up Elastic HA'})).toBeDisabled()
+  expect(screen.getByRole('button',{name:'Add Server'})).toBeEnabled()
 })

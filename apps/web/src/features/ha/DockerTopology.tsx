@@ -9,7 +9,7 @@ const names: Record<string,string> = {
   meta:'Postgres Meta', controller:'Controller', backup:'Backups', provisioner:'Provisioner',
   studioEntry:'Studio ingress', oauth:'OAuth', manager:'Panel proxy', postgres:'PostgreSQL',
   rest:'REST API', functions:'Edge Functions', auth:'Auth', storage:'Storage', realtime:'Realtime',
-  gateway:'Gateway', supavisor:'Supavisor', database:'PostgreSQL'
+  pgbouncer:'PgBouncer', 'db-metrics':'DB metrics', gateway:'Gateway', supavisor:'Supavisor', database:'PostgreSQL'
 }
 const title = (role: string) => names[role] ?? role
 const bytes = (n?: number | null) => n == null ? 'Lag unknown' : n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KiB'
@@ -48,6 +48,7 @@ export function DockerTopology({snapshot: s, historical}: {snapshot: Snapshot; h
       {title(v.role)} <span>{v.ready}/{v.desired}</span>
     </button>
   const card = (n: Snapshot['nodes'][number], database = false) => {
+    const tags = n.workloads?.filter(w => !database || (!docker && ['postgres','pgbouncer','db-metrics'].includes(w.role)))
     const primary = n.name === db?.primary
     const replica = db?.replicas.includes(n.name) && (docker || database)
     const edge = db?.links?.find(l => l.name === n.name)
@@ -60,8 +61,10 @@ export function DockerTopology({snapshot: s, historical}: {snapshot: Snapshot; h
         {!database && !members.includes(n) || n.schedulable && !database ? <Server size={15}/> : <Database size={15}/>} {n.name}
         <small data-bad={!n.ready}>{!n.ready ? 'Not ready' : primary ? 'Primary' : replica ? 'Standby' : n.role ? memberLabel(n) : n.schedulable ? 'Ready' : 'Checking'}</small>
       </button>
-      {n.schedulable && !database && <div className="dt-tags">{n.workloads?.map(w =>
-        <button key={w.role} data-bad={w.ready < w.running} onClick={() => select({role:w.role})}>{title(w.role)}</button>)}</div>}
+      {!!tags?.length && (n.schedulable || !docker) && <div className="dt-tags">{tags.map(w =>
+        <button key={w.role} data-bad={!n.ready || !w.running || w.ready < w.running} onClick={() => select({role:w.role})}>
+          {title(w.role)}{!n.ready ? ' · Unknown' : !w.running ? ' · Not running' : w.ready < w.running ? ` · ${w.ready}/${w.running} ready` : ''}
+        </button>)}</div>}
       {view === 'Nodes' && <p>{stats(n.name)}</p>}
     </div>
   }

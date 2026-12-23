@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,18 +13,66 @@ import (
 	"time"
 )
 
+type haTarget struct {
+	Role        string `json:"role"`
+	Host        string `json:"host"`
+	Port        uint16 `json:"port"`
+	User        string `json:"user"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+type haCredential struct {
+	haTarget
+	PrivateKey string `json:"privateKey"`
+}
+
+type haPlan struct {
+	Targets  []haTarget `json:"targets"`
+	Approval string     `json:"approval"`
+	Expires  int64      `json:"expires"`
+}
+
+func (t *haCredential) UnmarshalJSON(data []byte) error {
+	fields := map[string]any{"role": &t.Role, "host": &t.Host, "port": &t.Port, "user": &t.User, "fingerprint": &t.Fingerprint, "privateKey": &t.PrivateKey}
+	if !decodeJoinFields(bytes.NewReader(data), fields) || len(fields) != 0 || !validJoinKey(t.PrivateKey) {
+		return errors.New("invalid HA target")
+	}
+	return nil
+}
+
+func validJoinKey(key string) bool {
+	return len(key) > 64 && len(key) < 32768 && strings.HasPrefix(key, "-----BEGIN ") && strings.Contains(key, "PRIVATE KEY-----")
+}
+
+func validHATargets(targets []haTarget) bool {
+	if len(targets) < 1 || len(targets) > 2 || targets[len(targets)-1].Role != "witness" {
+		return false
+	}
+	if len(targets) == 2 && (targets[0].Role != "mixed" || targets[0].Host == targets[1].Host || targets[0].Fingerprint == targets[1].Fingerprint) {
+		return false
+	}
+	for _, t := range targets {
+		ip, err := netip.ParseAddr(t.Host)
+		if err != nil || !ip.Is4() || !ip.IsPrivate() || t.Port == 0 || t.User != "root" || !sshFingerprint.MatchString(t.Fingerprint) {
+			return false
+		}
+	}
+	return true
+}
+
 type joinRequest struct {
-	Role        string `json:"role,omitempty"`
-	Template    string `json:"template,omitempty"`
-	UpWindows   *uint  `json:"upWindows,omitempty"`
-	DownWindows *uint  `json:"downWindows,omitempty"`
-	Cooldown    *uint  `json:"cooldown,omitempty"`
-	Enabled     *bool  `json:"enabled,omitempty"`
-	MinReplicas *uint  `json:"minReplicas,omitempty"`
-	MaxReplicas *uint  `json:"maxReplicas,omitempty"`
-	CpuPercent  *uint  `json:"cpuPercent,omitempty"`
-	MaxWorkers  *uint  `json:"maxWorkers,omitempty"`
-	BudgetCents *uint  `json:"budgetCents,omitempty"`
+	Targets     []haCredential `json:"targets,omitempty"`
+	Role        string         `json:"role,omitempty"`
+	Template    string         `json:"template,omitempty"`
+	UpWindows   *uint          `json:"upWindows,omitempty"`
+	DownWindows *uint          `json:"downWindows,omitempty"`
+	Cooldown    *uint          `json:"cooldown,omitempty"`
+	Enabled     *bool          `json:"enabled,omitempty"`
+	MinReplicas *uint          `json:"minReplicas,omitempty"`
+	MaxReplicas *uint          `json:"maxReplicas,omitempty"`
+	CpuPercent  *uint          `json:"cpuPercent,omitempty"`
+	MaxWorkers  *uint          `json:"maxWorkers,omitempty"`
+	BudgetCents *uint          `json:"budgetCents,omitempty"`
 
 	Node        string `json:"node,omitempty"`
 	UID         string `json:"uid,omitempty"`
@@ -109,6 +159,8 @@ type starterStatus struct {
 	Message      string       `json:"message,omitempty"`
 }
 type joinState struct {
+	HAPlan      *haPlan        `json:"haPlan,omitempty"`
+	HAStage     string         `json:"haStage,omitempty"`
 	Starter     *starterStatus `json:"starter,omitempty"`
 	ESS         *essState      `json:"ess,omitempty"`
 	Policy      *scalingPolicy `json:"policy,omitempty"`
@@ -133,16 +185,16 @@ type joinState struct {
 		Name        string `json:"name"`
 		IP          string `json:"ip"`
 		Ready       bool   `json:"ready"`
+		Workloads   *[]struct {
+			Role    string `json:"role"`
+			Running uint   `json:"running"`
+			Ready   uint   `json:"ready"`
+		} `json:"workloads,omitempty"`
 	} `json:"nodes"`
 }
 
-func readJoinRequest(r io.Reader, c *joinRequest) bool {
+func decodeJoinFields(r io.Reader, fields map[string]any) bool {
 	d := json.NewDecoder(r)
-	fields := map[string]any{
-		"role":     &c.Role,
-		"template": &c.Template, "upWindows": &c.UpWindows, "downWindows": &c.DownWindows, "cooldown": &c.Cooldown,
-		"node": &c.Node, "uid": &c.UID, "enabled": &c.Enabled, "minReplicas": &c.MinReplicas, "maxReplicas": &c.MaxReplicas, "cpuPercent": &c.CpuPercent, "maxWorkers": &c.MaxWorkers, "budgetCents": &c.BudgetCents, "action": &c.Action, "provider": &c.Provider, "host": &c.Host, "port": &c.Port, "user": &c.User, "fingerprint": &c.Fingerprint, "approval": &c.Approval, "privateKey": &c.PrivateKey}
-	total := len(fields)
 	if tok, e := d.Token(); e != nil || tok != json.Delim('{') {
 		return false
 	}
@@ -157,7 +209,19 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 	if t, e := d.Token(); e != nil || t != json.Delim('}') || d.Decode(new(any)) != io.EOF {
 		return false
 	}
-	key := len(c.PrivateKey) > 64 && len(c.PrivateKey) < 32768 && strings.HasPrefix(c.PrivateKey, "-----BEGIN ") && strings.Contains(c.PrivateKey, "PRIVATE KEY-----")
+	return true
+}
+
+func readJoinRequest(r io.Reader, c *joinRequest) bool {
+	fields := map[string]any{
+		"targets": &c.Targets, "role": &c.Role,
+		"template": &c.Template, "upWindows": &c.UpWindows, "downWindows": &c.DownWindows, "cooldown": &c.Cooldown,
+		"node": &c.Node, "uid": &c.UID, "enabled": &c.Enabled, "minReplicas": &c.MinReplicas, "maxReplicas": &c.MaxReplicas, "cpuPercent": &c.CpuPercent, "maxWorkers": &c.MaxWorkers, "budgetCents": &c.BudgetCents, "action": &c.Action, "provider": &c.Provider, "host": &c.Host, "port": &c.Port, "user": &c.User, "fingerprint": &c.Fingerprint, "approval": &c.Approval, "privateKey": &c.PrivateKey}
+	total := len(fields)
+	if !decodeJoinFields(r, fields) {
+		return false
+	}
+	key := validJoinKey(c.PrivateKey)
 	ip, e := netip.ParseAddr(c.Host)
 	target := e == nil && ip.Is4() && ip.IsPrivate() && c.Port > 0
 	used := total - len(fields)
@@ -172,6 +236,12 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 		used--
 	}
 	switch c.Action {
+	case "haPlan", "haApply":
+		targets := make([]haTarget, len(c.Targets))
+		for i, t := range c.Targets {
+			targets[i] = t.haTarget
+		}
+		return validHATargets(targets) && ((c.Action == "haPlan" && used == 2) || (c.Action == "haApply" && used == 3 && aliyunApproval.MatchString(c.Approval)))
 	case "entryDeploy":
 		return used == 2 && aliyunDNSLabel.MatchString(c.UID)
 	case "drainFingerprint":
@@ -214,7 +284,7 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		}
 		var req joinRequest
 		if r.Method == http.MethodPost {
-			if !readJoinRequest(http.MaxBytesReader(w, r.Body, 48<<10), &req) {
+			if !readJoinRequest(http.MaxBytesReader(w, r.Body, 96<<10), &req) {
 				writeError(w, 400, "INVALID_JOIN", "Check the private address, credentials and approval.")
 				return
 			}
@@ -237,7 +307,9 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		defer conn.Close()
 		msg := map[string]any{"cluster": b["cluster"], "namespace": b["namespace"], "project": b["name"], "id": b["id"], "request": req}
 		timeout := 90 * time.Second
-		if req.Action == "entryDeploy" || req.Action == "essApply" || (req.Action == "plan" && req.Role != "" && req.Role != "worker") {
+		if req.Action == "haPlan" {
+			timeout = 10 * time.Minute
+		} else if req.Action == "entryDeploy" || req.Action == "essApply" || (req.Action == "plan" && req.Role != "" && req.Role != "worker") {
 			timeout = 5 * time.Minute
 		}
 		if conn.SetDeadline(time.Now().Add(timeout)) != nil || json.NewEncoder(conn).Encode(msg) != nil {
@@ -271,7 +343,7 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			return
 		}
 		if s.Nodes == nil {
-			if (req.Action == "plan" || req.Action == "apply" || req.Action == "fingerprint") && s.Error != "" {
+			if (req.Action == "haPlan" || req.Action == "haApply" || req.Action == "plan" || req.Action == "apply" || req.Action == "fingerprint") && s.Error != "" {
 				writeError(w, 409, "JOIN_BLOCKED", s.Error)
 				return
 			}
@@ -287,6 +359,16 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			return
 		}
 		if s.Plan != nil && (!aliyunApproval.MatchString(s.Plan.Approval) || s.Phase != "planned") {
+			fail()
+			return
+		}
+		switch s.HAStage {
+		case "", "mixed", "witness", "entry", "complete":
+		default:
+			fail()
+			return
+		}
+		if (req.Action == "haPlan" && s.HAPlan == nil) || (s.HAPlan != nil && (s.Phase != "planned" || s.Plan != nil || !aliyunApproval.MatchString(s.HAPlan.Approval) || !validHATargets(s.HAPlan.Targets))) {
 			fail()
 			return
 		}

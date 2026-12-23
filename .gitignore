@@ -17,3 +17,11 @@ pnpm-lock.yaml
 .env
 .env.*
 !.env.example
+
+# Generated web build files, local Node cache and Playwright captures
+/apps/web/build/lucideImports.js
+/apps/web/build/lucideImports.d.ts
+/output/node-compile-cache/
+/output/playwright/**/*.png
+/.playwright-cli/console-*.log
+/.playwright-cli/page-*.yml

@@ -21,6 +21,7 @@ export type ProjectServersState = {
   starter?: Starter
   nodes: (Member & { uid?:string; drainable?:boolean; removable?:boolean; ip: string; ready: boolean; schedulable?: boolean; workloads?: Snapshot['nodes'][number]['workloads'] })[]
   plan?: Plan; phase?: 'idle' | 'planned' | 'joining' | 'joined' | 'failed' | 'draining' | 'drained'
+  haStage?: 'mixed' | 'witness' | 'entry' | 'complete'
   progress?: string; resumeUID?:string
   error?: string; fingerprint?: string
 }
@@ -306,10 +307,14 @@ export function WorkerActions({ projectId, state, node }: Omit<Props,'name'> & {
 export function ServerProgress({state}:{state:Props['state']}) {
   const data = state.data
   if (!data || state.isError) return null
+  const stage = data.haStage && {mixed:'1/3 · Mixed node', witness:'2/3 · Witness', entry:'3/3 · Private ingress', complete:'Elastic HA'}[data.haStage]
+  if (data.haStage==='complete' && data.phase==='joined' && data.starter?.entry?.phase==='ready' &&
+      data.starter.synchronous && data.starter.automatic)
+    return <p role="status" className="text-sm text-primary">Elastic HA deployed. Synchronous replication, automatic failover and private ingress verified.</p>
   if (data.busy) return <div role="status" className="flex items-center gap-2 rounded-lg border bg-muted/50 p-3 text-sm">
-    <LoaderCircle className="size-4 animate-spin"/>{data.progress || (data.phase==='draining'?'Draining worker…':'Adding server…')}
+    <LoaderCircle className="size-4 animate-spin"/>{stage && <strong>{stage}</strong>}{data.progress || (data.phase==='draining'?'Draining worker…':'Adding server…')}
   </div>
-  if (data.phase==='failed') return <p className="text-sm text-destructive" role="alert">{data.error || 'Operation interrupted. Refresh the cluster before retrying.'}</p>
+  if (data.phase==='failed') return <p className="text-sm text-destructive" role="alert">{stage && <strong>{stage} · </strong>}{data.error || 'Operation interrupted. Refresh the cluster before retrying.'}</p>
   if (data.phase==='drained') return <p role="status" className="text-sm text-primary">Worker removed. The server remains in your cloud account.</p>
   return null
 }

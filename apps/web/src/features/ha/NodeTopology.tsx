@@ -5,7 +5,7 @@ import { Database, Network, Server, X } from 'lucide-react'
 import type { Snapshot } from './ElasticPanel'
 import './NodeTopology.css'
 
-const labels: Record<string, string> = { manager: 'Manager front end', postgres: 'PostgreSQL', rest: 'REST API', functions: 'Edge Functions', auth: 'Auth', storage: 'Storage', realtime: 'Realtime', gateway: 'Gateway', writer: 'Writer proxy', supavisor: 'Supavisor' }
+const labels: Record<string, string> = { manager: 'Manager front end', postgres: 'PostgreSQL', pgbouncer: 'PgBouncer', 'db-metrics': 'DB metrics', rest: 'REST API', functions: 'Edge Functions', auth: 'Auth', storage: 'Storage', realtime: 'Realtime', gateway: 'Gateway', writer: 'Writer proxy', supavisor: 'Supavisor' }
 type Node = { workloads?: Snapshot['nodes'][number]['workloads']; name: string; ready?: boolean; detail: string; extra: string }
 type Props = { name: string; nodes: Node[]; database?: Pick<NonNullable<Snapshot['database']>, 'primary' | 'replicas'> & Partial<Snapshot['database']>; heartbeat?: boolean; historical?: boolean }
 
@@ -36,9 +36,9 @@ export function NodeTopology({ name, nodes, database, heartbeat, historical }: P
         {role(node) && <span><Database size={12} />{role(node)}</span>}
       </span>
       <span className="topology-services">
-        {node.workloads?.length ? node.workloads.map(w => <span key={w.role} data-short={w.ready < w.running}>
+        {node.workloads?.length ? node.workloads.map(w => <span key={w.role} data-short={node.ready === false || !w.running || w.ready < w.running}>
           {labels[w.role] ?? w.role}{w.running > 1 && ' × ' + w.running}
-          {w.ready < w.running && ' · ' + w.ready + '/' + w.running + ' ready'}
+          {node.ready === false ? ' · Unknown' : !w.running ? ' · Not running' : w.ready < w.running && ' · ' + w.ready + '/' + w.running + ' ready'}
         </span>) : node.workloads ? 'No running services reported' : 'Services not reported'}
       </span>
     </button>

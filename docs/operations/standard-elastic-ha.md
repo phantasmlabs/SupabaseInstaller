@@ -70,3 +70,29 @@ python3 -IBu scripts/k3s/standard_entry_smoke.py
 下一阶段见[三节点实机验收与云网络选型](standard-elastic-ha-live.md)。
 
 可选的 [Redis 高可用和公共表缓存](standard-elastic-ha-cache.md) 通过项目绑定启用。
+
+## 2 GiB 混合节点的服务分布
+
+选择 Mixed 后，Manager 在同步复制确认后启用 `sbi-mixed-capacity@<项目>.service`。独立采样进程不会占有主库控制器的选主锁。Single Server、纯备库及普通 Worker 不启用该策略。仲裁节点不运行应用和数据库。
+
+- REST、Functions 保留已有调度和 HPA。Auth 和 Storage 复用项目 Service 和配置，双副本时强制每台数据机各一个。每个服务的连接预算由两个副本均分。Storage 需要共享 S3。写操作始终通过同一个经过校验的主库入口。
+- 每 20 秒采集一次 kubelet 数据。B 的 CPU 使用率不超过 75% 时才尝试新增副本，两端均预留 384 MiB，按 Auth 128 MiB、Storage 192 MiB 的上限逐项分配。B 连续两次 CPU 达到 90% 或余量低于 320 MiB 时优先缩回 Storage，再缩回 Auth。余量低于 192 MiB 时立即请求缩回两者。缩回后等待至少 120 秒再扩。缺采样、身份不符、同步失效或正在切主时禁止新增。阈值是调度策略，不能视作接管内存保证。
+- Realtime 常态保持一个实例。数据库接管后必须先核实隔离、同步副本和唯一写入口，再迁移同一个 Deployment 并校验唯一就绪端点和租户健康。旧主机失联期间不能凭超时启动第二个实例。已有 WebSocket 需要客户端重连。
+- 拓扑使用实际容器运行及就绪信息。备用 PgBouncer 的就绪只表明进程监听，写入口以数据库 Service 及 HA 状态为准。
+
+在已备齐测试镜像的开发机运行 `python3 -IBu scripts/k3s/mixed_capacity_smoke.py`。嵌套 K3s 可能读取外层虚拟机容量，因此演练从 Docker cgroup 读取 CPU 和内存。故障注入仅停止主库 Deployment，不等同于宿主机断电。
+
+### 本地三节点复测记录
+
+使用 2C4G、2C2G、1C1G 和 K3s v1.35.2。首次演练中 Realtime 在 B 连接数据库时被旧网段规则拒绝。新建备库的访问规则改为仅在晋升后允许同节点已固定的 Pod 网段通过 TLS 和 SCRAM 连接。旧版本若仍只允许 A 的网段，继续把 Realtime 留在 A。
+
+| 检查项 | 修复后从零演练结果 |
+|---|---|
+| 双活 | A → B → A 复用同一用户并刷新令牌，读取并比对同一对象的字节，接管前后均通过 |
+| 资源调度 | 按真实 cgroup 余量启动双活。注入连续两次高 CPU 样本，真实缩回 Storage，验证冷却拦截后模拟冷却到期并重新部署，Auth 保持双活 |
+| 主备与仲裁 | 无 C 时拒绝接管。C 加入后停止 A 的主库，B 晋升，A 回归为备库。切换前 101 行，切换后新增第 102 行并在 A 核对 |
+| 服务分布 | 两端清单都有 PostgreSQL、PgBouncer、DB metrics、Auth、Storage、REST、Functions。Realtime 唯一端点从 A 移至 B |
+| B 内存 | 双活后工作集 1198 MiB，接管后 1281 MiB，半秒采样工作集峰值 1296 MiB，OOM 事件为 0。含文件缓存的原始 cgroup 峰值达到 2048 MiB |
+| 用时 | 停止写库后至回归及复核结束 57.1 秒，包含客户端验证，不等于写入中断时间 |
+
+本次演练未覆盖公网漂移、整机断电、系统服务开机自启或长时间业务压测。1 GiB 节点仅验证了仲裁，未叠加 HAProxy 和 Redis。控制器通过演练驱动调用，未在云端执行安装。
