@@ -10,6 +10,7 @@ import subprocess
 from standard_entry import OWNER, dns, require, _matches
 import v3_auth_gateway as auth
 
+TLS_ROOT = Path('/etc/sbi/manager/tls')
 PORT = 18443
 ROUTES = dict(rest=3000, functions=9000, auth=9999, storage=5000, realtime=4000)
 REV = 'supabase-manager.io/gateway-revision'
@@ -18,9 +19,13 @@ LABEL = 'supabase-manager.io/https-gateway'
 
 def certificate(host, op):
     require(dns(host) and re.fullmatch('[a-f0-9]{32}', op))
-    root = Path('/etc/sbi/manager/tls') / op
+    root = TLS_ROOT / op
     if not root.exists():
         root = Path('/etc/letsencrypt/live') / host
+    return read_certificate(root)
+
+
+def read_certificate(root):
     chain, private = [root / name for name in ('fullchain.pem', 'privkey.pem')]
     for file in (chain, private):
         require(file.is_file() and file.stat().st_uid == 0 and not file.stat().st_mode & 0o022)
@@ -66,6 +71,12 @@ def upstreams(call, record):
         spec = owned(call, record, 'service', record['name']+'-'+role)['spec']
         require(spec['type']=='ClusterIP' and any(p['port']==port for p in spec['ports']))
         addresses[role] = str(ipaddress.IPv4Address(spec['clusterIP']))+':'+str(port)
+    system = owned(call, record, 'service', record['name']+'-sys-bgsgs', True)
+    if system:
+        spec = system['spec']
+        require(spec['type']=='ClusterIP' and spec['ports'][0]['port']==9000
+                and spec['selector'].get('sbi-system')==record['name']+'-sys-bgsgs')
+        addresses['system-bgsgs'] = str(ipaddress.IPv4Address(spec['clusterIP']))+':9000'
     return addresses
 
 
@@ -124,6 +135,39 @@ http {{
     text += ''' location ~* ^/realtime/v1/api/(openapi|tenants) { return 403; }
 '''
     for role, addr in addresses.items():
+        if role == 'system-bgsgs':
+            # Never send system traffic to an ordinary function, even on upstream failure.
+            ip, port = addr.split(':')
+            require(str(ipaddress.IPv4Address(ip))==ip and port=='9000')
+            text += f""" location = /functions/v1/bgsgs {{ return 404; }}
+ location = /functions/v1/bgsgs/v1/internal/poll {{ return 404; }}
+ location = /functions/v1/bgsgs/v1/internal/reset {{ return 404; }}
+ location = /functions/v1/bgsgs/v1/internal/match {{ return 404; }}
+ location ^~ /functions/v1/bgsgs/ {{
+  proxy_connect_timeout 1s;
+  proxy_set_header X-BGSGS-Clock "";
+  proxy_set_header X-BGSGS-Agent $http_x_bgsgs_agent;
+  proxy_set_header X-BGSGS-Token $http_x_bgsgs_token;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-Host $host;
+  client_max_body_size 6m;
+  if ($request_method = OPTIONS) {{
+   add_header Access-Control-Allow-Origin "*" always;
+   add_header Access-Control-Allow-Methods "POST, OPTIONS" always;
+   add_header Access-Control-Allow-Headers "authorization, apikey, content-type, x-bgsgs-token, x-bgsgs-agent, x-client-info" always;
+   return 204;
+  }}
+  if ($sbi_valid = 0) {{ return 401; }}
+  if ($request_method != POST) {{ return 405; }}
+  proxy_next_upstream off;
+  proxy_set_header Host $host;
+  proxy_set_header Authorization $sbi_auth;
+  proxy_set_header apikey $sbi_forward_key;
+  proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_pass http://{addr}/bgsgs/;
+ }}
+"""
+            continue
         upstream_host = 'realtime-dev.supabase-realtime:4000' if role=='realtime' else '$host'
         # Reuse only plain REST sockets. Bound their lifetime so K3s can
         # distribute new connections after scaling. Never replay a failed RPC.

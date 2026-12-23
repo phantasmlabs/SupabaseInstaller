@@ -35,7 +35,7 @@ def sources():
         aliyun_host aliyun_runtime aliyun_preflight autoscale bundle capacity checkpoint compute compute_control compute_nodes
         core_failover core_fence core_pg db_promote ecs elastic elastic_host elastic_pg
         elastic_services ess ess_budget project_ess_cloud ess_cycle ess_peak v3_ess_cycle ess_firewall ess_identity ess_identity_worker ess_stage keda
-        metrics project_worker release scaling scaling_group topology v3 v3_apps v3_archive v3_audit
+        metrics project_worker release scaling scaling_group topology v3 v3_apps v3_dual mixed_capacity v3_archive v3_audit
         v3_backup v3_evolve v3_expand v3_metrics v3_move v3_pool v3_profile v3_reads
         v3_recovery v3_relocate v3_resize v3_restore v3_route v3_sync workloads worker_bundle worker_space starter_evolve starter_controller
     """.split()

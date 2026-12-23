@@ -113,12 +113,20 @@ def reconnect(controller):
     key="supabase-manager.io/writer"
     from concurrent.futures import ThreadPoolExecutor
     def refresh(role):
+        if (role == "realtime" and controller.record["identity"].get("starterRole") == "mixed"
+                and controller.record.get("database", {}).get("failover", {}).get("leader")):
+            import v3_relocate
+            return v3_relocate.realtime(controller)
         ref="deployment/"+controller.record["name"]+"-"+role
         obj=controller.owned(ref)
         template=obj["spec"]["template"]
         app = controller.record["identity"]["app"]
         pod = template["spec"]
-        if role == "rest" and "nodeName" not in pod and controller.record["identity"].get("starterRole"):
+        if (role in ("auth", "storage") and controller.record["identity"].get("starterRole") == "mixed"
+                and ("nodeName" not in pod or obj["spec"].get("replicas",1) != 1)):
+            import v3_dual
+            v3_dual.check_placement(controller.record, obj, role)
+        elif role == "rest" and "nodeName" not in pod and controller.record["identity"].get("starterRole"):
             # Project placement replaces nodeName with an ordered list of pinned seats.
             import compute_nodes
             seats = json.loads(obj["metadata"]["annotations"].get("supabase-manager.io/project-placement","[]"))

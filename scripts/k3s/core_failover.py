@@ -231,7 +231,7 @@ class Controller:
         armed = self.s["armed"]
         if not ((self.warm or self.v3) and self.transport and armed.get("container")):
             return False
-        if self.prepared:
+        if self.v3:
             # Overlap two additional probes, then independently check both WAL receivers.
             # A single successful reply vetoes fencing, as does a live receiver.
             def failed(delay):
@@ -252,8 +252,6 @@ class Controller:
                 return False
             except (ValueError,RuntimeError):
                 time.sleep(.15)
-        if self.v3:
-            return self.disconnected_pair()
         for _ in range(12):
             row = self.sample(self.next)
             if row["receiver"] is None:
@@ -320,15 +318,26 @@ class Controller:
         require(ha.verify_receivers(self.call,lambda q:self.sql(self.old,q),self.old,self.s["followers"],True,warm=self.next if self.warm else None,receivers=self.s.get("receiverNames")),
                 "configured synchronous receivers must be ready")
         started, uids = {}, {}
-        for suffix,node in zip(("b","c"),self.s["followers"]):
-            name = self.s["receiverNames"][len(started)] if self.prepared else self.next if self.warm else self.old+"-"+suffix
+        def snapshot(item):
+            suffix,node=item
+            name = self.s["receiverNames"][0 if suffix=="b" else 1] if self.prepared else self.next if self.warm else self.old+"-"+suffix
             dep = self.owned("deployment/"+name)
             require(dep["spec"]["template"]["spec"]["nodeName"]==node["name"],"standby moved")
             row = self.sample(name)
             require(row["system"]==system and row["recovery"] and row["fsync"]=="on" and row["receiver"]
                     and row["receiver"]["timeline"]==int(timeline,16) and row["receiver"]["state"]=="streaming",
                     "unexpected receiver timeline")
-            started[name], uids[name] = row["started"], dep["metadata"]["uid"]
+            return name,row["started"],dep["metadata"]["uid"]
+        peers = list(zip(("b","c"), self.s["followers"]))
+        if self.v3 and len(peers)==2:
+            # These are independent reads. Publish a single complete WAL/UID sample.
+            with ThreadPoolExecutor(2) as probes:
+                snapshots = list(probes.map(snapshot,peers))
+        else:
+            snapshots = list(map(snapshot,peers))
+        for name,started_at,uid in snapshots:
+            require(name not in started, "duplicate standby")
+            started[name],uids[name]=started_at,uid
         container = None
         if self.transport:
             selector = ",".join(k+"="+v for k,v in self.s["selector"].items())
@@ -804,6 +813,15 @@ def starter_delay(previous,phase,failures):
     return 5
 
 
+def poll_interval(controller, previous, phase):
+    # Reduce detection latency only for an armed installation with an independent fence.
+    # Back off as before on errors and while reconciling a returning host.
+    if phase=="watch" and (controller.warm or
+            (controller.v3 and controller.transport and (controller.s.get("armed") or {}).get("container"))):
+        return 1
+    return starter_delay(previous,phase,controller.s.get("failures",0))
+
+
 def watch(journal,cluster,endpoints,transport,stopped=lambda:False,pause=time.sleep):
     while not stopped():
         record = journal.read()
@@ -816,8 +834,7 @@ def watch(journal,cluster,endpoints,transport,stopped=lambda:False,pause=time.sl
             phase = controller.tick()
             print(phase,flush=True)
             if controller.starter or controller.v3:
-                delay = starter_delay(previous,phase,controller.s.get("failures",0))
-                pause(1 if controller.warm and phase=="watch" else delay)
+                pause(poll_interval(controller,previous,phase))
                 continue
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError,OSError,AttributeError) as err:
             phase = record["database"].get("failover",{}).get("phase","startup")

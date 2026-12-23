@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,version=lab.OLD):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -41,7 +41,8 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
     with ExitStack() as stack:
         root=Path(stack.enter_context(tempfile.TemporaryDirectory()))
         certs=Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/private/tmp" if sys.platform=="darwin" else None)))
-        network=lab.docker("network","create","--internal",prefix)
+        netargs = ["--subnet",f"10.198.{secrets.randbelow(250)}.0/24"] if ssh_hosts is not None else []
+        network=lab.docker("network","create","--internal",*netargs,prefix)
         stack.callback(lab.docker,"network","rm",network)
         gateway=lab.docker("network","inspect","-f","{{(index .IPAM.Config 0).Gateway}}",network)
         stack.enter_context(checks.minio(certs,prefix))
@@ -70,8 +71,14 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
             env=[]
             if mixed_mib and node==peers[0]:
                 env=["-e","GOGC=25","-e","GOMEMLIMIT=320MiB","-e","GOMAXPROCS=2","-e","GODEBUG=disablethp=1"]
-            cid=lab.docker("run",*env,"-d","--pull=never","--network",network,"--name",node,"--hostname",node,
-                "--privileged","--cpus","2","--memory",limit,"--memory-swap",limit,"--tmpfs","/run","--tmpfs","/var/run",
+            endpoint = (ssh_hosts or {}).get(node)
+            net = ["--network",network,"--hostname",node]
+            if endpoint:
+                net.extend(["--ip", endpoint])
+            if ssh_hosts is not None:
+                net.extend(["-v",str(root.resolve())+":/lab-images:ro"])
+            cid=lab.docker("run",*env,"-d","--pull=never",*net,"--name",node,
+                "--privileged","--cpus",str(witness_cpus if starter and node==peers[1] else 2),"--memory",limit,"--memory-swap",limit,"--tmpfs","/run","--tmpfs","/var/run",
                 "--entrypoint","sh","rancher/k3s:"+version,"-ec",script+'exec k3s "$@"',"boot",gateway,*opts,"--node-name",node)
             stack.callback(lab.docker,"rm","-fv",cid)
             if node!=server:
@@ -86,12 +93,15 @@ while true; do
   sleep 0.5
 done
 """)
+            def load(archive):
+                if ssh_hosts is not None:
+                    lab.docker("exec",cid,"ctr","images","import","/lab-images/"+archive.name,timeout=300)
+                else:
+                    with archive.open("rb") as f:
+                        lab.docker("exec","-i",cid,"ctr","images","import","-",stdin=f,timeout=240)
             if evolving and (node==db or starter and node==peers[0] and not mixed_mib):
-                with applications.result().open("rb") as f:
-                    lab.docker("exec","-i",cid,"ctr","images","import","-",stdin=f,timeout=240)
-            archive=images.result()
-            with archive.open("rb") as f:
-                lab.docker("exec","-i",cid,"ctr","images","import","-",stdin=f,timeout=240)
+                load(applications.result())
+            load(images.result())
             print("loaded",node,flush=True)
         def call(*args,body=None,timeout=210):
             try:
@@ -110,6 +120,7 @@ done
                 elastic_services.IMAGES["realtime"],workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE,v3_metrics.PROMETHEUS)
             if mixed_mib:
                 mixed_images=workers.submit(save_images,"mixed",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,
+                                            elastic_services.SOCIAL_AUTH,elastic_services.IMAGES["realtime"],
                                             workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE)
                 pause=workers.submit(save_images,"pause")
             if worker_memory:
@@ -121,7 +132,8 @@ done
                          for node in [app,db,*peers,*extra] if node!=server)
             for task in tasks:
                 task.result()
-        call("create","namespace","lab")
+        if not install_single:
+            call("create","namespace","lab")
         call("wait",*("node/"+n for n in ([db] if evolving else [db,app,*peers,*extra])),"--for=condition=Ready","--timeout=60s")
         uid=json.loads(call("get","namespace/kube-system","-o","json"))["metadata"]["uid"]
         args=argparse.Namespace(name="shop",namespace="lab",authorize_cluster=uid,database_node=db,application_node=app,
@@ -133,11 +145,15 @@ done
         if readers:
             args.reader_node=extra[:readers]
             args.read_policy=dict(upRps=3,downRps=1,upSamples=2,downSamples=3,cooldown=2,maxLagBytes=65536)
+        if install_single:
+            assert evolving
+            install_single(call,args,db,certs/"journal")
         with checkpoint.locked(certs/"journal") as journal:
             try:
                 if evolving:
                     single=argparse.Namespace(**dict(vars(args),single=True,application_node=db,replica_node=[],reader_node=[],read_policy=None))
-                    v3.install(call,single,journal,lab_aliases=True)
+                    if not install_single:
+                        v3.install(call,single,journal,lab_aliases=True)
                     print("single node ready",flush=True)
                     def join(only=None):
                         if starter or worker_memory:
@@ -172,7 +188,19 @@ done
                 print("all deployments ready",flush=True)
                 (ha_verify or verify)(call,args,journal)
             except Exception:
-                print(call("get","pods","-o","wide").decode(),flush=True)
+                if ssh_hosts is not None:
+                    for node in [server, *peers]:
+                        state = subprocess.run(['docker','inspect','-f','{{.State.ExitCode}}',node],capture_output=True)
+                        if state.returncode==0:
+                            import re
+                            logs = subprocess.run(['docker','logs','--tail','20',node],capture_output=True)
+                            for line in (logs.stdout+logs.stderr).decode(errors='replace').splitlines():
+                                if re.search("fatal|leadership lost|leader election lost|panic:|failed to renew",line,re.I):
+                                    print(node, re.sub(r'[A-Za-z0-9_/+=.-]{32,}', '[redacted]',line[:280]),flush=True)
+                try:
+                    print(call("get","pods","-o","wide").decode(),flush=True)
+                except RuntimeError:
+                    print("Kubernetes diagnostics unavailable",flush=True)
                 raise
 
 

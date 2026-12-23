@@ -154,6 +154,21 @@ def compact_mixed(pod, layout):
             db["command"].extend(["-c", option])
 
 
+def writer_clients(layout, node):
+    # The singleton Realtime client follows the elected mixed writer. Restrict
+    # its TLS rule to that one host's pinned Pod network, including on restart.
+    if layout.get("starterRole")=="mixed" and node!=layout["db"]["name"]:
+        peer,=layout["replicas"]
+        rule,=layout["replicationHBA"]
+        network=ipaddress.ip_network(rule.split()[3])
+        require(node==peer["name"] and network.version==4 and network.is_private and network.prefixlen>0
+                and not network.overlaps(ipaddress.ip_network(layout["cidr"]))
+                and rule==f"hostssl replication sbi_stream {network} scram-sha-256",
+                "unverified mixed Realtime network")
+        layout=dict(layout,cidr=str(network))
+    return client_rules(layout)
+
+
 def attach_writer(pod,record,data):
     """Recreate the original private pool and telemetry on the elected writer."""
     import v3_metrics,v3_pool
@@ -161,7 +176,7 @@ def attach_writer(pod,record,data):
     rules,=[e for e in db["env"] if e["name"]=="RULES"]
     replication=[r for r in rules["value"].splitlines() if r.startswith("hostssl replication sbi_stream ")]
     require(len(set(replication))==(1 if record["identity"].get("starterRole") else 2),"missing replication networks")
-    rules["value"]="\n".join(client_rules(record["identity"])+replication+read_rules(record["identity"]))
+    rules["value"]="\n".join(writer_clients(record["identity"],pod["nodeName"])+replication+read_rules(record["identity"]))
     db["command"].extend(["-c","max_connections=100","-c","wal_sender_timeout=2s","-c","wal_keep_size=256MB"])
     compact_mixed(pod,record["identity"])
     require({"monitor.password","stats.password","pool.ini","pool.users"}<=data.keys(),"missing pool or monitoring keys")

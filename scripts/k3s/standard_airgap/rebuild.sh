@@ -13,6 +13,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$stage/cache/cache"
 cp scripts/k3s/standard_cache_agent/Dockerfile "$stage/cache/"
 docker buildx build --network=none --platform=linux/amd64 -t sbi/standard-cache:v1 --output "type=docker,dest=$stage/cache-amd64.tar" "$stage/cache"
 docker buildx build --platform=linux/amd64 -t sbi/standard-havip:v1 --output "type=docker,dest=$stage/havip-amd64.tar" scripts/k3s/standard_havip_agent
+mkdir -p "$stage/vip"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$stage/vip/vip" ./scripts/k3s/standard_vip_agent
+cp scripts/k3s/standard_vip_agent/Dockerfile "$stage/vip/"
+docker buildx build --network=none --platform=linux/amd64 -t sbi/standard-vip:v1 --output "type=docker,dest=$stage/vip-amd64.tar" "$stage/vip"
 cd "$stage/bundle"
 while read -r src; do
     tag=${src%@*}
@@ -35,6 +39,8 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/k3s-io/k3s/v1.35.2%2Bk3s1
     --checksums-sha256 730a5832f22a46ccfc63de5e85eb2d249b793067699ddcc2466a6c48a20d192d \
     --workloads "$PWD/workloads.tar" --bundle "$PWD/offline-amd64" > digest
 "$node" k3s verify --bundle "$PWD/offline-amd64" --arch amd64 --digest "$(cat digest)"
-shasum -a 256 entry-amd64.tar offline-amd64/* > SHA256SUMS
+python3 -IB "$dir/installer.py" standard-installer.tar.gz
+shasum -a 256 standard-installer.tar.gz entry-amd64.tar offline-amd64/* > SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 cat digest
+python3 -IB "$dir/full.py" --source "$PWD" --output "$PWD/distribution"

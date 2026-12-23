@@ -33,6 +33,14 @@ def handle(args, req):
     if req.get("action")=="forgetReleased":
         return join.forget_released(call,args,req)
     if req == {"action":"inventory"}:
+        try:
+            from v3_manager_snapshot import live_workloads
+            observed = live_workloads(call, args)
+            for node in nodes:
+                node["workloads"] = list(observed.get(node["name"], {}).values())
+        except (ImportError, OSError, RuntimeError, ValueError, KeyError, TimeoutError):
+            # An unavailable observation must not overwrite a valid snapshot.
+            print("Project workload inventory unavailable", file=sys.stderr)
         return nodes, identity
     if req == {"action":"placementCheck"}:
         return project_balance.preflight(args)

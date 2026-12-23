@@ -24,6 +24,21 @@ def images(role):
             "witness": frozenset()}[role]
 
 
+def select(role, tags):
+    # Strict allowlist for both legacy and standard archives. Do not include
+    # unrelated application or monitoring layers on a witness.
+    if role=="mixed" and "haproxy:3.0" not in tags:
+        import elastic_services
+        apps = {elastic_services.SOCIAL_AUTH, *elastic_services.IMAGES.values()}
+        return images(role) | (apps & tags)
+    if role not in ("mixed", "witness") or "haproxy:3.0" not in tags:
+        return images(role)
+    import standard_images
+    optional = dict(entryVIP=True, entryHaVip=True, cachePublicTable=True)
+    return standard_images.required_images({}, role) | (
+        standard_images.entry_images(optional, role) & tags)
+
+
 def _filter(source, output, expected, wanted):
     # Docker save can also contain an OCI index with *all* upstream images.
     # Emit a plain Docker save manifest and only its referenced configs/layers.
@@ -97,6 +112,11 @@ def prepare(source: Path, digest: str, cache: Path, arch="amd64", role="worker")
     doc = bundle.manifest(args)
     require("workloads.tar" in doc["files"], "missing workload archive")
     wanted = images(role)
+    # Standard releases carry ingress images in the pinned workloads archive.
+    # Legacy releases (including pause-only witnesses) keep their old layout.
+    if role in ("mixed", "witness"):
+        wanted = select(role, {tag.removeprefix("docker.io/") for tag in
+                               bundle.check_workloads(source / "workloads.tar", arch)})
     key = hashlib.sha256(bundle.encode([1, digest, sorted(wanted)])).hexdigest()
     cache.mkdir(mode=0o700, exist_ok=True)
     root = cache / key
@@ -110,7 +130,7 @@ def prepare(source: Path, digest: str, cache: Path, arch="amd64", role="worker")
             return _checked(root, doc, wanted)
         # Validate every Docker metadata path before selecting anything. The copy
         # pass verifies the pinned hashes of all assets, including excluded layers.
-        if wanted:
+        if wanted and role not in ("mixed", "witness"):
             bundle.check_workloads(source / "workloads.tar", arch)
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             stage = Path(tmp)

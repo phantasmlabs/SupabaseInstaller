@@ -1,0 +1,51 @@
+"""Package the standard first-host installer from an explicit, credential-free allowlist."""
+import argparse
+import gzip
+from pathlib import Path
+import sys
+import tarfile
+
+K3S = Path(__file__).resolve().parents[1]
+ROOT = K3S.parents[1]
+sys.path.insert(0, str(K3S))
+import aliyun_boot
+
+MODULES = """
+aliyun_auto aliyun_boot aliyun_console aliyun_delivery aliyun_ess_stack aliyun_inventory
+aliyun_ops aliyun_single aliyun_stack cluster_join compute_reads project_balance project_departure
+project_drain project_ha project_network project_node_guard project_retire project_scaling
+project_servers project_starter ssh_deploy standard_binding standard_cache standard_deploy
+standard_entry standard_gateway standard_havip standard_havip_service standard_images
+standard_host standard_manager_install standard_install standard_redis standard_vip v3_auth_gateway v3_auth_keys v3_dispatcher
+v3_function_logs v3_manager_backup v3_manager_settings v3_manager_snapshot v3_rotation
+""".split()
+TEMPLATES = """
+sbi-standard-manager.service install-starter-ha.py local-workers/settings.py sbi-project-servers.service sbi-project-guard.socket
+sbi-project-guard@.service sbi-starter-guard.conf.example sbi-starter-ha@.service sbi-mixed-capacity@.service
+""".split()
+
+
+def sources():
+    sources = set(aliyun_boot.sources()) | {ROOT / "internal/contracts/social-audit.sql"}
+    sources.update(K3S / (module + ".py") for module in MODULES)
+    sources.update(ROOT / "deploy" / name for name in TEMPLATES)
+    return sources
+
+
+def package(output):
+    with output.open("xb") as target, gzip.GzipFile(filename="", fileobj=target, mode="wb", mtime=0) as stream:
+        with tarfile.open(mode="w|", fileobj=stream) as archive:
+            for path in sorted(sources()):
+                if path.resolve(strict=True) != path or not path.is_file():
+                    raise ValueError("expected regular release inputs")
+                info = tarfile.TarInfo(str(path.relative_to(ROOT)))
+                info.size = path.stat().st_size
+                info.mode = 0o755 if path.suffix == ".sh" else 0o644
+                with path.open("rb") as source:
+                    archive.addfile(info, source)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    package(parser.parse_args().output)

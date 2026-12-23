@@ -114,7 +114,8 @@ class Integration(unittest.TestCase):
                 locked.return_value.__enter__.return_value.read.return_value=self.record
                 self.assertTrue(ha.start(self.args,None,nodes,dict(action="starterStart",uid="b")))
                 self.assertIsNone(start.call_args.args[3])
-                self.assertFalse(any("enable" in c.args[0] for c in service.call_args_list))
+                enabled=[c.args[0][-1] for c in service.call_args_list if "enable" in c.args[0]]
+                self.assertEqual(enabled,["sbi-mixed-capacity@"+self.args.project+".service"])
 
     def test_no_trust_or_wrong_uid(self):
         with patch.object(ha.cluster_join,"starter_hosts",return_value=[]):

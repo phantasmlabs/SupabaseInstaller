@@ -59,6 +59,7 @@ class Members(unittest.TestCase):
 
     def test_block_ordering_and_lock(self):
         pool = object.__new__(compute.Pool)
+        pool.cfg = {}  # Model a non-ESS pool, so the retirement interlock is exercised.
         pool.data = dict(shrinking="active",paused=True)
         with self.assertRaisesRegex(ValueError,"retirement"):
             pool.pause(False,0)

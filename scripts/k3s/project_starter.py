@@ -55,6 +55,8 @@ def status(args, call, nodes):
             return dict(out, message="The project HA controller or its state directory is unavailable.")
         if not (cluster_join.SERVER_TOKEN.parent/"db/etcd/member/snap/db").is_file():
             return dict(out, message="The existing K3s server must use embedded etcd.")
+    if not witness and (not peer or peer["role"] == "mixed"):
+        out["entry"] = preflight(args, r)
     if not peer:
         out["witnessFirst"] = not dynamic and len(hosts)==2
         out["available"] = (dynamic or out["witnessFirst"]) and out["phase"] != "degraded" and anchor["ready"]
@@ -123,9 +125,15 @@ def start(args,call,nodes,req):
                 require(record.get("pairedController",binding)==binding)
                 record["pairedController"]=binding
                 journal.write(record)
+    def capacity():
+        if peer["role"]=="mixed":
+            subprocess.run(["systemctl","enable","--now","sbi-mixed-capacity@"+args.project+".service"],
+                           check=True, timeout=60, stdout=subprocess.DEVNULL)
+
     if not witness:
         for attempt in range(30):
             if status(args,call,nodes)["synchronous"]:
+                capacity()
                 return True
             time.sleep(2)
         raise ValueError("No verified synchronous replica")
@@ -133,18 +141,36 @@ def start(args,call,nodes,req):
                    timeout=60, stdout=subprocess.DEVNULL)
     for attempt in range(45):
         if status(args,call,nodes)["automatic"]:
+            capacity()
             return True
         time.sleep(2)
     raise ValueError("No verified synchronous controller sample")
 
 
-def entry_binding(args, record):
+def preflight(args, record):
+    try:
+        import standard_gateway
+        host = entry_binding(args, record, preview=True)[0]
+        standard_gateway.verify_tls(host, *standard_gateway.certificate(host, args.operation))
+        return dict(phase="available", managed=True)
+    except (ValueError, RuntimeError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        return dict(phase="blocked", message="Check the project HTTPS binding and TLS certificate.")
+
+
+def entry_binding(args, record, *, preview=False):
     import json
     from urllib.parse import urlsplit
     import v3_auth_gateway
     _bound(args, record)
-    require(record["evolution"]["ha"]["identity"].get("starterRole") == "mixed")
-    binding = json.loads(v3_auth_gateway.BINDING.read_bytes())
+    if not preview:
+        require(record["evolution"]["ha"]["identity"].get("starterRole") == "mixed")
+    import standard_binding
+    source = standard_binding.path(args.operation)
+    try:
+        data = source.read_bytes()
+    except FileNotFoundError:
+        data = v3_auth_gateway.BINDING.read_bytes()
+    binding = json.loads(data)
     require((binding["name"], binding["namespace"], binding["operation"]) ==
             (args.project, args.namespace, args.operation))
     url = urlsplit(binding["api"])

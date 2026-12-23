@@ -21,6 +21,22 @@ class V3Takeover(unittest.TestCase):
                          paused="not paused",receive="0/200",replay="0/200")
         c.sample=Mock(side_effect=lambda name: dict(self.sample,started=c.s["armed"]["started"][name]))
 
+    def test_fast_poll_only_while_verified(self):
+        c=self.c
+        self.assertEqual(f.poll_interval(c,"watch","watch"),1)
+        self.assertEqual(f.poll_interval(c,"watch","fence"),0)
+        self.assertEqual(f.poll_interval(c,"returning","returning"),5)
+        c.s["armed"]=None
+        self.assertEqual(f.poll_interval(c,"watch","watch"),5)
+
+    def test_one_success_vetoes_overlapping_failure_probes(self):
+        c=self.c
+        c.sql=Mock(side_effect=[RuntimeError("offline"),"1"])
+        self.assertFalse(c.confirm_partition())
+        self.assertEqual(c.sql.call_count,2)
+        c.sample.assert_not_called()
+        c.transport.assert_not_called()
+
     def test_agent_binding_rejects_same_node_and_legacy_project(self):
         self.assertTrue(self.c.v3)
         self.assertEqual(self.c.roles,[])

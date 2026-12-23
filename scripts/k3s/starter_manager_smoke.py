@@ -12,7 +12,7 @@ import v3_smoke
 from compute import require
 
 
-def verify(call, args, journal, join, *, pause_witness=False):
+def verify(call, args, journal, join, *, pause_witness=False, observe=None):
     def sql(name, query):
         return core_pg.sql(call, name, "supabase_admin", query)
     b, w = args.replica_node
@@ -89,6 +89,8 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     lab.wait(lambda: sql(peer, "SELECT count(*) FROM starter_orders WHERE pg_is_in_recovery()") == "101")
     require(sql(peer,"SHOW shared_buffers")=="48MB" and sql(peer,"SHOW work_mem")=="1MB", "missing compact settings")
     traffic(101)
+    if observe:
+        observe("pair",call,args,live.read())
     sample("synchronous")
     print("two-node synchronous replication verified, adding witness", flush=True)
     join("witness")
@@ -135,6 +137,8 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     for role in ("rest","functions","realtime"):
         call("rollout","status","deployment/shop-"+role,"--timeout=120s")
     traffic(102)
+    if observe:
+        observe("promoted",call,args,live.read())
     sample("promoted")
     print("takeover, rejoin and 102 rows confirmed", round(time.monotonic()-started,1), flush=True)
 

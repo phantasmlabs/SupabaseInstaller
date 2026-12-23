@@ -30,6 +30,75 @@ def metrics(p, locations):
         return []
 
 
+def _record(nodes, pod, roles=None):
+    node = pod["spec"]["nodeName"]
+    status = pod.get("status", {})
+    if status.get("phase") in ("Succeeded", "Failed"):
+        return False
+    workloads = nodes.setdefault(node, {})
+    ready = any(c["type"] == "Ready" and c["status"] == "True" for c in status.get("conditions", []))
+    for container in status.get("containerStatuses", []):
+        key = container["name"]
+        if roles is not None and key not in roles:
+            continue
+        detail = workloads.setdefault(key, dict(role=key,running=0,ready=0))
+        running = "running" in container.get("state", {})
+        detail["running"] += int(running)
+        detail["ready"] += int(running and container.get("ready", False))
+    return ready
+
+
+def _candidate(pod, app, namespace, owner):
+    # Pod-only reader: follow both the original and subsequent standby generations.
+    # A promoted candidate can keep its old labels. Never infer write authority
+    # or synchronous replication from placement or a ready PgBouncer socket.
+    meta, spec = pod["metadata"], pod["spec"]
+    labels = meta.get("labels", {})
+    ref = labels.get("sbi-writer") or labels.get("sbi-standby")
+    if (not ref or not ref.startswith(app+"-pg-") or not meta["name"].startswith(ref+"-")
+            or meta["namespace"] != namespace or meta.get("deletionTimestamp") or not spec.get("nodeName")):
+        return False
+    volumes = spec.get("volumes", [])
+    return (any(v["name"] == "data" and v.get("hostPath", {}).get("path") ==
+                "/var/lib/sbi/elastic-pg/"+owner+"/"+ref for v in volumes)
+            and any(v.get("secret", {}).get("secretName") in (app+"-pg-keys",app+"-pg-stream") for v in volumes))
+
+
+DB_ROLES = ("postgres","pgbouncer","db-metrics")
+
+
+def live_workloads(call, args):
+    """Return only per-node counts from this project's owned deployments."""
+    items = json.loads(call("get","deployments,pods","-o","json",timeout=5))["items"]
+    allowed = {args.project+"-"+role:(role,) for role in ("auth","rest","storage","functions","realtime")}
+    allowed[args.project+"-studio"] = ("studio","meta")
+    allowed[args.project+"-pg"] = DB_ROLES
+    selectors = {}
+    nodes = {}
+    for obj in items:
+        meta = obj["metadata"]
+        if (meta["namespace"] != args.namespace or meta.get("deletionTimestamp") or obj["kind"] != "Deployment"
+                or meta.get("annotations",{}).get("supabase-manager.io/elastic-install") != args.operation):
+            continue
+        name = meta["name"]
+        selector = obj["spec"]["selector"].get("matchLabels",{})
+        if (name.startswith(args.project+"-pg-") and
+                name in (selector.get("sbi-writer"),selector.get("sbi-standby"))):
+            allowed[name] = DB_ROLES
+        if selector and name in allowed:
+            selectors[name] = selector
+    for obj in items:
+        meta = obj["metadata"]
+        if (obj["kind"] != "Pod" or meta["namespace"] != args.namespace or meta.get("deletionTimestamp")
+                or not obj["spec"].get("nodeName")):
+            continue
+        for name, selector in selectors.items():
+            if meta["name"].startswith(name+"-") and all(meta.get("labels",{}).get(k)==v for k,v in selector.items()):
+                _record(nodes, obj, allowed[name])
+                break
+    return nodes
+
+
 def snapshot(p):
     cfg = p.cfg
     if p.get("namespace/kube-system")["metadata"]["uid"] != cfg["cluster"]:
@@ -38,6 +107,7 @@ def snapshot(p):
     pods = p.get("pods")["items"]
     nodes, services, infra = {}, [], []
     primary = None
+    pool = "Pool unconfirmed"
     locations = {}
     for role in ("pg", "auth", "rest", "storage", "functions", "realtime", "studio"):
         if role == "studio" and "studio" not in cfg.get("runtimeServices", []):
@@ -59,32 +129,33 @@ def snapshot(p):
                 continue
             node = pod["spec"]["nodeName"]
             locations[m["name"]] = node
-            ready = any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"].get("conditions", []))
-            if ready:
+            if _record(nodes, pod):
                 instances.append(node)
-            workloads = nodes.setdefault(node, {})
-            for container in pod["status"].get("containerStatuses", []):
-                key = container["name"]
-                detail = workloads.setdefault(key, dict(role=key,running=0,ready=0))
-                detail["running"] += int("running" in container["state"])
-                detail["ready"] += int(container["ready"])
         if role == "pg":
             # Only the verified V3 single-primary layout uses this projection.
             if cfg.get("singlePrimary") and desired == len(instances) == 1:
                 primary = instances[0]
-            infra.append(dict(role="sql",instances=instances,desired=desired))
+            pools = [n for n in instances if nodes[n].get("pgbouncer",{}).get("ready")]
+            if primary in pools:
+                pool = "PgBouncer"
+            infra.append(dict(role="sql",instances=pools,desired=desired))
         elif role == "studio":
             for key in ("studio","meta"):
                 infra.append(dict(role=key,instances=instances,desired=desired))
         else:
             services.append(dict(role=role, desired=desired, ready=len(instances), managed=False, rps=None))
+    for pod in pods:
+        if pod["metadata"]["name"] not in locations and _candidate(pod,app,cfg["namespace"],p.id[7:]):
+            locations[pod["metadata"]["name"]] = pod["spec"]["nodeName"]
+            _record(nodes,pod,DB_ROLES)
+            primary = None  # Resolve primary and sync status via the live HA controller.
     rows = [dict(name=n,ready=any(c["ready"] for c in w.values()),control=n==cfg.get("controller"),
                  schedulable=any(k in w for k in ("rest","functions")),workloads=list(w.values()))
             for n,w in sorted(nodes.items())]
     return dict(runtime="k3s", cluster=cfg["cluster"], namespace=cfg["namespace"], application=app,
                 controller=cfg.get("controller",""), nodes=rows, metrics=metrics(p,locations), infrastructure=infra, services=services,
                 at=int(time.time()), signal="hold", reason="Observed Kubernetes workloads", events=[],
-                database=dict(primary=primary,replicas=[],pool="PgBouncer",phase="single") if primary else None)
+                database=dict(primary=primary,replicas=[],pool=pool,phase="single") if primary else None)
 
 
 def publish(p):

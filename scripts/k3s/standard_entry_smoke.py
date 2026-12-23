@@ -19,7 +19,7 @@ def drill(call,args,journal,join):
     exercise(call,args,journal,"all")
 
 
-def exercise(call,args,journal,action,*,workload=None):
+def exercise(call,args,journal,action,*,workload=None,deployer=None):
     if action=="control":
         import starter_controller_smoke
         return starter_controller_smoke.verify(call,args,journal)
@@ -93,7 +93,7 @@ def exercise(call,args,journal,action,*,workload=None):
             status=project_node_guard.handle(cfg,dict(action='starterStatus'))
             print('manager preflight',status,flush=True)
             assert status['entry']['phase'] in ('available','ready','degraded')
-            assert project_node_guard.handle(cfg,dict(action='entryDeploy',uid=layout['witness']['uid']))
+            assert deployer() if deployer else project_node_guard.handle(cfg,dict(action="entryDeploy",uid=layout["witness"]["uid"]))
             options_cache={}
             if cache:
                 import standard_redis

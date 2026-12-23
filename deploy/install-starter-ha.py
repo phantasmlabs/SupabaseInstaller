@@ -32,11 +32,13 @@ def settings(argv, addresses):
                          bundle=arg("bundle"),hosts=[],autoCIDRs=[str(subnet)])
 
 
-def install():
+def install(argv=None):
     if os.geteuid():
         raise PermissionError("Run as root")
-    pid = int(subprocess.check_output(["systemctl","show","sbi-project-servers","-p","MainPID","--value"]))
-    argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
+    standard = argv is not None
+    if argv is None:
+        pid = int(subprocess.check_output(["systemctl","show","sbi-project-servers","-p","MainPID","--value"]))
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode().split("\0")
     entry, = [Path(v) for v in argv if v.endswith("/project_servers.py")]
     base = entry.parent
     if (not re.fullmatch(r"/[a-zA-Z0-9_./-]+",str(base)) or entry.resolve()!=entry
@@ -57,12 +59,23 @@ def install():
     if state.resolve()!=state or state.stat().st_uid or state.stat().st_mode & 0o777 != 0o700:
         raise ValueError("Untrusted enrollment state")
     template = "sbi-starter-ha@.service"
+    access = (HERE/"sbi-starter-guard.conf.example").read_text().replace("PROJECT",project)
+    # The join executor never sees the Manager's credentials or other tenants' keys.
+    op = policy["operation"]
+    if standard:
+        access += (f"BindReadOnlyPaths=-/etc/sbi/manager/entries/{op}.json\n"
+                   f"BindReadOnlyPaths=-/etc/sbi/manager/tls/{op}\n")
     dropin = SYSTEM/"sbi-project-guard@.service.d"/"starter.conf"
     files = [(trust,json.dumps(policy)+"\n",0o600),
              (SYSTEM/template,(HERE/template).read_text().replace("/opt/sbi/scripts/k3s",str(base)),0o644),
-             (dropin,(HERE/"sbi-starter-guard.conf.example").read_text().replace("PROJECT",project),0o644)]
+             (dropin,access,0o644)]
+    capacity = "sbi-mixed-capacity@.service"
+    files.append((SYSTEM/capacity,(HERE/capacity).read_text().replace("/opt/sbi/scripts/k3s",str(base)),0o644))
     for path, body, mode in files:
         path.parent.mkdir(exist_ok=True)
+        if path.is_file() and not path.is_symlink() and path.stat().st_uid == 0 and (
+                path.stat().st_mode & 0o777 == mode and path.read_text() == body):
+            continue
         with tempfile.NamedTemporaryFile(dir=path.parent,mode="w",delete=False) as tmp:
             tmp.write(body)
             os.fchmod(tmp.fileno(),mode)

@@ -257,7 +257,7 @@ def package(args):
                                                    workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE}
     if getattr(args, "worker", False):
         import worker_bundle
-        require(images == worker_bundle.images(getattr(args,"role","worker")), "Unexpected worker images")
+        require(images == worker_bundle.select(getattr(args,"role","worker"), images), "Unexpected worker images")
     else:
         require(expected<={tag.removeprefix('docker.io/') for tag in images},'Incomplete offline V3 images')
     archive=args.state/'payload.tmp'

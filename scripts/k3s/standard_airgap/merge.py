@@ -1,13 +1,14 @@
 from pathlib import Path
 import tarfile,hashlib,json,io,re
 import sys
-import bundle,elastic_services as sv,elastic_pg as pg,workloads as wl,metrics,keda,v3_pool
-expected=set(sv.IMAGES.values())|{sv.SOCIAL_AUTH,pg.IMAGE,v3_pool.IMAGE,wl.REST_IMAGE,wl.FUNCTIONS_IMAGE,metrics.ENVOY,metrics.PROMETHEUS,*keda.IMAGES,'haproxy:3.0','nginx:alpine','redis:7.4-alpine','sbi/standard-cache:v1','sbi/standard-havip:v1'}
+import bundle,metrics,keda,standard_images
+all_options=dict(cachePublicTable=True,entryHaVip=True,entryVIP=True)
+expected=standard_images.required_images(all_options)|{metrics.ENVOY,metrics.PROMETHEUS,*keda.IMAGES}
 seen=set(); idx=[]; manifests=[]
 sources=sorted(Path('..').glob('*-amd64.tar'))+sorted(Path('images').glob('*.tar'))
 if '--entry' in sys.argv:
     sources=sorted(Path('..').glob('*-amd64.tar'))
-    expected={'haproxy:3.0','nginx:alpine','redis:7.4-alpine','sbi/standard-cache:v1','sbi/standard-havip:v1'}
+    expected=standard_images.entry_images(all_options,"mixed")
 archive_name='entry-amd64.tar' if '--entry' in sys.argv else 'workloads.tar'
 assert len(sources)==len(expected),(len(sources),len(expected))
 with tarfile.open(archive_name,'w:') as out:

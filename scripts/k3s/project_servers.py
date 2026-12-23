@@ -1,6 +1,7 @@
 """One local project per socket. No arbitrary kubectl or cloud command forwarding."""
 import argparse
 import fcntl
+import hmac
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from aliyun_console import private, read
 import project_scaling
 import project_departure
 import project_network
+import project_ha
 import cluster_join
 import ssh_deploy as ssh
 from ssh_deploy import require
@@ -89,12 +91,14 @@ class Console:
     def __init__(self, args):
         self.args = args
         self.lock = threading.RLock()
+        self.nonce = secrets.token_bytes(32)
+        self.ha_auth = b""
         self.binding = dict(cluster=args.cluster, namespace=args.namespace, project=args.project,
                             id="ha.k3s-"+args.operation)
         self.path = args.state/"join.json"
         self.scaling = project_scaling.Controller(self)
         self.record = read(self.path) if self.path.exists() else dict(phase="idle")
-        if self.record["phase"] == "planned" and self.record["plan"]["provider"] != "ssh":
+        if self.record["phase"] == "planned" and self.record.get("plan",{}).get("provider") != "ssh":
             self.save(dict(phase="idle"))
         if self.record["phase"] == "draining":
             self.save(dict(self.record,phase="failed",progress="",error="Withdrawal interrupted. Refresh and retry this worker."))
@@ -105,11 +109,13 @@ class Console:
         auto.save(self.path, record)
         self.record = record
 
-    def status(self, nodes):
+    def status(self, nodes, live=None):
         phase = self.record["phase"]
         result = dict(cluster=self.args.cluster, nodes=nodes, busy=phase in ("joining","draining"),
                       ssh=True, aliyun=False, phase=phase)
-        result["starter"] = starter(self.args)
+        result["starter"] = live or starter(self.args)
+        if "haStage" in self.record:
+            result.update(haStage=self.record["haStage"], progress=self.record.get("progress",""))
         for node in nodes:
             if node["name"] == result["starter"].get("primary"):
                 node["role"] = "primary"
@@ -120,28 +126,139 @@ class Console:
         if phase=="failed" and self.record.get("stopped"):
             result["resumeUID"] = self.record["node"]["uid"]
         if phase == "planned":
-            result["plan"] = self.record["plan"]
+            field = "haPlan" if "haPlan" in self.record else "plan"
+            result[field] = self.record[field]
             result["progress"] = self.record.get("progress","")
         if phase == "failed":
             result["error"] = self.record["error"]
         return result
 
-    def execute(self, record, key):
+    def credentials_tag(self, record, keys):
+        # A changed C key must fail before B joins. Keep even the comparison
+        # tag in memory only and expire pending combined plans on restart.
+        data = json.dumps([record,keys], sort_keys=True, separators=(",",":")).encode()
+        return hmac.digest(self.nonce, data, "sha256")
+
+    def ha_request(self, req, nodes, binding):
+        apply = req["action"] == "haApply"
+        require(set(req) == ({"action", "targets", "approval"} if apply else {"action", "targets"}))
+        require(isinstance(req["targets"], list) and len(req["targets"]) in (1, 2))
+        targets, keys = [], {}
+        for item in req["targets"]:
+            require(set(item) == {"role","host","port","user","fingerprint","privateKey"})
+            target = {k:v for k,v in item.items() if k != "privateKey"}
+            require(isinstance(item["privateKey"], str) and 64 < len(item["privateKey"]) < 32768)
+            targets.append(target)
+            keys[target["role"]] = item["privateKey"]
+        roles = [t["role"] for t in targets]
+        require(roles in (["mixed", "witness"], ["witness"]))
+        cluster_join._validate_hosts(self.args, targets)
+        live = starter(self.args)
+        project_ha.ready_for(roles, live)
+        if len(roles) == 1:
+            project_ha.check(any(n["name"] == live["standby"] and n["role"] == "mixed" and n["ready"]
+                                 for n in nodes), "Standard ingress needs a Ready mixed node.")
+        else:
+            placement(self.args)
+        members = sorted([n["ip"], n["name"], n["uid"]] for n in nodes)
+        if apply:
+            record = self.record
+            plan = record.get("haPlan", {})
+            require(record["phase"] == "planned" and plan and record["binding"] == binding
+                    and record["members"] == members and targets == plan["targets"]
+                    and time.time() < plan["expires"] and secrets.compare_digest(plan["approval"], req["approval"])
+                    and secrets.compare_digest(self.ha_auth, self.credentials_tag(record, keys)))
+            self.ha_auth = b""
+            self.ha_snapshot = (nodes, live)
+            self.save(dict(phase="joining", haStage=roles[0], progress="Checking Elastic HA deployment."))
+            threading.Thread(target=self.execute_ha, args=(record,keys), daemon=True).start()
+            return self.status(nodes, live)
+        steps, notices = {}, []
+        peers = list(nodes)
+        for target in targets:
+            role = target["role"]
+            report = {"networkPreview": True} if project_network.configured() else {}
+            name = cluster_join.preview(self.args, target, keys[role], report=report,
+                                        future_witness=role=="witness" and "mixed" in roles)
+            project_ha.check(all(n["name"] != name for n in peers), "Use distinct node hostnames.")
+            network = project_network.plan(peers, target)
+            notice = project_network.notice(network, target, report)
+            if notice:
+                notices.append(role.title()+": "+notice[:116])
+            steps[role] = dict(target=target, hostname=name, network=network, upgradePair=True)
+            peers.append(dict(name=name, ip=target["host"], control=True, uid="pending-mixed"))
+        plan = dict(targets=targets, approval=secrets.token_hex(32), expires=int(time.time())+900)
+        self.save(dict(phase="planned", haPlan=plan, binding=binding, steps=steps, members=members,
+                       progress=" ".join(notices)))
+        self.ha_auth = self.credentials_tag(self.record, keys)
+        return self.status(nodes, live)
+
+    def execute_ha(self, record, keys):
         args = self.args
+        members = record["members"]
+        steps = record["steps"]
+        def progress(stage, message):
+            with self.lock:
+                self.save(dict(phase="joining", haStage=stage, progress=message))
+
+        def join(role):
+            step = steps[role]
+            target, key = step["target"], keys.pop(role)
+            nodes = cluster_join.status(args)
+            require(sorted([n["ip"], n["name"], n["uid"]] for n in nodes) == sorted(members))
+            check_role(args, target)
+            snapshot = (nodes, starter(args))
+            with self.lock:
+                self.ha_snapshot = snapshot
+            # Fresh, role-specific tickets bind the actual voter UIDs. The
+            # preliminary C check before B joined cannot authorize admission.
+            report = {"networkPreview": True} if step["network"] else {}
+            require(cluster_join.preview(args, target, key, report=report) == step["hostname"])
+            network = step["network"]
+            if network:
+                network = dict(network, peers=sorted(n[2] for n in members))
+                project_network.notice(network, target, report)
+            node = self.join_one(dict(step, network=network), key)
+            project_ha.check(not node.get("placementFailed"), "Application rollout failed. Check service endpoints.")
+            require(node["name"] == step["hostname"] and node["ip"] == target["host"])
+            members.append([node["ip"],node["name"],node["uid"]])
+            return node
+
         try:
-            if record.get("network"):
-                target = record["target"]
-                cluster_join._check(args, target, record["hostname"])
-                with ssh.connect(target, key, args.runtime) as run:
-                    require(ssh.preflight(run, worker=True, role=target.get("role", "worker")) == record["hostname"])
-                project_network.apply(record["network"], cluster_join.status(args), target)
-            result = cluster_join.join(args, record["target"], key, record["hostname"])
-            role = record["target"].get("role")
-            if role in ("mixed","standby") or (role=="witness" and record.get("upgradePair")):
-                try:
-                    require(cluster_join._guard(args,"starterStart",uid=result["uid"]) is True)
-                except (ValueError,KeyError,OSError) as exc:
-                    raise ssh.CheckFailure("Server joined. HA evolution or controller startup was not confirmed. Check the project journal before retrying.") from exc
+            result = project_ha.deploy([t["role"] for t in record["haPlan"]["targets"]], join,
+                                       lambda: starter(args),
+                                       lambda uid: cluster_join._guard(args,"entryDeploy",uid=uid), progress)
+            updated = dict(self.record, phase="joined", node=result)
+        except Exception as exc:
+            print("Elastic HA stopped:",type(exc).__name__,flush=True)
+            updated = dict(phase="failed", haStage=self.record["haStage"],
+                           error=str(exc) if isinstance(exc,ssh.CheckFailure) else
+                           "Deployment stopped. Check cluster membership and the project journal before retrying.")
+        finally:
+            keys.clear()
+        with self.lock:
+            self.save(updated)
+
+    def join_one(self, record, key):
+        args = self.args
+        if record.get("network"):
+            target = record["target"]
+            cluster_join._check(args, target, record["hostname"])
+            with ssh.connect(target, key, args.runtime) as run:
+                require(ssh.preflight(run, worker=True, role=target.get("role", "worker")) == record["hostname"])
+            project_network.apply(record["network"], cluster_join.status(args), target)
+        result = cluster_join.join(args, record["target"], key, record["hostname"])
+        role = record["target"].get("role")
+        if role in ("mixed","standby") or (role=="witness" and record.get("upgradePair")):
+            try:
+                require(cluster_join._guard(args,"starterStart",uid=result["uid"]) is True)
+            except (ValueError,KeyError,OSError) as exc:
+                raise ssh.CheckFailure("Server joined. HA evolution or controller startup was not confirmed. Check the project journal before retrying.") from exc
+        return result
+
+    def execute(self, record, key):
+        try:
+            result = self.join_one(record, key)
             if result.pop("placementFailed", False):
                 updated = dict(phase="failed", node=result, error="Worker joined but application rollout failed. Check service endpoints.")
             else:
@@ -156,6 +273,10 @@ class Console:
         req = message.pop("request")
         require(message == self.binding)
         args = self.args
+        with self.lock:
+            if self.record["phase"] == "joining" and "haStage" in self.record:
+                require(req == {"action":"status"})
+                return self.status(*self.ha_snapshot)
         nodes = cluster_join.status(args)
         action = req["action"]
         with self.lock:
@@ -203,6 +324,8 @@ class Console:
                 raise ssh.CheckFailure("The Manager host cannot verify its offline installer. Check the release files and project service permissions.") from exc
             binding = dict(self.binding, namespaceUID=args.namespace_uid, server=args.server,
                            digest=args.digest, release=release)
+            if action in ("haPlan", "haApply"):
+                return self.ha_request(req, nodes, binding)
             key = req.get("privateKey")
             if action == "plan":
                 provider = req["provider"]
@@ -232,7 +355,7 @@ class Console:
                 self.save(dict(record,plan=dict(quote,provider=provider)))
             else:
                 record = self.record
-                require(action=="apply" and record["phase"]=="planned" and binding==record["binding"])
+                require(action=="apply" and record["phase"]=="planned" and binding==record["binding"] and "plan" in record)
                 plan = record["plan"]
                 require(time.time()<plan["expires"] and secrets.compare_digest(req["approval"],plan["approval"]))
                 require(plan["provider"]=="ssh" and set(req)=={"action","approval","privateKey"} and key)
@@ -248,8 +371,8 @@ class Handler(socketserver.StreamRequestHandler):
     timeout = 5
     def handle(self):
         try:
-            line = self.rfile.readline(65537)
-            require(line.endswith(b'\n') and len(line)<=65536)
+            line = self.rfile.readline(131073)
+            require(line.endswith(b'\n') and len(line)<=131072)
             reply = self.server.console.request(json.loads(line))
         except Exception as exc:
             print("Project preflight stopped:", type(exc).__name__, flush=True)

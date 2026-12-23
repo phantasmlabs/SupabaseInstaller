@@ -56,6 +56,23 @@ class AgentBundle(unittest.TestCase):
         self.assertEqual(args[1],bundle.transfer(self.source / "manifest.json"))
         self.assertLess((dest / "workloads.tar").stat().st_size,(self.source / "workloads.tar").stat().st_size)
 
+    def test_legacy_mixed_retains_available_takeover_images(self):
+        import elastic_services
+        extra = {elastic_services.SOCIAL_AUTH,elastic_services.IMAGES["realtime"]}
+        tags = worker.images("mixed") | extra
+        self.assertEqual(worker.select("mixed",tags),tags)
+        self.assertEqual(worker.select("worker",tags),worker.TAGS)
+
+    def test_standard_roles_only_receive_their_own_images(self):
+        from standard_images import required_images
+        config = dict(entryVIP=True, entryHaVip=True, cachePublicTable=True)
+        self.images[-1]["RepoTags"] = sorted(required_images(config) - worker.TAGS)
+        args = self.release()
+        for role in ("mixed", "witness", "worker"):
+            dest, _ = worker.prepare(*args, role=role)
+            expected = worker.TAGS if role == "worker" else required_images(config, role)
+            self.assertEqual(bundle.check_workloads(dest / "workloads.tar", "amd64"), expected)
+
     def test_role_bundles_separate_data_and_witness(self):
         self.images[-1]['RepoTags']=sorted(worker.images('standby'))
         args=self.release()

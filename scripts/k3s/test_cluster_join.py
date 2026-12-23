@@ -227,6 +227,11 @@ class JoinTest(unittest.TestCase):
             with self.assertRaisesRegex(join.ssh.CheckFailure,"data server"):
                 join.starter_request(args,dict(req,target=dict(target,role="witness")),nodes)
             self.remote.assert_not_called()
+            future = dict(req,target=dict(target,role="witness"),futureWitness=True)
+            self.assertEqual(join.starter_request(args,future,nodes)["hostname"],'worker')
+            self.assertFalse((state/'preview.json').exists())
+            with self.assertRaises(ValueError):
+                join.starter_request(args,dict(future,action="starterJoin",hostname="worker"),nodes)
             self.assertEqual(join.starter_request(args,req,nodes)["hostname"],'worker')
             self.assertFalse((state/'hosts.json').exists())
             self.assertNotIn(req["key"],(state/'preview.json').read_text())

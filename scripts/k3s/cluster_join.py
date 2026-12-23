@@ -118,7 +118,11 @@ def starter_request(args, req, nodes):
     require(req['action'] in ('starterPreview','starterJoin'))
     apply = req['action']=='starterJoin'
     pending = not apply and req.get("networkPreview") is True
-    require(set(req)==({"networkPreview"} if pending else set()) | {'action','target','key','digest'} | ({'hostname'} if apply else set()))
+    # A combined plan may check C before B exists. Never issue an admission
+    # ticket for that probe, or permit its flag on starterJoin.
+    future = not apply and req.get("futureWitness") is True
+    require(not future or req["target"]["role"] == "witness")
+    require(set(req)==({"futureWitness"} if future else set()) | ({"networkPreview"} if pending else set()) | {'action','target','key','digest'} | ({'hostname'} if apply else set()))
     target = req['target']
     _authorized(args,config,target,req["digest"])
     _topology(nodes,target)
@@ -137,7 +141,7 @@ def starter_request(args, req, nodes):
         local.digest = config['digest']
         call, live, identity = _cluster(local)
         _topology(live,target)
-        if config.get("autoCIDRs") and target["role"]=="witness":
+        if config.get("autoCIDRs") and target["role"]=="witness" and not future:
             # The privileged socket must enforce the same order as Manager.
             import project_starter
             if not any(n.get("role") in ("mixed","standby") for n in live):
@@ -157,7 +161,7 @@ def starter_request(args, req, nodes):
         if not apply:
             report = {"networkPreview": True} if pending else {}
             name = preview(local,target,req['key'],report=report)
-            if dynamic:
+            if dynamic and not future:
                 _save_trust("preview.json",dict(binding=binding,hostname=name,expires=time.time()+900))
             return dict(hostname=name,report=report)
         if dynamic:
@@ -290,7 +294,8 @@ def forget_released(call, args, req, *, expected=None):
 def status(args):
     _, nodes, _ = _cluster(args)
     return [dict(role=n.get('role',''), name=n['name'], uid=n['uid'], drainable=n.get('drainable',False), removable=n.get("removable",False), ip=n['ip'] or '', ready=n['ready'], control=n['control'],
-                 schedulable=n['schedulable'] and n['ready']) for n in nodes]
+                 schedulable=n['schedulable'] and n['ready'],
+                 **({"workloads":n["workloads"]} if "workloads" in n else {})) for n in nodes]
 
 
 def _check(args, target, hostname=None):
@@ -355,11 +360,13 @@ def _check_network(run, args, target, report=None):
             raise ssh.CheckFailure(message)
 
 
-def preview(args, target, key, *, prepared=None, report=None):
+def preview(args, target, key, *, prepared=None, report=None, future_witness=False):
     _check(args, target)
     role = target.get('role','worker')
     if role!='worker' and getattr(args,'guard_socket',None):
         options = {"networkPreview": True} if report and report.get("networkPreview") else {}
+        if future_witness:
+            options["futureWitness"] = True
         reply = _starter_rpc(args,'starterPreview',target,key,**options)
         if report is not None:
             report.update(reply['report'])

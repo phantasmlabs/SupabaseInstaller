@@ -164,7 +164,7 @@ stage_bundle() {
 # A receipt precedes the first unlink so a power loss midway is recoverable.
 worker_images() {
   timeout 15 env -i PATH="$PATH" HOME=/root "$binary" ctr --namespace k8s.io images check |
-    awk '$4 == "complete" {sub(/^docker[.]io\//, "", $1); print $1}'
+    awk '$4 == "complete" {sub(/^docker[.]io\//, "", $1); sub(/^library\//, "", $1); print $1}'
 }
 
 worker_payload() {
@@ -195,8 +195,8 @@ if mode == 'retry':
     print(doc['version'])
     sys.exit(0)
 require((state/'ready').is_file(), 'Worker is not ready')
-present = {tag.removeprefix('docker.io/') for tag in (temp/'worker-images').read_text().splitlines()}
-required = {tag.removeprefix('docker.io/') for tag in check_workloads(copies['workloads.tar'], doc['arch'])} if 'workloads.tar' in copies else set()
+present = {tag.removeprefix('docker.io/').removeprefix('library/') for tag in (temp/'worker-images').read_text().splitlines()}
+required = {tag.removeprefix('docker.io/').removeprefix('library/') for tag in check_workloads(copies['workloads.tar'], doc['arch'])} if 'workloads.tar' in copies else set()
 require(required <= present and any(tag.startswith('rancher/mirrored-pause:') for tag in present),
         'Waiting for imported worker images; offline files retained')
 receipt = state/'cleanup-started'
@@ -234,7 +234,7 @@ doc = json.loads(Path(sys.argv[3]).read_bytes())
 if 'workloads.tar' not in doc['files']:
     sys.exit(0)
 for tag in check_workloads(Path(sys.argv[2]), doc['arch']):
-    print(tag.removeprefix('docker.io/'))
+    print(tag.removeprefix('docker.io/').removeprefix('library/'))
 TAGS
   for ((attempt=0;attempt<30;attempt++)); do
     if worker_images >"$tmp/worker-images" &&
