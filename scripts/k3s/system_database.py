@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sys
 
-FILES = {'migrate':'shared-036.psql','schedule':'shared-clock.psql','health':'shared-health.sql'}
+FILES = {'migrate':'shared-039.psql','schedule':'shared-clock.psql','health':'shared-health.sql'}
 
 
 def render(action, raw, checksum, system_id, database, apply=False, require_recovery=False):
