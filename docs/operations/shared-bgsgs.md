@@ -6,7 +6,7 @@
 
 BGSGS 使用专用的 game_services、bgsgs_install 和 bgsgs_* 角色，不能在同一数据库安装两套相同命名的服务。平台在所有可晋升节点提供 pg_cron、逻辑复制和足够的后台进程。确认 cron.database_name 指向目标库，extensions 下有 pgcrypto，已有 Auth、Storage 私有桶、Realtime 表及 RLS。先用隔离副本验证现有业务。脚本不会修改共享数据库参数、自动重启服务或安装扩展。
 
-从受审构建取得 shared-039.psql、shared-clock.psql、shared-health.sql 和各自的独立可信 SHA-256。使用独立直连写库的 supabase_admin 会话。PSQL_SERVICE 为管理员预先核实的 libpq service，不要经事务池执行迁移。下面的示例默认事务回滚。预演仍会申请锁，须安排维护窗口。
+从受审构建取得 shared-040.psql、shared-clock.psql、shared-health.sql 和各自的独立可信 SHA-256。使用独立直连写库的 supabase_admin 会话。PSQL_SERVICE 为管理员预先核实的 libpq service，不要经事务池执行迁移。下面的示例默认事务回滚。预演仍会申请锁，须安排维护窗口。
 
 ```bash
 set -euo pipefail
