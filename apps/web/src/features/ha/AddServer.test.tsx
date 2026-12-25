@@ -231,7 +231,9 @@ it.each([
 it('shows verified replication and keeps protected members out of worker drain', async () => {
   const { client } = mount()
   await screen.findByText(/10.0.0.11/)
-  client.setQueryData(['project-servers',project], {cluster:'east',ssh:true,starter:{
+  const now=Math.floor(Date.now()/1000)
+  client.setQueryData(['project-servers',project], {cluster:'east',ssh:true,
+    health:{at:now,quorum:'ready',voters:3,controller:'recorded',holder:'a',term:1,heartbeat:now,writer:'a',sync:1,expected:1},starter:{
     phase:'protected',primary:'a',standby:'b',witness:'w',synchronous:true,automatic:true,available:true,
   },nodes:[
     {name:'a',role:'primary',ip:'10.0.0.11',ready:true},

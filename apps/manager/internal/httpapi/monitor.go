@@ -41,7 +41,15 @@ func sampleHealth(ctx context.Context, o RouterOptions) (*clusterHealth, error) 
 		json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&s) != nil || s.Cluster != b["cluster"] || s.Nodes == nil || s.Busy || s.Error != "" || s.Health == nil || !s.validHealth() {
 		return nil, errSample
 	}
-	s.Health.Alerts = s.Health.alarms(time.Now().Unix())
+	p, e := policy(ctx, o.ClusterAudit, b["id"])
+	if e != nil {
+		return nil, errSample
+	}
+	if obs, ok := ctx.Value(eventKey{}).(*observation); ok {
+		obs.policy = &p
+	}
+	p.markMissing(s.Health)
+	s.Health.Alerts = s.Health.alarmsWith(time.Now().Unix(), *p.Limits)
 	if _, monitoring := ctx.Value(eventKey{}).(*observation); !monitoring && businessAlerts(ctx, o.ClusterAudit, b["id"], s.Health) != nil {
 		return nil, errSample
 	}
@@ -56,8 +64,9 @@ type monitor struct {
 }
 
 func NewMonitor(o RouterOptions, endpoint, key string) (func(context.Context), error) {
+	managed := endpoint == "" && key == ""
 	u, e := url.Parse(endpoint)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(key) < 32 || o.Projects.AuthAdmin == nil || o.ClusterAudit == nil || (o.ClusterSocketDir != "" && !filepath.IsAbs(o.ClusterSocketDir)) || !filepath.IsAbs(o.ProjectServersSocket) {
+	if managed && (o.HACipher == nil || o.ClusterNotifications) || !managed && (e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(key) < 32) || o.Projects.AuthAdmin == nil || o.ClusterAudit == nil || (o.ClusterSocketDir != "" && !filepath.IsAbs(o.ClusterSocketDir)) || !filepath.IsAbs(o.ProjectServersSocket) {
 		return nil, errSample
 	}
 	b := o.Projects.AuthAdmin.K3sProject()
@@ -65,13 +74,20 @@ func NewMonitor(o RouterOptions, endpoint, key string) (func(context.Context), e
 		return nil, errSample
 	}
 	o.Auth.k3sSocial = b
+	o.ClusterNotifications = !managed
+	if _, _, err := delivery(context.Background(), o); err != nil {
+		return nil, err
+	}
 	m := monitor{o, endpoint, []byte(key), &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if managed {
+		m.client.Transport = &http.Transport{DialContext: deliveryDial, DisableKeepAlives: true, TLSHandshakeTimeout: 4 * time.Second, MaxResponseHeaderBytes: 16384}
+	}
 	return m.run, nil
 }
 func (m monitor) poll(ctx context.Context) {
 	o := m.opts
 	b := o.Auth.k3sSocial
-	ctx = context.WithValue(ctx, eventKey{}, &observation{notify: true, db: o.ClusterAudit, project: b["id"]})
+	ctx = context.WithValue(ctx, eventKey{}, &observation{notify: true, managedDelivery: m.endpoint == "", db: o.ClusterAudit, project: b["id"]})
 	record := func(source string, codes []string) {
 		if alarms(ctx, source, time.Now().Unix(), codes) != nil {
 			slog.Error("cluster alert persistence failed", "source", source)
@@ -92,7 +108,11 @@ func (m monitor) poll(ctx context.Context) {
 		return
 	}
 	record("recovery.probe", nil)
-	record("recovery", backupAlerts(result.Jobs, result.Drill, time.Now()))
+	limits, e := sampleLimits(ctx)
+	if e != nil {
+		return
+	}
+	record("recovery", backupAlertsWith(result.Jobs, result.Drill, time.Now(), limits))
 }
 func (m monitor) deliver(ctx context.Context) error {
 	db := m.opts.ClusterAudit.DB()
@@ -112,24 +132,7 @@ func (m monitor) deliver(ctx context.Context) error {
 			return nil
 		}
 
-		data, _ := json.Marshal(struct {
-			Project string     `json:"project"`
-			Event   auditEvent `json:"event"`
-		}{id, event})
-		req, err := http.NewRequestWithContext(ctx, "POST", m.endpoint, bytes.NewReader(data))
-		if err != nil {
-			return errSample
-		}
-		mac := hmac.New(sha256.New, m.key)
-		mac.Write(data)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-SBI-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		req.Header.Set("Idempotency-Key", event.ID)
-		res, e := m.client.Do(req)
-		if res != nil {
-			res.Body.Close()
-		}
-		if e != nil || res.StatusCode < 200 || res.StatusCode >= 300 {
+		if m.post(ctx, event) != nil {
 			_, err = db.ExecContext(ctx, "UPDATE alert_outbox SET attempts=attempts+1,due=? WHERE event=?", time.Now().Unix()+int64(min(900, 30<<min(attempts, 5))), event.ID)
 			if err != nil {
 				return err
@@ -142,13 +145,87 @@ func (m monitor) deliver(ctx context.Context) error {
 	}
 	return nil
 }
+func (m monitor) post(ctx context.Context, event auditEvent) error {
+	if m.endpoint == "" {
+		status, d, e := delivery(ctx, m.opts)
+		if e != nil || !status.Configured {
+			return errSample
+		}
+		if event.Action == "manager.heartbeat" && !status.Heartbeat {
+			return nil
+		}
+		m.endpoint = d.Endpoint
+		m.key = []byte(d.Key)
+		defer clear(m.key)
+	}
+	data, _ := json.Marshal(struct {
+		Project string     `json:"project"`
+		Event   auditEvent `json:"event"`
+	}{m.opts.Auth.k3sSocial["id"], event})
+	req, err := http.NewRequestWithContext(ctx, "POST", m.endpoint, bytes.NewReader(data))
+	if err != nil {
+		return errSample
+	}
+	mac := hmac.New(sha256.New, m.key)
+	mac.Write(data)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-SBI-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("Idempotency-Key", event.ID)
+	res, e := m.client.Do(req)
+	if res != nil {
+		res.Body.Close()
+	}
+	if e != nil || res.StatusCode < 200 || res.StatusCode >= 300 {
+		return errSample
+	}
+	return nil
+}
+
+// A heartbeat has a short validity window. Never queue or replay a missed
+// heartbeat after a restart, and never hold up the incident outbox.
+func (m monitor) heartbeat(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		event := auditEvent{ID: eventID(), Actor: "monitor", Action: "manager.heartbeat", At: time.Now().Unix(), Outcome: "alive"}
+		if m.enabled(ctx, true) && m.post(ctx, event) != nil && ctx.Err() == nil {
+			slog.Warn("manager heartbeat unavailable")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (m monitor) enabled(ctx context.Context, heartbeat bool) bool {
+	if m.endpoint != "" {
+		return m.opts.Projects.AuthAdmin == nil || m.opts.Projects.AuthAdmin.BoundProject(ctx, m.opts.Auth.k3sSocial["id"])
+	}
+	status, _, e := delivery(ctx, m.opts)
+	if e != nil {
+		if ctx.Err() == nil {
+			slog.Error("cluster notification binding or credentials invalid")
+		}
+		return false
+	}
+	return status.Configured && (!heartbeat || status.Heartbeat)
+}
 func (m monitor) run(ctx context.Context) {
+	if m.opts.AlertHeartbeat || m.endpoint == "" {
+		done := make(chan struct{})
+		go func() { defer close(done); m.heartbeat(ctx) }()
+		defer func() { <-done }()
+	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		m.poll(ctx)
-		if m.deliver(ctx) != nil {
-			slog.Warn("cluster webhook pending retry")
+		if m.enabled(ctx, false) {
+			m.poll(ctx)
+			if m.deliver(ctx) != nil {
+				slog.Warn("cluster webhook pending retry")
+			}
 		}
 		select {
 		case <-ctx.Done():

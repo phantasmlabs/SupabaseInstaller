@@ -35,6 +35,9 @@ def probe(args, root, now, out=None):
     if not path.exists():
         return "unknown"
     value = cluster_join._root_json(path)
+    expiry = value.pop("certificateExpires",None)
+    require(expiry is None or type(expiry) is int and value["at"] < expiry <= value["at"]+86400*3650,
+            "invalid probe certificate")
     host = project_starter.entry_binding(args,root,preview=True)[0]
     require(value == dict(identity=v3_recovery.bind(root),host=host,at=value["at"],ok=value["ok"])
             and type(value["ok"]) is bool and type(value["at"]) is int and value["at"] <= now+2,
@@ -43,6 +46,8 @@ def probe(args, root, now, out=None):
         out["externalAt"] = value["at"]
     if now-value["at"] > 60:
         return "stale"
+    if expiry is not None and out is not None:
+        out["externalCertificateDays"] = (expiry-now)//86400
     return "ready" if value["ok"] else "failed"
 
 
@@ -254,16 +259,76 @@ def resources(call, record):
             signals[key]=round(max(values) if key in ("restLatencyMs","gatewayErrors") else sum(values),3)
     except (ValueError,KeyError,RuntimeError,TypeError,OSError):
         signals={}
-    else:
-        import business_signals
-        business_signals.collect(call,name,ns,deployments,grouped,signals,advertised)
-    return dict(workloads=rows,signals=signals,metricsMissing=any(
-        obj["kind"]=="HorizontalPodAutoscaler" and obj["spec"]["scaleTargetRef"]["name"] in deployments
-        and (not any(c["type"]=="ScalingActive" and c["status"]=="True" for c in obj.get("status",{}).get("conditions",[]))
-             or any(k["type"]=="Pods" and key not in signals
-                    for k in obj["spec"]["metrics"] for metric,key in capacity.BUSINESS.values()
-                    if k.get("pods",{}).get("metric",{}).get("name")==metric))
-        for obj in items))
+    import business_signals
+    writer=record.get("database",{}).get("failover",{}).get("primary",name+"-pg")
+    business_signals.collect(call,name,ns,deployments,grouped,signals,advertised,writer)
+    missing=False
+    legacy=False
+    for obj in items:
+        if obj["kind"]!="HorizontalPodAutoscaler":
+            continue
+        target=obj["spec"]["scaleTargetRef"]["name"]
+        if target not in deployments:
+            continue
+        if not any(c["type"]=="ScalingActive" and c["status"]=="True" for c in obj.get("status",{}).get("conditions",[])):
+            missing=True
+        role=target.removeprefix(name+"-")
+        if role not in capacity.BUSINESS:
+            continue
+        try:
+            cpu,demand,combined=capacity.metric_policy(role,obj["spec"]["metrics"])
+            if demand is None:
+                continue
+            legacy|=not combined
+            if capacity.BUSINESS[role][1] not in signals:
+                missing=True
+            elif combined:
+                metric=capacity.pressure_metric(role,cpu,demand)["pods"]["metric"]
+                values=capacity.business_samples(call,ns,name,role,grouped[target],metric["name"],
+                                                 selector_labels=metric["selector"]["matchLabels"])
+                missing|=len(set(values))!=1
+        except (ValueError,KeyError,RuntimeError,TypeError,IndexError,OSError):
+            missing=True
+    result=dict(workloads=rows,signals=signals,metricsMissing=missing,legacyMetrics=legacy)
+    ref=name+"-realtime"
+    if ref in deployments or record.get("realtimePair"):
+        import realtime_pair
+        try:
+            result["realtime"]=realtime_pair.observation(call,record,deployments[ref],grouped[ref],
+                                                          services[ref],endpoints.get(ref,set()))
+        except (ValueError,KeyError,RuntimeError,TypeError,IndexError,OSError):
+            result["realtime"]=dict(phase="unverified")
+    return result
+
+
+def node_disks(call):
+    from datetime import datetime, timezone
+    from concurrent.futures import ThreadPoolExecutor
+    def inventory():
+        return {n["name"]:n["uid"] for n,_ in compute_nodes._inventory(call)}
+    pins=inventory()
+    require(pins and all(uid and re.fullmatch("[a-z0-9][a-z0-9.-]{0,252}", n)
+                         for n,uid in pins.items()),"invalid disk inventory")
+    def read(name):
+        try:
+            obj=json.loads(call("get","--raw=/api/v1/nodes/"+name+"/proxy/stats/summary",timeout=3))["node"]
+        except (ValueError,KeyError,TypeError,RuntimeError,OSError):
+            return name,None
+        require(obj["nodeName"]==name,"foreign disk sample")
+        fs=obj.get("fs") or {}
+        try:
+            stamp=datetime.fromisoformat(fs["time"].replace("Z","+00:00"))
+            age=(datetime.now(timezone.utc)-stamp).total_seconds()
+            free,total=fs["availableBytes"],fs["capacityBytes"]
+            if -5<=age<=60 and type(free) is int and type(total) is int and 0<=free<=total and total:
+                return name,round(100*free/total,1)
+        except (KeyError,TypeError,ValueError,AttributeError):
+            pass
+        return name,None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        result=dict(pool.map(read,sorted(pins)))
+    require(inventory()==pins,"disk inventory changed")
+    return result
 
 
 def telemetry(call,root):
@@ -271,6 +336,7 @@ def telemetry(call,root):
     import v3_pool
     record=root.get("evolution",{}).get("ha") or root
     result=resources(call,record)
+    result["nodeDisks"]=node_disks(call)
     # Only the managed gateway's public certificate is sampled.
     import standard_gateway,ssl,subprocess
     chain=standard_gateway.TLS_ROOT/root["operation"]/"fullchain.pem"

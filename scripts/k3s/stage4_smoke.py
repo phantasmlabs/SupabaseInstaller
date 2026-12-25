@@ -1,5 +1,7 @@
 """Disposable V3 lab only. Exercise the bound settings path and HTTPS candidates."""
 import json
+from contextlib import ExitStack
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -71,10 +73,14 @@ def setup(call,args,journal):
     import core_pg
     import subprocess
     import standard_gateway as gateway
+    import standard_cache as cache
     root = journal.read()
     addresses = gateway.upstreams(call,root)
     keys = gateway.legacy_keys(call,root)
     session = core_apps_smoke.verify(call,"shop-storage",None)
+    core_pg.sql(call,"shop-pg","supabase_admin","""CREATE TABLE public.stage4_catalog(id integer PRIMARY KEY);
+    GRANT SELECT ON public.stage4_catalog TO anon,authenticated,service_role;
+    INSERT INTO public.stage4_catalog VALUES (1);"""+cache.sql(root,"stage4_catalog"))
     core_pg.sql(call,"shop-pg","supabase_admin","""CREATE TABLE edge_orders(id int primary key,customer uuid);
     ALTER TABLE edge_orders ENABLE ROW LEVEL SECURITY;
     GRANT SELECT ON edge_orders TO anon,authenticated;
@@ -137,6 +143,8 @@ def gate(call,args,journal,seed):
     import time
     import standard_gateway as gateway
     import standard_envoy as envoy
+    import stage4_cache_smoke
+    import core_pg
     addresses,keys,opaque,session = seed
     addresses = dict(addresses,**{"system-bgsgs":"127.0.0.1:9000"})
     def docker(*args,data=None):
@@ -145,20 +153,43 @@ def gate(call,args,journal,seed):
             raise RuntimeError(result.stdout[:150] if data else result.stderr[:200])
         return result.stdout.decode().strip()
     net = "container:"+args.application_node
-    with tempfile.TemporaryDirectory() as directory:
+    with ExitStack() as stack:
+        directory=stack.enter_context(tempfile.TemporaryDirectory())
         path = Path(directory).resolve()
+        # Only an isolated wire-contract fixture. No BGSGS production code,
+        # credentials, external dispatch or public ingress.
+        system = """const ids=new Map()
+        require('node:http').createServer(async(req,res)=>{
+          const h=req.headers
+          if(req.method!=='POST'||req.url!=='/bgsgs/v1/order'||h['x-bgsgs-clock']||
+             h['x-bgsgs-token']!=='fixture'||h['x-bgsgs-agent']!=='lab'||
+             h['x-forwarded-host']!=='shop.test'||h['x-forwarded-proto']!=='https'||
+             !h.apikey||h.authorization!=='Bearer '+h.apikey){res.writeHead(400);res.end();return}
+          let data=''
+          for await(const chunk of req)data+=chunk
+          const {id}=JSON.parse(data)
+          ids.set(id,(ids.get(id)||0)+1)
+          res.end(JSON.stringify({id,calls:ids.get(id)}))
+        }).listen(9000,'127.0.0.1')"""
+        endpoint = docker("run","--pull=never","-d","--network",net,"--read-only","--cap-drop=ALL",
+                          "--entrypoint","node","supabase/storage-api:v1.60.4","-e",system)
+        stack.callback(docker,"rm","-fv",endpoint)
         subprocess.run(["openssl","req","-x509","-nodes","-newkey","rsa:2048","-days","1","-subj","/CN=shop.test",
                         "-addext","subjectAltName=DNS:shop.test","-out",str(path/"tls.crt"),"-keyout",str(path/"tls.key")],
                        stderr=subprocess.DEVNULL,check=True)
-        (path/"nginx.conf").write_bytes(gateway.configuration("shop.test","a",keys,addresses))
+        cache=dict(table="stage4_catalog")
+        sidecar=stage4_cache_smoke.start(stack,docker,args.application_node,journal.read()["operation"],
+                                        keys[0],addresses["rest"])
+        (path/"nginx.conf").write_bytes(gateway.configuration("shop.test","a",keys,addresses,cache))
         (path/"opaque.conf").write_bytes(gateway.auth.rules(opaque))
-        (path/"envoy.json").write_bytes(envoy.configuration("shop.test","a",keys,addresses,opaque))
+        (path/"envoy.json").write_bytes(envoy.configuration("shop.test","a",keys,addresses,opaque,cache))
         probe = Path(__file__).with_name("stage4_probe.cjs").read_text()
         def check(mode,order):
             return json.loads(docker("run","--pull=never","--rm","-i","--network",net,
                 "--entrypoint","node","supabase/storage-api:v1.60.4","-e",probe,
                 data=json.dumps(dict(keys=keys,opaque=opaque,session=session,ca=(path/"tls.crt").read_text(),
                                      mode=mode,order=order)).encode()))
+        results=[]
         for image,cmd in (("nginx:alpine",["nginx","-c","/cfg/nginx.conf","-g","daemon off;"]),
                           (envoy.IMAGE,["/usr/local/bin/envoy","-c","/cfg/envoy.json","--concurrency","1","-l","error"])):
             cid = docker("run","--rm","--pull=never","-d","--network",net,"--cpus","1","--memory","96m",
@@ -166,10 +197,20 @@ def gate(call,args,journal,seed):
             try:
                 time.sleep(1)
                 print(image,check("verify",int(time.time_ns()%1000000000)),flush=True)
+                results.append([])
                 for _ in range(3):
                     stats = check("bench",0)
+                    results[-1].append(stats)
                     print(image,stats,docker("stats","--no-stream","--format","{{.CPUPerc}} {{.MemUsage}}",cid),flush=True)
                 print(image,check("extra",int(time.time_ns()%1000000000)),flush=True)
+                value=len(results)
+                print(image,check("cache",value),flush=True)
+                core_pg.sql(call,"shop-pg","supabase_admin",f"UPDATE stage4_catalog SET id={value+1}")
+                print(image,check("invalidate",value+1),flush=True)
+                docker("stop","-t","1",sidecar)
+                print(image,check("fallback",value+1),flush=True)
+                docker("start",sidecar)
+                print(image,check("keepalive",0),flush=True)
                 print(docker("top",cid,"-eo","pid,rss,pcpu,comm"),flush=True)
                 started=time.monotonic()
                 docker("restart","-t","1",cid)
@@ -177,14 +218,24 @@ def gate(call,args,journal,seed):
                 print(image,check("reconnect",0),"restart+client seconds",round(time.monotonic()-started,2),flush=True)
             finally:
                 subprocess.run(["docker","stop","-t","2",cid],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        eligible=all(new["rps"]>=old["rps"]*.95 and new["p95"]<=old["p95"]*1.1 and
+                     old["errors"]==new["errors"]==0 for old,new in zip(*results))
+        print("All paired throughput and P95 thresholds passed:",eligible,"traffic switch: false",flush=True)
 
 def drill(call,args,journal):
     worker(call,args,journal)
+    # Force a real intermediate multipart checkpoint within the fixture's
+    # 50 MiB upload limit. No change to installed projects or their defaults.
+    call("set","env","deployment/shop-storage","TUS_PART_SIZE=6")
+    call("rollout","status","deployment/shop-storage","--timeout=90s")
     gate(call,args,journal,setup(call,args,journal))
 
 
 if __name__ == "__main__":
     import v3_smoke
+    if not __debug__:
+        raise RuntimeError("assertions required")
+    os.umask(0o077)
     with tempfile.TemporaryDirectory() as root:
         path = Path(root)/"customer"
         path.mkdir()

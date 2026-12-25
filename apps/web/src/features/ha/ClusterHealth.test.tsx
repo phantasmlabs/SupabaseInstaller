@@ -31,13 +31,14 @@ it('does not infer missing signals or keep stale verification visible',()=>{
 
 it('shows only fresh topology and separates unknown demand from measured zero',()=>{
   const health={...data.health!,alerts:['connections'],operations:{
-    diskFree:20,used:11,usable:97,peak:74,lagBytes:0,overBudget:false,signals:{restRps:0},
+    diskFree:20,used:11,usable:97,peak:74,lagBytes:0,overBudget:false,signals:{restRps:0,storageBacklog:0},
     workloads:[{name:'shop-rest',desired:2,pods:[{pod:'shop-rest-abc',node:'a',ready:true,
       services:['shop-rest'],containers:[{name:'rest',digest:'sha256:'+'f'.repeat(64),ready:true,restarts:0}]}]}]}}
   const {rerender}=render(<ClusterHealth data={{...data,health}}/>)
   expect(screen.getByText('shop-rest · 1/2 ready')).toBeInTheDocument()
   expect(screen.getByText('REST req/s').nextElementSibling).toHaveTextContent('0')
-  expect(screen.getByText('Storage queue').nextElementSibling).toHaveTextContent('Unknown')
+  expect(screen.getByText('Storage jobs ready').nextElementSibling).toHaveTextContent('Unknown')
+  expect(screen.getByText('Storage TCP backlog').nextElementSibling).toHaveTextContent('0')
   expect(screen.getByRole('alert')).toHaveTextContent('pool queues')
   rerender(<ClusterHealth data={{...data,health:{...health,at:1}}}/>)
   expect(screen.queryByText('shop-rest-abc')).toBeNull()

@@ -138,7 +138,19 @@ def install(args, record, call):
     active = existing and system('is-active','--quiet',UNIT,check=False)
     enabled = existing and system('is-enabled','--quiet',UNIT,check=False)
     env = prepare(call,record,ROOT,STATE,CONTROL,args.manager_port,_api(args),credentials=CREDENTIALS)
-    standard_binding.publish(ROOT/'manager.env', ''.join(f'{k}={v}\n' for k,v in env.items()).encode())
+    # Only new installations get the enrollment requirement by default.
+    # Preserve a previous file byte-for-byte, including an explicit policy.
+    path=ROOT/'manager.env'
+    data=''.join(f'{k}={v}\n' for k,v in env.items()).encode()
+    if path.exists():
+        require(not path.is_symlink() and path.is_file() and path.stat().st_uid==os.geteuid() and
+                not path.stat().st_mode & 0o077,'invalid Manager environment file')
+        previous=path.read_bytes()
+        if previous in (data+b'SBI_REQUIRE_ADMIN_MFA=1\n',data+b'SBI_REQUIRE_ADMIN_MFA=0\n'):
+            data=previous
+    elif not existing and not (STATE/'manager.db').exists():
+        data+=b'SBI_REQUIRE_ADMIN_MFA=1\n'
+    standard_binding.publish(path,data)
     if not existing:
         standard_binding.publish(SYSTEM,TEMPLATE.read_bytes())
         SYSTEM.chmod(0o644)

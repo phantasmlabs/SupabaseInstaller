@@ -109,10 +109,10 @@ func openCatalog(path string, relocatable bool) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-func applyMigrations(db *sql.DB) error {
+func migrationsList() ([]migrationSpec, error) {
 	entries, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -120,7 +120,38 @@ func applyMigrations(db *sql.DB) error {
 			names = append(names, entry.Name())
 		}
 	}
-	migrations, err := parseMigrationNames(names)
+	return parseMigrationNames(names)
+}
+
+// VerifyMigrationHistory is for offline release staging only. The migration
+// numbers are not contiguous. Check the exact prefix, including historical gaps.
+func VerifyMigrationHistory(db *sql.DB, version int) error {
+	all, err := migrationsList()
+	if err != nil {
+		return err
+	}
+	rows, err := db.Query("SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	last := 0
+	for _, m := range all {
+		if m.version > version {
+			break
+		}
+		if !rows.Next() || rows.Scan(&last) != nil || last != m.version {
+			return fmt.Errorf("unexpected migration history at %d", m.version)
+		}
+	}
+	if last != version || rows.Next() {
+		return fmt.Errorf("unexpected schema version")
+	}
+	return rows.Err()
+}
+
+func applyMigrations(db *sql.DB) error {
+	migrations, err := migrationsList()
 	if err != nil {
 		return err
 	}

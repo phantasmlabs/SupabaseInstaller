@@ -80,7 +80,7 @@ def upstreams(call, record):
     return addresses
 
 
-def configuration(host, slot, keys, addresses, cache=None):
+def configuration(host, slot, keys, addresses, cache=None, *, tus=True):
     require(dns(host) and slot in ('a','b'))
     text = f'''worker_processes 1;
 pid /tmp/nginx.pid;
@@ -173,6 +173,14 @@ http {{
         # distribute new connections after scaling. Never replay a failed RPC.
         if role == 'rest':
             addr = 'sbi_rest'
+        # Pin resumable upload locations to the validated public origin.
+        # Some Storage versions ignore the prefix and return /upload/...
+        # directly. Never trust a prefix supplied by an API client.
+        storage = ''
+        if role == 'storage' and tus:
+            storage = '''proxy_set_header X-Forwarded-Prefix /storage/v1;
+  proxy_redirect ~^https?://[^/]+(?:/storage/v1)?(/upload/resumable/(?:sign/)?[A-Za-z0-9_-]+)$ https://$host/storage/v1$1;
+  '''
         connection = '""' if role == 'rest' else '$connection_upgrade'
         upgrade = '""' if role == 'rest' else '$http_upgrade'
         # Preserve the HTTP /api prefix. Phoenix WebSocket uses /socket.
@@ -185,7 +193,7 @@ http {{
   proxy_set_header Host {upstream_host};
   proxy_set_header X-Forwarded-Proto https;
   proxy_set_header X-Forwarded-For $remote_addr;
-  proxy_set_header Connection {connection};
+  {storage}proxy_set_header Connection {connection};
   proxy_set_header Upgrade {upgrade};
   proxy_set_header Authorization $sbi_auth;
   proxy_set_header apikey $sbi_forward_key;
@@ -216,7 +224,7 @@ def pod_spec(node, name):
                  dict(name='tmp',emptyDir=dict(sizeLimit='64Mi'))])
 
 
-def plan(call, record, slot, node, values, sidecar=None):
+def plan(call, record, slot, node, values, sidecar=None, *, observed):
     name = record['name']+'-gateway-'+slot
     labels = {LABEL:record['operation']+'-'+slot}
     meta = dict(name=name,namespace=record['namespace'],annotations={OWNER:record['operation']},labels=labels)
@@ -230,17 +238,21 @@ def plan(call, record, slot, node, values, sidecar=None):
         replicas=1,selector=dict(matchLabels=labels),strategy=dict(type='Recreate'),template=template))
     changes = []
     for item in (secret, deployment):
-        old = owned(call, record, item['kind'].lower(), name, True)
+        old = observed if item is secret else owned(call, record, 'deployment', name, True)
         if not old:
             changes.append(('create',item))
             continue
-        require(old['metadata']['labels']==labels)
+        require(old['metadata']['labels']==labels and old['metadata']['uid']
+                and old['metadata']['resourceVersion'] and not old['metadata'].get('ownerReferences'))
         if item is secret:
-            require(old.get('type','Opaque')=='Opaque' and not old.get('immutable'))
+            require(old.get('type','Opaque')=='Opaque' and not old.get('immutable')
+                    and old['data'].keys()==data.keys())
             if old['data']==data:
                 continue
         else:
             previous = old['spec']['template']['metadata']['annotations'][REV]
+            require(observed and previous==hashlib.sha256(
+                json.dumps(observed['data'],sort_keys=True).encode()).hexdigest())
             template['metadata']['annotations'][REV] = previous
             spec = old['spec']['template']['spec']
             c,*others = spec['containers']
@@ -261,6 +273,7 @@ def plan(call, record, slot, node, values, sidecar=None):
                 continue
             template['metadata']['annotations'][REV] = revision
         item['metadata']['resourceVersion'] = old['metadata']['resourceVersion']
+        item['metadata']['uid'] = old['metadata']['uid']
         changes.append(('replace',item))
     return name,changes
 
@@ -274,6 +287,22 @@ def apply(call, plans, preview):
             if changes or changed:
                 call('rollout','status','deployment/'+name,'--timeout=50s',timeout=55)
     return dict(changed=changed,port=PORT)
+
+
+def managed_variant(current,host,slot,keys,addresses):
+    # Reconstruct the previous cache route and optional system function.
+    # Only byte-identical Installer output may be rolled forward.
+    found=re.findall(rb'if \(\$request_uri != "/rest/v1/([a-z][a-z0-9_]{0,62})"\)',current)
+    require(len(found)<=1)
+    cache=dict(table=found[0].decode()) if found else None
+    options=[addresses]
+    if "system-bgsgs" in addresses:
+        options.append({k:v for k,v in addresses.items() if k!="system-bgsgs"})
+    for endpoints in options:
+        for tus in (False,True):
+            if current==configuration(host,slot,keys,endpoints,cache,tus=tus):
+                return tus
+    raise ValueError("Unrecognized managed gateway configuration")
 
 
 def deploy(call, record, *, api_host, preview=False, cache=None):
@@ -293,9 +322,20 @@ def deploy(call, record, *, api_host, preview=False, cache=None):
     if cache:
         import standard_cache
         sidecar=standard_cache.sidecar(record,cache,addresses['rest'])
+    # An Installer-only update must not silently roll existing Nginx Secrets.
+    # Select legacy rendering only for a byte-for-byte known previous config.
+    variants, observed = set(), {}
+    for slot in ('a','b'):
+        old = owned(call, record, 'secret', record['name']+'-gateway-'+slot, True)
+        observed[slot] = old
+        if old:
+            current = base64.b64decode(old['data']['nginx.conf'],validate=True)
+            variants.add(managed_variant(current,api_host,slot,keys,addresses))
+    require(len(variants)<=1)
+    tus = next(iter(variants),True)
     plans = []
     for slot,node in [('b',layout['replicas'][0]),('a',layout['db'])]:
         values = {'tls.crt':chain,'tls.key':key,'opaque.conf':rules,
-                  'nginx.conf':configuration(api_host,slot,keys,addresses,cache)}
-        plans.append(plan(call,record,slot,node,values,sidecar))
+                  'nginx.conf':configuration(api_host,slot,keys,addresses,cache,tus=tus)}
+        plans.append(plan(call,record,slot,node,values,sidecar,observed=observed[slot]))
     return apply(call,plans,preview)

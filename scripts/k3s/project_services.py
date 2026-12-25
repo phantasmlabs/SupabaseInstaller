@@ -164,6 +164,13 @@ def inspect(args,call,identity,root):
         require(life._healthy(obj) and not obj["spec"].get("paused") and not obj["metadata"].get("ownerReferences")
                 and topology.AUTOSCALE not in obj["metadata"]["annotations"])
     verify_db(call,r)
+    import realtime_pair
+    realtime_pair.maintenance(call,r,apps["realtime"])
+    if r.get("realtimePair"):
+        import realtime_events
+        require(realtime_events.present(call,r),"Realtime event binding missing")
+        pins=realtime_pair.pods(call,r,apps["realtime"])
+        realtime_pair.check_wal(realtime_pair.slot_sample(call,r,pins,False))
     return r,objects
 
 
@@ -208,10 +215,7 @@ def controllers(call, objects):
                 and spec["scaleTargetRef"] == dict(apiVersion="apps/v1",kind="Deployment",name=name)
                 and 1 <= spec["minReplicas"] <= objects[key]["spec"]["replicas"] <= spec["maxReplicas"] <= 8,
                 "Unbound or unstable autoscaler")
-        cpu,*extra = spec["metrics"]
-        require(cpu["type"]=="Resource" and cpu["resource"]["name"]=="cpu" and len(extra)<=1)
-        if extra:
-            scaling.capacity.business_target(key,extra[0])
+        scaling.capacity.metric_policy(key,spec["metrics"])
         result[key] = h
     require(not result or set(result)==set(scaling.ROLES),"Incomplete project autoscaler pair")
     return result
@@ -221,17 +225,21 @@ def hpa_proof(items):
     return {k:scaling._policy_snapshot(v) for k,v in items.items()}
 
 
-def set_behavior(call, before, behavior, *, dry=False):
+def set_behavior(call, before, behavior, *, dry=False, metrics=None):
     live = scaling._refresh(call,before) if dry else before
     meta = live["metadata"]
     ops = [dict(op="test",path="/metadata/"+k,value=v) for k,v in life._pins(meta).items()]
     ops += [dict(op="test",path="/spec",value=live["spec"]),
             dict(op="replace",path="/spec/behavior",value=behavior)]
+    if metrics is not None:
+        ops.append(dict(op="replace",path="/spec/metrics",value=metrics))
     reply = json.loads(call("patch","horizontalpodautoscaler/"+meta["name"],"--type=json",
                             "--patch-file=/dev/stdin","-o","json",*(["--dry-run=server"] if dry else []),
                             body=json.dumps(ops).encode()))
     expected = scaling._policy_snapshot(live)
     expected["spec"] = dict(live["spec"],behavior=behavior)
+    if metrics is not None:
+        expected["spec"]["metrics"]=metrics
     # HPA generation is optional. Only a server increment is legitimate.
     if "generation" in meta and reply["metadata"].get("generation")==meta["generation"]+1:
         expected["metadata"]["generation"] += 1
@@ -281,6 +289,8 @@ def update_apps(args,call,identity,req,journal):
     root=journal.read()
     scaling.stable_writer(args,call,root)
     state=root.get("evolution",{}).get("ha",{}).get("database",{}).get("failover",{})
+    require(not root.get("evolution",{}).get("ha",{}).get("realtimePair"),
+            "Return Realtime to the registered singleton before changing applications")
     require(root["identity"].get("single") and "pairedController" not in root
             and not state.get("armed") and not state.get("generation") and not root.get("runtimeScaling"))
     objects,state=life.inventory(args,call)

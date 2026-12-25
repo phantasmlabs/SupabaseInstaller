@@ -161,6 +161,8 @@ def runtime_reader(path):
         state = ha.get("database",{}).get("failover",{})
         if root.get("runtimeScaling") or root.get("runtimeRelease",{}).get("phase") not in (None,"complete","reverted"):
             raise ValueError("runtime state needs reconciliation")
+        if "realtimePair" in ha and ha["realtimePair"]["phase"] not in ("maintenance","paired"):
+            raise ValueError("Realtime handoff needs reconciliation")
         bound = root.get("identity",{}).get("single") or layout.get("starterRole") in ("mixed","standby")
         if bound and "pairedController" not in root and not state.get("armed") and not state.get("generation"):
             try:

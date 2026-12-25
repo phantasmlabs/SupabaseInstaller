@@ -34,7 +34,10 @@ def handle(args, req):
             import project_starter
             path = project_starter._state(args)
             with checkpoint.runtime_reader(path):
-                project_scaling.stable_writer(args,call,checkpoint.snapshot(path))
+                root=checkpoint.snapshot(path)
+                if root.get("evolution",{}).get("ha",{}).get("realtimePair"):
+                    raise ValueError("Return Realtime to the registered singleton before lifecycle changes")
+                project_scaling.stable_writer(args,call,root)
                 return project_lifecycle.guard(args, call, (*identity, members), req)
         if coordinated or req.get("operation") in ("services","rollback"):
             import checkpoint

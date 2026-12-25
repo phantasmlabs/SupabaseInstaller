@@ -49,6 +49,7 @@ class EmbeddedManager(unittest.TestCase):
                 manager,'healthy',fail), self.assertRaisesRegex(ValueError,'failed'):
             manager.install(self.args,self.record,None)
         self.assertFalse(manager.SYSTEM.exists())
+        self.assertIn(b'SBI_REQUIRE_ADMIN_MFA=1\n',(manager.ROOT/'manager.env').read_bytes())
         self.assertEqual((manager.STATE/'manager.db').read_bytes(),b'preserve')
         system.assert_any_call('stop',manager.UNIT)
         expected=(manager.ROOT/'master').read_bytes()

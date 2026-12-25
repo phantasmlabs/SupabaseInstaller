@@ -1,4 +1,4 @@
-"""One authenticated Functions cycle and one meter loss on disposable nodes."""
+"""Bounded authenticated load cycles and one meter loss on disposable nodes."""
 from pathlib import Path
 from types import SimpleNamespace
 import json
@@ -11,7 +11,7 @@ import metrics
 import project_scaling as scaling
 import v3_smoke
 
-IMAGE="sbi-demand:lab9-final"
+IMAGE="sbi-demand:pressure-v1"
 # Calculate an order total across a simulated asynchronous fulfilment step.
 SOURCE="""Deno.serve(async req=>{
   const order=await req.json()
@@ -20,11 +20,18 @@ SOURCE="""Deno.serve(async req=>{
 })"""
 
 
-def run(verify,*,isolate=False):
+def run(verify,*,isolate=False,full=False):
     with tempfile.TemporaryDirectory() as root:
         customer=Path(root)/"orders"
         customer.mkdir()
         (customer/"index.ts").write_text(SOURCE)
+        if full:
+            import elastic_services
+            import v3_isolation_smoke
+            return v3_smoke.run(verify,evolving=True,starter=True,version=v3_smoke.lab.NEW,
+                    ssh_hosts={},enable_dns=True,network_policy=True,isolation=True,mixed_mib=3072,
+                    functions_dir=root,extra_images=(v3_isolation_smoke.DNS,),
+                    meter_images=(IMAGE,metrics.ENVOY,elastic_services.IMAGES["storage"],v3_isolation_smoke.DNS))
         v3_smoke.run(verify,version=v3_smoke.lab.NEW,ssh_hosts={},enable_dns=True,network_policy=isolate,
                      functions_dir=root,meter_worker=True,
                      extra_images=(IMAGE,metrics.ENVOY,"rancher/mirrored-coredns-coredns:1.14.1"),
@@ -178,18 +185,40 @@ class Drill:
         self.order([live[self.worker][2],self.ip])
         print("New meter UID rejoined, original Service retained",flush=True)
 
+    def resizes(self,role,replicas,metric=None):
+        return sum(event.get("count",1) for event in self.get("events")["items"]
+                   if event["involvedObject"]["uid"]==self.hpa["metadata"]["uid"]
+                   and event["reason"]=="SuccessfulRescale"
+                   and event["involvedObject"]["name"]=="shop-"+role
+                   and f"New size: {replicas};" in event["message"]
+                   and (metric is None or metric in event["message"]))
+
+    def sample(self,cycle,level,role):
+        import core_pg
+        writer=scaling.stable_writer(self.a,self.call,self.root)
+        budget=scaling.check_database(self.call,writer)
+        nodes={n["name"]:n["uid"] for n,_ in compute_nodes._inventory(self.call)}
+        assert nodes=={n["name"]:n["uid"] for n in self.nodes}
+        assert scaling._policy_snapshot(self.get("hpa/shop-"+role))==self.hpa
+        raw=core_pg.sql(self.call,writer,"supabase_admin",
+            "SELECT json_build_array(count(*) FILTER (WHERE backend_type='client backend'),"
+            "(SELECT array_agg(id ORDER BY id) FROM lab_orders)) FROM pg_stat_activity")
+        clients,orders=json.loads(raw)
+        assert orders==list(range(1,cycle+1)) and clients<budget["usable"]
+        print(json.dumps(dict(cycle=cycle,phase=level,nodes=len(nodes),replicas=self.get(
+            "deployment/shop-"+role)["status"]["readyReplicas"],clients=clients,peak=budget["peak"],
+            usable=budget["usable"],cloudCents=0,orders=orders)),flush=True)
+
     def finish(self,role="functions"):
         deadline=time.monotonic()+390
         while not self.ready(1,role):
             if time.monotonic()>deadline:
                 raise RuntimeError("scale-down timeout")
             time.sleep(12)
-        assert any(event["reason"]=="SuccessfulRescale" and event["involvedObject"]["name"]=="shop-"+role
-                   and "New size: 1;" in event["message"] for event in self.get("events")["items"])
+        assert self.resizes(role,1)==self.before_down+1
         assert self.journal.read()==self.root and self.get(self.config)==self.original
         assert self.get("deployment/shop-functions")["spec"]["template"]==self.template
         assert self.signal()==0 and self.endpoints().keys()==self.hosts.keys()
-        self.apply(scaling.DEFAULT)
         scaling.stable_writer(self.a,self.call,self.root)
         print(f"PASS: {role} 1 -> 2 -> 1, template, source, writer and synchronous streams verified")
 
@@ -199,7 +228,7 @@ class Drill:
             'for i in $(seq 1 180); do wget -q -T 2 -O /dev/null "$1"; sleep .35; done',"_",url,timeout=100)
         v3_smoke.lab.wait(lambda:self.ready(2,"rest"),seconds=45)
         assert any(event["reason"]=="SuccessfulRescale" and event["involvedObject"]["name"]=="shop-rest"
-                   and "sbi_rest_rps" in event["message"] for event in self.get("events")["items"])
+                   and "sbi_rest_pressure" in event["message"] for event in self.get("events")["items"])
 
     def load(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -210,28 +239,100 @@ class Drill:
             sent.result()
         v3_smoke.lab.wait(lambda:self.ready(2),seconds=45)
         assert any(event["reason"]=="SuccessfulRescale" and event["involvedObject"]["name"]=="shop-functions"
-                   and "sbi_functions_active" in event["message"] for event in self.get("events")["items"])
+                   and "sbi_functions_pressure" in event["message"] for event in self.get("events")["items"])
         print("Functions scaled to 2 on concurrent authenticated orders",flush=True)
 
 
-def verify(call,args,journal,*,rest=False):
+def verify(call,args,journal,*,rest=False,cycles=1):
+    import core_pg
     drill=Drill(call,args,journal)
     drill.setup()
     time.sleep(24)
     drill.begin(rest)
-    if rest:
-        drill.rest()
-        return drill.finish("rest")
-    drill.load()
-    drill.failure()
-    drill.finish()
+    role="rest" if rest else "functions"
+    drill.hpa=scaling._policy_snapshot(drill.get("hpa/shop-"+role))
+    writer=scaling.stable_writer(drill.a,call,drill.root)
+    core_pg.sql(call,writer,"supabase_admin","CREATE TABLE lab_orders(id integer PRIMARY KEY)")
+    for cycle in range(1,cycles+1):
+        assert drill.ready(1,role)
+        drill.initial=drill.endpoints()
+        assert drill.initial.keys()==drill.hosts.keys()
+        metric="sbi_rest_pressure" if rest else "sbi_functions_pressure"
+        before_up=drill.resizes(role,2,metric)
+        drill.before_down=drill.resizes(role,1)
+        core_pg.sql(call,writer,"supabase_admin",f"INSERT INTO lab_orders VALUES ({cycle})")
+        drill.sample(cycle,"low",role)
+        (drill.rest if rest else drill.load)()
+        assert drill.resizes(role,2,metric)==before_up+1
+        drill.sample(cycle,"high",role)
+        if not rest and cycle==1:
+            drill.failure()
+        drill.finish(role)
+        drill.sample(cycle,"recovered",role)
+    drill.apply(scaling.DEFAULT)
+    scaling.stable_writer(drill.a,call,drill.root)
 
 
 def verify_network(call,args,journal):
-    import standard_gateway
-    import v3_isolation_probe
     drill=Drill(call,args,journal)
     drill.setup(isolate=True)
+    check_network(drill)
+
+
+def full_network(call,args,journal,join):
+    import starter_evolve
+    import v3
+    import v3_evolve
+    import v3_isolation as net
+    import v3_isolation_probe as probe
+    import v3_metrics
+    join("mixed")
+    starter_evolve.start(call,journal,args.replica_node[0],None,role="mixed")
+    join("witness")
+    starter_evolve.start(call,journal,*args.replica_node,role="mixed")
+    join("worker")
+    live=v3_evolve.active(journal)
+    def armed():
+        starter_evolve.live_witness(call,live.read()["identity"])
+        try:
+            v3.reconcile(call,live)
+        except ValueError as error:
+            if str(error)!="configured synchronous receivers must be ready":
+                raise
+            return False
+        state=live.read()["database"]["failover"]
+        assert state["generation"]==0
+        return bool(state.get("armed"))
+    v3_smoke.lab.wait(armed,seconds=90)
+    r=live.read()
+    created,storage,database=probe.prepare(call,r)
+    # No external route. The probe below is a gateway-labelled fixture in
+    # this dedicated namespace and has no Kubernetes token.
+    batches=net.profile(r,"192.0.2.1",storage)
+    assert database==batches.pop("database")
+    for batch in ("entry","apps","edge","monitor","control"):
+        net.stage(call,r,batches.pop(batch),created)
+    assert not batches and len(created)==12 and probe.audit(call,r)==storage
+    v3_metrics.wait_ready(call,"shop")
+    drill=Drill(call,args,journal)
+    drill.baseline=demand_adapter.policy_inventory(call,drill.a)
+    _,review=demand_adapter.network_plan(call,drill.a,drill.baseline,drill.root)
+    print("Full profile enforced, signed-in writer and registered voters checked",flush=True)
+    demand_adapter.install(call,drill.a,drill.root,IMAGE,hosts=drill.hosts,lab_node=drill.app,
+                           network_digest=review)
+    call("wait","--for=condition=Available","apiservice/v1beta1.custom.metrics.k8s.io","--timeout=90s")
+    check_network(drill)
+    assert probe.audit(call,r)==storage
+    pg=probe.services(call)["shop-pg"]
+    assert probe.sockets(call,[(pg,5432),(pg,6432),(pg,9187),storage])==[False,True,False,True]
+    starter_evolve.live_witness(call,r["identity"])
+    print("PASS: six batches, metering on two independent workers, pool and Storage continuity")
+
+
+def check_network(drill):
+    import standard_gateway
+    import v3_isolation_probe
+    call,journal=drill.call,drill.journal
     pod=drill.get("deployment/shop-storage")["spec"]["template"]["spec"]["containers"][0]
     anon, = [e for e in pod["env"] if e["name"]=="ANON_KEY"]
     client=dict(apiVersion="v1",kind="Pod",metadata=dict(name="gateway-check",namespace="lab",
@@ -268,10 +369,17 @@ if __name__=="__main__":
     import argparse
     from functools import partial
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cycles",type=int,choices=(1,2),default=1)
     parser.add_argument("--rest",action="store_true",help="Run only the previous REST cycle")
     parser.add_argument("--isolate",action="store_true",help="Only exercise isolated metering")
+    parser.add_argument("--full-isolation",action="store_true",help="Mixed, witness and two metering workers")
     opts=parser.parse_args()
-    if opts.isolate:
+    if not __debug__ or (opts.isolate or opts.full_isolation) and (
+            opts.rest or opts.cycles!=1 or opts.isolate and opts.full_isolation):
+        parser.error("Use assertions and choose one validation mode")
+    if opts.full_isolation:
+        run(full_network,full=True)
+    elif opts.isolate:
         run(verify_network,isolate=True)
     else:
-        run(partial(verify,rest=opts.rest))
+        run(partial(verify,rest=opts.rest,cycles=opts.cycles))

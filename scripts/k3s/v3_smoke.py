@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False,after_evolution=None):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False,after_evolution=None,meter_images=()):
     if after_evolution is not None and not evolving:
         raise ValueError("expected an evolving lab")
     prefix="sbi-v3-"+secrets.token_hex(4)
@@ -41,6 +41,9 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
     if meter_worker:
         assert ha_verify and not evolving and not starter and not recovery
         extra.append(prefix+"-meter")
+    if meter_images:
+        assert starter and mixed_mib and not recovery and not meter_worker and network_policy
+        extra.extend([app,prefix+"-meter"])
     if recovery:
         extra.append(prefix+"-restore")
     with ExitStack() as stack:
@@ -69,7 +72,7 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
             if node!=server:
                 addr=lab.docker("inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",server)
                 opts=(opts if voter else ["agent"])+["--server","https://"+addr+":6443","--token-file","/run/token"]
-                if voter or worker_memory:
+                if voter or worker_memory or meter_images and node in extra:
                     opts+=["--node-taint","supabase-manager.io/join="+guard+":NoSchedule"]
                 if mixed_mib and node==peers[0]:
                     opts+=["--node-label","supabase-manager.io/compact-mixed=true",
@@ -89,7 +92,9 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
             net = ["--network",network,"--hostname",node]
             if endpoint:
                 net.extend(["--ip", endpoint])
-            if ssh_hosts is not None:
+            # Empty host maps need the private subnet, not a bind mount of
+            # multi-GB image archives. Stream those archives into containerd.
+            if ssh_hosts:
                 net.extend(["-v",str(root.resolve())+":/lab-images:ro"])
             cid=lab.docker("run",*env,"-d","--pull=never",*net,"--name",node,
                 "--privileged","--cpus",str(witness_cpus if starter and node==peers[1] else 2),"--memory",limit,"--memory-swap",limit,"--tmpfs","/run","--tmpfs","/var/run",
@@ -108,7 +113,7 @@ while true; do
 done
 """)
             def load(archive):
-                if ssh_hosts is not None:
+                if ssh_hosts:
                     lab.docker("exec",cid,"ctr","images","import","/lab-images/"+archive.name,timeout=300)
                 else:
                     with archive.open("rb") as f:
@@ -149,6 +154,8 @@ done
                 pause=workers.submit(save_images,"pause")
             if worker_memory:
                 worker_images=workers.submit(save_images,"worker",workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE)
+            if meter_images:
+                adapters=workers.submit(save_images,"meter",*meter_images)
             tasks=[workers.submit(launch,server,applications if server==app else database)]
             lab.wait(registered)
             if not evolving:
@@ -166,7 +173,7 @@ done
         args=argparse.Namespace(name="shop",namespace="lab",authorize_cluster=uid,database_node=db,application_node=app,
             s3_files=certs/"inputs",init_supabase=True,functions_dir=functions_dir,project_origin="https://app.example.test",
             social_site_origin="https://site.example.test",manual_linking=True,allow_signup=False)
-        if meter_worker:
+        if meter_worker or meter_images:
             args.meter_node=extra[-1]
         args.replica_node=peers
         if recovery:
@@ -191,11 +198,15 @@ done
                                 call("wait","node/"+args.restore_node,"--for=condition=Ready","--timeout=90s")
                                 return
                             roles=[(app,"worker")] if worker_memory else [(peers[1],"witness"),(peers[0],"mixed")]
+                            if meter_images and only=="worker":
+                                roles=[(node,"worker") for node in extra]
                             for n,role in roles:
                                 if only and role != only:
                                     continue
                                 images = worker_images if worker_memory else database
-                                if mixed_mib:
+                                if meter_images and role=="worker":
+                                    images = adapters
+                                elif mixed_mib:
                                     images = mixed_images if role=="mixed" else pause
                                 launch(n,images)
                                 # A pause-only import can finish before node registration.

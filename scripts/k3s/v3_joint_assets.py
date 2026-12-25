@@ -94,6 +94,11 @@ def collect(call,r,binding_path,tenant,bucket):
     cfg = json.loads(private(binding_path).read_bytes(),object_pairs_hook=unique)
     roles = ("functions","storage","auth","rest","realtime")
     deployments = v3_relocate._objects(call,{"deployment/"+prefix+role for role in roles})
+    import realtime_pair
+    if r.get("realtimePair",{}).get("phase")=="paired":
+        realtime_pair.verify_active(call,r)
+    else:
+        realtime_pair.maintenance(call,r,deployments["deployment/"+prefix+"realtime"])
     refs = {"secret/"+prefix+name for name in ("pg-keys","api","s3","auth-keys","storage-keys","realtime-keys")}
     versions = {}
     runtime = set()

@@ -1,4 +1,4 @@
-"""Reviewed IPv4 profile for a dedicated V3 Mixed + Witness namespace.
+"""Explicitly reviewed IPv4 profiles for dedicated V3 namespaces.
 
 No install/upgrade hook. Use only observed client and Storage endpoints. Never infer Internet access from a URL.
 """
@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from compute import require
 import metrics
+import network_review
 import standard_entry as entry
 import standard_gateway as gateway
 import v3_evolve
@@ -34,16 +35,17 @@ def rule(direction, peers, *ports):
     return {direction:peers,"ports":[dict(protocol="TCP",port=p) for p in ports]}
 
 
-def profile(r, client, storage, https=None):
+def profile(r, client, storage, https=None, review=None):
     """One policy per destination role. Both directions are explicit."""
     _,ns,op = entry.binding(r)
     name = r["name"]
     layout = r["identity"]
-    require(layout.get("starterRole")=="mixed" and len(layout["replicas"])==1 and
-            layout.get("witness") and not layout.get("readers"),"unsupported network layout")
-    nodes = [layout["db"],layout["replicas"][0],layout["witness"]]
+    host=network_review.reviewed(r,client,review)
+    reviewed=review is not None
+    review=review or {}
+    nodes = [layout["db"],*layout["replicas"]]+([layout["witness"]] if layout.get("witness") else [])
     node_ips = [address(n["ip"]) for n in nodes]
-    require(len({n["ip"] for n in nodes})==3 and client not in [n["ip"] for n in nodes],
+    require(len({n["ip"] for n in nodes})==len(nodes) and (host or client not in [n["ip"] for n in nodes]),
             "ambiguous client or node")
     dns = dict(namespaceSelector=dict(matchLabels={"kubernetes.io/metadata.name":"kube-system"}),
                podSelector=dict(matchLabels={"k8s-app":"kube-dns"}))
@@ -69,22 +71,35 @@ def profile(r, client, storage, https=None):
         meta = dict(namespace=ns,name=name+"-isolate-"+key,annotations={entry.OWNER:op})
         batches.setdefault(batch,[]).append(dict(apiVersion="networking.k8s.io/v1",kind="NetworkPolicy",
                                                   metadata=meta,spec=spec))
-    add("entry","entry",front,[incoming([address(client)],8443),incoming([front,*node_ips],8404,8443)],
-        [outgoing([front],8404,8443),outgoing(node_ips[:2],gateway.PORT),outgoing(gates,8443)])
-    for slot,gate in zip("ab",gates):
-        add("entry","gateway-"+slot,gate,[incoming([front,*node_ips],8443)],
-            [outgoing([app[k]],p) for k,p in gateway.ROUTES.items()])
+    if host:
+        gates=[address(client)]
+    else:
+        add("entry","entry",front,[incoming([address(client)],8443),incoming([front,*node_ips],8404,8443)],
+            [outgoing([front],8404,8443),outgoing(node_ips[:2],gateway.PORT),outgoing(gates,8443)])
+        for slot,gate in zip("ab",gates):
+            add("entry","gateway-"+slot,gate,[incoming([front,*node_ips],8443)],
+                [outgoing([app[k]],p) for k,p in gateway.ROUTES.items()])
     https = https or {}
     require(set(https)<= {"auth","functions"},"unknown HTTPS consumer")
     for role,port in gateway.ROUTES.items():
         sources = gates + ([app["storage"]] if role=="rest" else [])
+        # Tenant health checks run inside Storage, including on a singleton.
+        # Keep the old no-review shape reproducible for already deployed rules.
+        if reviewed and role=="realtime":
+            sources.append(app["storage"])
         paths = [lookup]
         if role!="functions":
             paths.append(outgoing(db,5432 if role=="realtime" else 6432))
         if role=="storage":
             ip,p = storage
-            require(p in (443,9000) and ip not in [n["ip"] for n in nodes],"unsupported Storage endpoint")
-            paths.extend([outgoing([app["rest"]],3000),outgoing([address(ip)],p)])
+            pin=review.get("storage")
+            ips=pin["ips"] if pin else [ip]
+            require((not pin and p in (443,9000) or pin and p==pin["port"] and ip==ips[0]) and
+                    not {n["ip"] for n in nodes}.intersection(ips),"unsupported Storage endpoint")
+            paths.append(outgoing([app["rest"]],3000))
+            if reviewed:
+                paths.append(outgoing([app["realtime"]],4000))
+            paths.append(outgoing([address(v) for v in ips],p))
         if https.get(role):
             require(all(ipaddress.IPv4Address(ip).is_global for ip in https[role]),"public HTTPS only")
             paths.append(outgoing([address(ip) for ip in https[role]],443))
@@ -94,37 +109,47 @@ def profile(r, client, storage, https=None):
             incoming([app["realtime"],*db],5432),incoming([app["db-prom"]],9187)],
             [outgoing(db,5432),lookup])
     add("monitor","prom",app["db-prom"],[],[outgoing(db,9187),lookup])
+    network_review.extend(r,review,batches,add,lookup,gates,db,app,client)
     # Only in a dedicated namespace after every admitted workload has a rule.
     add("control","default",dict(podSelector={}),[],[])
     return batches
 
 
-def audit(call,r):
+def audit(call,r,review=None):
     import project_health
     v3_recovery.source(call,r)
     state = r["database"]["failover"]
     system = r["database"]["replication"]["identity"]["system"]
-    require(state["armed"]["system"]==system and
-            project_health.writer(call,r,state,system)==state["anchor"]["name"],"unverified writer")
+    pair=r["identity"].get("starterRole") and r["identity"].get("witness") is None
+    if pair:
+        require((review or {}).get("ingress")=="host" and not state.get("armed") and not state["generation"]
+                and len(state["followers"])==1,"pair cannot be armed")
+    else:
+        require(state["armed"]["system"]==system,"unverified takeover state")
+    require(project_health.writer(call,r,state,system)==state["anchor"]["name"],"unverified writer")
+    v3_recovery.verify_bound_writer(call,r)
     secret = v3_evolve._get(call,r,"secret/"+r["name"]+"-s3")
     require(secret["immutable"],"mutable Storage endpoint")
     url = urlsplit(base64.b64decode(secret["data"]["GLOBAL_S3_ENDPOINT"],validate=True).decode())
     require(url.scheme=="https" and not (url.username or url.password or url.query or url.fragment)
             and url.path in ("","/") and url.port!=0,"unreviewed Storage endpoint")
-    address(url.hostname)
-    return url.hostname,url.port or 443
+    return network_review.storage_endpoint(url,review)
 
 
 def items(call,kind):
-    return json.loads(call("get",kind,"-o","json"))["items"]
+    result=json.loads(call("get",kind,"-o","json"))
+    require(not result.get("metadata",{}).get("continue"),"partial resource inventory")
+    return result["items"]
 
 
-def inventory(call,r,*,entry_ready):
+def inventory(call,r,*,entry_ready,review=None):
     """Refuse additional deployments, unmanaged pods and ambient API access."""
     prefix,op = r["name"]+"-",r["operation"]
     state = r["database"]["failover"]
     expected = {prefix+k:metrics._labels(r["name"],k) for k in ("rest","functions","db-prom")}
     expected.update({prefix+k:{"sbi-v3-app":prefix+k} for k in ("auth","storage","realtime")})
+    review=review or {}
+    expected.update(network_review.extras(r,review))
     for ref in (state["primary"],*state["receiverNames"]):
         expected[ref] = ({"sbi-v3-database":op} if ref==prefix+"pg" else
                          {"sbi-standby":ref,"sbi-writer":ref})
@@ -159,20 +184,30 @@ def inventory(call,r,*,entry_ready):
                     and security["capabilities"]==dict(drop=["ALL"],add=["NET_RAW"])
                     and security["allowPrivilegeEscalation"] is False and security["readOnlyRootFilesystem"],
                     "unverified VIP account")
+        elif review.get("meter") and ref==prefix+"demand":
+            network_review.meter_pod(r,spec)
         else:
             require(not spec.get("hostNetwork") and spec.get("automountServiceAccountToken") is False
                     and spec.get("serviceAccountName","default")=="default" and
                     not any("serviceAccountToken" in source for v in spec.get("volumes",[])
                             for source in v.get("projected",{}).get("sources",[])),"unexpected API access")
-    for obj in items(call,"deployments"):
+    manifests=items(call,"deployments")
+    if review.get("readers"):
+        network_review.check_readers(r,expected,svc,manifests)
+    for obj in manifests:
         m,s = obj["metadata"],obj["spec"]
         ref = m["name"]
-        require(m["annotations"][entry.OWNER]==op and not m.get("deletionTimestamp"),"foreign deployment")
+        require(m["annotations"][entry.OWNER]==op and not m.get("deletionTimestamp")
+                and m["namespace"]==r["namespace"] and not m.get("ownerReferences"),"foreign deployment")
         if ref==prefix+"pg" and state["generation"] and not s["replicas"]:
+            continue
+        if review.get("readers") and ref.startswith(prefix+"ro-") and not s["replicas"]:
+            # check_readers already authenticated this stopped reader.
             continue
         require(ref in expected and s["replicas"] and s["template"]["metadata"]["labels"]==expected[ref]
                 and s["selector"]==dict(matchLabels=expected[ref]),"unreviewed deployment "+ref)
         check(ref,s["template"]["spec"])
+        network_review.check_addon(r,review,ref,s["template"]["spec"])
         active[m["uid"]] = ref
     require(set(active.values())==set(expected),"incomplete deployment inventory")
     replicas = {}
@@ -197,6 +232,8 @@ def inventory(call,r,*,entry_ready):
         seen.add(ref)
     require(seen==set(expected),"missing active workload")
     roles,bindings = items(call,"roles"),items(call,"rolebindings")
+    if review.get("meter"):
+        roles,bindings=network_review.verify_meter(call,r,roles,bindings,active)
     if entry_ready:
         role, = roles
         binding, = bindings
@@ -276,11 +313,16 @@ def main():
     import argparse
     import checkpoint
     import release
-    parser = argparse.ArgumentParser(description="Read-only V3 network policy review",allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="Review or explicitly apply one V3 network batch",allow_abbrev=False)
     parser.add_argument("--state",type=Path,required=True)
     parser.add_argument("--authorize-cluster",required=True)
     parser.add_argument("--kubeconfig",required=True)
     parser.add_argument("--client-ip",required=True)
+    parser.add_argument("--review",type=Path,help="Explicit host gateway, add-ons and reviewed outbound endpoints")
+    parser.add_argument("--journal",type=Path,help="Dedicated private rollout directory")
+    change=parser.add_mutually_exclusive_group()
+    change.add_argument("--apply-next",metavar="SHA256")
+    change.add_argument("--rollback-last",metavar="SHA256")
     for key in ("functions","auth"):
         parser.add_argument("--"+key+"-https",action="append",default=[])
     args = parser.parse_args()
@@ -288,7 +330,21 @@ def main():
     root = checkpoint.snapshot(args.state)
     require(root["identity"]["cluster"]==args.authorize_cluster,"cluster mismatch")
     call = release.kubectl(args.kubeconfig,root["namespace"])
-    result = preview(call,root,args.client_ip,dict(auth=args.auth_https,functions=args.functions_https))
+    require(not (args.apply_next or args.rollback_last) or args.journal,"journal required for network changes")
+    https=dict(auth=args.auth_https,functions=args.functions_https)
+    def distinct(pairs):
+        require(len(pairs)==len(dict(pairs)),"duplicate review field")
+        return dict(pairs)
+    review=json.loads(args.review.read_text(),object_pairs_hook=distinct) if args.review else {}
+    if args.journal:
+        require(args.journal.is_absolute() and args.journal.resolve()!=args.state.resolve(),"separate network journal required")
+        with checkpoint.runtime_reader(args.state),checkpoint.locked(args.journal) as journal:
+            result=network_review.operation(call,root,args.client_ip,https,review,journal,
+                    apply=args.apply_next,undo=args.rollback_last,unchanged=lambda:checkpoint.snapshot(args.state)==root)
+    elif args.review:
+        result=network_review.operation(call,root,args.client_ip,https,review,None)
+    else:
+        result=preview(call,root,args.client_ip,https)
     require(checkpoint.snapshot(args.state)==root,"concurrent state change")
     print(json.dumps(result,sort_keys=True,indent=2))
 

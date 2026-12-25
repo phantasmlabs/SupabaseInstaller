@@ -129,10 +129,25 @@ def network_plan(call,args,policies,root=None):
         endpoint = host(storage["to"][0]),storage["ports"][0]["port"]
         https = {k:[host(peer) for route in policies[prefix+k]["spec"]["egress"]
                     for peer in route["to"] if "ipBlock" in peer] for k in ("auth","functions")}
-        profile = v3_isolation.profile(r,client,endpoint,https)
-        approved = {item["metadata"]["name"]:item["spec"] for batch in profile.values() for item in batch}
-        require(approved=={k:v["spec"] for k,v in policies.items()},"V3 isolation profile changed")
+        def approved(review):
+            profile = v3_isolation.profile(r,client,endpoint,https,review)
+            return {item["metadata"]["name"]:item["spec"] for batch in profile.values() for item in batch}
+        require({k:v["spec"] for k,v in policies.items()} in (approved(None),approved({})),
+                "V3 isolation profile changed")
 
+    additions,api_uid,endpoints_uid=meter_policies(call,args,paired=len(policies)>2)
+    scope = dict(cluster=args.cluster,namespaceUID=args.namespace_uid,operation=op,existing=policies,
+                 apiUID=api_uid,endpointsUID=endpoints_uid,additions=additions)
+    return scope,hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+
+
+def meter_policies(call,args,host=None,*,paired=True):
+    from v3_isolation import labels, rule, address
+    from standard_gateway import LABEL
+    name,ns,op=args.project,args.namespace,args.operation
+    gate=[address(host)] if host else [labels({LABEL:op+"-"+slot}) for slot in "ab"]
+    meter=labels(metrics._labels(name,"demand"))
+    backends={k:labels(metrics._labels(name,k)) for k in metrics.PORTS}
     # Use the real Service address and its post-DNAT API destinations.
     svc = json.loads(call("get","service/kubernetes","-n","default","-o","json"))
     api = json.loads(call("get","endpoints/kubernetes","-n","default","-o","json"))
@@ -159,12 +174,33 @@ def network_plan(call,args,policies,root=None):
                     spec=dict(podSelector=peer["podSelector"],policyTypes=[k.title() for k in rules],**rules))
     additions = [policy("meter",meter,ingress=ingress,egress=egress)]
     additions += [policy(k,backends[k],ingress=[rule("from",[meter],p)]) for k,p in metrics.PORTS.items()]
-    if len(policies)>2:
+    if not host and paired:
         additions += [policy("gateway-"+slot,peer,egress=[rule("to",[meter],3000,9000)])
                       for slot,peer in zip("ab",gate)]
-    scope = dict(cluster=args.cluster,namespaceUID=args.namespace_uid,operation=op,existing=policies,
-                 apiUID=svc["metadata"]["uid"],endpointsUID=api["metadata"]["uid"],additions=additions)
-    return scope,hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+    return additions,svc["metadata"]["uid"],api["metadata"]["uid"]
+
+
+def config_for(ns,name):
+    config=metrics._envoy(ns,name)
+    # Only the loopback admin listener is needed by the sidecar.
+    config["static_resources"]["listeners"]=config["static_resources"]["listeners"][1:]
+    # Fixed numeric fields only. No headers, query strings, paths or request bodies.
+    rest, = [x for x in config["static_resources"]["listeners"] if x["name"]=="rest"]
+    manager=rest["filter_chains"][0]["filters"][0]["typed_config"]
+    manager["access_log"]=[{"name":"envoy.access_loggers.stdout","typed_config":{
+        "@type":"type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
+        "log_format":{"text_format_source":{"inline_string":"SBI_REST %UPSTREAM_HOST% %DURATION% %RESPONSE_CODE%\n"}}}}]
+    return config
+
+
+def rules(name,legacy=False):
+    rules=[dict(apiGroups=[group],resources=[kind],verbs=["list"])
+           for group,kind in [("","pods"),("apps","replicasets")]]
+    if not legacy:
+        rules.extend([dict(apiGroups=["metrics.k8s.io"],resources=["pods"],verbs=["list"]),
+                      dict(apiGroups=["apps"],resources=["deployments"],verbs=["get"],
+                           resourceNames=[name+"-rest",name+"-functions"])])
+    return rules
 
 
 def install(call,args,root,image,*,hosts,lab_node=None,network_digest=None):
@@ -172,7 +208,7 @@ def install(call,args,root,image,*,hosts,lab_node=None,network_digest=None):
     ns,name=args.namespace,args.project
     metrics._validate(ns,name)
     require(re.fullmatch(r"[a-z0-9./:-]+@sha256:[a-f0-9]{64}",image) or
-            (lab_node and image=="sbi-demand:lab9-final" and ns=="lab" and lab_node.startswith("sbi-v3-")), "Pinned adapter image required")
+            (lab_node and image=="sbi-demand:pressure-v1" and ns=="lab" and lab_node.startswith("sbi-v3-")), "Pinned adapter image required")
     project_scaling.stable_writer(args,call,root)
     seats(call,args,root,hosts)
     existing = policy_inventory(call,args)
@@ -221,15 +257,7 @@ def install(call,args,root,image,*,hosts,lab_node=None,network_digest=None):
     cert=certificate(ident+"."+ns+".svc")
     cert["proxy.crt"]=base64.b64encode(auth["requestheader-client-ca-file"].encode()).decode()
     api="rbac.authorization.k8s.io/v1"
-    config=metrics._envoy(ns,name)
-    # Only the loopback admin listener is needed by the sidecar.
-    config["static_resources"]["listeners"]=config["static_resources"]["listeners"][1:]
-    # Fixed numeric fields only. No headers, query strings, paths or request bodies.
-    rest, = [x for x in config["static_resources"]["listeners"] if x["name"]=="rest"]
-    manager=rest["filter_chains"][0]["filters"][0]["typed_config"]
-    manager["access_log"]=[{"name":"envoy.access_loggers.stdout","typed_config":{
-        "@type":"type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
-        "log_format":{"text_format_source":{"inline_string":"SBI_REST %UPSTREAM_HOST% %DURATION% %RESPONSE_CODE%\n"}}}}]
+    config=config_for(ns,name)
     deployment=metrics._deployment(ns,name,"meter")
     spec=deployment["spec"]
     # Bind the new Deployment UID before allowing the first pod to run.
@@ -270,8 +298,7 @@ def install(call,args,root,image,*,hosts,lab_node=None,network_digest=None):
                                 "failureThreshold":1}
     resources=[metrics._service(ns,name,role+"-pods",port,role) for role,port in metrics.PORTS.items()]
     resources.extend([item("ServiceAccount",automountServiceAccountToken=False),
-        item("Role",api,rules=[dict(apiGroups=[group],resources=[kind],verbs=["list"])
-                               for group,kind in [("","pods"),("apps","replicasets")]]),
+        item("Role",api,rules=rules(name)),
         item("RoleBinding",api,roleRef=dict(apiGroup="rbac.authorization.k8s.io",kind="Role",name=ident),
              subjects=[dict(kind="ServiceAccount",name=ident,namespace=ns)]),
         item("PodDisruptionBudget","policy/v1",spec=dict(minAvailable=1,selector=dict(matchLabels=labels))),

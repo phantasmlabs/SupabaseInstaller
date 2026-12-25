@@ -1,0 +1,792 @@
+"""Operator-managed Realtime peers. No automatic enrollment or election.
+
+The normal installer always creates the writer-bound singleton. A reviewed
+pair uses its own closed-service bootstrap, per-Pod TLS and a journaled,
+reversible maintenance transition. No backup ever restores a live cookie.
+"""
+import argparse
+import base64
+from copy import deepcopy
+import hashlib
+import ipaddress
+import json
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+
+if __name__=="__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+
+import runtime_catalog
+import business_signals
+import capacity
+import checkpoint
+import compute_nodes
+from compute import require
+import core_pg
+import mixed_capacity
+import realtime_events
+import topology
+import v3
+import v3_apps
+import v3_dual
+import v3_recovery
+
+def issue(ips,days=30):
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        def ssl(*args):
+            subprocess.run(["openssl",*args],cwd=root,check=True,stderr=subprocess.DEVNULL)
+        ssl("req","-x509","-newkey","rsa:2048","-nodes","-days",str(days),"-subj","/CN=sbi-realtime",
+            "-addext","basicConstraints=critical,CA:TRUE","-keyout","ca.key","-out","ca.crt")
+        for ip in ips:
+            ssl("req","-new","-newkey","rsa:2048","-nodes","-subj","/CN="+ip,"-keyout","node.key","-out","req")
+            (root/"ext").write_text("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=IP:"+ip+",DNS:"+ip+"\n")
+            ssl("x509","-req","-in","req","-CA","ca.crt","-CAkey","ca.key","-CAcreateserial",
+                "-days",str(days),"-extfile","ext","-out","node.crt")
+            yield {f:(root/f).read_bytes() for f in ("ca.crt","node.crt","node.key")}
+
+
+TLS = """[
+{server,[{certfile,"/tmp/rt/node.crt"},{keyfile,"/tmp/rt/node.key"},{cacertfile,"/tmp/rt/ca.crt"},
+         {verify,verify_peer},{fail_if_no_peer_cert,true}]},
+{client,[{certfile,"/tmp/rt/node.crt"},{keyfile,"/tmp/rt/node.key"},{cacertfile,"/tmp/rt/ca.crt"},
+         {verify,verify_peer}]}].
+"""
+
+
+DRAIN="supabase-manager.io/realtime-drained"
+PAIR="supabase-manager.io/realtime-pair"
+BOOT="""umask 077
+mkdir -m 700 /tmp/rt
+while [ ! -f /tmp/rt/go ]; do sleep 1; done
+export RELEASE_COOKIE=$(cat /tmp/rt/cookie)
+exec /usr/bin/tini -s -g -- /app/bin/server"""
+SLOTS={"supabase_realtime_messages_replication_slot_":"pgoutput","supabase_realtime_replication_slot_":"wal2json"}
+SLOT_QUERY="""SELECT coalesce(json_agg(json_build_object('name',s.slot_name,'plugin',s.plugin,
+ 'temporary',s.temporary,'active',s.active,'database',s.database,'owner',host(a.client_addr),
+ 'tls',x.ssl,'retained',pg_wal_lsn_diff(pg_current_wal_lsn(),s.restart_lsn),
+ 'lag',pg_wal_lsn_diff(pg_current_wal_lsn(),s.confirmed_flush_lsn),
+ 'status',s.wal_status) ORDER BY s.slot_name),'[]')
+ FROM pg_replication_slots s LEFT JOIN pg_stat_activity a ON a.pid=s.active_pid
+ LEFT JOIN pg_stat_ssl x ON x.pid=s.active_pid WHERE s.slot_type='logical' HAVING NOT pg_is_in_recovery()"""
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def sql(call,r,statement):
+    return core_pg.sql(call,r["database"]["failover"]["primary"],"supabase_admin",statement)
+
+
+def logical_slots(rows,hosts,*,pair=False,observe=False):
+    """A slot retained by a different tenant or address is never reset or dropped."""
+    known={}
+    for row in rows:
+        name=row["name"]
+        if observe and not pair and not name.startswith("supabase_realtime"):
+            continue
+        require(name in SLOTS and name not in known and row["plugin"]==SLOTS[name] and
+                row["database"]=="postgres" and row["temporary"] is True and row["active"] is True and
+                row["tls"] is True and row["owner"] in hosts and row["status"] in ("reserved","extended")
+                and all(type(row[k]) is int and row[k]>=0 for k in ("retained","lag")),
+                "logical replication slot ownership conflict")
+        known[name]=row
+    require(not pair or known.keys()==SLOTS.keys(),"incomplete CDC ownership")
+    return dict(slots=len(known),owners=sorted({s["owner"] for s in known.values()}),
+                retained=max((s["retained"] for s in known.values()),default=0),
+                lag=max((s["lag"] for s in known.values()),default=0),
+                owner=known.get("supabase_realtime_replication_slot_",{}).get("owner"))
+
+
+def check_wal(proof):
+    require(proof["retained"]<64*1024*1024 and proof["lag"]<1024*1024,
+            "Realtime WAL retention requires review")
+
+
+def paired_template(r,original):
+    import project_services
+    result=deepcopy(original)
+    pod=result["template"]["spec"]
+    app,=pod["containers"]
+    dep={"spec":original}
+    project_services.edits(dep,"realtime",app["image"])
+    require(original["replicas"]==1 and original["strategy"]=={"type":"Recreate"}
+            and pod.get("nodeName")==r["identity"]["db"]["name"] and not pod.get("affinity")
+            and not pod.get("hostNetwork") and not pod.get("initContainers") and not app.get("envFrom")
+            and not app.get("args") and pod.get("automountServiceAccountToken") is False,
+            "unreviewed Realtime singleton")
+    env={v["name"]:v for v in app["env"]}
+    require(len(env)==len(app["env"]) and env["DB_USER"]["value"]=="supabase_admin" and
+            env["DB_HOST"]["value"]==r["name"]+"-pg."+r["namespace"]+".svc.cluster.local"
+            and env["SEED_SELF_HOST"]["value"]=="true","unexpected Realtime environment")
+    values=dict(ERL_AFLAGS="-proto_dist inet_tls -ssl_dist_optfile /tmp/rt/tls.conf +S 2 "
+                "-kernel inet_dist_listen_min 9100 inet_dist_listen_max 9100",
+                REGION="us-east-1",REGION_MAPPING='{"us-east-1":"us-east-1"}',
+                SEED_SELF_HOST="false",CLUSTER_STRATEGIES="POSTGRES",GEN_RPC_SSL_SERVER_PORT="6369",
+                GEN_RPC_CERTFILE="/tmp/rt/node.crt",GEN_RPC_KEYFILE="/tmp/rt/node.key",
+                GEN_RPC_CACERTFILE="/tmp/rt/ca.crt",DB_POOL_SIZE="3")
+    require(not ({"POD_IP","RELEASE_COOKIE","RELEASE_NODE","RELEASE_DISTRIBUTION"} |
+                 (values.keys()-{"ERL_AFLAGS","SEED_SELF_HOST"})).intersection(env),
+            "existing clustering configuration")
+    for key,field in (("DB_PASSWORD","admin"),("DB_ENC_KEY","realtimeKey"),
+                      ("API_JWT_SECRET","PGRST_JWT_SECRET"),("SECRET_KEY_BASE","base")):
+        require(env[key]["valueFrom"]["secretKeyRef"]==dict(name=r["name"]+"-realtime-keys",key=field),
+                "Realtime credential reference changed")
+    app["command"]=["sh","-ec",BOOT]
+    app["env"]=[v for v in app["env"] if v["name"] not in values]+[dict(name=k,value=v) for k,v in values.items()]
+    app["env"].append(dict(name="POD_IP",valueFrom=dict(fieldRef=dict(apiVersion="v1",fieldPath="status.podIP"))))
+    pod.pop("nodeName")
+    pod["affinity"]=v3_dual._affinity(r,"realtime")
+    result["replicas"]=2
+    result["template"]["metadata"].setdefault("annotations",{})[PAIR]=r["operation"]
+    return result
+
+
+def owned(call,r,kind):
+    obj=v3_dual.owned(call,r,kind,r["name"]+"-realtime")
+    meta=obj["metadata"]
+    require(meta["resourceVersion"] and not meta.get("ownerReferences") and
+            topology.AUTOSCALE not in meta["annotations"],"concurrent Realtime controller")
+    return obj
+
+
+def pods(call,r,dep,ready=True):
+    ref=r["name"]+"-realtime"
+    selector="sbi-v3-app="+ref
+    rs={o["metadata"]["uid"] for o in topology._items(call,"replicasets","-l",selector)
+        if capacity._owner(o,"Deployment")==dep["metadata"]["uid"] and not o["metadata"].get("deletionTimestamp")}
+    result={}
+    template=dep["spec"]["template"]["spec"]
+    catalog,_=runtime_catalog.catalog()
+    nodes={n["metadata"]["name"]:n for n in topology._items(call,"nodes")}
+    for item in topology._items(call,"pods","-l",selector):
+        m=item["metadata"]
+        host=item["spec"].get("nodeName")
+        require(capacity._owner(item,"ReplicaSet") in rs and host not in result and
+                m["namespace"]==r["namespace"] and not m.get("deletionTimestamp") and
+                item["status"]["phase"]=="Running" and (not ready or topology._ready(item)),
+                "Realtime pod ownership or placement conflict")
+        app,=item["spec"]["containers"]
+        require(app["name"]=="realtime" and app==template["containers"][0]
+                and m["uid"] and not item["spec"].get("hostNetwork") and not item["spec"].get("initContainers")
+                and not item["spec"].get("ephemeralContainers") and item["spec"]["automountServiceAccountToken"] is False
+                and item["spec"]["volumes"]==template["volumes"],"Realtime pod changed")
+        node=nodes[host]
+        info=node["status"]["nodeInfo"]
+        lock=runtime_catalog.pin(catalog,info["operatingSystem"]+"/"+info["architecture"],app["image"])
+        status,=item["status"]["containerStatuses"]
+        require(status["name"]=="realtime" and status["containerID"] and "running" in status["state"],
+                "Realtime container is not running")
+        runtime_catalog.verify_image(lock,app["image"],status)
+        ip=ipaddress.IPv4Address(item["status"]["podIP"])
+        require(ip.is_private and not ip.is_loopback and not ip.is_link_local and
+                ip in ipaddress.IPv4Network(node["spec"]["podCIDR"]),"unexpected Realtime address")
+        result[host]=dict(name=m["name"],uid=m["uid"],ip=str(ip),container=status["containerID"])
+    require(len(result)==dep["spec"]["replicas"]==len({v["ip"] for v in result.values()}),"missing Realtime replica")
+    if len(result)==2:
+        require(set(result)==set(v3_dual._nodes(r)),"Realtime peers must occupy distinct registered hosts")
+    if len(result)==1:
+        require(set(result)=={r["identity"]["db"]["name"]},"unregistered Realtime singleton")
+    return result
+
+
+def slot_sample(call,r,peers,pair):
+    return logical_slots(json.loads(sql(call,r,SLOT_QUERY)),{p["ip"] for p in peers.values()},pair=pair)
+
+
+def membership(call,pins):
+    require(len(pins)==2,"two Realtime peers required")
+    ips=sorted(x["ip"] for x in pins.values())
+    for member in pins.values():
+        # Ask the current BEAM node for present membership. Startup logs alone
+        # are not proof that a partition has healed.
+        actual=call("exec","pod/"+member["name"],"-c","realtime","--",*business_signals.realtime_rpc(
+                    "IO.puts(Enum.join(Enum.sort(Enum.map([node() | Node.list()], &Atom.to_string/1)),\",\"))",True),
+                    timeout=6).decode().strip()
+        require(actual==",".join("realtime@"+ip for ip in ips),"Realtime membership incomplete")
+    return ips
+
+
+def evidence(call,r,pins):
+    ips=membership(call,pins)
+    raw=sql(call,r,"""SELECT json_build_array(
+        (SELECT array_agg(external_id) FROM _realtime.tenants),
+        (SELECT count(DISTINCT application_name) FROM pg_stat_activity WHERE application_name LIKE 'cluster_node_%'),
+        array_agg(host(client_addr) ORDER BY host(client_addr)),bool_and(ssl))
+        FROM pg_stat_activity JOIN pg_stat_ssl USING(pid) WHERE application_name='supabase_mt_realtime'""")
+    tenants,discovery,connections,secure=json.loads(raw)
+    require(tenants==["realtime-dev"] and discovery==2 and secure is True and
+            connections==sorted(ips*3),"Realtime tenant, discovery or pool conflict")
+    slots=slot_sample(call,r,pins,True)
+    check_wal(slots)
+    return slots
+
+
+def observation(call,r,dep,members,service,endpoints):
+    """A read failure is independent of the physical replication sample."""
+    state=r.get("realtimePair",{})
+    phase=state.get("phase","single")
+    if phase not in ("single","maintenance","paired"):
+        return dict(phase="transition")
+    count=2 if phase=="paired" else 1
+    pins={p["spec"]["nodeName"]:dict(name=p["metadata"]["name"],uid=p["metadata"]["uid"],
+        ip=p["status"]["podIP"],container=p["status"]["containerStatuses"][0]["containerID"]) for p in members}
+    require(len(pins)==len(members)==dep["spec"]["replicas"]==count and all(topology._ready(p) for p in members)
+        and endpoints=={p["uid"] for p in pins.values()} and service["spec"]["selector"]==dep["spec"]["selector"]["matchLabels"],
+        "Realtime routing not confirmed")
+    result=dict(phase=phase)
+    if phase=="paired":
+        require(pins==state["members"] and dep["metadata"]["uid"]==state["proof"]["uid"] and
+                service["metadata"]["uid"]==state["proof"]["serviceUID"] and service["spec"]==state["route"]
+                and dep["spec"]==state["dual"],"Realtime peer changed")
+        membership(call,pins)
+        result["certificateDays"]=int((state["expires"]-time.time())//86400)
+    else:
+        maintenance(call,r,dep)
+    writer=r.get("database",{}).get("failover",{}).get("primary",r["name"]+"-pg")
+    report=logical_slots(json.loads(core_pg.sql(call,writer,"supabase_admin",SLOT_QUERY)),
+                         {p["ip"] for p in pins.values()},pair=count==2,observe=True)
+    return dict(result,slots=report["slots"],retainedBytes=report["retained"],lagBytes=report["lag"])
+
+
+def guarded_network(call,r):
+    import v3_isolation as net
+    ref=r["name"]+"-isolate-realtime"
+    policies=topology._items(call,"networkpolicies")
+    # Never introduce an unreviewed listener. Existing projects prepare the
+    # peer-only paths during their explicit isolation rollout.
+    policy,=[p for p in policies if p["metadata"]["name"]==ref]
+    selector={"sbi-v3-app":r["name"]+"-realtime"}
+    expected=net.labels(selector)
+    spec=policy["spec"]
+    meta=policy["metadata"]
+    require(meta["annotations"][net.entry.OWNER]==r["operation"] and meta["namespace"]==r["namespace"]
+            and not meta.get("deletionTimestamp") and spec["podSelector"]==expected["podSelector"]
+            and set(spec["policyTypes"])=={"Ingress","Egress"} and
+            net.rule("from",[expected],4369,6369,9100) in spec["ingress"] and
+            net.rule("to",[expected],4369,6369,9100) in spec["egress"],"review Realtime peer isolation first")
+    for p in policies:
+        m=p["metadata"]
+        ps=p["spec"]
+        require(m["namespace"]==r["namespace"] and m["annotations"][net.entry.OWNER]==r["operation"]
+                and not m.get("deletionTimestamp") and not m.get("ownerReferences"),"foreign network policy")
+        if p==policy:
+            for direction,k in (("ingress","from"),("egress","to")):
+                for rule in ps[direction]:
+                    if rule==net.rule(k,[expected],4369,6369,9100):
+                        continue
+                    require(rule.get(k) and rule.get("ports") and
+                            all(port.get("port") in ((4000,) if direction=="ingress" else (53,5432))
+                                and "endPort" not in port for port in rule["ports"]),"unexpected peer exposure")
+            continue
+        sel=ps["podSelector"]
+        if sel.get("matchExpressions"):
+            require(m["name"]==r["name"]+"-isolate-prepared" and
+                    sel==dict(matchExpressions=[dict(key=k,operator="Exists") for k in ("sbi-standby","sbi-writer")]),
+                    "unexpected policy selector")
+        elif all(selector.get(k)==v for k,v in sel.get("matchLabels",{}).items()):
+            require(not ps.get("ingress") and not ps.get("egress"),"additional policy selects Realtime")
+    return {p["metadata"]["name"]:[p["metadata"]["uid"],p["metadata"]["resourceVersion"],digest(p["spec"])]
+            for p in policies}
+
+
+def hba(call,r):
+    ref="deployment/"+r["database"]["failover"]["primary"]
+    require(sql(call,r,"SHOW hba_file")=="/tmp/v3-hba","unmanaged PostgreSQL client controls")
+    data=call("exec",ref,"-c","postgres","--","sh","-ec",'''cd /store
+test "$(cat owner)" = "$OWNER"
+test ! -e v3-frozen
+test -f v3-rules
+test ! -L v3-rules
+test -f /tmp/v3-hba
+test ! -L /tmp/v3-hba
+cmp -s v3-rules /tmp/v3-hba
+cat /tmp/v3-hba''')
+    require(data and len(data)<65536 and b"\0" not in data,"invalid HBA data")
+    return data
+
+
+def pin_hba(r,original,addresses):
+    rule=v3.client_rules(r["identity"])[-1].encode()
+    clients=[row for row in original.splitlines() if row.startswith(b"hostssl postgres supabase_admin ")]
+    cidr=ipaddress.IPv4Network(r["identity"]["cidr"])
+    external=[ip for ip in map(ipaddress.IPv4Address,addresses) if ip not in cidr]
+    require(clients==[rule] and len(set(addresses))==2 and len(external)==1 and external[0].is_private,
+            "conflicting Realtime access rule")
+    # Studio uses the same administrative role on the original app host.
+    # Keep its exact existing ACL. Only the new peer gets an additional /32.
+    new=rule+("\nhostssl postgres supabase_admin "+str(external[0])+"/32 scram-sha-256").encode()
+    return b"".join(new+row[len(rule):] if row.rstrip(b"\r\n")==rule else row
+                    for row in original.splitlines(keepends=True))
+
+
+def replace_hba(call,r,before,after):
+    require(hba(call,r)==before,"PostgreSQL access policy changed")
+    loaded=sql(call,r,"SELECT extract(epoch from pg_conf_load_time())")
+    require(re.fullmatch(r"[0-9]+[.][0-9]+",loaded),"unverified PostgreSQL reload timestamp")
+    script="""set -eu
+umask 077
+cd /store
+test "$(cat owner)" = "$OWNER"
+test ! -e v3-frozen
+dir=$(mktemp -d /tmp/sbi-rt.XXXXXX)
+temp=$(mktemp /store/sbi-rt.XXXXXX)
+trap 'rm -f "$dir/check" "$dir/next" "$temp"; rmdir "$dir"' EXIT
+IFS= read -r current
+IFS= read -r replacement
+printf %s "$current" | base64 -d > "$dir/check"
+printf %s "$replacement" | base64 -d > "$dir/next"
+test -f /tmp/v3-hba
+test ! -L /tmp/v3-hba
+test -f v3-rules
+test ! -L v3-rules
+cp "$dir/next" "$temp"
+cmp -s "$dir/check" v3-rules
+cmp -s "$dir/check" /tmp/v3-hba
+mv "$temp" v3-rules
+sync
+mv "$dir/next" /tmp/v3-hba
+"""
+    call("exec","-i","deployment/"+r["database"]["failover"]["primary"],"-c","postgres","--","sh","-ec",script,
+         body=base64.b64encode(before)+b"\n"+base64.b64encode(after)+b"\n")
+    require(hba(call,r)==after and sql(call,r,"SELECT pg_reload_conf()")=="t","PostgreSQL access policy not confirmed")
+    core_pg.wait(lambda:sql(call,r,"SELECT extract(epoch from pg_conf_load_time())>"+loaded)=="t")
+    require(sql(call,r,"SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL")=="0"
+            and hba(call,r)==after,"PostgreSQL access policy rejected")
+
+
+def change(call,r,kind,current,spec,*,dry=False):
+    m=current["metadata"]
+    patch=[dict(op="test",path="/metadata/"+k,value=m[k]) for k in ("uid","resourceVersion")]
+    patch+=[dict(op="test",path="/metadata/annotations/"+v3_dual.OWNER.replace("/","~1"),value=r["operation"]),
+            dict(op="test",path="/spec",value=current["spec"]),dict(op="replace",path="/spec",value=spec)]
+    args=("--dry-run=server",) if dry else ()
+    updated=json.loads(call("patch",kind+"/"+m["name"],"--type=json","--patch-file=/dev/stdin",
+                            "-o","json",*args,body=json.dumps(patch).encode()))
+    require(updated["metadata"]["uid"]==m["uid"] and updated["spec"]==spec,"Realtime admission changed")
+    return updated
+
+
+def clients(call,members):
+    total=0
+    for pin in members.values():
+        count=call("exec","pod/"+pin["name"],"-c","realtime","--",
+                   *business_signals.realtime_rpc(business_signals.CONNECTIONS,len(members)==2),timeout=6).strip()
+        require(re.fullmatch(rb"[0-9]{1,10}",count),"unverified Realtime sessions")
+        total+=int(count)
+    return total
+
+
+def base_proof(call,r):
+    import project_scaling
+    state=r["database"]["failover"]
+    require(r["identity"].get("starterRole")=="mixed" and r["identity"].get("witness") is None and
+            not state.get("armed") and state["generation"]==0 and state["primary"]==r["name"]+"-pg"
+            and not r.get("migration") and not r["identity"].get("readers"),"pair and takeover modes are exclusive")
+    v3_recovery.source(call,r)
+    v3_recovery.verify_bound_writer(call,r)
+    v3_dual._writer(call,r)
+    mixed_capacity.exclusive(call,r)
+    dep,svc=owned(call,r,"deployment"),owned(call,r,"service")
+    label={"sbi-v3-app":r["name"]+"-realtime"}
+    require(dep["spec"]["selector"]==dict(matchLabels=label) and not dep["spec"].get("paused")
+            and svc["spec"]["type"]=="ClusterIP" and not svc["spec"].get("publishNotReadyAddresses")
+            and len(svc["spec"]["ports"])==1 and svc["spec"]["ports"][0]["port"]==4000
+            and svc["spec"]["ports"][0]["targetPort"]==4000,"unexpected Realtime service")
+    keys=v3_dual.owned(call,r,"secret",r["name"]+"-realtime-keys")
+    pg=v3_dual.owned(call,r,"secret",r["name"]+"-pg-keys")
+    require(keys["immutable"] and pg["immutable"] and all(keys["data"][k]==pg["data"][k]
+            for k in ("admin","PGRST_JWT_SECRET","ca.crt","realtimeKey","base")),"Realtime credentials differ")
+    image=dep["spec"]["template"]["spec"]["containers"][0]["image"]
+    images=runtime_catalog.evidence(topology._items(call,"nodes"),[(n,{image}) for n in v3_dual._nodes(r)])
+    project_scaling.check_database(call,state["primary"])
+    return dep,svc,dict(identity=v3_recovery.bind(r),system=r["database"]["replication"]["identity"]["system"],
+        primary=state["uid"],uid=dep["metadata"]["uid"],serviceUID=svc["metadata"]["uid"],
+        credentialUID=keys["metadata"]["uid"],network=guarded_network(call,r),images=images)
+
+
+def check_capacity(call,r):
+    entries={n["name"]:(n,obj) for n,obj in compute_nodes._inventory(call)}
+    for node in [r["identity"]["db"],r["identity"]["replicas"][0]]:
+        live,obj=entries[node["name"]]
+        require(live["uid"]==node["uid"] and live["ip"]==node["ip"] and live["schedulable"],
+                "Realtime host changed")
+        cpu,used,free=mixed_capacity.read(call,obj)
+        require(used<=cpu*.75 and free>=640,"insufficient Realtime headroom")
+
+
+def verify_active(call,r):
+    state=r.get("realtimePair",{})
+    require(state.get("phase")=="paired","Realtime handoff incomplete")
+    dep,svc,proof=base_proof(call,r)
+    require(proof==state["proof"] and dep["spec"]==state["dual"] and svc["spec"]==state["route"]
+            and hba(call,r)==base64.b64decode(state["rules"],validate=True),"Realtime pair drift")
+    pins=pods(call,r,dep)
+    require(pins==state["members"] and time.time()<state["expires"],"Realtime peer or certificate changed")
+    slots=evidence(call,r,pins)
+    require(pods(call,r,dep)==pins,"Realtime peer changed during inspection")
+    return slots
+
+
+def endpoints(call,r,svc,members):
+    """Reject a second EndpointSlice writer, even during maintenance."""
+    expected={p["uid"]:p["ip"] for p in members.values()}
+    actual={}
+    for item in topology._items(call,"endpointslices","-l","kubernetes.io/service-name="+svc["metadata"]["name"]):
+        meta=item["metadata"]
+        owner,=meta["ownerReferences"]
+        require(owner.get("controller") and owner["kind"]=="Service" and owner["uid"]==svc["metadata"]["uid"]
+                and meta["namespace"]==r["namespace"] and
+                meta["labels"]["endpointslice.kubernetes.io/managed-by"]=="endpointslice-controller.k8s.io",
+                "foreign Realtime endpoint controller")
+        for entry in item.get("endpoints") or []:
+            if not entry.get("conditions",{}).get("ready"):
+                continue
+            target=entry["targetRef"]
+            ip,=entry["addresses"]
+            require(target["kind"]=="Pod" and target["namespace"]==r["namespace"]
+                    and target["uid"] not in actual,"ambiguous Realtime endpoint")
+            actual[target["uid"]]=ip
+    return expected==actual
+
+
+def version_of(single,image):
+    import project_services
+    spec=deepcopy(single)
+    app,=spec["template"]["spec"]["containers"]
+    project_services.edits({"spec":spec},"realtime",image)
+    app["image"]=image
+    app["command"][2]=project_services.BOOT[project_services.PAIRS["realtime"].index(image)]
+    return spec
+
+
+def maintenance(call,r,dep):
+    """Only the catalogued image and its matching seed script may vary."""
+    state=r.get("realtimePair")
+    marked=dep["spec"]["template"]["metadata"].get("annotations",{}).get(PAIR)
+    require(not marked and dep["spec"]["replicas"]==1,"return Realtime to a single instance first")
+    if state is None:
+        return
+    require(state["phase"]=="maintenance" and state["proof"]["identity"]==v3_recovery.bind(r)
+            and state["proof"]["uid"]==dep["metadata"]["uid"]
+            and state["proof"]["primary"]==r["database"]["failover"]["uid"]
+            and dep["spec"]==version_of(state["single"],dep["spec"]["template"]["spec"]["containers"][0]["image"])
+            and hba(call,r)==base64.b64decode(state["before"],validate=True),
+            "Realtime maintenance binding changed")
+    svc=owned(call,r,"service")
+    require(svc["spec"]==state["route"] and svc["metadata"]["uid"]==state["proof"]["serviceUID"],
+            "Realtime service changed in maintenance")
+
+
+def running_pods(call,r,dep):
+    # No readiness exemption outside the credential-gated bootstrap.
+    selector="sbi-v3-app="+r["name"]+"-realtime"
+    def running():
+        items=topology._items(call,"pods","-l",selector)
+        return len(items)==2 and all(p["status"]["phase"]=="Running" and
+            len(p["status"].get("containerStatuses",[]))==1 and
+            "running" in p["status"]["containerStatuses"][0]["state"] for p in items)
+    core_pg.wait(running)
+    return pods(call,r,dep,ready=False)
+
+
+def current(call,r,state,kind,spec):
+    obj=owned(call,r,kind)
+    uid=state["proof"]["uid" if kind=="deployment" else "serviceUID"]
+    require(obj["metadata"]["uid"]==uid and obj["spec"]==spec,"Realtime resource changed")
+    return obj
+
+
+def stage_keys(call,r,dep,members):
+    cookie=secrets.token_urlsafe(32).encode()
+    ips=[p["ip"] for p in members.values()]
+    for pin,files in zip(members.values(),issue(ips)):
+        require(pods(call,r,dep,False)==members,"Realtime candidate changed")
+        # File content is never passed on the command line or to the journal.
+        contents=dict(files,cookie=cookie,**{"tls.conf":TLS.encode()})
+        script="""set -euC
+umask 077
+cd /tmp/rt
+test ! -f go
+for file in ca.crt node.crt node.key cookie tls.conf; do
+  IFS= read -r value
+  printf %s "$value" | base64 -d > "$file"
+  test -s "$file"
+done"""
+        call("exec","-i","pod/"+pin["name"],"-c","realtime","--","sh","-ec",script,
+             body=b"".join(base64.b64encode(contents[k])+b"\n" for k in ("ca.crt","node.crt","node.key","cookie","tls.conf")))
+    require(pods(call,r,dep,False)==members,"Realtime candidate changed")
+
+
+def empty(call,r):
+    ref=r["name"]+"-realtime"
+    core_pg.wait(lambda:not topology._items(call,"pods","-l","sbi-v3-app="+ref))
+    core_pg.wait(lambda:json.loads(sql(call,r,SLOT_QUERY))==[])
+
+
+def stopped(call,r,dep,state,pins):
+    if dep["spec"]["replicas"]==0:
+        empty(call,r)
+        return
+    require(pods(call,r,dep,False)==pins,"Realtime seats changed while draining")
+    if len(pins)==2 and state.get("phase")=="draining":
+        slots=slot_sample(call,r,pins,True)
+        check_wal(slots)
+        other,=[p for p in pins.values() if p["ip"]!=slots["owner"]]
+        # Let the CDC owner finish last. A kubelet restart enters the
+        # credential gate and cannot join the old cluster by itself.
+        call("exec","pod/"+other["name"],"-c","realtime","--",*business_signals.realtime_rpc(
+            "System.stop(0)",True))
+        require(sql(call,r,"""SELECT host(a.client_addr) FROM pg_replication_slots s
+             JOIN pg_stat_activity a ON a.pid=s.active_pid WHERE s.temporary
+             AND s.slot_name='supabase_realtime_replication_slot_'""")==slots["owner"],
+             "CDC owner changed while draining")
+    latest=current(call,r,state,"deployment",dep["spec"])
+    change(call,r,"deployment",latest,dict(dep["spec"],replicas=0))
+    empty(call,r)
+
+
+def operation(root,cluster):
+    require(root and root["installed"] and root["identity"]["cluster"]==cluster and
+            root.get("evolution",{}).get("phase")=="complete" and "pairedController" not in root
+            and not root.get("migration") and not root.get("runtimeScaling")
+            and root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted"),
+            "unbound or busy project")
+    r=root["evolution"]["ha"]
+    require(r["installed"] and v3_recovery.bind(r)==v3_recovery.bind(root) and
+            r["identity"]["db"]==root["identity"]["db"],"Realtime source changed")
+    return r
+
+
+def safe_to_stop(call,r,dep,pins,previous,action):
+    if dep["spec"]["replicas"]==0:
+        require(not pins and json.loads(sql(call,r,SLOT_QUERY))==[],"live logical slots while stopped")
+        return
+    if action=="recover" and dep["spec"]==previous["dual"]:
+        # Only already pinned, closed-gate containers may lack an RPC
+        # endpoint. Never infer a failed peer from missing telemetry.
+        addresses={p["ip"] for p in pins.values()}
+        samples=logical_slots(json.loads(sql(call,r,SLOT_QUERY)),addresses)
+        check_wal(samples)
+        for host,pin in pins.items():
+            bound=previous.get("members",{}).get(host)
+            require(bound is None or same_pod(bound,pin),"Realtime pod identity changed")
+            status=call("exec","pod/"+pin["name"],"-c","realtime","--","sh","-ec",
+                        'test -d /tmp/rt && test ! -L /tmp/rt || exit 1; '
+                        'if test -f /tmp/rt/go; then echo started; else echo gated; fi').strip()
+            if status==b"gated":
+                require(pin["ip"] not in samples["owners"],"closed peer owns a logical slot")
+                continue
+            require(bound==pin and status==b"started" and call("exec","pod/"+pin["name"],"-c","realtime","--",
+                    *business_signals.realtime_rpc(business_signals.CONNECTIONS,True),timeout=6).strip()==b"0",
+                    "unverified Realtime sessions in recovery")
+    else:
+        require(clients(call,pins)==0,"drain active Realtime clients before continuing")
+        check_wal(slot_sample(call,r,pins,len(pins)==2))
+
+
+def same_pod(a,b):
+    return all(a[k] and a[k]==b[k] for k in ("name","uid","ip"))
+
+
+def transition(phase,action):
+    permitted={"single":{"pair","inspect"},"paired":{"single","maintenance","inspect"},
+               "maintenance":{"resume","single","inspect"}}
+    for step in ("closing","draining","stopping","offline","provisioning","starting","restoring","opening"):
+        permitted[step]={"recover","inspect"}
+    require(action in permitted.get(phase,()),"invalid Realtime transition")
+
+
+def prepare(call,root,cluster,action):
+    import v3_evolve
+    r=operation(root,cluster)
+    require(v3_evolve.source_binding(call,r)==root["singleBinding"],"source keys or routes changed")
+    dep,svc,proof=base_proof(call,r)
+    original=hba(call,r)
+    old=r.get("realtimePair")
+    phase=old["phase"] if old else "single"
+    require(old is None or phase!="single","ambiguous Realtime journal")
+    transition(phase,action)
+    expected=v3.client_rules(r["identity"])+r["identity"]["replicationHBA"]+v3.read_rules(r["identity"])
+    baseline=("\n".join(expected)+"\n").encode()
+    if phase in ("single","maintenance"):
+        maintenance(call,r,dep)
+        require(svc["spec"]["selector"]==dep["spec"]["selector"]["matchLabels"],"Realtime route changed")
+        if old:
+            require(dict(proof,images=None)==dict(old["proof"],images=None),"maintenance identity changed")
+        state=dict(proof=proof,single=dep["spec"],dual=paired_template(r,dep["spec"]),route=svc["spec"],
+                   before=base64.b64encode(original).decode())
+        state["closed"]=dict(state["route"],selector={**state["route"]["selector"],DRAIN:r["operation"]})
+        require(original==baseline,"unknown HBA rules")
+    else:
+        state=deepcopy(old)
+        require(proof==state["proof"] and state["dual"]==paired_template(r,state["single"])
+                and state["before"]==base64.b64encode(baseline).decode()
+                and state["route"]["selector"]==state["single"]["selector"]["matchLabels"]
+                and state["closed"]==dict(state["route"],selector={**state["route"]["selector"],DRAIN:r["operation"]})
+                and svc["spec"] in (state["closed"],state["route"])
+                and dep["spec"] in (state["dual"],state["single"],dict(state["dual"],replicas=0),
+                                    dict(state["single"],replicas=0))
+                and base64.b64encode(original).decode() in (state["before"],state.get("rules")),
+                "unexpected live Realtime resources")
+        if "rules" in state:
+            rules=pin_hba(r,baseline,[p["ip"] for p in state["members"].values()])
+            require(state["rules"]==base64.b64encode(rules).decode(),"Realtime peer ACL changed")
+        if phase=="paired":
+            verify_active(call,r)
+    pins=pods(call,r,dep,ready=phase in ("single","paired","maintenance"))
+    if dep["spec"]==state["dual"] and state.get("members"):
+        # Following an interrupted drain, a kubelet restart can only return to
+        # the closed credential gate. The original Pod UID, address, image and
+        # peer configuration must still match. Recovery never reissues keys.
+        require(pins==state["members"] or (action=="recover" and svc["spec"]==state["closed"]
+                and pins.keys()==state["members"].keys()
+                and all(same_pod(pin,state["members"][k]) for k,pin in pins.items())),
+                "different peer generation")
+    if svc["spec"]==state["route"]:
+        require(endpoints(call,r,svc,pins),"incomplete Realtime endpoints")
+    if action!="inspect" and not (action=="single" and phase=="maintenance"):
+        safe_to_stop(call,r,dep,pins,state,action)
+        if action in ("pair","resume"):
+            check_capacity(call,r)
+            require(realtime_events.present(call,r),"register the event replay log first")
+            change(call,r,"deployment",dep,state["dual"],dry=True)
+        if dep["spec"]["replicas"]:
+            change(call,r,"deployment",dep,dict(dep["spec"],replicas=0),dry=True)
+        change(call,r,"service",svc,state["closed"],dry=True)
+        change(call,r,"deployment",dep,state["single"],dry=True)
+    plan=dict(action=action,phase=phase,identity=proof["identity"],writer=proof["primary"],
+              members=pins,expires=state.get("expires"),service=proof["serviceUID"],
+              deployment=proof["uid"],revision=digest([root,dep["spec"],svc["spec"],state,
+                  dep["metadata"]["resourceVersion"],svc["metadata"]["resourceVersion"],
+                  base64.b64encode(original).decode()]))
+    return plan,state,dep,svc,original
+
+
+def execute(call,journal,cluster,action,approved=None):
+    root=journal.read()
+    plan,state,dep,svc,original=prepare(call,root,cluster,action)
+    token=digest(plan)
+    if approved is None:
+        return dict(plan,sha256=token)
+    require(action!="inspect" and secrets.compare_digest(approved,token) and journal.read()==root,
+            "Realtime plan changed")
+    r=operation(root,cluster)
+    enable=action in ("pair","resume")
+    if action=="single" and plan["phase"]=="maintenance":
+        del r["realtimePair"]
+        journal.write(root)
+        return dict(phase="single")
+
+    def record(phase):
+        state["phase"]=phase
+        r["realtimePair"]=state
+        journal.write(root)
+
+    def recheck():
+        current_dep,current_svc,proof=base_proof(call,r)
+        require(proof==state["proof"] and current_svc["spec"]==state["closed"] and
+                current_dep["spec"] in (state["dual"],state["single"],dict(state["dual"],replicas=0),
+                                         dict(state["single"],replicas=0)),
+                "Realtime maintenance binding changed")
+        return current_dep,current_svc
+
+    # Persist intent first. A failed write, API timeout or mismatched identity
+    # never authorizes an automatic second patch or a new key enrollment.
+    record("closing")
+    if svc["spec"]==state["route"]:
+        svc=change(call,r,"service",svc,state["closed"])
+    core_pg.wait(lambda:endpoints(call,r,svc,{}))
+    dep_now,svc=recheck()
+    require(dep_now["spec"]==dep["spec"] and pods(call,r,dep_now,False)==plan["members"] and
+            hba(call,r)==original,"Realtime inputs changed during drain")
+    safe_to_stop(call,r,dep_now,plan["members"],state,action)
+    record("draining" if plan["phase"]=="paired" else "stopping")
+    stopped(call,r,dep_now,state,plan["members"])
+    record("offline")
+    dep,svc=recheck()
+    require(dep["spec"]["replicas"]==0 and hba(call,r)==original,"Realtime shutdown not verified")
+
+    if enable:
+        check_capacity(call,r)
+        dep=change(call,r,"deployment",dep,state["dual"])
+        pins=running_pods(call,r,dep)
+        rules=pin_hba(r,original,[p["ip"] for p in pins.values()])
+        state.update(members=pins,rules=base64.b64encode(rules).decode(),expires=int(time.time())+29*86400)
+        record("provisioning")
+        stage_keys(call,r,dep,pins)
+        dep,svc=recheck()
+        require(dep["spec"]==state["dual"] and pods(call,r,dep,False)==pins,"candidate changed")
+        replace_hba(call,r,original,rules)
+        record("starting")
+        for pin in pins.values():
+            require(pods(call,r,dep,False)==pins and hba(call,r)==rules,"peer or HBA changed")
+            call("exec","pod/"+pin["name"],"-c","realtime","--","sh","-ec",
+                 "test -s /tmp/rt/cookie && test ! -e /tmp/rt/go && touch /tmp/rt/go")
+    else:
+        before=base64.b64decode(state["before"],validate=True)
+        if original!=before:
+            require(original==base64.b64decode(state["rules"],validate=True),"unrecognized HBA")
+            replace_hba(call,r,original,before)
+        record("restoring")
+        dep=change(call,r,"deployment",dep,state["single"])
+
+    call("rollout","status","deployment/"+r["name"]+"-realtime","--timeout=120s")
+    dep,svc=recheck()
+    require(dep["spec"]==state["dual" if enable else "single"],"unexpected Realtime rollout")
+    live=pods(call,r,dep)
+    if enable:
+        require(live==pins,"Realtime peers replaced before admission")
+    for pin in live.values():
+        v3_apps.wait_peer(call,r["name"],pin["ip"])
+    if enable:
+        core_pg.wait(lambda:sql(call,r,"""SELECT count(DISTINCT application_name) FROM pg_stat_activity
+            WHERE application_name LIKE 'cluster_node_%'""")=="2")
+        evidence(call,r,live)
+    else:
+        check_wal(slot_sample(call,r,live,False))
+    record("opening")
+    dep,svc=recheck()
+    require(pods(call,r,dep)==live and hba(call,r)==base64.b64decode(state["rules" if enable else "before"],validate=True)
+            and endpoints(call,r,svc,{}),"Realtime changed before routing")
+    svc=change(call,r,"service",svc,state["route"])
+    core_pg.wait(lambda:endpoints(call,r,svc,live))
+    v3_apps.wait_tenant(call,r["name"])
+    require(current(call,r,state,"service",state["route"]) and pods(call,r,dep)==live,
+            "Realtime changed after opening")
+    if enable:
+        state["phase"]="paired"
+        verify_active(call,r)
+        record("paired")
+        return dict(phase="paired",expires=state["expires"])
+    if action=="maintenance":
+        for k in ("members","expires","rules"):
+            state.pop(k,None)
+        record("maintenance")
+        return dict(phase="maintenance")
+    del r["realtimePair"]
+    journal.write(root)
+    return dict(phase="single")
+
+
+if __name__=="__main__":
+    import release
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("--state",type=Path,required=True)
+    parser.add_argument("--authorize-cluster",required=True)
+    parser.add_argument("--kubeconfig",required=True)
+    parser.add_argument("--action",choices=("inspect","pair","maintenance","resume","single","recover"),
+                        default="inspect")
+    parser.add_argument("--apply",metavar="PREVIEW_SHA256")
+    args=parser.parse_args()
+    require(args.state.is_absolute() and args.state.is_dir(),"existing absolute project directory required")
+    with checkpoint.locked(args.state,reader_journal=True) as journal:
+        root=journal.read()
+        call=release.kubectl(args.kubeconfig,root["namespace"])
+        print(json.dumps(execute(call,journal,args.authorize_cluster,args.action,args.apply),sort_keys=True))

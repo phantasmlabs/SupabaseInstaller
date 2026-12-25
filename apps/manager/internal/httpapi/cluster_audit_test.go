@@ -108,3 +108,56 @@ func TestIdleMeterCannotClearErrorAlarm(t *testing.T) {
 		t.Fatal("missing recovery")
 	}
 }
+
+func TestPartialHealthCannotClearUnmeasuredIncidents(t *testing.T) {
+	db := deploymentDatabase(t)
+	ctx := context.WithValue(t.Context(), eventKey{}, &observation{db: db, project: "shop", notify: true})
+	at := time.Now().Unix()
+	check := func(h clusterHealth, want string) {
+		t.Helper()
+		if e := recordHealth(ctx, &h); e != nil {
+			t.Fatal(e)
+		}
+		var got string
+		if e := db.DB().QueryRow("SELECT alarms FROM cluster_alert_state WHERE project='shop' AND source='health'").Scan(&got); e != nil || got != want {
+			t.Fatalf("state %q, expected %q: %v", got, want, e)
+		}
+	}
+	check(clusterHealth{At: at, Alerts: []string{"certificate", "disk", "replication", "wal"}}, "certificate, disk, replication, wal")
+	check(clusterHealth{At: at + 300, Alerts: []string{"sample"}}, "certificate, disk, replication, wal")
+	check(clusterHealth{At: at + 1, Blocked: "identity", Alerts: []string{"verification"}}, "certificate, disk, replication, verification, wal")
+	sync := uint(1)
+	healthy := clusterHealth{At: at + 2, Sync: &sync, Expected: &sync, Operations: &liveOperations{Disk: 50}}
+	check(healthy, "certificate, wal")
+	days, lag := 90, uint64(0)
+	healthy.At++
+	healthy.Operations.CertificateDays = &days
+	healthy.Operations.Lag = &lag
+	check(healthy, "")
+	healthy.Controller = "recorded"
+	healthy.Alerts = healthy.alarms(at + 3)
+	if !strings.Contains(strings.Join(healthy.Alerts, ","), "controller") {
+		t.Fatal("missing controller heartbeat was reported healthy")
+	}
+}
+
+func TestStorageJobAlertsDoNotReuseLegacySamples(t *testing.T) {
+	jobs := 8
+	p := alertPolicy{Jobs: &jobs, Queue: 9, Latency: 10}
+	h := &clusterHealth{Operations: &liveOperations{Signals: map[string]float64{"storageQueue": 0, "storageBacklog": 0}}}
+	p.markMissing(h)
+	if !h.Operations.MetricsMissing {
+		t.Fatal("backlog was mistaken for a job count")
+	}
+	h.Operations.MetricsMissing = false
+	h.Operations.Signals["storageJobs"] = 0
+	p.markMissing(h)
+	if h.Operations.MetricsMissing {
+		t.Fatal("measured zero or idle gateway was treated as an unavailable queue")
+	}
+	h.Operations.Signals["restRps"] = 2
+	p.markMissing(h)
+	if !h.Operations.MetricsMissing {
+		t.Fatal("missing request latency was not reported")
+	}
+}

@@ -18,6 +18,7 @@ export type HealthSample = {
   expected?: number
   gateway?: 'absent' | 'starting' | 'ready' | 'degraded'
   externalAt?: number
+  externalCertificateDays?: number
   external?: 'ready' | 'failed' | 'stale' | 'unknown'
 }
 
@@ -31,9 +32,13 @@ function fresh(h: HealthSample, now: number) {
 // Observations can suppress a contradictory summary. They cannot enable failover.
 export function healthBlocked(data?: ProjectServersState) {
   const h = data?.health
-  return !!h && (!fresh(h, Date.now()) || (!!h.heartbeat && !fresh({...h,at:h.heartbeat}, Date.now())) || !!h.blocked || h.quorum !== 'ready' ||
-    h.writer !== data?.starter?.primary || h.sync !== h.expected || h.controller === 'vacant' ||
-    h.controller === 'busy' || h.controller === 'disabled')
+  const starter = data?.starter
+  if (!h) return !!starter?.automatic
+  const now=Date.now()
+  return !fresh(h, now) || !!h.blocked || h.quorum !== 'ready' || h.writer !== starter?.primary ||
+    h.sync !== h.expected || h.controller !== 'recorded' || !h.heartbeat || !fresh({...h,at:h.heartbeat},now) ||
+    !h.holder || ![starter?.primary,starter?.standby].includes(h.holder) || !h.term ||
+    !!starter?.automatic && (h.voters !== 3 || h.expected !== 1)
 }
 
 export function ClusterHealth({ data }: { data?: ProjectServersState }) {
@@ -52,7 +57,7 @@ export function ClusterHealth({ data }: { data?: ProjectServersState }) {
     writer: h?.writer,
     sync: h?.expected === 0 ? 'Not configured' : h?.sync != null ? h.sync+' / '+h.expected+' verified' : undefined,
     gateway: h?.gateway && {ready:'Ready', absent:'Not deployed', starting:'Starting', degraded:'Degraded'}[h.gateway],
-    external: h?.externalAt && (Math.max(clock, Date.now()) - h.externalAt*1000 > 60000) ? 'Stale' : h?.external && {ready:'Passed', failed:'Failed', stale:'Stale', unknown:'Unknown'}[h.external],
+    external: h?.externalAt && (Math.max(clock, Date.now()) - h.externalAt*1000 > 60000) ? 'Stale' : h?.external && {ready:'Passed', failed:'Failed', stale:'Stale', unknown:'Unknown'}[h.external]+(h.externalCertificateDays==null?'':' · TLS '+h.externalCertificateDays+' days'),
   }
   return <section className="my-3 rounded-lg border border-border text-xs" aria-label="Cluster health">
     <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">

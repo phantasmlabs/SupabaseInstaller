@@ -6,7 +6,9 @@
 
 按发行清单准备离线快照后执行 `python3 -B scripts/k3s/supabase_sql.py`。该命令调用 `official-template -assets -envoy`，校验发行版本、快照及三份官方 YAML 转换后的规范 JSON 摘要。只接受已审阅的 self-hosted/v0.8.7。冲突时停止，保留原缓存。旧离线包缺少该资产时，原网关可继续工作，候选不可用。
 
-带见证的标准 mixed 部署可在受保护的节点环境加载本项目 join.env 的 SBI_JOIN_* 变量，运行 `python3 -IB /opt/sbi/scripts/k3s/standard_envoy.py --audit`。该只读操作要求项目、拓扑、见证、同步复制和自动接管一致，并比对两个网关的部署、证书与配置。输出仅含契约，不含密钥。未托管的入口不适用。候选渲染结果包含鉴权材料，只能在私有临时目录中只读挂载。共享缓存项目停止生成候选。系统 BGSGS 使用独立服务，禁止内部接口。没有业务写入镜像或重试。
+带见证的标准 mixed 部署可在受保护的节点环境加载本项目 join.env 的 SBI_JOIN_* 变量，运行 `python3 -IB /opt/sbi/scripts/k3s/standard_envoy.py --audit`。该只读操作要求项目、拓扑、见证、同步复制和自动接管一致，并比对两个网关的部署、证书与配置。输出含契约、资源版本和候选摘要，隐藏所有密钥。未托管的入口不适用。只有已核验的匿名精确 GET 路径才使用原本机缓存代理。系统 BGSGS 使用独立服务，禁止内部接口。不会镜像或重试业务写入。TUS 创建请求的返回地址保留原外部域名及 /storage/v1 前缀。旧 Nginx 配置在 Installer 升级时保持原样。
+
+确认审阅结果后，可在同一环境运行 `python3 -IB /opt/sbi/scripts/k3s/standard_envoy.py --render "$AUDIT_SHA256" --output "$NEW_DIRECTORY"`。指定私有 0700 父目录中的新绝对路径。入口生成两份配置和 receipt.json，不切换流量。配置包含 API 鉴权材料，仅用 0600 权限保存，禁止放入发布包、日志或 Git。隔离验证时把对应文件只读挂载到候选 Envoy，另行提供匹配的 /cfg/tls.crt、/cfg/tls.key 和所需的本地缓存代理。缺少回执、摘要变化、证书异常、额外 Nginx 指令或映射规则不一致时停止。
 
 只在隔离域名并行验证。以后切流前需逐轮满足成功吞吐 ≥ 95%、P95 ≤ 110%、无新增错误且满足内存预算，另需验证实际系统函数和项目缓存。若试点异常，停止向候选分配新连接、排空后恢复原入口，复查允许与拒绝的请求、WebSocket 和写入次数。保留旧证书、配置、镜像和 DNS/VIP，不回退数据库。
 

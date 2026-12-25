@@ -176,23 +176,24 @@ type lifecycleResult struct {
 
 // Health observations are display-only. They are never accepted as request fields.
 type clusterHealth struct {
-	Heartbeat            int64           `json:"heartbeat,omitempty"`
-	Operations           *liveOperations `json:"operations,omitempty"`
-	InventoryUnavailable bool            `json:"inventoryUnavailable,omitempty"`
-	Alerts               []string        `json:"alerts,omitempty"`
-	At                   int64           `json:"at"`
-	Blocked              string          `json:"blocked,omitempty"`
-	Quorum               string          `json:"quorum,omitempty"`
-	Voters               uint            `json:"voters,omitempty"`
-	Controller           string          `json:"controller,omitempty"`
-	Holder               string          `json:"holder,omitempty"`
-	Term                 uint64          `json:"term,omitempty"`
-	Writer               string          `json:"writer,omitempty"`
-	Sync                 *uint           `json:"sync,omitempty"`
-	Expected             *uint           `json:"expected,omitempty"`
-	Gateway              string          `json:"gateway,omitempty"`
-	External             string          `json:"external,omitempty"`
-	ExternalAt           int64           `json:"externalAt,omitempty"`
+	ExternalCertificateDays *int            `json:"externalCertificateDays,omitempty"`
+	Heartbeat               int64           `json:"heartbeat,omitempty"`
+	Operations              *liveOperations `json:"operations,omitempty"`
+	InventoryUnavailable    bool            `json:"inventoryUnavailable,omitempty"`
+	Alerts                  []string        `json:"alerts,omitempty"`
+	At                      int64           `json:"at"`
+	Blocked                 string          `json:"blocked,omitempty"`
+	Quorum                  string          `json:"quorum,omitempty"`
+	Voters                  uint            `json:"voters,omitempty"`
+	Controller              string          `json:"controller,omitempty"`
+	Holder                  string          `json:"holder,omitempty"`
+	Term                    uint64          `json:"term,omitempty"`
+	Writer                  string          `json:"writer,omitempty"`
+	Sync                    *uint           `json:"sync,omitempty"`
+	Expected                *uint           `json:"expected,omitempty"`
+	Gateway                 string          `json:"gateway,omitempty"`
+	External                string          `json:"external,omitempty"`
+	ExternalAt              int64           `json:"externalAt,omitempty"`
 }
 
 func (s joinState) validHealth() bool {
@@ -213,7 +214,9 @@ func (s joinState) validHealth() bool {
 		return v == "" || (!strings.Contains(v, " ") && strings.Contains(" "+choices+" ", " "+v+" "))
 	}
 	elected := h.Controller == "recorded" || h.Controller == "busy"
-	return h.validOperations(known) && h.At > 0 && oneOf(h.Blocked, "identity quorum controller writer sync gateway external") &&
+	return h.validOperations(known) && h.At > 0 &&
+		(h.ExternalCertificateDays == nil || *h.ExternalCertificateDays >= -1 && *h.ExternalCertificateDays <= 3650 && h.ExternalAt > 0 && h.At-h.ExternalAt <= 60 && h.ExternalAt <= h.At+2 && (h.External == "ready" || h.External == "failed")) &&
+		oneOf(h.Blocked, "identity quorum controller writer sync gateway external") &&
 		oneOf(h.Quorum, "ready unknown failed") && oneOf(h.Controller, "disabled unknown vacant recorded busy") &&
 		oneOf(h.Gateway, "absent starting ready degraded") && oneOf(h.External, "ready failed stale unknown") &&
 		((elected && known(h.Holder) && h.Term > 0) || (!elected && h.Holder == "" && h.Term == 0)) &&
@@ -518,7 +521,15 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			}
 		}
 		if req.Action == "status" && !s.Busy && s.Health != nil {
-			s.Health.Alerts = s.Health.alarms(time.Now().Unix())
+			limits, e := sampleLimits(r.Context())
+			if e != nil {
+				fail()
+				return
+			}
+			if obs, ok := r.Context().Value(eventKey{}).(*observation); ok && obs.policy != nil {
+				obs.policy.markMissing(s.Health)
+			}
+			s.Health.Alerts = s.Health.alarmsWith(time.Now().Unix(), limits)
 			if recordHealth(r.Context(), s.Health) != nil {
 				fail()
 				return

@@ -1,0 +1,128 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"supabase-manager/apps/manager/internal/config"
+	"supabase-manager/apps/manager/internal/secrets"
+)
+
+func TestStageOfflineCatalog(t *testing.T) {
+	for _, k := range []string{"MANAGER_RELOCATABLE", "MANAGER_VOLUME_ID", "CLUSTER_PROJECT_BINDING_FILE", "K3S_SOCIAL_BINDING_FILE", "MANAGER_PROJECT_ONLY", "HA_SOCIAL_SERVER_ID"} {
+		t.Setenv(k, "")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "manager.db")
+	cfg := config.Config{DatabasePath: source, Mode: "standalone", MasterEncryptionKey: bytes.Repeat([]byte{53}, 32)}
+	key := []byte(base64.StdEncoding.EncodeToString(cfg.MasterEncryptionKey))
+	db, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("PRAGMA journal_mode=WAL")
+	files, err := filepath.Glob("../../internal/store/migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		n, e := strconv.Atoi(filepath.Base(f)[:3])
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n > previousSchema {
+			break
+		}
+		b, e := os.ReadFile(f)
+		if e != nil {
+			t.Fatal(e)
+		}
+		exec(string(b))
+		exec("INSERT OR IGNORE INTO schema_migrations VALUES(?, 'earlier')", n)
+	}
+	// Leave the WAL open and uncheckpointed. No application worker is running.
+	exec("INSERT INTO admins VALUES('id','operator','test',0,'then','then')")
+	exec(`INSERT INTO projects(id,name,slug,domain,site_url,status,health,supabase_version,preset,services_json,created_at,updated_at)
+          VALUES('shop','Shop','shop','shop.example.test','https://shop.example.test','STOPPED','UNKNOWN','v0.8.7','compact','{}','then','then');
+          INSERT INTO project_configuration VALUES('shop','{"revision":1}','then');
+          INSERT INTO project_deployments(project_id,mode,node_id,generation) VALUES('shop','standalone','local',1)`)
+	box, _ := secrets.NewCipher(cfg.MasterEncryptionKey)
+	env, e := box.Encrypt("shop", "service-role-key", []byte("fixture"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec("INSERT INTO project_secrets VALUES('shop','service-role-key',?,?,?,'then')", env.Version, env.Nonce, env.Ciphertext)
+	stage := func(name string) error {
+		return stageCatalog(cfg, []string{"stage-upgrade", filepath.Join(root, name)}, bytes.NewReader(key))
+	}
+	if e := stage("first"); e != nil {
+		t.Fatal(e)
+	}
+	clone := cfg
+	clone.DatabasePath = filepath.Join(root, "first", "manager.db")
+	if existingCatalog(cfg) || !existingCatalog(clone) {
+		t.Fatal("incorrect staged schema")
+	}
+	clone.MasterEncryptionKey = bytes.Repeat([]byte{54}, 32)
+	if existingCatalog(clone) {
+		t.Fatal("accepted a different restart key")
+	}
+	clone.MasterEncryptionKey = cfg.MasterEncryptionKey
+	trial, e := catalog(clone.DatabasePath, "rw")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = trial.Exec("UPDATE manager_upgrade_identity SET proof=zeroblob(32)"); e != nil || trial.Close() != nil || existingCatalog(clone) {
+		t.Fatal("accepted a changed key binding", e)
+	}
+	if e := stage("first"); !errors.Is(e, errStaging) {
+		t.Fatal("overwrote a stage", e)
+	}
+	// The sole key in this case is in the original backup. The supplied key
+	// and the independent input can match each other and still be wrong.
+	for _, test := range []struct{ name, query string }{
+		{"corrupt", "UPDATE project_secrets SET ciphertext=zeroblob(32)"},
+		{"foreign", "UPDATE project_secrets SET kind='database-password'"},
+		{"gap", "DELETE FROM schema_migrations WHERE version=63"},
+		{"extra", "INSERT INTO schema_migrations VALUES(10,'unexpected')"},
+		{"pending", "INSERT INTO operations(id,type,status,created_at) VALUES('test','UPDATE_CONFIG','ROLLING_BACK','then')"},
+		{"isolated", "CREATE TABLE region_recovery_isolation(isolated INTEGER)"},
+		{"revision", "UPDATE project_configuration SET config_json='{\"revision\":2}'"},
+		{"remote", "UPDATE project_deployments SET node_id='other'"},
+		{"lease", "INSERT INTO project_configuration_leases VALUES('shop','owner','then','2099-12-31T00:00:00Z',1)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// Use a separate snapshot per conflict. No production is touched.
+			cfg.DatabasePath = filepath.Join(root, test.name+".db")
+			exec("VACUUM INTO ?", cfg.DatabasePath)
+			other, e := catalog(cfg.DatabasePath, "rw")
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer other.Close()
+			if _, e = other.Exec(test.query); e != nil {
+				t.Fatal(e)
+			}
+			if e = stage(test.name); !errors.Is(e, errCatalog) {
+				t.Fatal("conflict was not rejected", e)
+			}
+			if _, e = os.Stat(filepath.Join(root, test.name)); !os.IsNotExist(e) {
+				t.Fatal("published rejected stage")
+			}
+		})
+	}
+}

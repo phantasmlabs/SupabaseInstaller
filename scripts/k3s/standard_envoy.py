@@ -1,9 +1,12 @@
 """Offline, isolated TLS candidate. Never switch a live VIP from this renderer."""
 import hashlib
+import hmac
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 if __name__ == "__main__":
@@ -67,7 +70,38 @@ def contract(host, addresses, cache=None):
                            upstream=addresses["system-bgsgs"]) if "system-bgsgs" in addresses else None)
 
 
-def policy(host, keys, opaque, system):
+def anonymous_cache(anon,table):
+    """Read through the existing local agent only for an unqualified anonymous GET."""
+    import standard_cache
+    name = standard_cache.validate(table)
+    return 'local anon="'+anon+'"\nlocal public="/'+name+'"\n'+r"""
+local allowed={[":method"]=true,[":path"]=true,[":authority"]=true,[":scheme"]=true,
+  ["apikey"]=true,["authorization"]=true,["user-agent"]=true,["x-client-info"]=true,
+  ["x-request-id"]=true,["x-forwarded-proto"]=true,["x-forwarded-for"]=true,
+  ["accept-encoding"]=true,["accept"]=true,["origin"]=true}
+local function cached(h,hdr,url,key)
+ if url~="/rest/v1"..public or hdr:get(":method")~="GET" or key~=anon
+    or hdr:get("authorization")~="Bearer "..anon then return false end
+ local accept=hdr:get("accept")
+ if accept and accept~="*/*" and accept~="application/json" then return false end
+ for name,_ in pairs(hdr) do if not allowed[name] then return false end end
+ local body=h:body()
+ if body and body:length()>0 then return false end
+ local reply,data=h:httpCall("shared-read",{[":method"]="GET",[":authority"]=host,
+  [":path"]=public,["authorization"]="Bearer "..anon,["apikey"]=anon},nil,5000)
+ local status=reply[":status"]
+ if status=="502" or status=="503" or status=="504" then return false end
+ local out={[":status"]=status,["cache-control"]="private, no-store"}
+ for _,k in ipairs({"content-type","content-location","content-range","content-profile","x-sbi-cache"}) do
+  if reply[k] then out[k]=reply[k] end
+ end
+ h:respond(out,data)
+ return true
+end
+"""
+
+
+def policy(host, keys, opaque, system, cache=None):
     require(len(set(keys))==len(keys)==2 and all(re.fullmatch(r"[\w-]+\.[\w-]+\.[\w-]{43}",k,re.ASCII) for k in keys))
     table = {k:k for k in keys}
     if opaque is not None:
@@ -76,22 +110,28 @@ def policy(host, keys, opaque, system):
         table.update({opaque["supabasePublishableKey"]:opaque["anonKeyAsymmetric"],
                       opaque["supabaseSecretKey"]:opaque["serviceRoleKeyAsymmetric"]})
     init = ",".join('["'+k+'"]="'+v+'"' for k,v in table.items())
-    return ('local keys={'+init+'}\nlocal host="'+host+'"\nlocal system='+str(system).lower()+'\n'+r"""
+    extra = anonymous_cache(keys[0],cache["table"]) if cache else ""
+    return ('local keys={'+init+'}\nlocal host="'+host+'"\nlocal system='+str(system).lower()+'\n'+extra+r"""
+local strip={"x-envoy-retry-on","x-envoy-retry-grpc-on","x-envoy-max-retries","x-envoy-hedge-on-per-try-timeout","x-envoy-upstream-rq-timeout-ms","x-envoy-upstream-rq-per-try-timeout-ms","x-envoy-expected-rq-timeout-ms","x-envoy-original-path","x-forwarded-host","x-forwarded-for"}
+local auth={}
+for key,token in pairs(keys) do auth[key]={"Bearer "..key,"Bearer "..token} end
+local function deny(h,s) h:respond({[":status"]=s,["cache-control"]="no-store"},"") end
 function envoy_on_request(h)
  local hdr=h:headers()
- local function deny(s) h:respond({[":status"]=s,["cache-control"]="no-store"},"") end
- local authority=string.lower(hdr:get(":authority") or ""):gsub(":%d+$","")
- if authority~=host then return deny("421") end
+ local authority=hdr:get(":authority") or ""
+ if authority~=host then authority=authority:lower():gsub(":%d+$","") end
+ if authority~=host then return deny(h,"421") end
  local url=hdr:get(":path") or ""
- local path=url:match("^[^?]*")
+ local cut=url:find("?",1,true)
+ local path=cut and url:sub(1,cut-1) or url
  local lower=path:lower()
- if lower:find("^/realtime/v1/api/tenants") or lower:find("^/realtime/v1/api/openapi") then return deny("403") end
- if lower:find("^/functions/v1/_internal") then return deny("404") end
+ if lower:find("^/realtime/v1/api/tenants") or lower:find("^/realtime/v1/api/openapi") then return deny(h,"403") end
+ if lower:find("^/functions/v1/_internal") then return deny(h,"404") end
  local bg=path:find("^/functions/v1/bgsgs/")
  if lower=="/functions/v1/bgsgs" or lower:find("^/functions/v1/bgsgs/") then
-  if not system or not bg or lower:find("/internal/") or lower:find("/internal$") or path:find("%%") then return deny("404") end
+  if not system or not bg or lower:find("/internal/") or lower:find("/internal$") or path:find("%%") then return deny(h,"404") end
  end
- for _,name in ipairs({"x-envoy-retry-on","x-envoy-retry-grpc-on","x-envoy-max-retries","x-envoy-hedge-on-per-try-timeout","x-envoy-upstream-rq-timeout-ms","x-envoy-upstream-rq-per-try-timeout-ms","x-envoy-expected-rq-timeout-ms","x-envoy-original-path","x-forwarded-host","x-forwarded-for"}) do hdr:remove(name) end
+ for _,name in ipairs(strip) do hdr:remove(name) end
  hdr:replace("x-forwarded-proto","https")
  hdr:replace("x-forwarded-for",h:streamInfo():downstreamRemoteAddress():gsub(":%d+$",""))
  if path=="/auth/v1/verify" or path=="/auth/v1/authorize" or path=="/auth/v1/callback" then return end
@@ -103,27 +143,45 @@ function envoy_on_request(h)
   end
  end
  local key=hdr:get("apikey")
- local query=url:match("%?(.*)$") or ""
- local found=nil
- for v in ("&"..query):gmatch("&apikey=([^&]*)") do
-  if found or (key and key~=v) then return deny("401") end
-  found=v
+ if cut and url:find("apikey=",cut+1,true) then
+  local found=nil
+  for v in ("&"..url:sub(cut+1)):gmatch("&apikey=([^&]*)") do
+   if found or (key and key~=v) then return deny(h,"401") end
+   found=v
+  end
+  key=key or found
  end
- key=key or found
  local jwt=keys[key]
- if not jwt then return deny("401") end
- if system and bg and hdr:get(":method")~="POST" then return deny("405") end
+ if not jwt then return deny(h,"401") end
+ if system and bg and hdr:get(":method")~="POST" then return deny(h,"405") end
  local bearer=hdr:get("authorization")
- if not bearer or bearer=="" or bearer=="Bearer "..key then hdr:replace("authorization","Bearer "..jwt) end
+ if not bearer or bearer=="" or bearer==auth[key][1] then hdr:replace("authorization",auth[key][2]) end
  hdr:replace("apikey",jwt)
+ if cached and cached(h,hdr,url,key) then return end
+ if path:find("^/storage/v1/") then
+  hdr:replace("x-forwarded-prefix","/storage/v1")
+  if path:find("^/storage/v1/upload/resumable") and hdr:get(":method")=="POST" then
+   h:streamInfo():dynamicMetadata():set("sbi.storage","tus",true)
+  end
+ end
+end
+function envoy_on_response(h)
+ local hdr=h:headers()
+ local location=hdr:get("location")
+ if location and hdr:get(":status")=="201" and h:streamInfo():dynamicMetadata():get("sbi.storage") then
+  local tail=location:match("^https?://[^/]+/storage/v1(/upload/resumable/.*)$")
+             or location:match("^https?://[^/]+(/upload/resumable/.*)$")
+  if tail and (tail:match("^/upload/resumable/[%w_%-]+$") or tail:match("^/upload/resumable/sign/[%w_%-]+$")) then
+   hdr:replace("location","https://"..host.."/storage/v1"..tail)
+  end
+ end
 end
 """)
 
 
 def configuration(host,slot,keys,addresses,opaque=None,cache=None,base=BASE):
     contract(host,addresses,cache)
-    # Shared-cache installations stay on Nginx until cache equivalence is proven.
-    require(not cache and slot in ("a","b"))
+    require(slot in ("a","b") and len(keys)==2)
     docs = official(base)
     bootstrap = docs["envoy.yaml"]
     bootstrap.pop("dynamic_resources")
@@ -172,7 +230,7 @@ def configuration(host,slot,keys,addresses,opaque=None,cache=None,base=BASE):
     def http(kind,proto,**kwargs):
         return dict(name="envoy.filters.http."+kind,typed_config={
             "@type":"type.googleapis.com/envoy.extensions.filters.http."+kind+".v3."+proto,**kwargs})
-    manager["http_filters"]=[http("lua","Lua",default_source_code=dict(inline_string=policy(host,keys,opaque,system))),
+    manager["http_filters"]=[http("lua","Lua",default_source_code=dict(inline_string=policy(host,keys,opaque,system,cache))),
                              http("buffer","Buffer",max_request_bytes=50<<20),http("router","Router")]
     clusters = []
     originals = {c["name"]:c for c in docs["cds.yaml"]["resources"]}
@@ -183,18 +241,59 @@ def configuration(host,slot,keys,addresses,opaque=None,cache=None,base=BASE):
                       load_assignment=dict(cluster_name=role,endpoints=[dict(lb_endpoints=[dict(endpoint=dict(
                           address=dict(socket_address=dict(address=ip,port_value=int(port)))))])]))
         clusters.append(upstream)
+    if cache:
+        clusters.append(dict(name="shared-read",type="STATIC",connect_timeout="1s",
+                         load_assignment=dict(cluster_name="shared-read",endpoints=[dict(lb_endpoints=[
+                             dict(endpoint=dict(address=dict(socket_address=dict(address="127.0.0.1",port_value=8080))))])])))
     bootstrap["static_resources"]=dict(listeners=[listener],clusters=clusters)
     return bundle.encode(bootstrap)
 
 
-def audit(args):
-    """Export only a verified managed Nginx contract, never the key-bearing configuration."""
+def opaque_keys(raw):
+    """Recover only the two pairs emitted by our own Auth gateway renderer."""
+    if raw==v3_auth_gateway.rules(None):
+        return None
+    pairs=re.findall(rb'if \(\$sbi_key = "([^"]+)"\) \{ set \$sbi_valid 1; set \$sbi_forward_key "([^"]+)"; \}',raw)
+    require(len(pairs)==2)
+    block=dict(supabasePublishableKey=pairs[0][0].decode("ascii"),anonKeyAsymmetric=pairs[0][1].decode("ascii"),
+               supabaseSecretKey=pairs[1][0].decode("ascii"),serviceRoleKeyAsymmetric=pairs[1][1].decode("ascii"))
+    require(hmac.compare_digest(v3_auth_gateway.rules(block),raw))
+    return block
+
+
+def write_candidate(directory,configs,plan,confirm):
+    """No certificate export, API writes, network listeners or traffic switch."""
+    require(hmac.compare_digest(plan["sha256"],confirm) and set(configs)=={"a","b"})
+    require(directory.is_absolute() and directory.resolve()==directory and not directory.is_symlink())
+    parent=directory.parent.lstat()
+    require(stat.S_ISDIR(parent.st_mode) and parent.st_uid==os.geteuid() and not parent.st_mode & 0o077)
+    require({k:hashlib.sha256(data).hexdigest() for k,data in configs.items()}==plan["configs"])
+    directory.mkdir(mode=0o700)
+    # Only a completed directory contains the receipt. Never replace an
+    # operator's previous output, including an incomplete earlier export.
+    for name,data in [("envoy-"+k+".json",configs[k]) for k in ("a","b")]+[("receipt.json",bundle.encode(plan))]:
+        fd=os.open(directory/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def audit(args,*,directory=None,confirm=None):
+    """Only the optional, explicitly confirmed export writes secret-bearing files."""
     import base64
     import checkpoint
     import cluster_join
     import project_starter
     import standard_entry
     import starter_evolve
+    import v3_recovery
+    require((directory is None)==(confirm is None))
     call,nodes,_ = cluster_join._cluster(args)
     root = checkpoint.snapshot(project_starter._state(args))
     host,_,table,_ = project_starter.entry_binding(args,root)
@@ -204,6 +303,9 @@ def audit(args):
     starter_evolve.live_witness(call,layout)
     state = project_starter.status(args,call,nodes)
     require(state["phase"]=="protected" and state["automatic"] and state["synchronous"])
+    source=v3_recovery.source(call,root["evolution"]["ha"])
+    require(v3_recovery.bind(source)==v3_recovery.bind(root))
+    v3_recovery.verify_bound_writer(call,source)
     addresses = gateway.upstreams(call,root)
     keys = gateway.legacy_keys(call,root)
     cache = dict(table=table) if table else None
@@ -217,29 +319,56 @@ def audit(args):
     if rules.exists():
         v3_auth_gateway.check(rules)
         opaque = rules.read_bytes()
+    mapped=opaque_keys(opaque)
+    configs,pins={},{}
+    def pin(kind,name):
+        obj=gateway.owned(call,root,kind,name)
+        meta=obj["metadata"]
+        require(meta["uid"] and meta["resourceVersion"] and not meta.get("ownerReferences"))
+        return [meta["uid"],meta["resourceVersion"]],obj
+    for role in addresses:
+        name=root["name"]+"-"+("sys-bgsgs" if role=="system-bgsgs" else role)
+        pins["service/"+name],_=pin("service",name)
     for slot in ("a","b"):
         name = root["name"]+"-gateway-"+slot
-        data = gateway.owned(call,root,"secret",name)["data"]
-        deploy = gateway.owned(call,root,"deployment",name)
+        pins["secret/"+name],secret=pin("secret",name)
+        data=secret["data"]
+        pins["deployment/"+name],deploy=pin("deployment",name)
         template = deploy["spec"]["template"]
         require(template["metadata"]["annotations"][gateway.REV]==hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest())
         status = deploy["status"]
         require(status["observedGeneration"]==deploy["metadata"]["generation"]
                 and all(status.get(field)==1 for field in ("updatedReplicas","readyReplicas","replicas","availableReplicas")))
-        require(base64.b64decode(data["nginx.conf"],validate=True)==gateway.configuration(host,slot,keys,addresses,cache))
+        require(base64.b64decode(data["nginx.conf"],validate=True) in
+                (gateway.configuration(host,slot,keys,addresses,cache,tus=enabled) for enabled in (True,False)))
         require(base64.b64decode(data["opaque.conf"],validate=True)==opaque)
         gateway.verify_tls(host,base64.b64decode(data["tls.crt"],validate=True),base64.b64decode(data["tls.key"],validate=True))
+        configs[slot]=configuration(host,slot,keys,addresses,mapped,cache)
+    require(gateway.upstreams(call,root)==addresses and gateway.legacy_keys(call,root)==keys)
+    require(all(pin(*name.split("/"))[0]==value for name,value in pins.items()))
     require(checkpoint.snapshot(project_starter._state(args))==root)
-    official()
-    return dict(release=runtime_catalog.catalog()[0]["selected"],current="nginx",candidate=IMAGE,
-                contract=contract(host,addresses,cache),trafficSwitch=False)
+    plan=dict(release=runtime_catalog.catalog()[0]["selected"],current="nginx",candidate=IMAGE,
+              contract=contract(host,addresses,cache),trafficSwitch=False,binding=v3_recovery.bind(root),
+              resources=pins,configs={k:hashlib.sha256(data).hexdigest() for k,data in configs.items()})
+    plan["sha256"]=hashlib.sha256(bundle.encode(plan)).hexdigest()
+    if directory is not None:
+        write_candidate(directory,configs,plan,confirm)
+    return plan
 
 
 if __name__=="__main__":
-    import os
-    from argparse import Namespace
-    require(sys.argv[1:]==["--audit"])
+    import checkpoint
+    import project_starter
+    from argparse import ArgumentParser, Namespace
+    parser=ArgumentParser(description=__doc__,allow_abbrev=False)
+    group=parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--audit",action="store_true")
+    group.add_argument("--render",metavar="AUDIT_SHA256")
+    parser.add_argument("--output",type=Path)
+    cli=parser.parse_args()
+    require(bool(cli.render)==bool(cli.output))
     args = Namespace(kubeconfig="/etc/rancher/k3s/k3s.yaml",**{
         k:os.environ["SBI_JOIN_"+k.upper()] for k in
         ("cluster","namespace","namespace_uid","operation","project","server")})
-    print(json.dumps(audit(args),sort_keys=True))
+    with checkpoint.runtime_reader(project_starter._state(args)):
+        print(json.dumps(audit(args,directory=cli.output,confirm=cli.render),sort_keys=True))

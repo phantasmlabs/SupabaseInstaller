@@ -52,7 +52,7 @@ export function ManagerSettingsPage() {
           </CardContent>
         </Card>
       </div>
-      {account?.role==='admin'&&!account.mustChangePassword&&(!account.mfa||account.projectServers)&&<AccessPanel account={account}/>}
+      {account?.role==='admin'&&!account.mustChangePassword&&<AccessPanel account={account}/>}
       {account?.role==='admin' && account.projectServers && account.mfa && !account.mustChangePassword &&
         <AlertSettings username={account.username} />}
     </main>

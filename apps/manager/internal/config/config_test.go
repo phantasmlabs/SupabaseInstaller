@@ -17,6 +17,37 @@ func TestLoadRejectsMissingManagerSecrets(t *testing.T) {
 	}
 }
 
+func TestUpgradeSwitchesAreExplicit(t *testing.T) {
+	t.Setenv("MASTER_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	t.Setenv("PROVISIONER_TOKEN", strings.Repeat("a", 32))
+	t.Setenv("SBI_ALERT_WEBHOOK", "")
+	t.Setenv("SBI_ALERT_SIGNING_KEY", "")
+	keys := []string{"SBI_EXPECT_EXISTING_MANAGER", "SBI_REQUIRE_ADMIN_MFA", "SBI_ALERT_HEARTBEAT"}
+	for _, name := range keys {
+		t.Setenv(name, "")
+	}
+	cfg, err := Load()
+	if err != nil || cfg.ExpectExisting || cfg.RequireAdminMFA || cfg.AlertHeartbeat {
+		t.Fatal("unexpected defaults", err)
+	}
+	for _, name := range keys {
+		t.Setenv(name, "true")
+		if _, err := Load(); err == nil {
+			t.Fatalf("ambiguous %s accepted", name)
+		}
+		t.Setenv(name, "1")
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted unsigned heartbeat")
+	}
+	t.Setenv("SBI_ALERT_WEBHOOK", "https://monitor.example.test")
+	t.Setenv("SBI_ALERT_SIGNING_KEY", strings.Repeat("b", 32))
+	cfg, err = Load()
+	if err != nil || !cfg.ExpectExisting || !cfg.RequireAdminMFA || !cfg.AlertHeartbeat {
+		t.Fatal("explicit switches unavailable", err)
+	}
+}
+
 func TestLoadReturnsValidatedManagerConfiguration(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	t.Setenv("MASTER_ENCRYPTION_KEY", key)

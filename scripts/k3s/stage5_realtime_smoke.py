@@ -20,27 +20,7 @@ import v3_dual
 import v3_smoke
 
 
-def issue(ips):
-    with tempfile.TemporaryDirectory() as tmp:
-        root=Path(tmp)
-        def ssl(*args):
-            subprocess.run(["openssl",*args],cwd=root,check=True,stderr=subprocess.DEVNULL)
-        ssl("req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=rt-lab",
-            "-addext","basicConstraints=critical,CA:TRUE","-keyout","ca.key","-out","ca.crt")
-        for ip in ips:
-            ssl("req","-new","-newkey","rsa:2048","-nodes","-subj","/CN="+ip,"-keyout","node.key","-out","req")
-            (root/"ext").write_text("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=IP:"+ip+",DNS:"+ip+"\n")
-            ssl("x509","-req","-in","req","-CA","ca.crt","-CAkey","ca.key","-CAcreateserial",
-                "-days","1","-extfile","ext","-out","node.crt")
-            yield {f:(root/f).read_bytes() for f in ("ca.crt","node.crt","node.key")}
-
-
-TLS = """[
-{server,[{certfile,"/tmp/rt/node.crt"},{keyfile,"/tmp/rt/node.key"},{cacertfile,"/tmp/rt/ca.crt"},
-         {verify,verify_peer},{fail_if_no_peer_cert,true}]},
-{client,[{certfile,"/tmp/rt/node.crt"},{keyfile,"/tmp/rt/node.key"},{cacertfile,"/tmp/rt/ca.crt"},
-         {verify,verify_peer}]}].
-"""
+from realtime_pair import issue, TLS
 
 
 class Experiment:
@@ -99,7 +79,7 @@ exec /usr/bin/tini -s -g -- /app/bin/server''']
         self.credentials()
 
     def credentials(self):
-        for name,files in zip(self.names,issue(self.ips)):
+        for name,files in zip(self.names,issue(self.ips,days=1)):
             for filename,data in dict(files,cookie=self.cookie.encode(),**{"tls.conf":TLS.encode()}).items():
                 self.call("exec","-i",name,"--","sh","-ec","umask 077;cat >/tmp/rt/"+filename,body=data)
 

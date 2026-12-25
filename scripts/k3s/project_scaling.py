@@ -188,7 +188,7 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
         desired = _manifest(args, name, meta["uid"], policy)
         key = capacity.BUSINESS[role][1]
         if key in policy:
-            desired["spec"]["metrics"].append(capacity.business_metric(role,policy[key]))
+            desired["spec"]["metrics"]=[capacity.pressure_metric(role,policy["cpuPercent"],policy[key])]
         if workloads_by_role is not None:
             workloads_by_role[role] = (obj,desired)
         mine = [h for h in controllers if h["metadata"]["name"] == name or
@@ -201,12 +201,8 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
                     and not m.get("deletionTimestamp") and current["spec"]["scaleTargetRef"] == desired["spec"]["scaleTargetRef"]
                     and desired["metadata"]["annotations"].items() <= m.get("annotations", {}).items(),
                     "Refusing to change an unrelated autoscaler")
-            extra = current["spec"]["metrics"][1:]
-            if extra:
-                old, = extra
-                capacity.business_target(role,old)
-            require(capacity.PRESSURE not in m["annotations"] and
-                    current["spec"]["metrics"][0].get("resource", {}).get("name") == "cpu",
+            capacity.metric_policy(role,current["spec"]["metrics"])
+            require(capacity.PRESSURE not in m["annotations"],
                     "Autoscaler under pressure control or conflicting metric")
             if FLOOR in m["annotations"] and current["spec"]["minReplicas"] == policy["minReplicas"]:
                 desired["metadata"]["annotations"][FLOOR] = m["annotations"][FLOOR]
@@ -294,15 +290,28 @@ def check_database(call, writer):
     return v3_pool.backend_budget(*json.loads(raw))
 
 
-def stable_writer(args,call,root):
+def meter_journal(args):
+    return cluster_join.STARTER_STATE/("meter-upgrade-"+args.operation)
+
+
+def stable_writer(args,call,root,*,meter_change=False):
     import project_health
     import v3_recovery
+    if not meter_change:
+        import checkpoint
+        path=meter_journal(args)
+        if path.exists():
+            receipt=checkpoint.snapshot(path)
+            require(not receipt or receipt["operation"]==args.operation and receipt["phase"] in ("complete","reverted"),
+                    "Metering upgrade needs reconciliation")
     evolution = root.get("evolution",{})
     require(root["installed"] and not root.get("migration") and not root.get("runtimeScaling")
             and root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted")
             and evolution.get("phase") in (None,"cancelled","complete"),
             "Scaling frozen during migration or upgrade")
     live = evolution["ha"] if evolution.get("phase")=="complete" else root
+    require("realtimePair" not in live or live["realtimePair"]["phase"] in ("maintenance","paired"),
+            "Realtime handoff in progress")
     require(not live.get("migration") and live["installed"]
             and v3_recovery.bind(root)==v3_recovery.bind(live)
             and (live["name"],live["namespace"],live["operation"],live["identity"]["cluster"],
@@ -312,8 +321,8 @@ def stable_writer(args,call,root):
     if root.get("pairedController"):
         status = {}
         project_health.controller(call,root,live,status)
-        require(status["controller"]=="recorded" and ("heartbeat" not in status
-                or -5<=time.time()-status["heartbeat"]<=60),"Controller transition or stale heartbeat")
+        require(status["controller"]=="recorded" and "heartbeat" in status
+                and -5<=time.time()-status["heartbeat"]<=60,"Controller transition or missing/stale heartbeat")
     require(call("get","--raw=/readyz/etcd").strip()==b"ok","Control plane not ready")
     return v3_recovery.source(call,live)["database"]["failover"]["primary"]
 

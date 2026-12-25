@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { healthBlocked } from './ClusterHealth'
 import { ChevronDown, Eraser, Pause, Play, Plus, RefreshCw, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/api/client'
@@ -35,8 +36,14 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
   const inactive = runtime === 'stopped' || runtime === 'deleted'
   const protectedHA = !!live?.starter?.witness || live?.nodes.some(n=>n.role === 'witness')
   const h=live?.health
-  const unsafe=!!live?.readOnly || !!h && (!!h.blocked || h.quorum==='failed' || Date.now()-h.at*1000>60000 || h.at*1000>Date.now()+5000 ||
-    !!h.heartbeat && (Date.now()-h.heartbeat*1000>60000 || h.heartbeat*1000>Date.now()+5000) || h.controller==='busy'||h.controller==='vacant'||h.sync!==h.expected)
+  const [,setClock]=useState(Date.now)
+  useEffect(()=>{
+    if (!h) return
+    const id=window.setInterval(()=>setClock(Date.now()),5000)
+    return ()=>window.clearInterval(id)
+  },[h])
+  const unsafe=!!live?.readOnly || (protectedHA && healthBlocked(live)) || !!h && (!!h.blocked || h.quorum==='failed' || Date.now()-h.at*1000>60000 || h.at*1000>Date.now()+5000 ||
+    h.controller==='recorded' && !h.heartbeat || !!h.heartbeat && (Date.now()-h.heartbeat*1000>60000 || h.heartbeat*1000>Date.now()+5000) || h.controller==='busy'||h.controller==='vacant'||h.sync!==h.expected)
   const blocked = unsafe || !live || live.busy || !!live.resumeUID
   const disabled = blocked || !runtime || live?.phase === 'planned' || live?.phase === 'failed'
   return <>

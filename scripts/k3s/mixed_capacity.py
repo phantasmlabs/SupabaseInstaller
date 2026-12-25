@@ -6,9 +6,9 @@ from pathlib import Path
 import sys
 import time
 import math
-import topology
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+import topology
 import capacity
 import starter_evolve
 import v3_dual
@@ -16,21 +16,45 @@ from compute import require
 
 
 class Policy:
-    def __init__(self, fixed=None):
+    def __init__(self, fixed=None, queue=None):
         self.fixed = {} if fixed is None else fixed
         require(isinstance(self.fixed,dict) and self.fixed.keys() <= v3_dual.LIMITS.keys()
                 and all(type(n) is int and n in (1,2) for n in self.fixed.values()),
                 "invalid mixed replica policy")
+        require(queue is None or ("storage" not in self.fixed and isinstance(queue,dict)
+                and set(queue)=={"scaleOut","scaleIn"} and all(type(n) is int for n in queue.values())
+                and 0<=queue["scaleIn"]<queue["scaleOut"]<=1000000),"invalid Storage queue policy")
+        self.queue=queue
+        self.reset_queue()
         self.reason = "initializing"
         self.blocked_until = 0
         self.hot = 0
 
-    def plan(self, active, readings, now):
+    def reset_queue(self):
+        self.last_sample=None
+        self.high=self.low=0
+
+    def queue_hold(self,active,now,jobs):
+        if self.queue is None:
+            return False
+        if type(jobs) is not int or jobs<0:
+            self.reset_queue()
+            raise ValueError("Storage queue unavailable")
+        if self.last_sample is None or not 10<=now-self.last_sample<=45:
+            self.reset_queue()
+        self.last_sample=now
+        self.high=self.high+1 if jobs>=self.queue["scaleOut"] else 0
+        self.low=self.low+1 if jobs<=self.queue["scaleIn"] else 0
+        return self.low>=12 if "storage" in active else self.high<2
+
+    def plan(self, active, readings, now, jobs=None):
         require(len(readings)==2 and all(cores>0 and used>=0 and free>=0 for cores,used,free in readings), "invalid capacity sample")
         require(active <= v3_dual.LIMITS.keys() and all(type(v) in (int,float) and math.isfinite(v)
                 for row in readings for v in row), "invalid capacity sample")
         forced = {role for role,n in self.fixed.items() if n==2}
         single = set(self.fixed)-forced
+        if self.queue_hold(active,now,jobs):
+            single.add("storage")
         allowed = set(v3_dual.LIMITS)-single
         free = min(x[2] for x in readings)-384
         reserve = sum(v3_dual.LIMITS[r][2] for r in forced-active)
@@ -94,9 +118,10 @@ def configured(raw,operation):
         require(len(pairs)==len(dict(pairs)), "duplicate policy key")
         return dict(pairs)
     data = json.loads(raw,object_pairs_hook=unique)
-    require(isinstance(data,dict) and set(data)=={"operation","replicas"} and data["operation"]==operation
+    require(isinstance(data,dict) and set(data) in ({"operation","replicas"},{"operation","replicas","storageQueue"})
+            and data["operation"]==operation and ("storageQueue" not in data or data["storageQueue"] is not None)
             and isinstance(data["replicas"],dict), "policy binding mismatch")
-    return Policy(data["replicas"])
+    return Policy(data["replicas"],data.get("storageQueue"))
 
 
 def exclusive(call,record):
@@ -139,12 +164,28 @@ def tick(call,record,policy,sample=None,*,refresh=None):
         bound[role]=(obj["metadata"]["uid"],obj["spec"])
         if obj["spec"]["replicas"]==2:
             active.add(role)
-    desired=policy.plan(active,readings,time.monotonic())
+    def queue_sample():
+        import business_signals
+        import v3_recovery
+        v3_recovery.source(call,record)
+        v3_recovery.verify_bound_writer(call,record)
+        dep,_=v3_dual._inspect(call,record,"storage")
+        v3_dual.stable(dep,"storage")
+        require((dep["metadata"]["uid"],dep["spec"])==bound["storage"],"Storage deployment changed")
+        return business_signals.storage_jobs(call,record["name"],dep,record["database"]["failover"]["primary"])
+    jobs=queue_sample() if policy.queue else None
+    desired=policy.plan(active,readings,time.monotonic(),jobs)
     if desired!=active:
         def guard():
             import v3_recovery
             v3_recovery.source(call,record)
             exclusive(call,record)
+            if policy.queue and ("storage" in active)!=("storage" in desired) and (
+                    bound["storage"][1]["replicas"]==1+int("storage" in active)):
+                now=queue_sample()
+                require(now is not None and (now>=policy.queue["scaleOut"] if "storage" in desired
+                    else now<=policy.queue["scaleIn"] or policy.reason=="secondary pressure"),
+                    "Storage queue changed before placement")
             if refresh:
                 unchanged(record,refresh())
         return v3_dual.reconcile(call,record,desired,bound=bound,guard=guard)
@@ -164,11 +205,16 @@ def current(args):
     call,_,_=cluster_join._cluster(args)
     record=evolution["ha"]
     if root.get("pairedController"):
+        import project_health
         member=starter_controller.Member(call,root["pairedController"],record["identity"]["db"]["name"])
         member._load()
         if member.state["busy"]:
             return None
         record=member.state["record"]
+        status={}
+        project_health.controller(call,root,record,status)
+        require(status.get("controller")=="recorded" and "heartbeat" in status and
+                -5<=time.time()-status["heartbeat"]<=60,"stale controller heartbeat")
     require((record["namespace"],record["name"],record["operation"],record["identity"]["namespaceUID"])==
             (args.namespace,args.project,args.operation,args.namespace_uid),"mixed project changed")
     return call,record
@@ -188,6 +234,8 @@ def watch(project):
         try:
             with checkpoint.runtime_reader(project_starter._state(args)):
                 pair=current(args)
+                if not pair:
+                    policy.reset_queue()
                 result=tick(*pair,policy,refresh=lambda:current(args)) if pair else None
             result=(result,policy.reason if pair else "controller busy or topology unavailable")
             if result!=previous:
@@ -196,15 +244,20 @@ def watch(project):
             time.sleep(20)
         except Exception as error:
             policy.hot=0
+            policy.reset_queue()
             reason = str(error) if type(error) is ValueError and str(error) in (
                 "fixed replicas exceed headroom or cooldown","single seat lacks rollout capacity",
                 "conflicting application autoscaler","stale resource sample","JWT or database CA mismatch",
                 "synchronous peer unavailable","application rollout pending","custom resource or pool policy",
                 "application changed during placement","controller transition","placement identity changed",
-                "controller busy or topology unavailable","conflicting application controller") else type(error).__name__
+                "controller busy or topology unavailable","conflicting application controller","stale controller heartbeat",
+                "Storage queue unavailable","Storage queue changed before placement") else type(error).__name__
             print("Placement deferred",reason,flush=True)
             time.sleep(45)
 
 
 if __name__=="__main__":
-    watch(sys.argv[1])
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("project")
+    watch(parser.parse_args().project)

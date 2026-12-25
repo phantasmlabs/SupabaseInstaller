@@ -15,16 +15,23 @@ const guidance: Record<string,string> = {
   connections:'Check direct connections and pool queues before adding replicas.',
   wal:'Inspect replication slots and replay progress before resuming growth.',
   disk:'Inspect the Manager host disk and archive retention. Preserve recovery points.',
+  nodeDisk:'Review free space on each cluster node. Preserve data volumes and recovery points.',
+  diskSample:'Check node readiness and access to kubelet filesystem statistics.',
+  externalCertificate:'Renew the certificate served at the external API endpoint.',
   certificate:'Verify the public certificate chain and renew the gateway certificate.',
   latency:'Inspect REST request times and slow database queries.',
-  queue:'Check Storage listener backlog and available workers.',
+  queue:'Check the Storage queue adapter or the TCP accept backlog when no adapter is configured.',
+  jobs:'Check overdue Storage jobs and available queue workers.',
   realtime:'Check active Realtime sessions against connection capacity.',
+  realtimePeer:'Check the Realtime handoff record, peer membership and service endpoints before opening traffic.',
+  peerCertificate:'Schedule a Realtime maintenance window to rotate peer certificates.',
+  realtimeWAL:'Verify logical slot owners and consumer progress. Preserve all slots until ownership is confirmed.',
   errors:'Inspect gateway failures and upstream readiness.',
   replicas:'Check pending Pods, image availability and readiness probes.',
   backup:'Check the failed backup or object verification receipt.',
-  expired:'No verified recovery point in the last 24 hours. Check the backup schedule.',
+  expired:'No verified recovery point within the configured age. Check the backup schedule.',
   drill:'Review the isolated restore report and recovery objectives.',
-  metrics:'Check the metrics adapter and HPA conditions before changing capacity.',
+  metrics:'Check the metrics adapter, enabled queue source and HPA conditions before changing capacity.',
 }
 
 export function ClusterAlerts({codes}:{codes?:string[]}) {
@@ -37,22 +44,34 @@ export function ClusterAlerts({codes}:{codes?:string[]}) {
 export type LiveOperations = {
   used:number; usable:number; peak?:number; overBudget:boolean; lagBytes:number|null; diskFree:number; certificateDays?:number
   signals:Record<string,number>
+  nodeDisks?:Record<string,number|null>
+  legacyMetrics?:boolean
+  realtime?:{phase:string;slots?:number;retainedBytes?:number;lagBytes?:number;certificateDays?:number}
   workloads:{name:string;desired:number;pods:{node:string;pod:string;ready:boolean;services:string[]
     containers:{name:string;ready:boolean;digest:string;restarts:number}[]}[]}[]
 }
 
 const signals = {restRps:'REST req/s',restLatencyMs:'REST latency (ms)',functionsActive:'Active functions',
-  storageQueue:'Storage queue',realtimeConnections:'Realtime connections',gatewayErrors:'Gateway errors (%)'}
+  storageJobs:'Storage jobs ready',storageBacklog:'Storage TCP backlog',realtimeConnections:'Realtime connections',gatewayErrors:'Gateway errors (%)'}
 
 export function LiveResources({value:x}:{value:LiveOperations}) {
   const nodes = [...new Set(x.workloads.flatMap(d=>d.pods.map(p=>p.node)))].sort()
   const readings = [
     ['Database connections',x.used+' / '+x.usable],['Peak demand',x.overBudget?'Over budget':x.peak],
     ['WAL replay gap',x.lagBytes==null?'Unknown':x.lagBytes.toLocaleString()+' B'],
+    ...(x.realtime ? [
+      ['Realtime mode',x.realtime.phase],['Logical slots',x.realtime.slots??'Unknown'],
+      ['Realtime retained WAL',x.realtime.retainedBytes==null?'Unknown':x.realtime.retainedBytes.toLocaleString()+' B'],
+      ['Realtime flush gap',x.realtime.lagBytes==null?'Unknown':x.realtime.lagBytes.toLocaleString()+' B'],
+      ...(x.realtime.certificateDays==null?[]:[['Peer certificate lifetime',x.realtime.certificateDays+' days']]),
+    ]:[]),
     ['Manager disk free',x.diskFree+'%'],['Certificate lifetime',x.certificateDays==null?'Unknown':x.certificateDays+' days'],
+    ...Object.entries(x.nodeDisks??{}).map(([node,free])=>[node+' disk free',free==null?'Unknown':free+'%']),
+    ...(x.signals?.storageQueue==null?[]:[['Storage queue (adapter or legacy)',x.signals.storageQueue]]),
     ...Object.entries(signals).map(([key,label])=>[label,x.signals?.[key]??'Unknown']),
   ]
   return <div className="border-t border-border p-4">
+    {x.legacyMetrics&&<p className="mb-3 text-amber-500">This cluster still uses independent HPA metrics. Install a compatible pressure adapter, then preview and apply the existing targets to require both CPU and business samples.</p>}
     <dl className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">{readings.map(([k,v])=><div key={k}>
       <dt className="text-muted-foreground">{k}</dt><dd className="mt-1 font-medium tabular-nums">{v}</dd>
     </div>)}</dl>

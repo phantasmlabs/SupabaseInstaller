@@ -26,7 +26,7 @@ FORMAT = "sbi-v3-joint-1"
 FILE = re.compile(r"credentials\.enc|manager\.enc|object-[0-9]+-[0-9]+|set-[0-9a-f]{16}/(?:catalog/checkpoint\.json|archive\.json|base\.tar\.gz|wal/[0-9A-F]{24})")
 
 
-def query(a):
+def query(a,events=False):
     # Only a local, independently approved read-only SQL expression. The
     # archive never supplies SQL, even when its signature is valid.
     refs = "'[]'::json"
@@ -38,8 +38,10 @@ def query(a):
         require(not any(c in refs for c in (";","\\","\0")),"expected one SQL expression")
     else:
         require(not a.references_sha256,"missing reference query")
+    import realtime_events
+    extra=",'events',"+realtime_events.inventory() if events else ""
     return ("json_build_object('system',(SELECT system_identifier::text FROM pg_control_system()),"
-            "'catalog',"+objects.CATALOG+",'references',("+refs+"))")
+            "'catalog',"+objects.CATALOG+",'references',("+refs+")"+extra+")")
 
 
 def files(repo,item):
@@ -107,9 +109,12 @@ def decode(a,root,key):
 
 def capture(call,a,r,root,keys):
     key,control,master = keys
-    statement = query(a)
+    import realtime_events
     a.phase = "source identity"
     current = recovery.source(call,r)
+    events=realtime_events.present(call,current)
+    require(events or not current.get("realtimePair"),"missing Realtime event log")
+    statement=query(a,events)
     snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
     request = objects.store(call,r,snapshot["storage"])
     # Refuse an active or foreign Manager before creating a physical baseline.
@@ -123,6 +128,10 @@ def capture(call,a,r,root,keys):
         require(item["writer"]==writer,"writer changed")
         a.phase = "Storage catalog and references"
         before = objects.inventory(call,current,meta,statement)
+        if events:
+            log=before.get("events",{})
+            require(log.get("marker")==realtime_events.marker(current) and log.get("rls") is True and log.get("access") is True
+                    and log.get("valid") is True,"discontinuous or foreign event log")
         versions = objects.pin(request,before["catalog"]["objects"])
         # Hold the Manager write reservation only across the common cut.
         a.phase = "Manager snapshot"
@@ -149,6 +158,7 @@ def capture(call,a,r,root,keys):
     blobs = objects.download(request,before["catalog"]["objects"],root,versions)
     require(snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket)
             and recovery.snapshot(a.state)==r and recovery.source(call,r)==current
+            and realtime_events.present(call,current)==events
             and before==objects.inventory(call,current,meta,statement),"source changed during capture")
     members = {str(p.relative_to(a.repo)):p for p in files(a.repo,item)}
     members.update({p.name:p for p in root.glob("object-*")})
@@ -183,7 +193,13 @@ def preflight(call,a,r,root,keys):
             and recovery.catalog(root,r,item["ref"])==item,"foreign recovery point")
     require(hmac.compare_digest(doc["masterProof"],hmac.digest(master,
             assets.encoded([FORMAT,item["identity"],item["ref"]]),"sha256").hex()),"wrong Manager master key")
-    require(doc["querySHA256"]==hashlib.sha256(query(a).encode()).hexdigest(),"reference query changed")
+    require(doc["querySHA256"]==hashlib.sha256(query(a,"events" in doc["inventory"]).encode()).hexdigest(),"reference query changed")
+    if "events" in doc["inventory"]:
+        import realtime_events
+        log=doc["inventory"]["events"]
+        require(log["marker"]==realtime_events.marker(r) and log["access"] is True and log["rls"] is True
+                and log["valid"] is True and type(log["events"]) is int and log["events"]>=0,
+                "invalid Realtime replay receipt")
     recovery.check(call,r)
     a.phase = "credential and tenant verification"
     snapshot = assets.open_inputs(a.manager,root,control,item)
@@ -237,7 +253,7 @@ def restore(call,a,r,root,keys):
     isolated = drill.scoped if drill else call
     try:
         a.phase = "restored application catalog"
-        require(objects.inventory(isolated,r,item["meta"],query(a),pod,doc["target"],a.node,doc["querySHA256"],uid)==doc["inventory"],
+        require(objects.inventory(isolated,r,item["meta"],query(a,"events" in doc["inventory"]),pod,doc["target"],a.node,doc["querySHA256"],uid)==doc["inventory"],
                 "replayed catalog or business references differ")
         require(recovery.snapshot(a.state)==r,"ledger changed")
         verify_inputs(call,a,r,doc["assets"])

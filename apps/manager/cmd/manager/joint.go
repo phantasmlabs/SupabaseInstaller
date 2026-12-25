@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"supabase-manager/apps/manager/internal/config"
 	"supabase-manager/apps/manager/internal/secrets"
 )
 
@@ -73,6 +74,10 @@ func jointManager(path, project string, key []byte) error {
 	if db.QueryRow(`SELECT id FROM k3s_social_bindings,region_recovery_isolation WHERE isolated=1 AND id=?`, project).Scan(&id) != nil {
 		return errArchive
 	}
+	staged, err := stagePresent(db)
+	if err != nil || staged && !verifyStage(db, config.Config{Mode: "cluster", MasterEncryptionKey: key}) {
+		return errArchive
+	}
 	box, err := secrets.NewCipher(key)
 	if err != nil {
 		return errArchive
@@ -114,6 +119,9 @@ func checkJointFactors(db *sql.DB, box *secrets.Cipher) error {
 	if version < 66 || columns != 4 {
 		return errArchive
 	}
+	if version >= 68 && checkProjectAccess(db, box) != nil {
+		return errArchive
+	}
 	rows, err := db.Query("SELECT id,role,mfa,pending_mfa,rescue,mfa IS NOT NULL,pending_mfa IS NOT NULL,rescue IS NOT NULL FROM admins")
 	if err != nil {
 		return errArchive
@@ -129,6 +137,38 @@ func checkJointFactors(db *sql.DB, box *secrets.Cipher) error {
 			return errArchive
 		}
 		if enrolled && !validJointFactor(box, id, active) || proposed && !validJointFactor(box, id, pending) {
+			return errArchive
+		}
+	}
+	return rows.Err()
+}
+
+// No grant may outlive its project, cross project kinds or exceed the
+// directory role. Encrypted notification targets are part of the same backup.
+func checkProjectAccess(db *sql.DB, box *secrets.Cipher) error {
+	var conflict bool
+	if db.QueryRow(`SELECT EXISTS(
+	SELECT 1 FROM manager_project_access g LEFT JOIN admins a ON a.id=g.admin_id
+	LEFT JOIN projects p ON p.id=g.project LEFT JOIN k3s_social_bindings b ON b.id=g.project
+	WHERE a.id IS NULL OR a.role NOT IN ('viewer','auditor') OR g.role='auditor' AND a.role!='auditor'
+	OR g.kind='cluster' AND (b.id IS NULL OR length(b.fingerprint)!=32 OR p.id IS NOT NULL)
+	OR g.kind='compose' AND (p.id IS NULL OR b.id IS NOT NULL))
+	OR EXISTS(SELECT 1 FROM pragma_foreign_key_check)`).Scan(&conflict) != nil || conflict {
+		return errArchive
+	}
+	rows, err := db.Query("SELECT project,revision,envelope_version,nonce,ciphertext FROM cluster_alert_delivery WHERE enabled=1")
+	if err != nil {
+		return errArchive
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var revision int64
+		var envelope secrets.Envelope
+		if rows.Scan(&id, &revision, &envelope.Version, &envelope.Nonce, &envelope.Ciphertext) != nil {
+			return errArchive
+		}
+		if _, err := box.OpenDelivery(id, revision, envelope); err != nil {
 			return errArchive
 		}
 	}

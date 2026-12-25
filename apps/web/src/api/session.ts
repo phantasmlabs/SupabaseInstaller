@@ -2,7 +2,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query'
 import { apiFetch, setCSRFToken } from './client'
 
 export interface SessionResponse {
-  role?: 'admin'|'viewer'|'auditor'|'recovery'
+  role?: 'admin'|'viewer'|'auditor'|'recovery'|'enrollment'
   mfa?: boolean
   username: string
   mustChangePassword: boolean

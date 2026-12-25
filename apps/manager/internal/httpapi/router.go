@@ -16,6 +16,7 @@ import (
 
 type RouterOptions struct {
 	ClusterNotifications bool
+	AlertHeartbeat       bool
 	ClusterAudit         *store.Store
 	ClusterReadOnly      bool
 	ClusterSocketDir     string

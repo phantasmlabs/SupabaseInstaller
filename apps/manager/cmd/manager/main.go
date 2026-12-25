@@ -94,6 +94,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(os.Args) > 1 && (os.Args[1] == "stage-upgrade" || os.Args[1] == "stage-rollback") {
+		if err := stageCatalog(cfg, os.Args[1:], os.Stdin); err != nil {
+			slog.Error("offline Installer staging stopped", "reason", err)
+			os.Exit(1)
+		}
+		slog.Info("offline catalog verified and staged, original retained")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "seal-volume" {
 		if sealVolume(cfg) != nil {
 			slog.Error("cannot seal Manager volume")
@@ -134,12 +142,21 @@ func main() {
 	if os.Getenv("MANAGER_RELOCATABLE") == "1" {
 		openDB = store.OpenRelocatable
 	}
+	if cfg.ExpectExisting && !existingCatalog(cfg) {
+		slog.Error("expected a staged Manager catalog, refusing setup or in-place migration")
+		os.Exit(1)
+	}
 	database, err := openDB(cfg.DatabasePath)
 	if err != nil {
 		slog.Error("open manager database", "error", err)
 		os.Exit(1)
 	}
 	defer database.Close()
+	staged, err := stagePresent(database.DB())
+	if err != nil || (cfg.ExpectExisting || staged) && (!verifyStage(database.DB(), cfg) || !stageIdentity(database, cfg)) {
+		slog.Error("staged Manager credentials or project binding changed")
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "plan-ha-seat-backup" {
 		if len(os.Args) != 6 || cfg.Mode != "cluster" {
 			slog.Error("manager plan-ha-seat-backup SERVER HOLD RUN SEAT requires cluster mode")
@@ -174,6 +191,9 @@ func main() {
 	}
 	now := time.Now
 	adminAuth := auth.NewService(database, auth.NewPasswordHasher(auth.DefaultParams), rand.Reader, now).WithCipher(cipher)
+	if cfg.RequireAdminMFA {
+		adminAuth.RequireAdminMFA()
+	}
 	operations := operation.NewService(database, randomID, now)
 	projects := project.NewServiceWithCipher(database, randomID, now, cipher)
 	authAdmin := authadmin.New(database, cipher, &http.Client{Timeout: 20 * time.Second}, authadmin.GatewayAtHost("host.docker.internal"))
@@ -365,8 +385,9 @@ func main() {
 		Configuration:   configurationManager,
 		Functions:       functionManager,
 	}
-	if endpoint, key := os.Getenv("SBI_ALERT_WEBHOOK"), os.Getenv("SBI_ALERT_SIGNING_KEY"); endpoint != "" || key != "" {
-		options.ClusterNotifications = true
+	if endpoint, key := os.Getenv("SBI_ALERT_WEBHOOK"), os.Getenv("SBI_ALERT_SIGNING_KEY"); endpoint != "" || key != "" || options.ProjectServersSocket != "" && authAdmin.K3sID() != "" && authAdmin.K3sProject()["namespace"] != "docker" {
+		options.ClusterNotifications = endpoint != "" || key != ""
+		options.AlertHeartbeat = cfg.AlertHeartbeat
 		run, e := httpapi.NewMonitor(options, endpoint, key)
 		if e != nil {
 			slog.Error("invalid cluster alert configuration")

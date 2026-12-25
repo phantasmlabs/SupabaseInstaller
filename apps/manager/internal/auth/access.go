@@ -14,9 +14,11 @@ import (
 )
 
 type Member struct {
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	MFA      bool   `json:"mfa"`
+	Username string         `json:"username"`
+	Role     string         `json:"role"`
+	MFA      bool           `json:"mfa"`
+	Revision int64          `json:"revision"`
+	Grants   []ProjectGrant `json:"grants"`
 }
 
 func (s *Service) WithCipher(c *secrets.Cipher) *Service { s.cipher = c; return s }
@@ -25,7 +27,9 @@ func (s *Service) Members(ctx context.Context, user Identity) ([]Member, error) 
 	if user.Role != "admin" {
 		return nil, ErrUnauthenticated
 	}
-	rows, e := s.store.DB().QueryContext(ctx, "SELECT username,role,mfa IS NOT NULL FROM admins ORDER BY username")
+	rows, e := s.store.DB().QueryContext(ctx, `SELECT a.username,a.role,a.mfa IS NOT NULL,a.access_revision,
+ coalesce(g.project,''),coalesce(g.kind,''),coalesce(g.role,'') FROM admins a
+ LEFT JOIN manager_project_access g ON g.admin_id=a.id ORDER BY a.username,g.project`)
 	if e != nil {
 		return nil, e
 	}
@@ -33,10 +37,18 @@ func (s *Service) Members(ctx context.Context, user Identity) ([]Member, error) 
 	var members []Member
 	for rows.Next() {
 		var m Member
-		if e = rows.Scan(&m.Username, &m.Role, &m.MFA); e != nil {
+		var g ProjectGrant
+		if e = rows.Scan(&m.Username, &m.Role, &m.MFA, &m.Revision, &g.ID, &g.Kind, &g.Role); e != nil {
 			return nil, e
 		}
-		members = append(members, m)
+		if len(members) == 0 || members[len(members)-1].Username != m.Username {
+			m.Grants = []ProjectGrant{}
+			members = append(members, m)
+		}
+		if g.ID != "" && user.MFA {
+			last := &members[len(members)-1]
+			last.Grants = append(last.Grants, g)
+		}
 	}
 	return members, rows.Err()
 }
@@ -120,6 +132,9 @@ func one(result sql.Result, e error) bool {
 }
 
 type AccessRequest struct {
+	Project     string `json:"project"`
+	ProjectKind string `json:"-"`
+	Revision    *int64 `json:"revision"`
 	Action      string `json:"action"`
 	Password    string `json:"password"`
 	Username    string `json:"username"`
@@ -170,9 +185,10 @@ func (s *Service) Access(ctx context.Context, u Identity, in AccessRequest, proj
 			digest := sha256.Sum256([]byte(answer))
 			backup = digest[:]
 		}
-	case "create", "role":
-		if u.Role != "admin" || !u.MFA || len(in.Code) != 6 || !usernamePattern.MatchString(in.Username) || in.Username == u.Username ||
-			!(in.Role == "auditor" || in.Role == "viewer" || in.Action == "role" && in.Role == "disabled") {
+	case "create", "role", "grant":
+		if u.Role != "admin" || !u.MFA || u.Recovery || len(in.Code) != 6 || !usernamePattern.MatchString(in.Username) || in.Username == u.Username ||
+			in.Action != "create" && (in.Revision == nil || *in.Revision < 0) || in.Action == "grant" && in.Project == "" ||
+			!(in.Role == "auditor" || in.Role == "viewer" || in.Action == "role" && in.Role == "disabled" || in.Action == "grant" && in.Role == "none") {
 			return "", ErrUnauthenticated
 		}
 		if _, err = s.factor(ctx, u.AdminID, in.Code, false); err != nil {
@@ -212,18 +228,36 @@ func (s *Service) Access(ctx context.Context, u Identity, in AccessRequest, proj
 			r, e = tx.ExecContext(ctx, "INSERT INTO admins(id,username,password_hash,role,created_at,updated_at) VALUES (?,?,?,?,?,?)", newID, subject, hash, in.Role, stamp, stamp)
 		case "role":
 			subject = in.Username
-			r, e = tx.ExecContext(ctx, "UPDATE admins SET role=?,updated_at=? WHERE username=? AND role IN ('viewer','auditor')", in.Role, stamp, subject)
+			r, e = tx.ExecContext(ctx, "UPDATE admins SET role=?,updated_at=?,access_revision=access_revision+1 WHERE username=? AND role IN ('viewer','auditor') AND role!=? AND access_revision=?", in.Role, stamp, subject, in.Role, *in.Revision)
+		case "grant":
+			subject = in.Username
+			r, e = tx.ExecContext(ctx, "UPDATE admins SET updated_at=?,access_revision=access_revision+1 WHERE username=? AND role IN ('viewer','auditor') AND access_revision=?", stamp, subject, *in.Revision)
 		}
 		if !one(r, e) {
 			return ErrInvalidCredentials
 		}
-		if in.Action == "confirm" || in.Action == "role" {
+		if in.Action == "grant" || in.Action == "create" && in.Project != "" {
+			if e = applyGrant(ctx, tx, subject, in.Project, in.ProjectKind, in.Role); e != nil {
+				return e
+			}
+			project = in.Project
+		}
+		if in.Action == "role" && in.Role != "auditor" {
+			q := "UPDATE manager_project_access SET role='viewer' WHERE admin_id=(SELECT id FROM admins WHERE username=?)"
+			if in.Role == "disabled" {
+				q = "DELETE FROM manager_project_access WHERE admin_id=(SELECT id FROM admins WHERE username=?)"
+			}
+			if _, e = tx.ExecContext(ctx, q, subject); e != nil {
+				return e
+			}
+		}
+		if in.Action == "confirm" || in.Action == "role" || in.Action == "grant" {
 			if _, e = tx.ExecContext(ctx, "DELETE FROM sessions WHERE admin_id=(SELECT id FROM admins WHERE username=?)", subject); e != nil {
 				return e
 			}
 		}
 		detail := subject
-		if in.Action == "role" || in.Action == "create" {
+		if in.Action == "role" || in.Action == "create" || in.Action == "grant" {
 			detail += " " + in.Role
 		}
 		_, e = tx.ExecContext(ctx, "INSERT INTO cluster_audit VALUES(?,?,?,?,?,?,?,?)", event, project, u.AdminID, "access."+in.Action, now.Unix(), now.Unix(), "succeeded", detail)

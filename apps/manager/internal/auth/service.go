@@ -45,16 +45,21 @@ type Identity struct {
 }
 
 type Service struct {
-	cipher *secrets.Cipher
-	store  *store.Store
-	hasher PasswordHasher
-	random io.Reader
-	now    func() time.Time
+	requireAdminMFA bool
+	cipher          *secrets.Cipher
+	store           *store.Store
+	hasher          PasswordHasher
+	random          io.Reader
+	now             func() time.Time
 }
 
 func NewService(store *store.Store, hasher PasswordHasher, random io.Reader, now func() time.Time) *Service {
 	return &Service{store: store, hasher: hasher, random: random, now: now}
 }
+
+// RequireAdminMFA restricts even pre-existing password-only sessions to
+// enrollment. No administrator record or recovery code is rewritten.
+func (s *Service) RequireAdminMFA() { s.requireAdminMFA = true }
 
 func (s *Service) SetupRequired(ctx context.Context) (bool, error) {
 	count, err := s.store.AdminCount(ctx)
@@ -181,6 +186,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Identity, err
 	}
 	if recovering {
 		role = "recovery"
+	} else if s.requireAdminMFA && role == "admin" && !enabled {
+		role = "enrollment"
 	}
 	return Identity{Recovery: recovering, Role: role, MFA: enabled && !recovering, AdminID: admin.ID, Username: admin.Username, MustChangePassword: admin.MustChangePassword}, nil
 }

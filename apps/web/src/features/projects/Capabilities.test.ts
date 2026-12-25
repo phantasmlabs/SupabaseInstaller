@@ -4,7 +4,10 @@ import { capabilities } from './Capabilities'
 
 const starter = {phase:'protected',primary:'a',standby:'b',witness:'w',automatic:true,synchronous:true,available:false}
 const nodes = ['a','b','w'].map((name,i)=>({name,ip:'10.0.0.'+(i+1),ready:true,role:i===2?'witness' as const:undefined}))
-const live = {starter,nodes,cluster:'demo',ssh:false,busy:false}
+const now = Math.floor(Date.now()/1000)
+const health = {at:now,quorum:'ready' as const,voters:3,controller:'recorded' as const,holder:'a',term:1,
+  heartbeat:now,writer:'a',sync:1,expected:1}
+const live = {starter,nodes,cluster:'demo',ssh:false,busy:false,health}
 const mode = 'K'
 
 it('projects six layouts without changing inventory or authorizing two-node failover',()=>{
@@ -24,6 +27,9 @@ it('projects six layouts without changing inventory or authorizing two-node fail
 })
 
 it('never advertises protection from stale, absent or inaccessible evidence',()=>{
+  for (const h of [undefined, {...health,heartbeat:undefined}, {...health,heartbeat:now-70}, {...health,holder:'w'},
+    {...health,expected:0,sync:0}, {...health,voters:2}])
+    expect(capabilities({mode, live:{...live,health:h}}).automatic).toBe(false)
   expect(capabilities({mode})).toMatchObject({topology:'unknown',automatic:false})
   for (const [error,reason] of [[new APIError(403,'',''),'Permission denied'],[new APIError(404,'',''),'Not installed'],
     [new Error(),'Unreachable']] as const)

@@ -120,12 +120,10 @@ def attach(pod, record):
     pod["containers"].append(app)
 
 
-def install(call, record):
-    ref=record["name"]+"-read"
+def manifest(record,address):
+    """Canonical router spec, also used by the isolation admission check."""
     owner=record["operation"]
-    primary=json.loads(call("get","service/"+record["name"]+"-rest","-o","json"))
-    require(primary["metadata"]["annotations"][elastic_host.OWNER]==owner,"unexpected REST owner")
-    address=str(ipaddress.IPv4Address(primary["spec"]["clusterIP"]))
+    address=str(ipaddress.IPv4Address(address))
     labels={"sbi-v3-route":owner}
     container=dict(name="route",image=elastic_services.IMAGES["storage"],imagePullPolicy="Never",
         command=["node","-e",PROXY],env=workloads._env(PRIMARY=address),
@@ -139,8 +137,18 @@ def install(call, record):
         container["env"].extend(workloads._env(EVENTUAL_TABLES=json.dumps(tables)))
     spec=dict(nodeName=record["identity"]["app"]["name"],containers=[container],
               automountServiceAccountToken=False,enableServiceLinks=False)
-    elastic_host.create(call,"Deployment",ref,owner,spec=dict(replicas=1,strategy=dict(type="Recreate"),
-        selector=dict(matchLabels=labels),template=dict(metadata=dict(labels=labels),spec=spec)))
+    return dict(replicas=1,strategy=dict(type="Recreate"),selector=dict(matchLabels=labels),
+                template=dict(metadata=dict(labels=labels),spec=spec))
+
+
+def install(call, record):
+    ref=record["name"]+"-read"
+    owner=record["operation"]
+    primary=json.loads(call("get","service/"+record["name"]+"-rest","-o","json"))
+    require(primary["metadata"]["annotations"][elastic_host.OWNER]==owner,"unexpected REST owner")
+    spec=manifest(record,primary["spec"]["clusterIP"])
+    labels=spec["selector"]["matchLabels"]
+    elastic_host.create(call,"Deployment",ref,owner,spec=spec)
     elastic_host.create(call,"Service",ref,owner,spec=dict(selector=labels,ports=[dict(port=3000,targetPort=3000)]))
     call("rollout","status","deployment/"+ref,"--timeout=120s")
 

@@ -122,9 +122,14 @@ class ScalingTest(unittest.TestCase):
         def api(verb,ref,*args,**kw):
             if ref=="--raw" and "custom.metrics" in args[0]:
                 metric=args[0].split("?")[0].split("/")[-1]
-                role=next(r for r,v in scaling.capacity.BUSINESS.items() if v[0]==metric)
+                role=next(r for r,v in scaling.capacity.BUSINESS.items() if metric in (v[0],"sbi_"+r+"_pressure"))
+                labels={}
+                if metric.endswith("_pressure"):
+                    from urllib.parse import parse_qs,urlsplit
+                    query=parse_qs(urlsplit(args[0]).query)
+                    labels=dict(matchLabels=dict(s.split("=") for s in query["metricLabelSelector"][0].split(",")))
                 target=dict(kind="Pod",namespace="shop-ns",name="shop-"+role+"-123",uid="rs-uid-"+role)
-                return json.dumps(dict(items=[dict(describedObject=target,metricName=metric,value="500m",timestamp=stamp)]))
+                return json.dumps(dict(items=[dict(describedObject=target,metricName=metric,value="500m",timestamp=stamp,selector=labels)]))
             return original(verb,ref,*args,**kw)
         self.call=api
         plan=self.plan(restRps=25,functionsActive=4)
@@ -136,9 +141,8 @@ class ScalingTest(unittest.TestCase):
         stamp=current
         self.apply(plan)
         for role,value in (("rest",25),("functions",4)):
-            cpu,business=self.hpas["shop-"+role]["spec"]["metrics"]
-            self.assertEqual(cpu["resource"]["name"],"cpu")
-            self.assertEqual(business,scaling.capacity.business_metric(role,value))
+            business,=self.hpas["shop-"+role]["spec"]["metrics"]
+            self.assertEqual(business,scaling.capacity.pressure_metric(role,POLICY["cpuPercent"],value))
         self.apply(self.plan())
         self.assertEqual(len(self.hpas["shop-rest"]["spec"]["metrics"]),1)
 
@@ -234,6 +238,22 @@ class ScalingTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"frozen"):
                 scaling.stable_writer(self.args,self.call,dict(installed=True,**extra))
         self.sql.assert_not_called()
+
+    def test_paired_controller_missing_or_stale_heartbeat_freezes_scaling(self):
+        import project_health
+        import v3_recovery
+        self.args.cluster="kube"
+        root=dict(installed=True,pairedController={"uid":"ctrl"},name="shop",
+                  namespace=self.args.namespace,operation=self.args.operation,
+                  identity=dict(cluster="kube",namespaceUID="ns"))
+        def no_call(*args,**kwargs):
+            self.fail("readiness or writer request after incomplete controller sample")
+        for sample in (dict(controller="recorded"),dict(controller="recorded",heartbeat=12),
+                       dict(controller="busy",heartbeat=100),dict(controller="recorded",heartbeat=106)):
+            with patch.object(v3_recovery,"bind",return_value={}), patch.object(scaling.time,"time",return_value=100), \
+                 patch.object(project_health,"controller",side_effect=lambda *a:a[-1].update(sample)):
+                with self.assertRaisesRegex(ValueError,"heartbeat"):
+                    scaling.stable_writer(self.args,no_call,root)
 
     def test_stale_or_over_budget(self):
         plan=self.plan()

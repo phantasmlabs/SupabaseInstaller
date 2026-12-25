@@ -15,7 +15,20 @@ Environment='SBI_MIXED_REPLICAS={"operation":"0123456789abcdef0123456789abcdef",
 
 原有 20 秒采样、连续两次过热缩容、紧急内存保护和 120 秒冷却继续适用于自动角色。固定扩容要求两端 CPU 使用率均不超过 75%，保留 384 MiB 后为新增 Auth、Storage 分别预留 128、192 MiB。固定收回到 A 需要 A 另有 256 MiB 滚动空间。共享 S3、不可变密钥及版本、每个服务总池 8、应用归属、数据库系统号、登记的 TLS 同步接收端及见证必须通过检查。发现自定义资源、其他控制器、接管中或未完成的滚动更新即暂停。分服务提交，按 UID、资源版本和原规格比较后写入。若中途发生冲突，保留已完成的步骤，核对实际状态后再恢复调度。
 
+### 按真实 Storage 任务数扩缩
+
+当项目使用经核对的本库 pg-boss v10 或 v12 队列时，可为没有固定副本数的 Storage 配置独立的高低水位。在原项目容量服务的 drop-in 中使用以下形状，并替换实际 operation。
+
+```ini
+[Service]
+Environment='SBI_MIXED_REPLICAS={"operation":"0123456789abcdef0123456789abcdef","replicas":{},"storageQueue":{"scaleOut":5,"scaleIn":1}}'
+```
+
+连续两次达到扩容阈值才允许增加副本，连续十二次不高于回收阈值才按低负载收回。默认采样间隔 20 秒，间隔异常会重计。容量、连接预算、控制器和同步健康检查仍然生效，节点过载保护优先。未启用本地队列、数据源不明确、权限或样本异常均会暂停该轮动作。TCP backlog 不参与任务调度。此设置不会替项目开启 pg-boss 或迁移任务。建议同时在 Cluster alerts 设置 Storage jobs ready 阈值。
+
 ## Realtime 隔离实验
+
+可选的事件日志、双实例预览、维护、恢复单例和中断处理见[现有集群操作说明](cluster-rollout.md)。手动实验脚本只用在一次性节点。
 
 生产仍为跟随写主的单例。实验入口为 `cd scripts/k3s && python3 -B stage5_realtime_smoke.py`，仅使用内部 Docker 网络和一次性 K3s 项目。不要在用户项目运行。实验先退出单例，再启动无公网 Service 的两个独立 Pod。仅实验库以两条 Pod /32 TLS SCRAM 规则替换原应用网段规则。采用 PostgreSQL 节点发现、项目独立随机 cookie、双向 TLS 分布通信、SSL RPC 和相同区域。区域必须显式设置，参见 [官方区域成员逻辑](https://github.com/supabase/realtime/blob/v2.102.3/lib/realtime/nodes.ex) 与 [广播实现](https://github.com/supabase/realtime/blob/v2.102.3/lib/realtime/gen_rpc/pub_sub.ex)。停止探针后先排空非 CDC 所有者，再退出所有者，检查临时槽释放并恢复原规则和单例。禁止删除未知槽。
 

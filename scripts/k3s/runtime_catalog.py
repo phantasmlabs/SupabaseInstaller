@@ -89,6 +89,15 @@ def evidence(nodes, groups):
     return dict(catalog=checksum,nodes=proof)
 
 
+def verify_image(lock, tag, status):
+    prefix = canonical(tag).rsplit(":",1)[0]+"@"
+    ident = status["imageID"].removeprefix("docker-pullable://")
+    require(ident in (lock["config"],prefix+lock["manifest"],prefix+lock["index"],
+                      prefix.removeprefix("docker.io/")+lock["index"],
+                      prefix.removeprefix("docker.io/")+lock["manifest"]),
+            "Unexpected running image identity for "+tag)
+
+
 def running(proof, obj, pods):
     import topology
     template = obj["spec"]["template"]["spec"]
@@ -108,13 +117,7 @@ def running(proof, obj, pods):
             for c in actual:
                 instances.append((pod["metadata"]["uid"],c["name"],c["containerID"],c["restartCount"]))
                 tag = expected[c["name"]]
-                lock = locks[tag]
-                prefix = canonical(tag).rsplit(":",1)[0]+"@"
-                ident = c["imageID"].removeprefix("docker-pullable://")
-                require(ident in (lock["config"],prefix+lock["manifest"],prefix+lock["index"],
-                                  prefix.removeprefix("docker.io/")+lock["index"],
-                                  prefix.removeprefix("docker.io/")+lock["manifest"]),
-                        "Unexpected running image identity for "+tag)
+                verify_image(locks[tag],tag,c)
     return sorted(instances)
 
 

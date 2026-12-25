@@ -66,15 +66,21 @@ func (s *Service) K3sProject() map[string]string {
 }
 
 func (s *Service) BindK3sSocial(ctx context.Context, path string) error {
-	return s.bindK3sProject(ctx, path, true)
+	return s.bindK3sProject(ctx, path, true, false)
 }
 
 // BindK3sProject connects the admin directory without requiring an OAuth gateway.
 func (s *Service) BindK3sProject(ctx context.Context, path string) error {
-	return s.bindK3sProject(ctx, path, false)
+	return s.bindK3sProject(ctx, path, false, false)
 }
 
-func (s *Service) bindK3sProject(ctx context.Context, path string, social bool) error {
+// VerifyK3sProject requires an existing binding. An offline upgrade must not
+// create a binding even on a temporary copy when the mounted credentials drift.
+func (s *Service) VerifyK3sProject(ctx context.Context, path string) error {
+	return s.bindK3sProject(ctx, path, false, true)
+}
+
+func (s *Service) bindK3sProject(ctx context.Context, path string, social, verifyOnly bool) error {
 	invalid := errors.New("invalid K3s Auth project binding")
 	if s.SocialHA != nil || s.k3s != nil || !filepath.IsAbs(path) {
 		return invalid
@@ -120,6 +126,12 @@ func (s *Service) bindK3sProject(ctx context.Context, path string, social bool) 
 	// credentials and cluster identity rather than a replaceable Service IP.
 	identity, _ := json.Marshal([]string{b.Cluster, b.Namespace, b.Name, b.API, b.Site, b.Operation})
 	fingerprint := sha256.Sum256(append(identity, token...))
+	if verifyOnly {
+		if !s.store.K3sSocialReady(ctx, k3sPrefix+b.Operation, fingerprint[:]) {
+			return invalid
+		}
+		return nil
+	}
 	if err := s.store.BindK3sSocial(ctx, k3sPrefix+b.Operation, fingerprint[:]); err != nil {
 		return err
 	}
@@ -133,3 +145,6 @@ func (s *Service) bindK3sProject(ctx context.Context, path string, social bool) 
 func (s *Service) k3sReady(ctx context.Context, id string) bool {
 	return s.k3s != nil && id == s.K3sID() && s.store.K3sSocialReady(ctx, id, s.k3s.fingerprint[:])
 }
+
+// BoundProject checks the live catalog against the boot-time credential fingerprint.
+func (s *Service) BoundProject(ctx context.Context, id string) bool { return s.k3sReady(ctx, id) }

@@ -10,6 +10,20 @@ class CapacityTests(unittest.TestCase):
     ample=(2,.5,1024)
     both={"auth","storage"}
 
+    def test_storage_uses_complete_queue_windows_and_capacity_limits(self):
+        policy=mc.configured('{"operation":"op","replicas":{},"storageQueue":{"scaleOut":5,"scaleIn":1}}',"op")
+        readings=[self.ample]*2
+        self.assertEqual(policy.plan({"auth"},readings,0,5),{"auth"})
+        with self.assertRaises(ValueError):
+            policy.plan({"auth"},readings,20,None)
+        self.assertEqual(policy.plan({"auth"},readings,40,5),{"auth"})
+        self.assertEqual(policy.plan({"auth"},readings,60,5),self.both)
+        for step in range(11):
+            self.assertEqual(policy.plan(self.both,readings,80+20*step,0),self.both)
+        self.assertEqual(policy.plan(self.both,readings,300,0),{"auth"})
+        with self.assertRaises(ValueError):
+            mc.Policy({"storage":2},{"scaleOut":5,"scaleIn":0})
+
     def test_admission(self):
         for free,expected in [(511,set()),(512,{"auth"}),(703,{"auth"}),(704,self.both)]:
             self.assertEqual(mc.Policy().plan(set(),[self.ample,(2,.25,free)],0),expected)
@@ -66,8 +80,11 @@ class CapacityTests(unittest.TestCase):
             member.return_value.state=dict(busy=True,record=active)
             self.assertIsNone(mc.current(args))
             member.return_value.state["busy"]=False
-            self.assertEqual(mc.current(args),("call",active))
+            def report(call,source,record,out):
+                out.update(controller="recorded",heartbeat=int(mc.time.time()))
+            with patch("project_health.controller",side_effect=report):
+                self.assertEqual(mc.current(args),("call",active))
             active["operation"]="other"
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError),patch("project_health.controller",side_effect=report):
                 mc.current(args)
             member.return_value._commit.assert_not_called()

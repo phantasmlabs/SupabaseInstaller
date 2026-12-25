@@ -204,6 +204,13 @@ def wait_tenant(call,name):
     import core_pg
     svc=json.loads(call("get","service/"+name+"-realtime","-o","json"))
     ip=str(ipaddress.IPv4Address(svc["spec"]["clusterIP"]))
+    wait_peer(call,name,ip)
+
+
+def wait_peer(call,name,ip):
+    import core_pg
+    import ipaddress
+    ip=str(ipaddress.IPv4Address(ip))
     probe="""fetch('http://'+process.argv[1]+':4000/api/tenants/realtime-dev/health',{
       headers:{Authorization:'Bearer '+process.env.ANON_KEY},signal:AbortSignal.timeout(2500)
     }).then(async r=>console.log(r.ok && (await r.json()).data.healthy))

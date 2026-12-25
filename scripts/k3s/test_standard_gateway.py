@@ -39,8 +39,10 @@ class Gateway(unittest.TestCase):
         name=v['kind'].lower()+'/'+v['metadata']['name']
         if action=='create':
             self.assertNotIn(name,self.items)
+            v['metadata']['uid']='uid-'+name
         else:
             self.assertEqual(action,'replace')
+            self.assertEqual(v['metadata']['uid'],self.items[name]['metadata']['uid'])
             self.assertEqual(v['metadata']['resourceVersion'],self.items[name]['metadata']['resourceVersion'])
         v['metadata']['resourceVersion']=str(len(self.events)+1)
         self.items[name]=v
@@ -80,6 +82,21 @@ class Gateway(unittest.TestCase):
             self.assertIn('proxy_set_header Upgrade $http_upgrade;',cfg.split('location /realtime/v1/ {')[1])
             self.assertNotIn('proxy_pass http://$',cfg)
 
+    def test_known_legacy_upload_routes_remain_unchanged(self):
+        render=g.configuration
+        with patch.object(g,"configuration",side_effect=lambda *a,**kw:render(*a,tus=False)):
+            self.deploy()
+        self.events.clear()
+        self.assertFalse(self.deploy()["changed"])
+        self.assertEqual(self.events,[])
+        addresses=g.upstreams(self.call,self.r)
+        current=render("shop.test","a",self.keys,addresses)
+        self.assertIn(b"X-Forwarded-Prefix /storage/v1",current)
+        self.items["secret/shop-gateway-a"]["data"]["nginx.conf"]=base64.b64encode(current).decode()
+        with self.assertRaises(ValueError):
+            self.deploy()
+        self.assertEqual(self.events,[])
+
     def test_cert_redeployment_one_at_a_time(self):
         self.deploy()
         self.events.clear()
@@ -88,6 +105,20 @@ class Gateway(unittest.TestCase):
         self.assertEqual(self.events,[f'{kind}/shop-gateway-{slot}' for slot in 'ba'
                          for kind in ('secret','deployment','deployment')])
         self.assertFalse(self.deploy()['changed'])
+
+    def test_unknown_routes_and_unacknowledged_secret_edits_stop(self):
+        self.deploy()
+        self.events.clear()
+        data=self.items["secret/shop-gateway-a"]["data"]
+        old=data["nginx.conf"]
+        data["nginx.conf"]=base64.b64encode(base64.b64decode(old)+b"# local override\n").decode()
+        with self.assertRaisesRegex(ValueError,"Unrecognized"):
+            self.deploy()
+        data["nginx.conf"]=old
+        data["opaque.conf"]=base64.b64encode(b"# local override").decode()
+        with self.assertRaises(ValueError):
+            self.deploy()
+        self.assertFalse(self.events)
 
     def test_reject_drift_before_writes(self):
         self.deploy()

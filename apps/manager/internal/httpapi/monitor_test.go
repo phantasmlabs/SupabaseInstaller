@@ -88,8 +88,55 @@ func TestObserverCannotReachAdminRoutes(t *testing.T) {
 	}
 	c.request(t, "POST", "/api/projects/"+id+"/servers", map[string]string{"action": "scalingStatus"}, 403, "ACCESS_DENIED")
 	set("UPDATE admins SET role='auditor'")
+	c.request(t, "GET", "/api/observer?view=audit", nil, 403, "ACCESS_DENIED")
+	set("INSERT INTO k3s_social_bindings VALUES('" + id + "',randomblob(32))")
+	set("INSERT INTO manager_project_access SELECT id,'" + id + "','cluster','viewer' FROM admins")
+	c.request(t, "GET", "/api/observer?view=audit&project="+id, nil, 403, "ACCESS_DENIED")
+	set("UPDATE manager_project_access SET role='auditor'")
+	c.request(t, "GET", "/api/observer?view=audit&project=other", nil, 403, "ACCESS_DENIED")
 	c.request(t, "GET", "/api/observer?view=audit", nil, 200, "")
 	c.request(t, "GET", "/api/projects/"+id+"/backups", nil, 403, "ACCESS_DENIED")
 	set("UPDATE admins SET role='disabled'")
 	c.request(t, "GET", "/api/observer?view=audit", nil, 401, "UNAUTHENTICATED")
+}
+
+func TestSignedHeartbeatDoesNotReplayOrMaskAnIncident(t *testing.T) {
+	id := "ha.k3s-" + strings.Repeat("d", 32)
+	key := []byte(strings.Repeat("s", 32))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	received := make(chan bool, 1)
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		mac := hmac.New(sha256.New, key)
+		mac.Write(data)
+		var msg struct {
+			Project string
+			Event   auditEvent
+		}
+		ok := json.Unmarshal(data, &msg) == nil && msg.Project == id && msg.Event.Action == "manager.heartbeat" &&
+			msg.Event.Outcome == "alive" && msg.Event.At >= time.Now().Unix()-5 && msg.Event.ID != "" &&
+			r.Header.Get("Idempotency-Key") == msg.Event.ID &&
+			hmac.Equal([]byte(r.Header.Get("X-SBI-Signature")), []byte("sha256="+hex.EncodeToString(mac.Sum(nil))))
+		w.WriteHeader(503)
+		received <- ok
+	}))
+	defer receiver.Close()
+	m := monitor{RouterOptions{Auth: AuthOptions{k3sSocial: map[string]string{"id": id}}}, receiver.URL, key, receiver.Client()}
+	done := make(chan struct{})
+	go func() { defer close(done); m.heartbeat(ctx) }()
+	select {
+	case ok := <-received:
+		if !ok {
+			t.Fatal("heartbeat did not authenticate")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("heartbeat timeout")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("heartbeat did not stop")
+	}
 }

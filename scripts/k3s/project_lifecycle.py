@@ -193,6 +193,9 @@ def guard(args, call, identity, req):
     op = req["operation"]
     require(op in ALLOWED[state])
     if op != "clean":
+        require("supabase-manager.io/realtime-pair" not in
+                apps["realtime"]["spec"]["template"]["metadata"].get("annotations",{}),
+                "Realtime maintenance required")
         require(all(topology.AUTOSCALE not in o["metadata"]["annotations"] for o in apps.values()))
         names = {o["metadata"]["name"] for o in apps.values()}
         require(not any(h["spec"]["scaleTargetRef"]["name"] in names for h in topology._items(call,"hpa")))

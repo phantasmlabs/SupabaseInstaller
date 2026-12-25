@@ -12,12 +12,12 @@ import aliyun_boot
 
 MODULES = """
 aliyun_auto aliyun_boot aliyun_console aliyun_delivery aliyun_ess_stack aliyun_inventory
-aliyun_ops aliyun_single aliyun_stack cluster_join compute_reads demand_adapter project_balance project_departure
-project_drain project_ha project_lifecycle project_services project_network project_node_guard project_retire project_scaling
-project_servers business_signals project_health project_starter ssh_deploy standard_binding standard_cache standard_deploy
+aliyun_ops aliyun_single aliyun_stack cluster_join compute_reads demand_adapter demand_upgrade project_balance project_departure
+project_drain project_ha project_lifecycle project_services project_network network_review project_node_guard project_retire project_scaling
+project_servers business_signals manager_watch realtime_events realtime_pair project_health project_starter ssh_deploy standard_binding standard_cache standard_deploy
 standard_entry standard_envoy standard_gateway standard_havip standard_havip_service standard_images
 standard_host standard_manager_install standard_install standard_redis standard_vip v3_auth_gateway v3_auth_keys v3_dispatcher
-v3_isolation v3_joint_cut v3_manager_joint v3_function_logs v3_manager_backup v3_manager_settings v3_manager_snapshot v3_rotation
+v3_isolation v3_studio v3_analytics v3_joint_cut v3_manager_joint v3_function_logs v3_manager_backup v3_manager_settings v3_manager_snapshot v3_rotation
 """.split()
 TEMPLATES = """
 sbi-standard-manager.service install-starter-ha.py local-workers/settings.py sbi-project-servers.service sbi-project-guard.socket
@@ -28,6 +28,7 @@ sbi-project-guard@.service sbi-starter-guard.conf.example sbi-starter-ha@.servic
 def sources():
     sources = set(aliyun_boot.sources()) | {ROOT / "internal/contracts/social-audit.sql"}
     sources.add(K3S / "v3_manager_backup@.service")
+    sources.update(K3S/p for p in ("realtime_events.sql","realtime_replay.mjs"))
     sources.update(K3S / (module + ".py") for module in MODULES)
     sources.update(ROOT / "deploy" / name for name in TEMPLATES)
     return sources

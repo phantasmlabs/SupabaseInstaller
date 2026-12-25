@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,29 @@ import workloads
 
 
 class Gateway(unittest.TestCase):
+    def test_only_reversible_gateway_rules_and_new_private_export(self):
+        keys=dict(supabasePublishableKey="sb_publishable_"+"a"*22+"_"+"b"*8,
+                  supabaseSecretKey="sb_secret_"+"c"*22+"_"+"d"*8,
+                  anonKeyAsymmetric="x.y."+"z"*86,serviceRoleKeyAsymmetric="s.t."+"u"*86)
+        raw=envoy.v3_auth_gateway.rules(keys)
+        self.assertEqual(envoy.opaque_keys(raw),keys)
+        self.assertIsNone(envoy.opaque_keys(envoy.v3_auth_gateway.rules(None)))
+        with self.assertRaises(ValueError):
+            envoy.opaque_keys(raw+b"additional directive;")
+        with TemporaryDirectory() as temp:
+            folder=Path(temp).resolve()/"candidate"
+            files={"a":b"test-a-private","b":b"test-b-private"}
+            plan=dict(sha256="1"*64,configs={k:hashlib.sha256(v).hexdigest() for k,v in files.items()})
+            with self.assertRaises(ValueError):
+                envoy.write_candidate(folder,files,plan,"incorrect")
+            self.assertFalse(folder.exists())
+            envoy.write_candidate(folder,files,plan,plan["sha256"])
+            for file in folder.iterdir():
+                self.assertEqual(file.stat().st_mode&0o777,0o600)
+            self.assertNotIn(b"private",(folder/"receipt.json").read_bytes())
+            with self.assertRaises(FileExistsError):
+                envoy.write_candidate(folder,files,plan,plan["sha256"])
+
     def test_cache_and_system_isolation(self):
         addresses = {k:"10.1.0.2:"+str(port) for k,port in envoy.gateway.ROUTES.items()}
         cache = dict(table="public_items")

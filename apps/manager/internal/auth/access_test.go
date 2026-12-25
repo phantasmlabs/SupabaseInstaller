@@ -53,6 +53,17 @@ func TestFactorRolesAndRecovery(t *testing.T) {
 		return v
 	}
 	old, u := login("admin", pass, "")
+	if u.Role != "admin" {
+		t.Fatal("unexpected change to default administrator policy")
+	}
+	s.RequireAdminMFA()
+	u, e = s.Authenticate(ctx, old.Token)
+	must(e)
+	if u.Role != "enrollment" || u.MFA {
+		t.Fatal("password-only session retained privileges")
+	}
+	_, e = s.Access(ctx, u, AccessRequest{Action: "create", Role: "viewer", Username: "other", Password: pass, NewPassword: initial}, "lab")
+	reject(e)
 	seed := access(u, AccessRequest{Action: "enroll", Password: pass})
 	code := fresh(seed)
 	rescue := access(u, AccessRequest{Action: "confirm", Password: pass, Code: code})
@@ -67,7 +78,9 @@ func TestFactorRolesAndRecovery(t *testing.T) {
 	if !u.MFA || u.Role != "admin" {
 		t.Fatal("missing administrator")
 	}
-	access(u, AccessRequest{Action: "create", Role: "viewer", Username: "reader", Password: pass, NewPassword: initial, Code: fresh(seed)})
+	_, e = db.Exec("INSERT INTO k3s_social_bindings VALUES('lab',zeroblob(32)),('private',randomblob(32))")
+	must(e)
+	access(u, AccessRequest{Action: "create", Project: "lab", ProjectKind: "cluster", Role: "viewer", Username: "reader", Password: pass, NewPassword: initial, Code: fresh(seed)})
 	_, reader := login("reader", initial, "")
 	_, e = s.Access(ctx, reader, AccessRequest{Action: "role", Username: "admin", Role: "disabled", Password: initial}, "lab")
 	reject(e)
@@ -79,14 +92,37 @@ func TestFactorRolesAndRecovery(t *testing.T) {
 	if v.Role != "viewer" || !v.MFA {
 		t.Fatal("incorrect viewer identity")
 	}
-	access(u, AccessRequest{Action: "role", Username: "reader", Role: "auditor", Password: pass, Code: fresh(seed)})
+	projects, e := s.ProjectDirectory(ctx, v, "private", "private")
+	must(e)
+	if len(projects) != 0 {
+		t.Fatal("ungranted project listed")
+	}
+	rev := int64(0)
+	access(u, AccessRequest{Action: "role", Revision: &rev, Username: "reader", Role: "auditor", Password: pass, Code: fresh(seed)})
 	_, e = s.Authenticate(ctx, view.Token)
 	reject(e)
 	_, v = login("reader", changed, fresh(second))
 	if v.Role != "auditor" {
 		t.Fatal("incorrect role")
 	}
-	access(u, AccessRequest{Action: "role", Username: "reader", Role: "disabled", Password: pass, Code: fresh(seed)})
+	projects, e = s.ProjectDirectory(ctx, v, "lab", "test")
+	must(e)
+	if len(projects) != 1 || projects[0].Role != "viewer" {
+		t.Fatal("promotion broadened existing grant")
+	}
+	grant := AccessRequest{Action: "grant", Revision: &rev, Username: "reader", Project: "lab", ProjectKind: "cluster", Role: "none", Password: pass, Code: fresh(seed)}
+	_, e = s.Access(ctx, u, grant, "lab")
+	reject(e)
+	rev = 1
+	grant.Code = fresh(seed)
+	access(u, grant)
+	projects, e = s.ProjectDirectory(ctx, v, "lab", "test")
+	must(e)
+	if len(projects) != 0 {
+		t.Fatal("grant still active")
+	}
+	rev = 2
+	access(u, AccessRequest{Action: "role", Revision: &rev, Username: "reader", Role: "disabled", Password: pass, Code: fresh(seed)})
 	_, e = s.LoginFactor(ctx, "reader", changed, fresh(second))
 	reject(e)
 	var raw []byte

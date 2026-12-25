@@ -80,6 +80,8 @@ def checked_voters(call, layout, operation, *, offline=None, allow_pair=False):
 
 def start(call, journal, standby, witness, role="standby", preview=False):
     r = journal.read()
+    require(not (r or {}).get("evolution",{}).get("ha",{}).get("realtimePair"),
+            "return Realtime to its registered singleton before changing voters")
     require(r and r.get("installed") and r["identity"].get("single") and
             role in ("standby", "mixed"), "installed V3 single required")
     source = r["identity"]

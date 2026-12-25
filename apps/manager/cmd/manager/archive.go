@@ -136,7 +136,7 @@ func inspectCatalog(db *sql.DB) (map[string]any, error) {
 		"projects":             "SELECT count(*) FROM projects",
 		"clusters":             "SELECT count(*) FROM ha_servers WHERE state='prepared'",
 		"nodes":                "SELECT count(*) FROM managed_nodes WHERE state='active'",
-		"unfinishedOperations": "SELECT count(*) FROM operations WHERE status IN ('QUEUED','RUNNING')",
+		"unfinishedOperations": "SELECT count(*) FROM operations WHERE status IN ('QUEUED','RUNNING','ROLLING_BACK')",
 	} {
 		var count int
 		if err := db.QueryRow(q).Scan(&count); err != nil {

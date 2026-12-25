@@ -30,8 +30,16 @@ var unavailable = errors.New("incomplete or conflicting sample")
 
 type object = map[string]any
 type resource struct {
-	Spec     struct{ NodeName string }
+	Spec struct {
+		NodeName   string
+		Containers []struct {
+			Name      string
+			Resources struct{ Requests struct{ CPU string } }
+		}
+	}
 	Metadata struct {
+		Namespace                    string
+		CreationTimestamp            time.Time
 		Name, UID, DeletionTimestamp string
 		Labels                       map[string]string
 		OwnerReferences              []struct {
@@ -46,12 +54,16 @@ type resource struct {
 }
 
 func (r resource) owner(kind string) string {
+	var parent string
 	for _, o := range r.Metadata.OwnerReferences {
-		if o.Controller && o.Kind == kind {
-			return o.UID
+		if o.Controller {
+			if o.Kind != kind || o.UID == "" || parent != "" {
+				return ""
+			}
+			parent = o.UID
 		}
 	}
-	return ""
+	return parent
 }
 
 type upstream struct {
@@ -66,8 +78,9 @@ type upstream struct {
 	}
 }
 type snapshot struct {
-	At   time.Time
-	Rows map[string][]object
+	Pressure map[string]inputs
+	At       time.Time
+	Rows     map[string][]object
 }
 type sampler struct {
 	sync.RWMutex
@@ -117,14 +130,21 @@ func (s *sampler) get(path string, out any) error {
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
 }
+func deploymentUID(role string) string { return os.Getenv(strings.ToUpper(role) + "_UID") }
 func (s *sampler) sample() error {
-	var pods, sets struct{ Items []resource }
+	var pods, sets struct {
+		Metadata struct{ Continue string }
+		Items    []resource
+	}
 	sel := "/" + ns + "/%s?labelSelector=" + url.QueryEscape("app.kubernetes.io/instance="+project+",app.kubernetes.io/managed-by=supabase-manager")
 	if e := s.get(fmt.Sprintf("/apis/apps/v1/namespaces"+sel, "replicasets"), &sets); e != nil {
 		return e
 	}
 	if e := s.get(fmt.Sprintf("/api/v1/namespaces"+sel, "pods"), &pods); e != nil {
 		return e
+	}
+	if pods.Metadata.Continue != "" || sets.Metadata.Continue != "" {
+		return unavailable
 	}
 	now := time.Now().UTC()
 	elapsed := now.Sub(s.since).Seconds()
@@ -138,10 +158,10 @@ func (s *sampler) sample() error {
 	if err != nil {
 		return err
 	}
-	next := snapshot{now, map[string][]object{}}
+	next := snapshot{At: now, Rows: map[string][]object{}}
 	counts := map[string]int64{}
 	for metric, role := range roles {
-		pin := os.Getenv(strings.ToUpper(role) + "_UID")
+		pin := deploymentUID(role)
 		var rows []object
 		expected := 0
 		for _, p := range pods.Items {
@@ -172,6 +192,7 @@ func (s *sampler) sample() error {
 			next.Rows[metric] = rows
 		}
 	}
+	next.Pressure = s.pressureInputs(pods.Items, next)
 	s.prev = counts
 	s.since = now
 	s.Lock()
@@ -191,16 +212,28 @@ func (s *sampler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for metric := range roles {
 			resources = append(resources, object{"name": "pods/" + metric, "namespaced": true, "kind": "MetricValueList", "verbs": []string{"get"}})
 		}
+		for metric := range pressureRoles {
+			resources = append(resources, object{"name": "pods/" + metric, "namespaced": true, "kind": "MetricValueList", "verbs": []string{"get"}})
+		}
 		json.NewEncoder(w).Encode(object{"kind": "APIResourceList", "apiVersion": "v1", "groupVersion": group, "resources": resources})
 		return
 	}
 	prefix := base + "/namespaces/" + ns + "/pods/*/"
 	metric := strings.TrimPrefix(r.URL.Path, prefix)
-	if metric == r.URL.Path || roles[metric] == "" || r.URL.Query().Get("metricLabelSelector") != "" {
+	query := r.URL.Query()
+	role, composite := pressureRoles[metric]
+	if !composite {
+		role = roles[metric]
+	}
+	if metric == r.URL.Path || role == "" || !composite && query.Get("metricLabelSelector") != "" {
 		http.NotFound(w, r)
 		return
 	}
-	required := map[string]bool{"app.kubernetes.io/instance=" + project: true, "app.kubernetes.io/managed-by=supabase-manager": true, "app.kubernetes.io/component=" + roles[metric]: true}
+	if len(query["labelSelector"]) != 1 || len(query["metricLabelSelector"]) > 1 {
+		w.WriteHeader(400)
+		return
+	}
+	required := map[string]bool{"app.kubernetes.io/instance=" + project: true, "app.kubernetes.io/managed-by=supabase-manager": true, "app.kubernetes.io/component=" + role: true}
 	for _, term := range strings.Split(r.URL.Query().Get("labelSelector"), ",") {
 		if !required[term] {
 			w.WriteHeader(400)
@@ -215,11 +248,20 @@ func (s *sampler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.RLock()
 	snap := s.current
 	s.RUnlock()
-	if time.Since(snap.At) > 12*time.Second || len(snap.Rows[metric]) == 0 {
+	rows := snap.Rows[metric]
+	if composite {
+		cpu, demand, ok := pressureSelector(query.Get("metricLabelSelector"))
+		if !ok {
+			w.WriteHeader(400)
+			return
+		}
+		rows = snap.Pressure[role].metric(metric, cpu, demand, time.Now())
+	}
+	if time.Since(snap.At) > 12*time.Second || time.Until(snap.At) > 5*time.Second || len(rows) == 0 {
 		w.WriteHeader(503)
 		return
 	}
-	json.NewEncoder(w).Encode(object{"kind": "MetricValueList", "apiVersion": group, "metadata": object{}, "items": snap.Rows[metric]})
+	json.NewEncoder(w).Encode(object{"kind": "MetricValueList", "apiVersion": group, "metadata": object{}, "items": rows})
 }
 func (s *sampler) combine(reports []report, role, uid, ip string, elapsed float64, counts map[string]int64) (string, bool) {
 	var value int64

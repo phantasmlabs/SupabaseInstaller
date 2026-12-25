@@ -225,6 +225,20 @@ COMMIT;
 SELECT 'verified';"""
 
 
+def verify_bound_writer(call,r):
+    """Verify a previously enrolled writer, without changing any roles or settings."""
+    check(call,r)
+    state=r["database"]["failover"]
+    system=r["database"]["replication"]["identity"]["system"]
+    keys=v3_evolve._get(call,r,"secret/"+r["name"]+"-pg-keys")
+    api=v3_evolve._get(call,r,"secret/"+r["name"]+"-api")
+    require(api["immutable"] and hmac.compare_digest(api["data"]["PGRST_JWT_SECRET"],keys["data"]["PGRST_JWT_SECRET"]),
+            "API signing identity changed")
+    guard=identity_sql(r,keys,system)
+    require(core_pg.sql(call,state["primary"],"supabase_admin",guard)=="t","unverified writer")
+    return guard
+
+
 def verify_writer(call,r,root,system,*,initialize=False):
     name=r["database"]["failover"]["primary"]
     proof=dict(identity=bind(r),system=system,version=1)

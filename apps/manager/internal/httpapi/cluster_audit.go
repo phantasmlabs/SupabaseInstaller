@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -68,38 +69,109 @@ func auditHistory(w http.ResponseWriter, r *http.Request, db *store.Store, id st
 }
 
 type observation struct {
-	notify   bool
-	readOnly bool
-	db       *store.Store
-	project  string
-	event    *auditEvent
+	policy          *alertPolicy
+	notify          bool
+	managedDelivery bool
+	readOnly        bool
+	db              *store.Store
+	project         string
+	event           *auditEvent
+}
+
+func sampleLimits(ctx context.Context) (infrastructureLimits, error) {
+	o, ok := ctx.Value(eventKey{}).(*observation)
+	if !ok {
+		return defaultLimits(), nil
+	}
+	if o.policy == nil {
+		p, err := policy(ctx, o.db, o.project)
+		if err != nil {
+			return infrastructureLimits{}, err
+		}
+		o.policy = &p
+	}
+	return *o.policy.Limits, nil
 }
 
 // Store only changes to the fixed alarm codes. Never persist a worker reply.
 func alarms(ctx context.Context, source string, at int64, codes []string) error {
-	return recordAlarms(ctx, source, at, codes, 0, false)
+	return recordAlarms(ctx, source, at, codes, 0, nil)
 }
 
 func recordHealth(ctx context.Context, h *clusterHealth) error {
-	var measured bool
-	if h.Operations != nil {
-		_, measured = h.Operations.Signals["gatewayErrors"]
+	now := time.Now().Unix()
+	if h.At < now-60 || h.At > now+5 {
+		// The independent probe reports missing samples. A future timestamp
+		// must not advance the high-water mark and suppress valid incidents.
+		return nil
 	}
-	return recordAlarms(ctx, "health", h.At, h.Alerts, 0, !measured)
+	// Missing evidence is not a recovery. Keep earlier incidents until a
+	// fresh sample of the corresponding subsystem actually clears them.
+	var unknown []string
+	if h.Blocked != "" || h.Quorum == "" || h.Quorum == "unknown" {
+		unknown = append(unknown, "quorum")
+	}
+	if h.Blocked != "" || h.Controller == "" || h.Controller == "unknown" || (h.Controller == "recorded" && h.Heartbeat == 0) {
+		unknown = append(unknown, "controller")
+	}
+	if h.Blocked != "" || h.Sync == nil || h.Expected == nil {
+		unknown = append(unknown, "replication")
+	}
+	if h.Blocked != "" || h.Gateway == "" || h.External == "" || h.External == "unknown" {
+		unknown = append(unknown, "gateway")
+	}
+	if h.ExternalCertificateDays == nil {
+		unknown = append(unknown, "externalCertificate")
+	}
+	if h.Operations == nil || h.Operations.Realtime == nil {
+		unknown = append(unknown, "realtimePeer", "peerCertificate", "realtimeWAL")
+	} else if r := h.Operations.Realtime; r.Phase == "transition" || r.Phase == "unverified" {
+		unknown = append(unknown, "peerCertificate", "realtimeWAL")
+	}
+	if h.Operations == nil || len(h.Operations.NodeDisks) == 0 {
+		unknown = append(unknown, "nodeDisk", "diskSample")
+	} else {
+		for _, v := range h.Operations.NodeDisks {
+			if v == nil {
+				unknown = append(unknown, "nodeDisk")
+				break
+			}
+		}
+	}
+	if h.Operations == nil || h.InventoryUnavailable || h.Blocked != "" {
+		unknown = append(unknown, "inventory", "metrics", "connections", "wal", "disk", "certificate", "errors", "replicas")
+	} else {
+		if _, measured := h.Operations.Signals["gatewayErrors"]; !measured {
+			unknown = append(unknown, "errors")
+		}
+		if h.Operations.CertificateDays == nil {
+			unknown = append(unknown, "certificate")
+		}
+		if h.Operations.Lag == nil {
+			unknown = append(unknown, "wal")
+		}
+	}
+	return recordAlarms(ctx, "health", h.At, h.Alerts, 0, unknown)
 }
-func recordAlarms(ctx context.Context, source string, at int64, codes []string, revision int64, retainErrors bool) error {
+func recordAlarms(ctx context.Context, source string, at int64, codes []string, revision int64, unknown []string) error {
 	o, ok := ctx.Value(eventKey{}).(*observation)
 	if !ok {
 		return nil
 	}
 	codes = append([]string(nil), codes...)
 	return o.db.InTx(ctx, func(tx *sql.Tx) error {
-		if revision > 0 {
+		notify := o.notify
+		if o.managedDelivery {
+			if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cluster_alert_delivery WHERE project=? AND enabled=1)", o.project).Scan(&notify); e != nil {
+				return e
+			}
+		}
+		if revision > 0 || o.policy != nil {
 			var current int64
-			if err := tx.QueryRowContext(ctx, "SELECT revision FROM cluster_alert_policy WHERE project=?", o.project).Scan(&current); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(revision),0) FROM cluster_alert_policy WHERE project=?", o.project).Scan(&current); err != nil {
 				return err
 			}
-			if revision != current {
+			if revision > 0 && revision != current || o.policy != nil && o.policy.Revision != current {
 				return errPolicyChanged
 			}
 		}
@@ -113,16 +185,17 @@ func recordAlarms(ctx context.Context, source string, at int64, codes []string, 
 		if at < sampled {
 			return nil
 		}
-		// An idle or unavailable meter has no denominator. Wait for a measured window.
-		if retainErrors && strings.Contains(", "+previous+", ", ", errors, ") {
-			codes = append(codes, "errors")
+		for _, code := range strings.Split(previous, ", ") {
+			if slices.Contains(unknown, code) && !slices.Contains(codes, code) {
+				codes = append(codes, code)
+			}
 		}
 		sort.Strings(codes)
 		state := strings.Join(codes, ", ")
-		if _, err = tx.ExecContext(ctx, `INSERT INTO cluster_alert_state VALUES(?,?,?,?,?) ON CONFLICT(project,source) DO UPDATE SET sampled=excluded.sampled,alarms=excluded.alarms,notified=excluded.notified`, o.project, source, at, state, o.notify || previous == state && notified); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO cluster_alert_state VALUES(?,?,?,?,?) ON CONFLICT(project,source) DO UPDATE SET sampled=excluded.sampled,alarms=excluded.alarms,notified=excluded.notified`, o.project, source, at, state, notify || previous == state && notified); err != nil {
 			return err
 		}
-		if previous == state && (state == "" || !o.notify || notified) {
+		if previous == state && (state == "" || !notify || notified) {
 			return nil
 		}
 		outcome := "alert"
@@ -132,7 +205,7 @@ func recordAlarms(ctx context.Context, source string, at int64, codes []string, 
 		}
 		id := eventID()
 		_, err = tx.ExecContext(ctx, `INSERT INTO cluster_audit VALUES(?,?,?,?,?,?,?,?)`, id, o.project, "monitor", source, at, at, outcome, state)
-		if err == nil && o.notify && (outcome == "alert" || notified) {
+		if err == nil && notify && (outcome == "alert" || notified) {
 			_, err = tx.ExecContext(ctx, "INSERT INTO alert_outbox(event) VALUES(?)", id)
 		}
 		return err
@@ -179,7 +252,7 @@ func clusterAudit(o RouterOptions, next http.Handler) http.Handler {
 			fail()
 			return
 		}
-		obs := &observation{db: o.ClusterAudit, project: id, readOnly: o.ClusterReadOnly, notify: o.ClusterNotifications}
+		obs := &observation{db: o.ClusterAudit, project: id, readOnly: o.ClusterReadOnly, notify: o.ClusterNotifications, managedDelivery: !o.ClusterNotifications}
 		r = r.WithContext(context.WithValue(r.Context(), eventKey{}, obs))
 		if len(parts) == 2 && parts[1] == "audit" && r.Method == "GET" {
 			auditHistory(w, r, o.ClusterAudit, id)

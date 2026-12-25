@@ -87,7 +87,7 @@ def status(args, call, nodes):
         eligible = (dynamic or len(hosts)==2) and any(
             h["host"]==peer["ip"] and h["role"]==peer["role"] for h in hosts)
         out.update(phase="awaiting-witness" if out["synchronous"] else "synchronizing",
-                   available=bool(eligible and out["synchronous"]))
+                   available=bool(eligible and out["synchronous"] and not ha.get("realtimePair")))
         return out
     try:
         starter_evolve.live_witness(call,ha["identity"])

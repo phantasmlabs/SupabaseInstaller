@@ -5,7 +5,7 @@ import { AlertSettings } from './AlertSettings'
 
 it('submits the displayed revision and clears credentials after a conflict without retrying', async () => {
   const user = userEvent.setup()
-  const policy = { revision: 4, latencyMs: 30, storageQueue: 0, realtimeConnections: 100 }
+  const policy = { revision: 4, latencyMs: 30, storageQueue: 0, storageJobs: 11, realtimeConnections: 100 }
   const fetcher = vi.fn(async (_: string, init: RequestInit) => init.method === 'POST'
     ? Response.json({ error: { code: 'CONFLICT', message: 'Reload settings.' } }, { status: 409 })
     : Response.json({ policy, configured: true, pending: 1, attempts: 1 }))

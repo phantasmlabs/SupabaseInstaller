@@ -100,7 +100,7 @@ function ScalingForm({ projectId, refresh, close }: Omit<Props,'name'> & {close:
       </div>
       <CpuInput initial={current.cpuPercent}/>
       <details><summary className="cursor-pointer text-sm">Business metrics · optional</summary>
-        <p className="my-2 text-xs text-muted-foreground">Targets are per Pod. A trusted custom metrics adapter is required. Leave blank for CPU only.</p>
+        <p className="my-2 text-xs text-muted-foreground">Each target is per Pod. Scaling uses the higher of CPU and business demand and pauses if either sample is missing. Preview requires the pressure adapter. Leave blank for CPU only.</p>
         <div className="grid grid-cols-2 gap-3">
           <label>REST requests/s<Input name="restRps" type="number" min={1} max={100000} defaultValue={current.restRps}/></label>
           <label>Active functions<Input name="functionsActive" type="number" min={1} max={100000} defaultValue={current.functionsActive}/></label>

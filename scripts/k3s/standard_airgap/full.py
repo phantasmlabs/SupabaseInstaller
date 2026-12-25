@@ -20,19 +20,20 @@ from installer import ROOT
 ARCHIVE = "sbi-linux-amd64.tar"
 
 
-def build_manager(work):
+def build_manager(work, arch="amd64", root=ROOT):
     """Build UI in a private tree so go:embed never picks up stale assets."""
+    machine = {"amd64": b">\x00", "arm64": b"\xb7\x00"}[arch]
     stage = work / 'module'
     stage.mkdir()
     for module in ('go.mod', 'go.sum'):
-        shutil.copyfile(ROOT/module, stage/module)
+        shutil.copyfile(root/module, stage/module)
     for directory in ('apps/manager', 'internal'):
-        shutil.copytree(ROOT/directory, stage/directory,
+        shutil.copytree(root/directory, stage/directory,
                         ignore=shutil.ignore_patterns('dist', '.git', '__pycache__', '*_test.go'))
-    web = ROOT / 'apps/web'
+    web = root / 'apps/web'
     dist = stage / 'apps/manager/webdist/dist'
     env = {k:v for k,v in os.environ.items() if not k.startswith('VITE_')}
-    env.update(CGO_ENABLED='0', GOOS='linux', GOARCH='amd64',
+    env.update(CGO_ENABLED='0', GOOS='linux', GOARCH=arch,
                GOFLAGS='', GOWORK='off', GOPROXY='off', GOSUMDB='off',
                npm_config_offline='true')
     subprocess.run(['npm','run','build','--','--outDir',str(dist)], cwd=web, env=env, check=True)
@@ -43,8 +44,8 @@ def build_manager(work):
                     '-ldflags=-s -w','-o',str(output),'./apps/manager/cmd/manager'],
                    cwd=stage, env=env, check=True)
     binary = output.read_bytes()
-    if binary[:6] != b'\x7fELF\x02\x01' or binary[18:20] != b'>\x00' or (dist/'index.html').read_bytes() not in binary:
-        raise ValueError('Expected Linux amd64 Manager with embedded UI')
+    if binary[:6] != b'\x7fELF\x02\x01' or binary[18:20] != machine or (dist/'index.html').read_bytes() not in binary:
+        raise ValueError(f'Expected Linux {arch} Manager with embedded UI')
     return output
 
 
@@ -123,7 +124,7 @@ def write_archive(output, files, expected=None):
                 raise ValueError('Expected a regular release file: '+name)
             info = tarfile.TarInfo(name)
             info.size = path.stat().st_size
-            if name == 'bin/manager' or (name.endswith('.sh') and not name.startswith('offline-amd64/')):
+            if name in ('bin/manager', 'bin/provisioner') or (name.endswith('.sh') and not name.startswith('offline-amd64/')):
                 info.mode = 0o755
             with bundle.regular(path) as src:
                 digest = hashlib.sha256()

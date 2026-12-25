@@ -33,6 +33,9 @@ func TestAlertAccessHTTPS(t *testing.T) {
 	now := func() time.Time { return time.Unix(tick.Load(), 0) }
 	svc := auth.NewService(db, auth.NewPasswordHasher(auth.DefaultParams), rand.Reader, now).WithCipher(cipher)
 	id := "ha.k3s-" + strings.Repeat("a", 32)
+	if _, e := db.DB().Exec("INSERT INTO k3s_social_bindings VALUES(?,randomblob(32))", id); e != nil {
+		t.Fatal(e)
+	}
 	server := httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
 	opts := RouterOptions{ClusterAudit: db, ClusterNotifications: true, ProjectServersSocket: "/absent.sock", Auth: AuthOptions{Service: svc, SecureCookies: true, PublicOrigin: origin, k3sSocial: map[string]string{"id": id, "cluster": "cluster", "name": "shop", "namespace": "lab"}}}
@@ -130,8 +133,12 @@ func TestAlertAccessHTTPS(t *testing.T) {
 	if !bytes.Contains(request(a, "alert-settings", nil, 200), []byte(`"pending":1`)) {
 		t.Fatal("missing test notification")
 	}
+	revision := 0
 	role := func(action, role string) {
-		request(a, "access", fields{"action": action, "username": "reader", "role": role, "newPassword": initial, "password": pass, "code": fresh(key)}, 200)
+		request(a, "access", fields{"action": action, "project": id, "revision": revision, "username": "reader", "role": role, "newPassword": initial, "password": pass, "code": fresh(key)}, 200)
+		if action != "create" {
+			revision++
+		}
 	}
 	role("create", "viewer")
 	v := login("reader", initial, "", 201)
@@ -144,6 +151,7 @@ func TestAlertAccessHTTPS(t *testing.T) {
 	request(v, "projects/"+id+"/servers", fields{"action": "scalingStatus"}, 403)
 	role("role", "auditor")
 	request(v, "observer", nil, 401)
+	role("grant", "auditor")
 	v = login("reader", changed, fresh(second), 201)
 	audit := string(request(v, "observer?view=audit&download=1", nil, 200))
 	if !strings.Contains(audit, "alerts.save") || strings.Contains(audit, key) || strings.Contains(audit, pass) {

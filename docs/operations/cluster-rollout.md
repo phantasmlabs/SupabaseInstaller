@@ -1,0 +1,103 @@
+# 已有集群的可选管理功能
+
+升级 Installer 只更新管理程序。以下操作均需单独启用。先按 [离线升级说明](installer-upgrade.md) 确认版本、项目归属和备份。使用原受保护的项目管理环境，命令在对应发行目录的 `scripts/k3s` 中执行。不要在 shell 历史、参数、日志或 Git 中放入凭据。
+
+| 变更 | 适用范围 | 不满足条件时 |
+| --- | --- | --- |
+| 告警、成员和 MFA | 受支持的 Manager，集群告警限绑定的 K3s 项目 | 保留原授权和通知配置 |
+| 网络分批隔离 | 专用 IPv4 命名空间，已登记入口、数据节点与合法出站目标 | 保持当前规则，不套用其他项目的清单 |
+| 计量升级 | 两台符合条件的计量主机，已登记双实例适配器 | 保留旧版，禁止借用数据库或见证节点 |
+| 事件补读 | 已建立数据库身份标记的 V3 项目，业务端主动接入 | 保留现有数据表和频道 |
+| Realtime 双实例 | 无见证且未启用接管的原始 mixed 双数据节点，仅供隔离环境 | 默认单例，不关闭现有接管 |
+| 官方 Envoy 候选 | 受管理且有见证的标准 mixed 网关 | 保留原 Nginx、VIP 和证书 |
+
+操作前以现有账本及独立保存的部署记录核实 `STATE`、`CLUSTER_UID`、`KUBECONFIG`、操作号与命名空间 UID。状态和工作目录使用绝对路径，独立私有目录为 0700，凭据与配置为 0600。预览摘要只对本次操作有效。遇到身份、所有者、修订、资源版本、同步流、控制器或备份冲突时立即停止，保留原件、候选和日志。不要为得到可用摘要而清空账本、重建资源、切主或关闭认证。
+
+## 逐批隔离
+
+先核对入口源地址、控制器和 CNI，确认已启用 NetworkPolicy 执行并限制 Pod 标签写权限。核对 Storage、SMTP、OAuth、Functions、Studio、Analytics、监控与复制的实际流向。以下为双节点宿主机入口的最小声明。启用选项前把对应的服务、端口、DNS 全部纳入审阅。
+
+```json
+{"ingress":"host"}
+```
+
+- `host` 需要登记的代理主机 IP。K2 双机不构成自动接管仲裁。带见证的标准入口用 `paired` 和实际客户端源 IP。不要转用公网 CIDR 或动态通配规则。
+- `studio` 要求 `studioAPI` 与网关别名、节点地址一致。`analytics` 依赖 Studio。`redis` 只限已登记的带见证入口。`readers` 需要读副本清单、受审阅的表白名单和路由，停用槽位不会被启动。
+- `storage` 使用 `{"host":"objects.example.org","port":8443,"ips":["10.20.1.5"]}` 这样的对象。必须匹配项目不可变 HTTPS 端点，IP 排序去重且与当前 DNS 完全一致。不会改桶、租户或文件。DNS 结果变化后停止。
+- `edge` 接受公网 TCP 目标数组，例如 `[{"ip":"1.1.1.1","port":443}]`，只列出实际业务地址。访问本项目 HTTPS 入口使用登记的 `edgeAPI`。Auth 和 Functions 可分别重复指定 `--auth-https`、`--functions-https`。不要为未识别的应用或自定义网关放开全网。
+- 已有双实例计量入口时声明 `meter`。先部署计量规则，再把必要方向合并进后端策略。标准的旧版完整隔离配置仍可通过适配器自带的增量审查接入。任何外来策略和未识别的特权工作负载都必须先解决归属。
+- `realtimePeers` 只对审核过的 K2 mixed 实验项目开放 Realtime 实例间的 4369、6369、9100。Storage 只允许在 4000 检查租户。默认不会开启对等通信。
+
+```sh
+network_plan() {
+  python3 -IB v3_isolation.py --state "$STATE" --authorize-cluster "$CLUSTER_UID" \
+    --kubeconfig "$KUBECONFIG" --client-ip "$CLIENT_IP" --review "$REVIEW_FILE" \
+    --journal "$PRIVATE_NETWORK_JOURNAL" "$@"
+}
+network_plan
+# 核对 next、完整规则和 sha256 后只应用一批
+network_plan --apply-next "$REVIEWED_SHA256"
+# 需要撤回时重新查看当前 rollback 和 sha256
+network_plan --rollback-last "$ROLLBACK_SHA256"
+```
+
+按需先处理计量、入口，再处理应用、Functions、数据库、监控和控制面。默认拒绝策略最后生效，撤回时最先移除。每批后核对已有读写、对象、函数、连接和同步状态，未通过时不可继续。若创建的响应丢失，人工核对实际 UID，禁止按名称自动接管。卷、数据、原有策略和未登记对象不会被删除。
+
+## 现有双实例计量入口
+
+使用 [集群观测说明](cluster-observability.md) 中的构建方法，两个节点都要保留新旧镜像的完整仓库摘要。受信任的管理员先核实镜像来源。使用原 `SBI_JOIN_*` 环境和本机 K3s 配置。脚本不更改域名、业务 Service、Envoy 转发、证书和原 HPA 副本上下限。
+
+```sh
+meter_change() {
+  python3 -IB demand_upgrade.py --confirm-operation "$REVIEWED_OPERATION" \
+    --meter-node "$NODE_A=$UID_A" --meter-node "$NODE_B=$UID_B" "$@"
+}
+meter_change --action upgrade --image "$PINNED_IMAGE"
+meter_change --action upgrade --image "$PINNED_IMAGE" --apply "$REVIEWED_SHA256"
+```
+
+升级先校验写主和凭据、计量 Service、APIService、证书、部署 UID、主机、镜像、角色与 HPA。先冻结两项 HPA 行为，补充命名空间内 PodMetrics 的 list 权限和指定 REST、Functions Deployment 的 get 权限，再滚动更新适配器。两个实例、业务样本及 CPU 样本均可核验后才恢复。CPU 单指标保持不变，旧业务双指标换为单个组合指标，保留原目标值。
+
+中断后先查看 `meter_change --action finish` 或 `meter_change --action rollback`，核对账本和实际资源后在同一条命令追加 `--apply "$REVIEWED_SHA256"`。回退按原镜像、权限和 HPA 指标恢复。不能确认上一次操作是否落地、目标 UID 改变或有其他配置变化时停止，不自动重放写请求。
+
+## 事件补读与 Realtime 维护
+
+```sh
+review_events() {
+  python3 -IB realtime_events.py --state "$STATE" --authorize-cluster "$CLUSTER_UID" \
+    --kubeconfig "$KUBECONFIG" "$@"
+}
+review_events
+review_events --apply "$REVIEWED_SHA256"
+```
+
+仅在确认需要补读的项目执行。安装事务会新增私有 schema、表和两个 RPC。既有同名对象、身份不一致、额外授权和 RLS 异常都会阻止安装。安装器不会给业务表自动添加触发器。需要持久补读的业务应在同一数据库事务中完成业务变更和 `public.sbi_publish_event(recipient_uuid,event_uuid,topic,payload)`，重试须复用同一事件 ID 和内容。只有受信任服务角色可发布。不要在不受信任的客户端保存服务密钥。停用时停掉使用方并保留日志，不自动删表。
+
+客户端使用本人会话调用 `public.sbi_read_events`。[补读示例模块](../../scripts/k3s/realtime_replay.mjs) 的 `recipientReplay` 接受 `client`、`project`、`recipient`、`load` 和 `commit`。先订阅，再在每次订阅成功、重连、收到通知以及业务主动刷新时调用 `sync()`。提交函数必须在同一事务中核对原游标，按事件 ID 去重，写入业务结果与新游标，成功才返回 true。处理退出时调用 `close()`。游标使用十进制字符串和上一事件 UUID。临时 Broadcast、Presence 仍可能丢失或重复。先前未写入日志的事件无法补造。
+
+```sh
+realtime_plan() {
+  python3 -IB realtime_pair.py --state "$STATE" --authorize-cluster "$CLUSTER_UID" \
+    --kubeconfig "$KUBECONFIG" --action "$@"
+}
+realtime_plan inspect
+realtime_plan pair
+# 仅限已审核的隔离项目，排空客户端后执行
+realtime_plan pair --apply "$REVIEWED_SHA256"
+```
+
+每个动作先单独预览，再附加该动作的摘要。先准备对等网络和事件记录。要求原始主机和同步副本、已核验的镜像、证书、密钥、空闲资源、连接预算、零活跃客户端及正确的逻辑槽归属。切换会短暂关闭 Realtime 服务。程序先关闭路由，核对 EndpointSlice，按原节点跨机调度。对等凭据仅发往已登记的 Pod，恢复不会复用旧 Cookie。服务开放前检查 TLS、成员、租户、连接池、CDC 和 WAL。证书预留一天安全余量，按回执中的 expires 提前安排维护。
+
+- `maintenance` 排空并退到原单例，允许走已审核的服务版本升级或回退。完成后用 `resume` 重新核对、签发凭据并恢复双实例。
+- `single` 返回原单例并退出该模式。禁止直接调整 replicas、清空账本、删除复制槽或重置业务消息。
+- `recover` 仅处理已登记且中断的转换，目标为单例。未知阶段、替换过的 Pod、额外客户端、非预期 HBA 或槽归属冲突时停止。
+- 联合备份对已安装事件日志的项目记录顺序摘要、收件人游标、权限和 RLS，隔离恢复须匹配。原有无事件日志的备份继续使用原检查。恢复副本不自动加入线上成员组。
+
+## 独立监控
+
+`manager_watch.py` 可部署在独立受信任主机。使用受保护的 0600 JSON 文件，状态放入服务账户独占的 0700 目录。所有密钥分别生成，不使用项目 JWT、Manager 主密钥、登录密码或彼此复用的密钥。
+
+- `python3 -IB manager_watch.py serve "$WATCH_CONFIG" "$WATCH_STATE"` 只监听本机回环。配置含 `project`（Manager 的完整 ha.k3s- 项目标识）、`port`、`timeoutSeconds`（130 到 3600）、`incomingKey`、`outgoingKey`、`endpoint`（最终接收端的 HTTPS 地址）。由受控 TLS 代理仅转发 POST /manager-events。Manager 的签名目标设为此代理，签名密钥对应 incomingKey，同时启用心跳。接收器核对签名、项目、事件 ID 和时间，独立记录失联与恢复，向最终接收端重新签名。接收端按事件 ID 去重。
+- 独立主机的探测配置含 `host`、`publicKey`、`identity`、`probeKey`。使用匿名公钥，禁止使用服务或用户令牌。identity 逐项匹配原账本的 cluster、namespace、namespaceUID、name、operation、keysUID。目标节点的信任文件只需要相同的 host、identity、probeKey。
+- 每次由运维已有的安全传输通道把 `python3 -IB manager_watch.py emit "$PROBE_CONFIG"` 的标准输出送入管理节点的 `python3 -IB /opt/sbi/scripts/k3s/manager_watch.py accept "$TRUST_CONFIG"`。限制为固定接收命令，不授予探测机任意 shell。接收端从本地配置选择目标文件，拒绝跨项目、过期、重复和未来时间。建议 30 秒一次，超过 60 秒显示过期。该回执不参与接管或数据库身份判断。
+- 外部探测请求只访问配置好的 HTTPS 域名的 /auth/v1/health，使用公共 API 密钥并校验证书。独立监控未配置时显示未知。部署 Installer 不会配置外部收件人、加入计划任务或开放公网端口。

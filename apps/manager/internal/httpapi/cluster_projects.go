@@ -400,7 +400,12 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			report := map[string]any{"enabled": true, "reason": "ready", "jobs": result.Jobs, "recovery": hasRecovery(o.ClusterSocketDir, id)}
 			if k3s {
 				now := time.Now()
-				issues := backupAlerts(result.Jobs, result.Drill, now)
+				limits, e := sampleLimits(ctx)
+				if e != nil {
+					fail()
+					return
+				}
+				issues := backupAlertsWith(result.Jobs, result.Drill, now, limits)
 				// The joint cut reserves SQLite for a consistent snapshot.
 				// Show live alerts but leave their durable transition to the
 				// monitor or next completed history read. Never repeat a POST.

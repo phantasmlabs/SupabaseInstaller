@@ -19,7 +19,7 @@ class Distribution(unittest.TestCase):
         self.src.write_bytes(b'payload')
 
     def test_archive_contains_exactly_the_manifest_and_checksums(self):
-        selected = {'bin/manager': self.src, 'offline-amd64/install.sh': self.src,
+        selected = {'bin/manager': self.src, 'bin/provisioner': self.src, 'offline-amd64/install.sh': self.src,
                     'scripts/install.sh': self.src, 'digest': self.src}
         target = self.root/'archive.tar'
         full.write_archive(target,selected)

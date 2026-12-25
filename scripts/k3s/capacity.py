@@ -238,6 +238,8 @@ def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
     for role in compute_nodes.ROLES:
         dep, hpa = pair[role]
         count = dep["spec"]["replicas"]
+        target,threshold,combined=metric_policy(role,hpa["spec"]["metrics"])
+        metric=hpa["spec"]["metrics"][-1]
         if not preflight:
             spec, status = hpa["spec"], hpa["status"]
             conditions = {c["type"]: c["status"] for c in status["conditions"]}
@@ -245,15 +247,19 @@ def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
             observed, *reported_extra = status["currentMetrics"]
             if len(extra)!=len(reported_extra) or len(extra)>1:
                 raise ValueError("incomplete HPA business metrics")
-            target = configured["resource"]["target"]["averageUtilization"]
-            reported = observed["resource"]["current"]["averageUtilization"]
+            if combined:
+                if observed["type"]!="Pods" or observed["pods"]["metric"]!=metric["pods"]["metric"]:
+                    raise ValueError("conflicting HPA pressure selector")
+                pressure=_quantity(observed["pods"]["current"]["averageValue"],"business")
+                reported=round(target*pressure/100,3)
+            else:
+                if observed["type"]!="Resource" or observed["resource"]["name"]!="cpu":
+                    raise ValueError("unexpected HPA CPU sample")
+                reported = observed["resource"]["current"]["averageUtilization"]
             if not (all(conditions.get(k) == "True" for k in ("AbleToScale", "ScalingActive"))
                     and status["currentReplicas"] == status["desiredReplicas"] == count
                     and len(seats) <= spec.get("minReplicas", 1) <= count <= spec["maxReplicas"] <= 8
-                    and configured["type"] == observed["type"] == "Resource"
-                    and configured["resource"]["name"] == observed["resource"]["name"] == "cpu"
-                    and configured["resource"]["target"]["type"] == "Utilization"
-                    and type(target) is int and 30 <= target <= 90 and type(reported) is int and reported >= 0):
+                    and type(reported) in ((int,float) if combined else (int,)) and reported >= 0):
                 raise ValueError("application HPA inactive or changing")
         owners = {r["metadata"]["uid"] for r in replicas if not r["metadata"].get("deletionTimestamp") and _owner(r, "Deployment") == dep["metadata"]["uid"]}
         members = [p for p in pods if p["metadata"]["labels"].get(topology.COMPONENT) == role]
@@ -265,7 +271,8 @@ def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
         for pod in members:
             meta = pod["metadata"]
             row = samples.get(meta["name"])
-            if not row or row["metadata"].get("namespace", namespace) != namespace:
+            if (not row or row["metadata"].get("namespace", namespace) != namespace or
+                    "uid" in row["metadata"] and row["metadata"]["uid"]!=meta["uid"]):
                 raise ValueError("missing project CPU samples")
             usage, = row["containers"]
             container, = pod["spec"]["containers"]
@@ -280,17 +287,23 @@ def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
             requested += cpu
             stamps.append(stamp.timestamp())
             used += _quantity(usage["usage"]["cpu"], "cpu")
-        custom = hpa["spec"]["metrics"][1:]
-        if custom:
-            metric, = custom
-            threshold = business_target(role,metric)
+        if threshold is not None:
             values = business_samples(call,namespace,name,role,members,BUSINESS[role][0])
+            if combined:
+                identifier=metric["pods"]["metric"]
+                normalized=business_samples(call,namespace,name,role,members,identifier["name"],
+                                            selector_labels=identifier["selector"]["matchLabels"])
+                if len(set(normalized))!=1:
+                    raise ValueError("inconsistent pressure measurements")
         if preflight:
             continue
         result[role] = dict(replicas=count, minimum=spec.get("minReplicas", 1), maximum=spec["maxReplicas"],
                             target=target, reported=reported, measured=round(100 * used / requested, 2),
                             sampledAt=min(stamps))
-        if custom:
+        if combined:
+            result[role].update(business=sum(values)/count,businessTarget=threshold,pressure=pressure,
+                                measuredPressure=normalized[0])
+        elif threshold is not None:
             row, = reported_extra
             if row["type"]!="Pods" or row["pods"]["metric"]!=metric["pods"]["metric"]:
                 raise ValueError("unexpected HPA business metric")
@@ -317,14 +330,16 @@ def project_observe(call, namespace, name, anchor, operation, workers, proactive
             result.update(reason="no replica headroom for another host")
         else:
             hot = [v["sampledAt"] for v in stats.values() if v["replicas"] == v["maximum"]
-                   and min(v["reported"], v["measured"]) > v["target"]]
+                   and (min(v["reported"], v["measured"]) > v["target"] or
+                        min(v.get("pressure",0),v.get("measuredPressure",0))>100 and
+                        v.get("business",0)>v.get("businessTarget",1))]
             if proactive and hot:
                 cpu, memory, _ = _pressure(call, seats)
                 result.update(cpuPercent=round(cpu,2),memoryPercent=round(memory,2))
                 if cpu < 75 and memory < 80:
                     return dict(result, reason="replica ceiling without node pressure")
                 return dict(result, signal="up", sampledAt=min(hot),
-                            reason="application CPU high at replica ceiling")
+                            reason="application demand high at replica ceiling")
             result.update(reason="within application capacity")
         if all(v.get("business",0) < v.get("businessTarget",1)*.35 and v["replicas"] == v["minimum"] and max(v["reported"], v["measured"]) < v["target"] * .35
                for v in stats.values()):
@@ -639,13 +654,41 @@ def business_target(role, metric):
     return target
 
 
-def business_samples(call, namespace, name, role, pods, metric, labels=None):
+def pressure_metric(role,cpu,demand):
+    if (role not in BUSINESS or type(cpu) is not int or not 30<=cpu<=90
+            or type(demand) is not int or not 1<=demand<=100000):
+        raise ValueError("invalid pressure target")
+    labels={"cpu-target":str(cpu),"demand-target":str(demand)}
+    return dict(type="Pods",pods=dict(metric=dict(name="sbi_"+role+"_pressure",selector=dict(matchLabels=labels)),
+                                     target=dict(type="AverageValue",averageValue="100")))
+
+
+def metric_policy(role,metrics):
+    """Accept exact installer shapes. Preserve older independent metrics until a new preview."""
+    first,*extra=metrics
+    if first["type"]=="Pods":
+        labels=first["pods"]["metric"]["selector"]["matchLabels"]
+        cpu,demand=int(labels["cpu-target"]),int(labels["demand-target"])
+        if metrics!=[pressure_metric(role,cpu,demand)]:
+            raise ValueError("conflicting pressure policy")
+        return cpu,demand,True
+    cpu=first["resource"]["target"]["averageUtilization"]
+    if (type(cpu) is not int or not 30<=cpu<=90 or len(extra)>1 or
+            first!=dict(type="Resource",resource=dict(name="cpu",target=dict(type="Utilization",averageUtilization=cpu)))):
+        raise ValueError("unexpected CPU policy")
+    return cpu,business_target(role,extra[0]) if extra else None,False
+
+
+def business_samples(call, namespace, name, role, pods, metric, labels=None,selector_labels=None):
     from urllib.parse import quote
     selector = f"{topology.INSTANCE}={name},{topology.COMPONENT}={role},{topology.MANAGER}=supabase-manager"
     if labels:
         selector = ",".join(f"{k}={v}" for k,v in sorted(labels.items()))
     path = f"/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}/pods/*/{metric}?labelSelector="
-    page = json.loads(call("get","--raw",path+quote(selector,safe="")))
+    path+=quote(selector,safe="")
+    if selector_labels:
+        path+="&metricLabelSelector="+quote(",".join(f"{k}={v}" for k,v in sorted(selector_labels.items())),safe="")
+    page = json.loads(call("get","--raw",path))
     expected = {p["metadata"]["name"]:p["metadata"] for p in pods}
     if not expected or len(expected)!=len(pods) or page.get("metadata",{}).get("continue"):
         raise ValueError("incomplete business samples")
@@ -659,6 +702,7 @@ def business_samples(call, namespace, name, role, pods, metric, labels=None):
                      lambda m: "." + m[1].ljust(6,"0")[:6],row["timestamp"])
         stamp = datetime.fromisoformat(raw.replace("Z","+00:00"))
         if (not meta or obj["kind"]!="Pod" or obj["namespace"]!=namespace or obj["uid"]!=meta["uid"]
+                or selector_labels and row.get("selector")!={"matchLabels":selector_labels}
                 or row["metricName"]!=metric or meta.get("deletionTimestamp")
                 or not -5 <= (now-stamp).total_seconds() <= 60
                 or stamp < datetime.fromisoformat(meta["creationTimestamp"].replace("Z","+00:00"))):
