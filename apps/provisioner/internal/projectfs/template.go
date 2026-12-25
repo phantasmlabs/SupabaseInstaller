@@ -198,7 +198,10 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			}
 			continue
 		}
-		if exists == (live.mode != 0) && bytes.Equal(live.data, data) {
+		// Realtime runs as nobody. Repair the old installer mode even when
+		// the managed script itself has not changed.
+		realtimeEntry := name == "volumes/realtime/docker-entrypoint.sh"
+		if exists == (live.mode != 0) && bytes.Equal(live.data, data) && !(realtimeEntry && live.mode == 0700) {
 			continue
 		}
 		next := templateFile{}
@@ -206,6 +209,8 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			mode := fs.FileMode(0600)
 			if db {
 				mode = 0644
+			} else if realtimeEntry {
+				mode = 0755
 			} else if strings.HasSuffix(name, ".sh") {
 				mode = 0700
 			}

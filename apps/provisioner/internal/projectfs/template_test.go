@@ -59,3 +59,43 @@ func TestWorkerLimitsRejectInvalidValuesAndUnknownSource(t *testing.T) {
 		t.Fatal("unsupported main worker accepted")
 	}
 }
+
+func TestRealtimeEntryNonRootAndModeRollback(t *testing.T) {
+	root := t.TempDir()
+	const name = "volumes/realtime/docker-entrypoint.sh"
+	files := RuntimeFiles{TemplateFiles: map[string][]byte{name: []byte("#!/bin/sh\nexit 0\n")}}
+	if err := copyOfficialTemplate(root, files.TemplateFiles); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, name)
+	check := func(want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Fatalf("want %o, got %v (%v)", want, info, err)
+		}
+	}
+	check(0755)
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planTemplate(root, files, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = plan.apply(); err != nil {
+		t.Fatal(err)
+	}
+	check(0755)
+	if err = plan.rollback(); err != nil {
+		t.Fatal(err)
+	}
+	check(0700)
+	if err = os.WriteFile(path, []byte("operator edit"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = planTemplate(root, files, false)
+	if err != nil || len(plan.changes) != 0 {
+		t.Fatalf("edited script must stay private: %v", err)
+	}
+}
