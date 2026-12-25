@@ -120,6 +120,7 @@ def reconnect(controller):
         ref="deployment/"+controller.record["name"]+"-"+role
         obj=controller.owned(ref)
         template=obj["spec"]["template"]
+        verify_seats = None
         app = controller.record["identity"]["app"]
         pod = template["spec"]
         if (role in ("auth", "storage") and controller.record["identity"].get("starterRole") == "mixed"
@@ -130,13 +131,15 @@ def reconnect(controller):
             # Project placement replaces nodeName with an ordered list of pinned seats.
             import compute_nodes
             seats = json.loads(obj["metadata"]["annotations"].get("supabase-manager.io/project-placement","[]"))
-            live = {n["name"]:n for n in compute_nodes.discover(controller.call)}
-            terms = [dict(matchFields=[dict(key="metadata.name",operator="In",values=[n["name"]])])
-                     for n in seats]
-            require(len(seats)>=2 and seats[0]==app and
-                    all(n=={k:live[n["name"]][k] for k in ("name","ip","uid")} for n in seats) and
-                    pod.get("affinity")==dict(nodeAffinity=dict(requiredDuringSchedulingIgnoredDuringExecution=
-                        dict(nodeSelectorTerms=terms))), "unexpected managed REST binding")
+            def verify_seats():
+                live = {n["name"]:n for n in compute_nodes.discover(controller.call)}
+                terms = [dict(matchFields=[dict(key="metadata.name",operator="In",values=[n["name"]])])
+                         for n in seats]
+                require(len(seats)>=2 and seats[0]==app and
+                        all(n=={k:live[n["name"]][k] for k in ("name","ip","uid")} for n in seats) and
+                        pod.get("affinity")==dict(nodeAffinity=dict(requiredDuringSchedulingIgnoredDuringExecution=
+                            dict(nodeSelectorTerms=terms))), "unexpected managed REST binding")
+            verify_seats()
         else:
             require(pod["nodeName"]==app["name"], "unexpected application binding")
         annotations=template["metadata"].get("annotations",{})
@@ -163,23 +166,33 @@ def reconnect(controller):
                     patch.append(dict(op="replace", path=prefix+"/periodSeconds", value=seconds))
                     if failures != threshold:
                         patch.append(dict(op="replace", path=prefix+"/failureThreshold", value=threshold))
-        try:
-            controller.call("patch",ref,"--type=json","-p",json.dumps(patch))
-        except (ValueError, RuntimeError):
-            # A readiness update during placement discovery can invalidate
-            # the CAS. Retry once only after proving the spec never changed.
-            # A lost response after a successful patch changes generation,
-            # so the next reconciliation checks the marker instead.
-            fresh = controller.owned(ref)
-            old, new = obj["metadata"], fresh["metadata"]
-            if (not old.get("uid") or not old.get("generation")
-                    or any(old.get(k) != new.get(k) for k in
-                           ("uid", "generation", "labels", "annotations"))
-                    or fresh["spec"] != obj["spec"]
-                    or new["resourceVersion"] == old["resourceVersion"]):
-                raise
-            patch[0]["value"] = new["resourceVersion"]
-            controller.call("patch",ref,"--type=json","-p",json.dumps(patch))
+        # A mixed REST Deployment can publish several readiness changes as
+        # the writer moves. Retain the exact CAS even during these updates.
+        # Never adopt a new generation, even if the template looks identical.
+        attempts = 4 if role=="rest" else 2
+        original = obj["metadata"]
+        previous_status = obj.get("status")
+        def stable(meta):
+            return {k:v for k,v in meta.items() if k not in ("resourceVersion","managedFields")}
+        for attempt in range(attempts):
+            try:
+                controller.call("patch",ref,"--type=json","-p",json.dumps(patch))
+                return
+            except (ValueError, RuntimeError):
+                if attempt+1==attempts or not original.get("uid") or not original.get("generation"):
+                    raise
+                if verify_seats:
+                    verify_seats()
+                fresh = controller.owned(ref)
+                meta = fresh["metadata"]
+                version = meta.get("resourceVersion")
+                if (not version or version==patch[0]["value"] or meta.get("deletionTimestamp")
+                        or stable(meta)!=stable(original) or fresh["spec"]!=obj["spec"]):
+                    raise
+                if attempt and (not fresh.get("status") or fresh["status"]==previous_status):
+                    raise
+                previous_status = fresh.get("status")
+                patch[0]["value"] = version
     with ThreadPoolExecutor(4) as workers:
         list(workers.map(refresh,("rest","auth","storage","realtime")))
 

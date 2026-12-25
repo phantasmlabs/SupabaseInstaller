@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -50,6 +50,8 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         def launch(node,images):
             voter = starter and node not in extra
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
+            if isolation:
+                opts=["server","--disable=traefik,servicelb,metrics-server,local-storage","--secrets-encryption"]
             script='ip route add default via "$1"; shift; '
             if starter and node==server:
                 opts.append("--cluster-init")
@@ -105,6 +107,9 @@ done
             load(images.result())
             print("loaded",node,flush=True)
         def call(*args,body=None,timeout=210):
+            if isolation:
+                from v3_isolation_smoke import request
+                return request(server,args,body,timeout)
             try:
                 return p8_upgrade.docker("exec","-i",server,"kubectl","-n","lab",*args,data=body,timeout=timeout).encode()
             except (RuntimeError,subprocess.TimeoutExpired):
@@ -206,6 +211,12 @@ done
                     print(call("get","pods","-o","wide").decode(),flush=True)
                 except RuntimeError:
                     print("Kubernetes diagnostics unavailable",flush=True)
+                if isolation and sys.stdin.isatty():
+                    import select
+                    import traceback
+                    traceback.print_exc()
+                    print("Stopped. Retaining isolated nodes for read-only diagnostics for up to 180s.",flush=True)
+                    select.select([sys.stdin],[],[],180)
                 raise
 
 

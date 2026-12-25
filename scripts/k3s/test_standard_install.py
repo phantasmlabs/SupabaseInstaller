@@ -130,6 +130,7 @@ class Anchor(unittest.TestCase):
                              "starter_evolve.py","compute_nodes.py","v3_joint.py","v3_joint_assets.py",
                              "v3_manager_backup@.service","v3_joint_cut.py","v3_manager_joint.py","v3_joint_objects.py","storage_export.py","v3_joint_storage.cjs"}.issubset(names))
             self.assertNotIn("v3_joint_fixture.cjs",names)
+            self.assertNotIn("v3_isolation_probe.py",names)
             self.assertFalse(any("smoke" in name or name.startswith("manager_recovery_") for name in names))
             for item in archive:
                 self.assertTrue(item.isfile() and not Path(item.name).is_absolute()
@@ -138,7 +139,7 @@ class Anchor(unittest.TestCase):
                 path = self.state.parent / item.name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(archive.extractfile(item).read())
-        for name in ("standard_install", "standard_deploy", "project_servers"):
+        for name in ("standard_install", "standard_deploy", "project_servers", "v3_isolation"):
             subprocess.run([sys.executable, "-IB", f"scripts/k3s/{name}.py", "--help"],
                            cwd=self.state.parent, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([sys.executable, "-IB", "-c",

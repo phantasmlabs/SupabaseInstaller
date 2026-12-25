@@ -33,7 +33,7 @@ def exercise(call,args,journal,action,*,workload=None,deployer=None,faults=None)
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         image = 'haproxy:3.0'
         extra = []
-        if faults:
+        if faults or action=="isolation":
             import standard_vip
             import standard_vip_smoke
             extra.append(standard_vip.IMAGE)
@@ -48,7 +48,7 @@ def exercise(call,args,journal,action,*,workload=None,deployer=None,faults=None)
         if cache:
             import standard_cache_smoke
             standard_cache_smoke.prepare(call,record,root)
-        vip = standard_vip_smoke.reserve(record,root)[1] if faults else None
+        vip = standard_vip_smoke.reserve(record,root)[1] if faults or action=="isolation" else None
         if action in ('all','vip','havip'):
             if action=='havip':
                 import standard_havip_smoke as vip_test
@@ -142,6 +142,10 @@ def exercise(call,args,journal,action,*,workload=None,deployer=None,faults=None)
             if workload:
                 workload(call,record,root,addr)
             return
+        if action=="isolation":
+            client=outside
+            check(lambda: standard_vip.status(call,record,vip)["phase"]=="ready" and probe(vip))
+            return workload(call,record,root,outside,vip,lambda:probe(vip))
         if faults:
             import v3_fault_entry
             import starter_controller_smoke

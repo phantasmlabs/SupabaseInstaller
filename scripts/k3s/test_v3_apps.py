@@ -160,3 +160,33 @@ class IndependentApps(unittest.TestCase):
                 else:
                     apps.reconnect(c)
                     self.assertEqual(attempts, ["42","43"])
+
+    def test_repeated_rest_readiness_updates_require_unchanged_identity_and_spec(self):
+        for changed in ("none","owner","spec","stalled","busy"):
+            with self.subTest(changed=changed):
+                c = Mock(record=dict(name="shop",identity=dict(app=dict(name="app"))),next="shop-pg-g1")
+                versions = []
+                def owned(ref):
+                    n = len(versions) if ref.endswith("-rest") else 0
+                    meta = dict(uid="original",generation=1,resourceVersion=str(42+n))
+                    pod = dict(nodeName="app")
+                    if n==2 and changed=="owner":
+                        meta["ownerReferences"] = [dict(uid="other")]
+                    if n==2 and changed=="spec":
+                        pod["containers"] = [dict(name="other")]
+                    return dict(metadata=meta,spec=dict(template=dict(metadata={},spec=pod)),
+                                status=dict(readyReplicas=min(n,1) if changed=="stalled" else n))
+                def patch(op,ref,*args):
+                    if ref.endswith("-rest"):
+                        versions.append(json.loads(args[-1])[0]["value"])
+                        if len(versions)<3 or changed=="busy":
+                            raise RuntimeError("CAS")
+                c.owned.side_effect = owned
+                c.call.side_effect = patch
+                if changed=="none":
+                    apps.reconnect(c)
+                    self.assertEqual(versions,["42","43","44"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"CAS"):
+                        apps.reconnect(c)
+                    self.assertEqual(versions,["42","43","44","45"] if changed=="busy" else ["42","43"])

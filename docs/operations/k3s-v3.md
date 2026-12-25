@@ -1,5 +1,7 @@
 # V3 · 独立数据库与同步高可用
 
+V3 专用命名空间的合法流量、只读预览和分批验证参见 [网络隔离](v3-network-isolation.md)。
+
 开发环境的故障接管验证参见 [V3 故障演练](v3-fault-drill.md)。
 
 内嵌 etcd 的快照、Server Token 异机托管与隔离演练参见[控制面灾备](v3-control-recovery.md)。
