@@ -173,7 +173,7 @@ func main() {
 		return
 	}
 	now := time.Now
-	adminAuth := auth.NewService(database, auth.NewPasswordHasher(auth.DefaultParams), rand.Reader, now)
+	adminAuth := auth.NewService(database, auth.NewPasswordHasher(auth.DefaultParams), rand.Reader, now).WithCipher(cipher)
 	operations := operation.NewService(database, randomID, now)
 	projects := project.NewServiceWithCipher(database, randomID, now, cipher)
 	authAdmin := authadmin.New(database, cipher, &http.Client{Timeout: 20 * time.Second}, authadmin.GatewayAtHost("host.docker.internal"))
@@ -348,7 +348,7 @@ func main() {
 			return healthy
 		}
 	}
-	api := httpapi.NewRouter(httpapi.RouterOptions{
+	options := httpapi.RouterOptions{
 		ClusterSocketDir: os.Getenv("CLUSTER_PROJECT_SOCKET_DIR"),
 		ComputeSocket:    os.Getenv("ELASTIC_COMPUTE_SOCKET"),
 		AliyunSocket:     os.Getenv("ALIYUN_SOCKET"), SSHDeploySocket: os.Getenv("SSH_DEPLOY_SOCKET"), ProjectServersSocket: os.Getenv("PROJECT_SERVERS_SOCKET"),
@@ -364,7 +364,20 @@ func main() {
 		Operations:      operations,
 		Configuration:   configurationManager,
 		Functions:       functionManager,
-	})
+	}
+	if endpoint, key := os.Getenv("SBI_ALERT_WEBHOOK"), os.Getenv("SBI_ALERT_SIGNING_KEY"); endpoint != "" || key != "" {
+		options.ClusterNotifications = true
+		run, e := httpapi.NewMonitor(options, endpoint, key)
+		if e != nil {
+			slog.Error("invalid cluster alert configuration")
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		var worker sync.WaitGroup
+		worker.Go(func() { run(ctx) })
+		defer func() { cancel(); worker.Wait() }()
+	}
+	api := httpapi.NewRouter(options)
 	assets := webdist.Embedded()
 	if cfg.WebDistPath != "" {
 		assets = os.DirFS(cfg.WebDistPath)

@@ -1,3 +1,4 @@
+import { ObserverPage } from '../features/settings/AccessPanel'
 import { StudioLink } from '../features/project/StudioLink'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -32,6 +33,7 @@ export function AuthenticatedShell() {
   const session = useQuery({ ...sessionQueryOptions(), retry: false })
   if (session.isLoading) return <div className="splash">Loading workspace…</div>
   if (session.isError) return <Navigate to="/login" replace />
+  if (session.data?.role && session.data.role !== 'admin') return <ObserverPage account={session.data}/>
   return <AppShell />
 }
 

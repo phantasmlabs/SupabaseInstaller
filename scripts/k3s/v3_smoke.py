@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -50,6 +50,8 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         def launch(node,images):
             voter = starter and node not in extra
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
+            if enable_dns:
+                opts[1]=opts[1].replace(",coredns","")
             if cpu_metrics:
                 opts[1]=opts[1].replace("metrics-server,","")
             if isolation:

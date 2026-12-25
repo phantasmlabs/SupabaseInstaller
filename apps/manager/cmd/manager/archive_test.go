@@ -26,8 +26,8 @@ func TestControlPlaneRecovery(t *testing.T) {
 	}
 	defer db.Close()
 	if _, err = db.Exec(`CREATE TABLE local_fixture (k BLOB); INSERT INTO local_fixture VALUES(randomblob(2300000));
- INSERT INTO admins VALUES ('one','operator','secret-hash',0,'now','now');
- INSERT INTO sessions VALUES(x'01','one',x'02','now','later','now')`); err != nil {
+ INSERT INTO admins(id,username,password_hash,must_change_password,created_at,updated_at) VALUES ('one','operator','secret-hash',0,'now','now');
+ INSERT INTO sessions(id_hash,admin_id,csrf_hash,last_seen_at,expires_at,created_at) VALUES(x'01','one',x'02','now','later','now')`); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MANAGER_DATABASE_PATH", path)

@@ -71,9 +71,9 @@ func (h authHandlers) login(response http.ResponseWriter, request *http.Request)
 		writeError(response, http.StatusBadRequest, "INVALID_JSON", "Request body is invalid")
 		return
 	}
-	session, err := h.options.Service.Login(request.Context(), input.Username, input.Password)
+	session, err := h.options.Service.LoginFactor(request.Context(), input.Username, input.Password, input.Code)
 	if err != nil {
-		writeError(response, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Username or password is incorrect")
+		writeError(response, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Check your username, password and authenticator code")
 		return
 	}
 	h.setSessionCookie(response, session.Token, session.ExpiresAt)
@@ -83,7 +83,7 @@ func (h authHandlers) login(response http.ResponseWriter, request *http.Request)
 		return
 	}
 	writeJSON(response, http.StatusCreated, contracts.SessionResponse{
-		Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: session.CSRFToken,
+		Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: session.CSRFToken,
 	})
 }
 
@@ -103,6 +103,10 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 		writeError(response, http.StatusInternalServerError, "SESSION_FAILED", "Unable to refresh session")
 		return
 	}
+	if identity.Role != "admin" {
+		writeJSON(response, 200, contracts.SessionResponse{Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf})
+		return
+	}
 	writeJSON(response, http.StatusOK, struct {
 		contracts.SessionResponse
 		Compute        bool              `json:"compute,omitempty"`
@@ -113,7 +117,7 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 		Elastic        bool              `json:"elastic,omitempty"`
 		HAPreflight    bool              `json:"haPreflight,omitempty"`
 	}{
-		SessionResponse: contracts.SessionResponse{Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
+		SessionResponse: contracts.SessionResponse{Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
 		K3sSocial:       h.options.k3sSocial,
 		Aliyun:          h.options.aliyun, SSHDeploy: h.options.sshDeploy, ProjectServers: h.options.projectServers,
 		HAPreflight: h.options.haPreflight, Elastic: h.options.elastic, Compute: h.options.compute,

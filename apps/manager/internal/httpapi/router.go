@@ -15,6 +15,7 @@ import (
 )
 
 type RouterOptions struct {
+	ClusterNotifications bool
 	ClusterAudit         *store.Store
 	ClusterReadOnly      bool
 	ClusterSocketDir     string
@@ -49,6 +50,7 @@ func NewRouter(options RouterOptions) http.Handler {
 	b := options.Auth.k3sSocial
 	options.Auth.projectServers = options.ProjectServersSocket != "" && clusterID.MatchString(b["id"]) && b["namespace"] != "docker" && b["cluster"] != ""
 	RegisterAuthRoutes(public, options.Auth)
+	registerAccess(public, options)
 
 	protected := http.NewServeMux()
 	if b := options.Auth.k3sSocial; b["studioPort"] == "18092" && b["namespace"] != "docker" {

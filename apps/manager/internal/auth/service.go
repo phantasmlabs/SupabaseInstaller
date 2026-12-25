@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"supabase-manager/apps/manager/internal/secrets"
 	"supabase-manager/apps/manager/internal/store"
 )
 
@@ -35,12 +36,16 @@ type Session struct {
 }
 
 type Identity struct {
+	Recovery           bool
+	Role               string
+	MFA                bool
 	AdminID            string
 	Username           string
 	MustChangePassword bool
 }
 
 type Service struct {
+	cipher *secrets.Cipher
 	store  *store.Store
 	hasher PasswordHasher
 	random io.Reader
@@ -103,6 +108,9 @@ func (s *Service) Bootstrap(ctx context.Context, username, password string) (Boo
 }
 
 func (s *Service) Login(ctx context.Context, username, password string) (Session, error) {
+	return s.LoginFactor(ctx, username, password, "")
+}
+func (s *Service) LoginFactor(ctx context.Context, username, password, code string) (Session, error) {
 	admin, err := s.store.FindAdminByUsername(ctx, username)
 	if errors.Is(err, store.ErrNotFound) {
 		return Session{}, ErrInvalidCredentials
@@ -114,6 +122,10 @@ func (s *Service) Login(ctx context.Context, username, password string) (Session
 	if err != nil || !valid {
 		return Session{}, ErrInvalidCredentials
 	}
+	box, err := s.factor(ctx, admin.ID, code, false)
+	if err != nil {
+		return Session{}, err
+	}
 	token, err := s.randomToken(32)
 	if err != nil {
 		return Session{}, err
@@ -124,6 +136,10 @@ func (s *Service) Login(ctx context.Context, username, password string) (Session
 	}
 	now := s.now()
 	expiresAt := now.Add(7 * 24 * time.Hour)
+	recovery := box != nil && len(code) == 32
+	if recovery {
+		expiresAt = now.Add(10 * time.Minute)
+	}
 	record := store.SessionRecord{
 		TokenHash:  sha256.Sum256([]byte(token)),
 		AdminID:    admin.ID,
@@ -132,8 +148,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (Session
 		ExpiresAt:  expiresAt,
 		CreatedAt:  now,
 	}
-	if err := s.store.CreateSession(ctx, record); err != nil {
-		return Session{}, err
+	r, err := s.store.DB().ExecContext(ctx, "INSERT INTO sessions(id_hash,admin_id,csrf_hash,last_seen_at,expires_at,created_at,recovery) SELECT ?,id,?,?,?,?,? FROM admins WHERE id=? AND password_hash=? AND role!='disabled' AND mfa IS ?", record.TokenHash[:], record.CSRFHash[:], now.UTC().Format(time.RFC3339Nano), expiresAt.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano), recovery, admin.ID, admin.PasswordHash, box)
+	if !one(r, err) {
+		return Session{}, ErrInvalidCredentials
 	}
 	return Session{Token: token, CSRFToken: csrf, ExpiresAt: expiresAt}, nil
 }
@@ -157,7 +174,15 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Identity, err
 	if err != nil {
 		return Identity{}, ErrUnauthenticated
 	}
-	return Identity{AdminID: admin.ID, Username: admin.Username, MustChangePassword: admin.MustChangePassword}, nil
+	var role string
+	var enabled, recovering bool
+	if s.store.DB().QueryRowContext(ctx, "SELECT role,mfa IS NOT NULL,recovery FROM admins JOIN sessions ON admins.id=sessions.admin_id WHERE admins.id=? AND sessions.id_hash=? AND role IN ('admin','viewer','auditor')", admin.ID, record.TokenHash[:]).Scan(&role, &enabled, &recovering) != nil {
+		return Identity{}, ErrUnauthenticated
+	}
+	if recovering {
+		role = "recovery"
+	}
+	return Identity{Recovery: recovering, Role: role, MFA: enabled && !recovering, AdminID: admin.ID, Username: admin.Username, MustChangePassword: admin.MustChangePassword}, nil
 }
 
 func (s *Service) ValidateCSRF(ctx context.Context, token, csrf string) error {

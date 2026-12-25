@@ -26,7 +26,7 @@ func TestVolumeBinding(t *testing.T) {
 	if checkVolume(cfg, true) == nil {
 		t.Fatal("uninitialized catalog")
 	}
-	if _, err = s.DB().Exec("INSERT INTO admins VALUES ('one','operator','secret-hash',0,'now','now')"); err != nil {
+	if _, err = s.DB().Exec("INSERT INTO admins(id,username,password_hash,must_change_password,created_at,updated_at) VALUES ('one','operator','secret-hash',0,'now','now')"); err != nil {
 		t.Fatal(err)
 	}
 	if err = sealVolume(cfg); err != nil {

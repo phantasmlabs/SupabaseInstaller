@@ -68,6 +68,7 @@ func auditHistory(w http.ResponseWriter, r *http.Request, db *store.Store, id st
 }
 
 type observation struct {
+	notify   bool
 	readOnly bool
 	db       *store.Store
 	project  string
@@ -85,17 +86,18 @@ func alarms(ctx context.Context, source string, at int64, codes []string) error 
 	return o.db.InTx(ctx, func(tx *sql.Tx) error {
 		var previous string
 		var sampled int64
-		err := tx.QueryRowContext(ctx, "SELECT sampled,alarms FROM cluster_alert_state WHERE project=? AND source=?", o.project, source).Scan(&sampled, &previous)
+		var notified bool
+		err := tx.QueryRowContext(ctx, "SELECT sampled,alarms,notified FROM cluster_alert_state WHERE project=? AND source=?", o.project, source).Scan(&sampled, &previous, &notified)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
 		if at < sampled {
 			return nil
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO cluster_alert_state VALUES(?,?,?,?) ON CONFLICT(project,source) DO UPDATE SET sampled=excluded.sampled,alarms=excluded.alarms`, o.project, source, at, state); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO cluster_alert_state VALUES(?,?,?,?,?) ON CONFLICT(project,source) DO UPDATE SET sampled=excluded.sampled,alarms=excluded.alarms,notified=excluded.notified`, o.project, source, at, state, o.notify || previous == state && notified); err != nil {
 			return err
 		}
-		if previous == state {
+		if previous == state && (state == "" || !o.notify || notified) {
 			return nil
 		}
 		outcome := "alert"
@@ -103,7 +105,11 @@ func alarms(ctx context.Context, source string, at int64, codes []string) error 
 			outcome = "cleared"
 			state = previous
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO cluster_audit VALUES(?,?,?,?,?,?,?,?)`, eventID(), o.project, "monitor", source, at, at, outcome, state)
+		id := eventID()
+		_, err = tx.ExecContext(ctx, `INSERT INTO cluster_audit VALUES(?,?,?,?,?,?,?,?)`, id, o.project, "monitor", source, at, at, outcome, state)
+		if err == nil && o.notify && (outcome == "alert" || notified) {
+			_, err = tx.ExecContext(ctx, "INSERT INTO alert_outbox(event) VALUES(?)", id)
+		}
 		return err
 	})
 }
@@ -148,7 +154,7 @@ func clusterAudit(o RouterOptions, next http.Handler) http.Handler {
 			fail()
 			return
 		}
-		obs := &observation{db: o.ClusterAudit, project: id, readOnly: o.ClusterReadOnly}
+		obs := &observation{db: o.ClusterAudit, project: id, readOnly: o.ClusterReadOnly, notify: o.ClusterNotifications}
 		r = r.WithContext(context.WithValue(r.Context(), eventKey{}, obs))
 		if len(parts) == 2 && parts[1] == "audit" && r.Method == "GET" {
 			auditHistory(w, r, o.ClusterAudit, id)

@@ -654,7 +654,10 @@ def business_samples(call, namespace, name, role, pods, metric, labels=None):
     for row in page["items"]:
         obj = row["describedObject"]
         meta = expected.pop(obj["name"],None)
-        stamp = datetime.fromisoformat(row["timestamp"].replace("Z","+00:00"))
+        # Python 3.9 only parses three or six fractional digits.
+        raw = re.sub(r"\.([0-9]{1,9})(?=Z$|[+-][0-9]{2}:[0-9]{2}$)",
+                     lambda m: "." + m[1].ljust(6,"0")[:6],row["timestamp"])
+        stamp = datetime.fromisoformat(raw.replace("Z","+00:00"))
         if (not meta or obj["kind"]!="Pod" or obj["namespace"]!=namespace or obj["uid"]!=meta["uid"]
                 or row["metricName"]!=metric or meta.get("deletionTimestamp")
                 or not -5 <= (now-stamp).total_seconds() <= 60

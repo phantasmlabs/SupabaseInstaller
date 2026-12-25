@@ -118,7 +118,7 @@ class ScalingTest(unittest.TestCase):
 
     def test_hpa_business_metrics_match_uid_and_stop_on_stale_samples(self):
         original=self.call
-        stamp=self.metrics[0]["timestamp"]
+        stamp=self.metrics[0]["timestamp"].replace("+00:00","123Z")
         def api(verb,ref,*args,**kw):
             if ref=="--raw" and "custom.metrics" in args[0]:
                 metric=args[0].split("?")[0].split("/")[-1]
