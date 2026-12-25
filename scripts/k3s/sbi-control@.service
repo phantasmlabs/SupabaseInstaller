@@ -1,0 +1,21 @@
+[Unit]
+Description=Off-host K3s control plane escrow for %i
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/sbi-control/%i
+
+[Service]
+Type=oneshot
+RuntimeDirectory=sbi-control-%i
+RuntimeDirectoryMode=0700
+UMask=0077
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/v3.py control backup --config /etc/sbi/control/%i.json
+ExecStartPost=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/v3.py control status --config /etc/sbi/control/%i.json
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/sbi-control/%i
+ProtectHome=yes
+LimitCORE=0
+TimeoutStartSec=2h
