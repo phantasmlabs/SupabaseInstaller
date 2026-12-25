@@ -224,13 +224,20 @@ def restore(call,a,r,root,keys):
     request = objects.store(call,r,doc["assets"]["storage"])
     a.phase = "destination isolation"
     require(request("empty",target=a.destination)=={"empty":True},"target not empty")
-    a.phase = "isolated PITR"
+    a.phase = "restore identity guard"
     if hasattr(a,"guard"):
         a.guard()
-    pod,uid = recovery.restore(call,r,root,item["ref"],doc["target"],a.node,with_uid=True)
+    drill = getattr(a,"drill",None)
+    if drill:
+        a.phase = "business recovery window"
+        drill.validate(doc)
+    a.phase = "isolated PITR"
+    pod,uid = recovery.restore(call,r,root,item["ref"],doc["target"],a.node,with_uid=True,
+                               **({"drill":drill} if drill else {}))
+    isolated = drill.scoped if drill else call
     try:
         a.phase = "restored application catalog"
-        require(objects.inventory(call,r,item["meta"],query(a),pod,doc["target"],a.node,doc["querySHA256"],uid)==doc["inventory"],
+        require(objects.inventory(isolated,r,item["meta"],query(a),pod,doc["target"],a.node,doc["querySHA256"],uid)==doc["inventory"],
                 "replayed catalog or business references differ")
         require(recovery.snapshot(a.state)==r,"ledger changed")
         verify_inputs(call,a,r,doc["assets"])
@@ -240,7 +247,7 @@ def restore(call,a,r,root,keys):
         versions = objects.stage(request,doc["objects"],root,a.destination)
         recovery.check(call,r)
         verify_inputs(call,a,r,doc["assets"])
-        require(v3_restore._pod(call,r,pod)["metadata"]["uid"]==uid and recovery.snapshot(a.state)==r,
+        require(v3_restore._pod(isolated,r,pod)["metadata"]["uid"]==uid and recovery.snapshot(a.state)==r,
                 "restore pod or ledger changed")
         if hasattr(a,"guard"):
             a.guard()
@@ -256,7 +263,8 @@ def restore(call,a,r,root,keys):
             os.link(f.name,a.output/"COMPLETE")
         return receipt
     except BaseException:
-        v3_restore.cleanup(call,r,pod,expected_uid=uid)
+        if not drill:
+            v3_restore.cleanup(call,r,pod,expected_uid=uid)
         raise
 
 

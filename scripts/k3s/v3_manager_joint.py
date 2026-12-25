@@ -121,12 +121,14 @@ class Policy:
                 nodes[0]["uid"]==self.target["uid"] and not nodes[0]["control"] and nodes[0]["ready"] and nodes[0]["schedulable"],
                 "recovery node unavailable or not isolated")
 
-    def run(self,call,r,job):
+    def run(self,call,r,job,*,drill=None):
         self.phase = "policy validation"
         self.unchanged(r)
         op = identifier(job["operationId"])
         point = identifier(job["point"])
         a = SimpleNamespace(**self.cfg,bundle=self.bundle(point),guard=lambda:self.unchanged(r))
+        if drill:
+            a.drill = drill
         try:
             return self.execute(call,r,job,a,point,op)
         finally:
@@ -160,6 +162,9 @@ class Policy:
             recovery.verify_writer(call,live,a.repo,live["database"]["replication"]["identity"]["system"])
             a.phase = "recovery node and project binding"
             self.check_node(call,r)
+            if hasattr(a,"drill"):
+                a.phase = "business and transaction evidence"
+                a.drill.observe(call,live,a,proof)
             snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
             def guard():
                 self.unchanged(r)

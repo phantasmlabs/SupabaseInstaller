@@ -50,6 +50,14 @@ def run(call,args,journal,join):
                        env=dict(os.environ,SBI_JOINT_LAB=str(root)),cwd=Path(__file__).resolve().parents[2],check=True)
         sql("""CREATE TABLE invoices(id int PRIMARY KEY, path text); INSERT INTO invoices VALUES(1,'invoice.bin')""")
         refs = b"(SELECT json_agg(to_jsonb(i) ORDER BY id) FROM public.invoices i)"
+        if "--drill" in sys.argv:
+            sql("ALTER TABLE invoices ADD COLUMN confirmed timestamptz DEFAULT clock_timestamp()")
+            refs = b"""json_build_object(
+                'lastConfirmedAt',(SELECT to_char(max(confirmed) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM public.invoices),
+                'rows',(SELECT count(*) FROM public.invoices),
+                'rowsSHA256',(SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(i) ORDER BY id)::text,'UTF8')),'hex') FROM public.invoices i),
+                'sessions',(SELECT count(*) FROM auth.sessions),
+                'sessionsSHA256',(SELECT encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(s) ORDER BY id)::text,'[]'),'UTF8')),'hex') FROM auth.sessions s))"""
         (root/"refs.sql").write_bytes(refs)
         import hashlib
         a = SimpleNamespace(action="pack",manager=Path(os.environ["SBI_JOINT_MANAGER"]),database=root/"manager.db",
@@ -57,6 +65,33 @@ def run(call,args,journal,join):
             control_key=root/"control",master_key=root/"master-key",tenant="stub",bucket="shared-objects",
             authorize_cluster=args.authorize_cluster,writers_drained=True,references=root/"refs.sql",
             references_sha256=hashlib.sha256(refs).hexdigest())
+        if "--drill" in sys.argv:
+            import v3_joint_drill
+            from v3_manager_joint import Policy
+            a.repo.mkdir(mode=0o700)
+            directory = root/"joint"
+            directory.mkdir(mode=0o700)
+            bucket = "sbi-restore-"+"a"*16
+            target = dict(node=args.restore_node,uid=get("node/"+args.restore_node)["metadata"]["uid"],
+                          destination=bucket)
+            profile = root/"profile"
+            cfg = {k:str(getattr(a,k)) for k in ("manager","database","binding","key","master_key","control_key",
+                                                 "tenant","bucket","references","references_sha256")}
+            profile.write_text(json.dumps(dict(cfg,directory=str(directory),identity=v3_recovery.bind(r),restore=target)))
+            policy = Policy(SimpleNamespace(state=a.state,repo=a.repo,identity=v3_recovery.bind(r),binding=binding,
+                                            kubeconfig="/lab"),profile)
+            point = secrets.token_hex(16)
+            policy.run(call,r,dict(operationId=point,point=point,scope="joint"))
+            print("sealed business point",flush=True)
+            storage("replace",host)
+            sql("INSERT INTO invoices(id,path) VALUES(2,'after')")
+            report = v3_joint_drill.run(call,policy,r,[bucket],dict(rpoSeconds=300,rtoSeconds=3600))
+            assert report["status"]=="VERIFIED" and report["rows"]==1 and report["objects"]==2
+            assert report["transactionGapSeconds"]>0 and sql("SELECT count(*) FROM invoices")=="2"
+            assert not call("get","namespace/"+report["namespace"],"--ignore-not-found","-o","json")
+            storage("check",host)
+            print("PASS", {k:report[k] for k in ("rpoSeconds","rtoSeconds","transactionGapSeconds","sessions")},flush=True)
+            return
         if "--manager" in sys.argv:
             import v3_manager_joint_smoke
             seal,result = v3_manager_joint_smoke.exercise(call,r,a,root,binding,args.restore_node,
@@ -113,5 +148,5 @@ if __name__=="__main__":
         fn.mkdir()
         (fn/"index.ts").write_text('Deno.serve(() => new Response("invoice-v1"))')
         v3_smoke.run(run,evolving=True,starter=True,recovery=True,functions_dir=fn.parent,
-                     ssh_hosts={} if "--manager" in sys.argv else None,
+                     ssh_hosts={} if "--manager" in sys.argv or "--drill" in sys.argv else None,
                      mixed_mib=3072 if "--witness" in sys.argv else None)

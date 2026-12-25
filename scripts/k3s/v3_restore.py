@@ -109,7 +109,7 @@ def _manifest(record,meta,target,node,ref):
                 labels={"sbi-pitr":owner}),spec=spec)
 
 
-def restore(call,record,repo,meta,target,node,ref,*,with_uid=False):
+def restore(call,record,repo,meta,target,node,ref,*,with_uid=False,drill=None):
     import v3_archive,v3_recovery
     manifest=_manifest(record,meta,target,node,ref)
     _cluster(call,record)
@@ -128,8 +128,13 @@ def restore(call,record,repo,meta,target,node,ref,*,with_uid=False):
         require(re.fullmatch(r"[A-F0-9]{24}",path.name),"unexpected WAL entry")
         files.append((path,"/work/wal/"+path.name))
     require(len(files)==1+evidence["segments"] and len(files)>1 and all(p.is_file() and not p.is_symlink() for p,_ in files),"restore input missing")
+    source = call
+    if drill is not None:
+        call = drill.prepare(call, record, secret, manifest)
     created=json.loads(call("create","-f","-","-o","json",body=json.dumps(manifest).encode()))
     uid=created["metadata"]["uid"]
+    if drill is not None:
+        drill.created(pod, uid)
     print("isolated restore pod",pod,file=sys.stderr,flush=True)
     def guard():
         obj=_pod(call,record,pod)
@@ -156,8 +161,8 @@ def restore(call,record,repo,meta,target,node,ref,*,with_uid=False):
     else:
         raise ValueError("timed out awaiting paused read-only recovery")
     guard()
-    _cluster(call,record)
-    current=json.loads(call("get","secret/"+record["name"]+"-pg-keys","-o","json"))
+    _cluster(source,record)
+    current=json.loads(source("get","secret/"+record["name"]+"-pg-keys","-o","json"))
     proof=v3_recovery.identity_sql(record,current,meta["system"],restoring=True,legacy="jwtBinding" not in meta)
     require(current["data"]==secret["data"],
             "project credentials changed during recovery")

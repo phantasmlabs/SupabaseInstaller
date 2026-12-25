@@ -296,7 +296,7 @@ def seal(call,r,root,ref):
     return item
 
 
-def restore(call,r,root,ref,target,node,*,with_uid=False):
+def restore(call,r,root,ref,target,node,*,with_uid=False,drill=None):
     import v3_archive,v3_restore
     item=catalog(root,r,ref)
     require(item["end"] and utc(item["start"])<=utc(target)<=utc(item["end"]),"target outside verified window")
@@ -305,7 +305,7 @@ def restore(call,r,root,ref,target,node,*,with_uid=False):
     result=v3_archive.verify(path,item["meta"])
     require(result["segments"]>=item["archive"]["segments"]>0 and
             result["baseSHA256"]==item["archive"]["baseSHA256"],"backup incomplete")
-    return v3_restore.restore(call,r,path,item["meta"],target,node,secrets.token_hex(5),with_uid=with_uid)
+    return v3_restore.restore(call,r,path,item["meta"],target,node,secrets.token_hex(5),with_uid=with_uid,**({"drill":drill} if drill else {}))
 
 
 def cycle(call,r,root,age):

@@ -1,5 +1,7 @@
 # V3 一致恢复点
 
+定期验证已登记的恢复点请参见 [V3 联合恢复演练](v3-joint-drill.md)。
+
 仅限受信任运维人员在隔离管理机操作。入口为 `scripts/install-supabase-node.sh k3s v3 joint` 或下方 Python 命令。此格式覆盖 V3 PostgreSQL 物理基备、同时间线 WAL、Storage 目录及对象、激活的用户函数、回退指针、Manager SQLite 和凭据。每次封装都新建基备，不向旧归档续写。切主或迁移期间禁止执行。已有单机及原生 HA 分别沿用[单机恢复点](local-recovery-points.md)和[原生 HA 区域恢复](ha-region-cluster.md)，不能混用。
 
 Manager 的 **Backups** 页面在 V3 备份桥配置完成后提供 **Create joint recovery point** 和 **Restore isolated copy**。原 **Create backup**、定时任务、历史数据库备份和独立恢复服务保持原有范围。联合操作需要单独的密钥、受信 Manager 可执行文件和维护窗口。不要向 Web 进程分发 kubeconfig、备份密钥或任意 SQL 执行权限。

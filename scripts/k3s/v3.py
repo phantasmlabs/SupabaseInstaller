@@ -405,6 +405,9 @@ def watch(argv):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2]==["drill"]:
+        import v3_joint_drill
+        raise SystemExit(v3_joint_drill.main(sys.argv[2:]))
     if sys.argv[1:2]==["control"]:
         import v3_control
         raise SystemExit(v3_control.main(sys.argv[2:]))

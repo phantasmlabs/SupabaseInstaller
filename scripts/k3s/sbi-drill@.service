@@ -1,0 +1,19 @@
+[Unit]
+Description=Isolated V3 joint recovery rehearsal for %i
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/sbi-backups/%i /srv/sbi-joint/%i
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/tmp
+UMask=0077
+ExecStart=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/v3.py drill --config /etc/sbi/drills/%i.json
+TimeoutStartSec=3h
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/sbi-backups/%i /srv/sbi-joint/%i
+LimitCORE=0
