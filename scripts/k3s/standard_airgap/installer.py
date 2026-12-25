@@ -28,7 +28,7 @@ sbi-project-guard@.service sbi-starter-guard.conf.example sbi-starter-ha@.servic
 def sources():
     sources = set(aliyun_boot.sources()) | {ROOT / "internal/contracts/social-audit.sql"}
     sources.add(K3S / "v3_manager_backup@.service")
-    sources.update(K3S/p for p in ("realtime_events.sql","realtime_replay.mjs"))
+    sources.add(K3S/"realtime_replay.mjs")
     sources.update(K3S / (module + ".py") for module in MODULES)
     sources.update(ROOT / "deploy" / name for name in TEMPLATES)
     return sources

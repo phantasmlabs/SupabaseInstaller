@@ -124,7 +124,7 @@ def write_archive(output, files, expected=None):
                 raise ValueError('Expected a regular release file: '+name)
             info = tarfile.TarInfo(name)
             info.size = path.stat().st_size
-            if name in ('bin/manager', 'bin/provisioner') or (name.endswith('.sh') and not name.startswith('offline-amd64/')):
+            if name in ('bin/manager', 'bin/provisioner', 'metrics-adapter/adapter') or (name.endswith('.sh') and not name.startswith('offline-amd64/')):
                 info.mode = 0o755
             with bundle.regular(path) as src:
                 digest = hashlib.sha256()

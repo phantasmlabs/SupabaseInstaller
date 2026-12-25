@@ -63,6 +63,18 @@ class Network(unittest.TestCase):
             with self.assertRaises(ValueError):
                 review.storage_endpoint(url,pin)
 
+    def test_virtual_bucket_needs_its_actual_addresses(self):
+        pin=dict(storage=dict(host="files.example.org",ips=["10.1.0.5"],port=443))
+        url=urlsplit("https://files.example.org")
+        def resolve(host,port,**kwargs):
+            ip="10.1.0.6" if host=="documents.files.example.org" else "10.1.0.5"
+            return [(None,None,None,None,(ip,port))]
+        with patch.object(review.socket,"getaddrinfo",side_effect=resolve):
+            with self.assertRaises(ValueError):
+                review.storage_endpoint(url,pin,bucket="documents")
+            pin["storage"]["ips"].append("10.1.0.6")
+            self.assertEqual(review.storage_endpoint(url,pin,bucket="documents"),("10.1.0.5",443))
+
     def test_only_reviewed_eventual_tables_and_stopped_slots(self):
         from test_v3_reads import ElasticReads
         fixture=ElasticReads()

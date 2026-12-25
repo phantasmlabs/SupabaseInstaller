@@ -83,23 +83,28 @@ def build(arch, output):
         files, digest, release = inputs(source)
         checks = {n: full.bundle.transfer(p) for n, p in files.items()}
         files["bin/manager"] = full.build_manager(work, arch, source)
-        binary = work / "provisioner"
         env = dict(os.environ, GOOS="linux", GOARCH=arch, CGO_ENABLED="0",
                    GOFLAGS="", GOWORK="off", GOPROXY="off")
-        subprocess.run(["go", "build", "-trimpath", "-mod=readonly", "-buildvcs=false",
-                        "-ldflags=-s -w", "-o", binary, "./apps/provisioner/cmd/provisioner"],
-                       env=env, cwd=source, check=True)
-        with binary.open("rb") as stream:
-            header = stream.read(20)
-        if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != {"amd64": b">\0", "arm64": b"\xb7\0"}[arch]:
-            raise ValueError("Wrong Provisioner architecture")
-        files["bin/provisioner"] = binary
+        # The optional adapter is a separate scratch image context. An
+        # Installer-only switch never applies an APIService or HPA change.
+        for path, package in (("bin/provisioner","./apps/provisioner/cmd/provisioner"),
+                              ("metrics-adapter/adapter","./apps/metrics-adapter")):
+            binary = work / Path(path).name
+            subprocess.run(["go", "build", "-trimpath", "-mod=readonly", "-buildvcs=false",
+                            "-ldflags=-s -w", "-o", binary, package], env=env, cwd=source, check=True)
+            with binary.open("rb") as stream:
+                header = stream.read(20)
+            if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != {"amd64": b">\0", "arm64": b"\xb7\0"}[arch]:
+                raise ValueError("Wrong architecture for "+path)
+            files[path] = binary
+        files["metrics-adapter/Dockerfile"] = source / "apps/metrics-adapter/Dockerfile"
         files["UPGRADE.md"] = source / "docs/operations/installer-upgrade.md"
         for guide in ("installer-upgrade","cluster-observability","cluster-rollout","mixed-replicas","stage4-gateway"):
             rel="docs/operations/"+guide+".md"
             files[rel] = source / rel
         metadata = dict(commit=commit, platform="linux/" + arch, catalogSHA256=digest,
-                        selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False)
+                        selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False,
+                        adapterSHA256=full.bundle.transfer(files["metrics-adapter/adapter"]))
         files["release.json"] = work / "release.json"
         files["release.json"].write_bytes(full.bundle.encode(metadata))
         if revision() != commit:
@@ -116,6 +121,10 @@ def build(arch, output):
 def verify_kit(archive, directory):
     directory.mkdir()
     subprocess.run(["tar", "-xf", archive], cwd=directory, check=True)
+    metadata=json.loads((directory/"release.json").read_bytes())
+    adapter=directory/"metrics-adapter/adapter"
+    if not os.access(adapter,os.X_OK) or full.bundle.transfer(adapter)!=metadata["adapterSHA256"]:
+        raise ValueError("Incomplete metering image context")
     for line in (directory / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split("  ", 1)
         if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:

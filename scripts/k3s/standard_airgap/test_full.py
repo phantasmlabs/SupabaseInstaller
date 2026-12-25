@@ -19,7 +19,8 @@ class Distribution(unittest.TestCase):
         self.src.write_bytes(b'payload')
 
     def test_archive_contains_exactly_the_manifest_and_checksums(self):
-        selected = {'bin/manager': self.src, 'bin/provisioner': self.src, 'offline-amd64/install.sh': self.src,
+        selected = {'bin/manager': self.src, 'bin/provisioner': self.src, 'metrics-adapter/adapter': self.src,
+                    'metrics-adapter/Dockerfile': self.src, 'offline-amd64/install.sh': self.src,
                     'scripts/install.sh': self.src, 'digest': self.src}
         target = self.root/'archive.tar'
         full.write_archive(target,selected)
@@ -31,7 +32,7 @@ class Distribution(unittest.TestCase):
                 member = archive.getmember(name)
                 self.assertEqual(digest,hashlib.sha256(archive.extractfile(member).read()).hexdigest())
                 self.assertEqual(member.uid,0)
-                self.assertEqual(member.mode,0o755 if name.startswith(('bin/', 'scripts/')) else 0o644)
+                self.assertEqual(member.mode,0o755 if name.startswith(('bin/', 'scripts/')) or name=='metrics-adapter/adapter' else 0o644)
             self.assertEqual(len(checksums),len(selected))
 
     def test_refuse_symlink_and_overwrite(self):

@@ -23,7 +23,7 @@
 
 - `host` 需要登记的代理主机 IP。K2 双机不构成自动接管仲裁。带见证的标准入口用 `paired` 和实际客户端源 IP。不要转用公网 CIDR 或动态通配规则。
 - `studio` 要求 `studioAPI` 与网关别名、节点地址一致。`analytics` 依赖 Studio。`redis` 只限已登记的带见证入口。`readers` 需要读副本清单、受审阅的表白名单和路由，停用槽位不会被启动。
-- `storage` 使用 `{"host":"objects.example.org","port":8443,"ips":["10.20.1.5"]}` 这样的对象。必须匹配项目不可变 HTTPS 端点，IP 排序去重且与当前 DNS 完全一致。不会改桶、租户或文件。DNS 结果变化后停止。
+- `storage` 使用 `{"host":"objects.example.org","port":8443,"ips":["10.20.1.5"]}` 这样的对象。必须匹配项目不可变 HTTPS 端点，IP 排序去重且与当前 DNS 完全一致。虚拟主机模式必须包含服务域名与实际桶域名的全部解析结果，不能只列服务地址。不会改桶、租户或文件。DNS 结果变化后停止。
 - `edge` 接受公网 TCP 目标数组，例如 `[{"ip":"1.1.1.1","port":443}]`，只列出实际业务地址。访问本项目 HTTPS 入口使用登记的 `edgeAPI`。Auth 和 Functions 可分别重复指定 `--auth-https`、`--functions-https`。不要为未识别的应用或自定义网关放开全网。
 - 已有双实例计量入口时声明 `meter`。先部署计量规则，再把必要方向合并进后端策略。标准的旧版完整隔离配置仍可通过适配器自带的增量审查接入。任何外来策略和未识别的特权工作负载都必须先解决归属。
 - `realtimePeers` 只对审核过的 K2 mixed 实验项目开放 Realtime 实例间的 4369、6369、9100。Storage 只允许在 4000 检查租户。默认不会开启对等通信。
@@ -44,6 +44,8 @@ network_plan --rollback-last "$ROLLBACK_SHA256"
 按需先处理计量、入口，再处理应用、Functions、数据库、监控和控制面。默认拒绝策略最后生效，撤回时最先移除。每批后核对已有读写、对象、函数、连接和同步状态，未通过时不可继续。若创建的响应丢失，人工核对实际 UID，禁止按名称自动接管。卷、数据、原有策略和未登记对象不会被删除。
 
 ## 现有双实例计量入口
+
+升级包中的 `metrics-adapter/` 已含同架构二进制和基于 scratch 的 Dockerfile。验证发行清单后，在受信任构建主机上可执行 `docker build --network=none --platform "$PLATFORM" -t "$LOCAL_TAG" "$KIT/metrics-adapter"`。PLATFORM 必须与 release.json 的 platform 一致。按现有受信任镜像流程将镜像和可回退的原镜像准备到两个节点。adapterSHA256 只校验二进制，不能用作容器镜像摘要。
 
 使用 [集群观测说明](cluster-observability.md) 中的构建方法，两个节点都要保留新旧镜像的完整仓库摘要。受信任的管理员先核实镜像来源。使用原 `SBI_JOIN_*` 环境和本机 K3s 配置。脚本不更改域名、业务 Service、Envoy 转发、证书和原 HPA 副本上下限。
 

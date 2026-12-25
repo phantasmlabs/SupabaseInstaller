@@ -20,6 +20,8 @@ python3 -IB scripts/k3s/standard_airgap/upgrade.py --arch amd64 /absolute/privat
 # ARM Linux 使用 --arch arm64
 ```
 
+解包后的 `docs/operations/cluster-rollout.md` 说明可选功能。独立目录 `metrics-adapter/` 只含同一提交编译的适配器和 Dockerfile。使用原集群计量入口时无需操作这个目录。请勿把含有真实地址或密钥的网关候选文件放进构建目录。
+
 通过独立可信渠道核对完整提交、平台及外部 SHA256。先验证压缩包，再解到全新目录并在其中执行 `sha256sum -c SHA256SUMS`，核对 release.json。包内清单只用于检查传输完整性。保持旧版本和新版本目录分离，不对现有安装目录做覆盖解压或镜像同步删除。
 
 ## 停机前的只读核对

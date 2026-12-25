@@ -133,7 +133,27 @@ def audit(call,r,review=None):
     url = urlsplit(base64.b64decode(secret["data"]["GLOBAL_S3_ENDPOINT"],validate=True).decode())
     require(url.scheme=="https" and not (url.username or url.password or url.query or url.fragment)
             and url.path in ("","/") and url.port!=0,"unreviewed Storage endpoint")
-    return network_review.storage_endpoint(url,review)
+    bucket=None
+    if review is not None:
+        deployment=v3_evolve._get(call,r,"deployment/"+r["name"]+"-storage")
+        pod=deployment["spec"]["template"]["spec"]
+        app,=pod["containers"]
+        env={e["name"]:e for e in app["env"]}
+        virtual=r["identity"]["config"].get("ossVirtualHost",False)
+        require(app["name"]=="storage" and not app.get("envFrom") and len(env)==len(app["env"])
+                and env["STORAGE_BACKEND"]["value"]=="s3" and type(virtual) is bool and
+                env["GLOBAL_S3_FORCE_PATH_STYLE"]["value"]==("false" if virtual else "true"),
+                "Storage addressing mode changed")
+        for field in ("GLOBAL_S3_ENDPOINT","GLOBAL_S3_BUCKET","REGION","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY"):
+            require(env[field]["valueFrom"]==dict(secretKeyRef=dict(name=r["name"]+"-s3",key=field)),
+                    "Storage credential source changed")
+        hosts={url.hostname}
+        if virtual:
+            bucket=base64.b64decode(secret["data"]["GLOBAL_S3_BUCKET"],validate=True).decode("ascii")
+            hosts.add(bucket+"."+url.hostname)
+        require(not any(hosts.intersection(row["hostnames"]) for row in pod.get("hostAliases",[])),
+                "Storage DNS overridden in Pod")
+    return network_review.storage_endpoint(url,review,bucket=bucket)
 
 
 def items(call,kind):

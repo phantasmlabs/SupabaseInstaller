@@ -57,11 +57,12 @@ def reviewed(r, client, review):
     return host
 
 
-def storage_endpoint(url, review):
+def storage_endpoint(url, review, *, bucket=None):
     from v3_isolation import address
     configured=(review or {}).get("storage")
     port=url.port or 443
     if configured is None:
+        require(bucket is None,"pin the virtual-hosted Storage destinations")
         address(url.hostname)
         require(port in (443,9000),"pin custom object storage")
         return url.hostname,port
@@ -74,7 +75,16 @@ def storage_endpoint(url, review):
     for ip in ips:
         address(ip)
     require(url.hostname and re.fullmatch("[a-z0-9.-]+",url.hostname),"invalid Storage hostname")
-    resolved={item[4][0] for item in socket.getaddrinfo(url.hostname,port,type=socket.SOCK_STREAM)}
+    hosts=[url.hostname]
+    if bucket is not None:
+        require(re.fullmatch("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",bucket)
+                and len(bucket+"."+url.hostname)<=253,"unreviewed virtual bucket hostname")
+        hosts.append(bucket+"."+url.hostname)
+    resolved=set()
+    for host in hosts:
+        rows=socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)
+        require(rows,"Storage hostname did not resolve")
+        resolved.update(item[4][0] for item in rows)
     require(resolved==set(ips),"Storage resolution changed or dual stack unsupported")
     return ips[0],port
 
@@ -293,6 +303,8 @@ def verify_meter(call,r,roles,bindings,active):
     hosts={term["matchFields"][0]["values"][0] for term in terms}
     observed={n["name"]:n["uid"] for n,_ in compute_nodes._inventory(call) if n["name"] in hosts and n["ready"]}
     require(len(terms)==len(hosts)==len(observed)==2,"meter placement changed")
+    from types import SimpleNamespace
+    demand_adapter.seats(call,SimpleNamespace(operation=r["operation"]),r,observed)
     demand_adapter.verify_routes(call,key,metrics._labels(r["name"],"demand"),observed,uid,svc["metadata"]["uid"])
     return [x for x in roles if x!=role],[x for x in bindings if x!=binding]
 
