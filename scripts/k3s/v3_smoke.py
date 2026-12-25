@@ -23,7 +23,9 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False,after_evolution=None):
+    if after_evolution is not None and not evolving:
+        raise ValueError("expected an evolving lab")
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -214,10 +216,14 @@ done
                             for job in jobs:
                                 job.result()
                         call("wait",*("node/"+n for n in [app,*peers,*extra]),"--for=condition=Ready","--timeout=60s")
-                    return ha_verify(call,args,journal,join)
-                v3.install(call,args,journal,lab_aliases=True)
-                print("all deployments ready",flush=True)
-                (ha_verify or app_verify or verify)(call,args,journal)
+                    if after_evolution is None:
+                        return ha_verify(call,args,journal,join)
+                    ha_verify(call,args,journal,join)
+                    installed = journal.read()
+                else:
+                    v3.install(call,args,journal,lab_aliases=True)
+                    print("all deployments ready",flush=True)
+                    (ha_verify or app_verify or verify)(call,args,journal)
             except Exception:
                 if ssh_hosts is not None:
                     for node in [server, *peers]:
@@ -239,6 +245,13 @@ done
                     print("Stopped. Retaining isolated nodes for read-only diagnostics for up to 180s.",flush=True)
                     select.select([sys.stdin],[],[],180)
                 raise
+
+        # Finish the installation writer before starting independent Manager
+        # processes. Never share a writer descriptor with a backup reader.
+        if after_evolution is not None:
+            if checkpoint.snapshot(journal.path)!=installed:
+                raise ValueError("lab installation changed before handoff")
+            return after_evolution(call,args,journal.path,installed)
 
 
 def verify(call,args,journal):

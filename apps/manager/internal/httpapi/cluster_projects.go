@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -400,7 +401,13 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			if k3s {
 				now := time.Now()
 				issues := backupAlerts(result.Jobs, result.Drill, now)
-				if alarms(ctx, "recovery", now.Unix(), issues) != nil {
+				// The joint cut reserves SQLite for a consistent snapshot.
+				// Show live alerts but leave their durable transition to the
+				// monitor or next completed history read. Never repeat a POST.
+				capturing := slices.ContainsFunc(result.Jobs, func(j clusterJob) bool {
+					return j.Scope == "joint" && j.Status == "RUNNING"
+				})
+				if !capturing && alarms(ctx, "recovery", now.Unix(), issues) != nil {
 					fail()
 					return
 				}

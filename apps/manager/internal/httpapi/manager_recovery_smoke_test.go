@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
+
 	"supabase-manager/apps/manager/internal/auth"
 	"supabase-manager/apps/manager/internal/authadmin"
 	"supabase-manager/apps/manager/internal/nodes"
+	"supabase-manager/apps/manager/internal/secrets"
 	"supabase-manager/apps/manager/internal/store"
 )
 
@@ -84,13 +87,46 @@ func TestDisposableManagerJoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := auth.NewPasswordHasher(auth.Params{Memory: 1024, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32})
-	opts := RouterOptions{Nodes: &nodes.Service{}, ClusterSocketDir: dir, Auth: AuthOptions{Service: auth.NewService(db, hash, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin}}
+	master, err := os.ReadFile(filepath.Join(dir, "master"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secrets.NewCipher(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	svc := auth.NewService(db, hash, rand.Reader, func() time.Time { return now }).WithCipher(box)
+	opts := RouterOptions{Nodes: &nodes.Service{}, ClusterSocketDir: dir, ClusterAudit: db, ProjectServersSocket: filepath.Join(dir, "guard.sock"), Auth: AuthOptions{Service: svc, PublicOrigin: nodeTestOrigin}}
 	opts.Projects.AuthAdmin = admin
 	router := NewRouter(opts)
 	path := "/api/projects/" + admin.K3sID() + "/backups"
 	anon := nodeHTTPClient{handler: router, origin: nodeTestOrigin}
 	anon.request(t, "POST", path, `{"scope":"joint"}`, 403, "INVALID_CSRF")
 	client := authenticatedHTTPClient(t, router)
+	const password = "correct horse battery staple"
+	var setup struct{ Value string }
+	enrolled := client.request(t, "POST", "/api/access", auth.AccessRequest{Action: "enroll", Password: password}, 200, "")
+	if json.Unmarshal(enrolled.Body.Bytes(), &setup) != nil || setup.Value == "" {
+		t.Fatal("missing setup")
+	}
+	fresh := func() string {
+		now = now.Add(30 * time.Second)
+		code, e := totp.GenerateCode(setup.Value, now)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return code
+	}
+	client.request(t, "POST", "/api/access", auth.AccessRequest{Action: "confirm", Password: password, Code: fresh()}, 200, "")
+	login := anon.request(t, "POST", "/api/session", map[string]string{"username": "admin", "password": password, "code": fresh()}, 201, "")
+	var session struct{ CSRFToken string }
+	if json.Unmarshal(login.Body.Bytes(), &session) != nil || session.CSRFToken == "" || len(login.Result().Cookies()) != 1 {
+		t.Fatal("missing verified session")
+	}
+	client.cookie, client.csrf = login.Result().Cookies()[0], session.CSRFToken
+	client.request(t, "POST", "/api/access", auth.AccessRequest{Action: "create", Username: "observer", Role: "auditor", NewPassword: "temporary lab password", Password: password, Code: fresh()}, 200, "")
+	client.request(t, "POST", "/api/alert-settings", map[string]any{"action": "save", "policy": alertPolicy{Latency: 400}, "password": password, "code": fresh()}, 200, "")
 	for _, bad := range []string{`{"scope":"joint","scope":"joint"}`, `{"scope":"joint","key":"/tmp/key"}`, `{"scope":"jointRestore","point":"../x"}`, `{"scope":"jointRestore","point":"set-aaaaaaaaaaaaaaaa"}`} {
 		client.request(t, "POST", path, bad, 400, "INVALID_BACKUP")
 	}
