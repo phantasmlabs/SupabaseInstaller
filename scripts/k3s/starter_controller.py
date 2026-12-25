@@ -93,6 +93,7 @@ class Member:
         self.obj['metadata']['resourceVersion'] = self.rv
         # A renewal must change the object even if no sample has changed.
         self.obj['metadata']['annotations'][KEY+'-beat'] = secrets.token_hex(8)
+        self.obj['metadata']['annotations'][KEY+'-observed'] = str(int(time.time()))
         self.rv = self.call('replace','-f','-','-o','jsonpath={.metadata.resourceVersion}',
                             body=checkpoint._encode(self.obj)).decode().strip()
         require(self.rv,'controller commit not confirmed')

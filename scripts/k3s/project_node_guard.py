@@ -23,6 +23,13 @@ def handle(args, req):
         # A change of member or role invalidates the reviewed scope even when
         # the database UID and the Deployment revisions have not changed.
         members = sorted((n["name"], n["uid"], n.get("role",""), n["ready"]) for n in nodes)
+        if req.get("operation") in ("stop","restart","delete","update"):
+            import checkpoint
+            import project_starter
+            path = project_starter._state(args)
+            with checkpoint.runtime_reader(path):
+                project_scaling.stable_writer(args,call,checkpoint.snapshot(path))
+                return project_lifecycle.guard(args, call, (*identity, members), req)
         if req.get("operation") in ("services","rollback"):
             import checkpoint
             import project_services
@@ -31,7 +38,12 @@ def handle(args, req):
             if not path.is_dir() or path.resolve() != path or not os.access(path,os.W_OK):
                 raise ValueError("A writable, bound project journal is required")
             with checkpoint.locked(path, reader_journal=True) as journal:
-                return project_services.guard(args, call, (*identity, members), req, journal)
+                project_scaling.stable_writer(args,call,journal.read())
+                try:
+                    return project_services.guard(args, call, (*identity, members), req, journal)
+                except project_services.ReleaseFailure as error:
+                    # No operation or approval field. Older Managers also reject this reply.
+                    return dict(compensation=error.compensation)
         return project_lifecycle.guard(args, call, (*identity, members), req)
     if req == {"action":"healthStatus"}:
         import project_health

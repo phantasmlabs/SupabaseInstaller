@@ -22,6 +22,12 @@ from standard_images import SERVICE_PAIRS as PAIRS
 BOOT = (v3_apps.REALTIME_BOOT, v3_apps.REALTIME_BOOT.replace("realtime-2.102.3/", "realtime-2.120.3/"))
 
 
+class ReleaseFailure(ValueError):
+    def __init__(self, compensation):
+        super().__init__("Release failed: "+compensation)
+        self.compensation=compensation
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
@@ -195,7 +201,7 @@ def guard(args,call,identity,req,journal):
             part[int(field) if isinstance(part,list) else field] = edit["value"]
         require(signature(life._patch(call,obj,ops,dry=True)) == signature(expected))
         planned[k] = expected
-    result = dict(operation=op,updates=targets,count=len(targets))
+    result = dict(operation=op,updates=targets,count=len(targets),previous={k:current[k] for k in targets})
     if not deploy:
         return dict(result,proof=proof)
     # The snapshot shares the writer volume. Reserve space for WAL and ongoing writes.
@@ -250,7 +256,7 @@ def guard(args,call,identity,req,journal):
         after = confirm(dict(objects,**planned))
     except Exception:
         if record["phase"]=="blocked":
-            raise
+            raise ReleaseFailure("blocked")
         try:
             recheck()
             undo(call,r,objects,applied,root,recheck)
@@ -260,13 +266,13 @@ def guard(args,call,identity,req,journal):
         except Exception:
             record["phase"] = "blocked"
             journal.write(root)
-            raise
+            raise ReleaseFailure("blocked")
         if previous:
             root["runtimeRelease"] = previous
         else:
             del root["runtimeRelease"]
         journal.write(root)
-        raise
+        raise ReleaseFailure("verified")
     record.update(phase="complete" if op=="services" else "reverted",after=after)
     journal.write(root)
     return result

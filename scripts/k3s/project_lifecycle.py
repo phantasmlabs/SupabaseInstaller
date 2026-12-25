@@ -209,6 +209,8 @@ def guard(args, call, identity, req):
             options = dict(apiVersion="v1", kind="DeleteOptions", preconditions=pins)
             call("delete", "--raw", path, "-f", "-", body=json.dumps(options).encode())
     result = dict(operation=op, count=len(pods)+len(changes), updates=updates)
+    if updates:
+        result["previous"]={role:apps[role]["spec"]["template"]["spec"]["containers"][0]["image"] for role in updates}
     if not deploy:
         return dict(result, proof=proof)
     _roll(call, changes)

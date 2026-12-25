@@ -11,9 +11,12 @@ import (
 	"supabase-manager/apps/manager/internal/nodes"
 	"supabase-manager/apps/manager/internal/operation"
 	"supabase-manager/apps/manager/internal/secrets"
+	"supabase-manager/apps/manager/internal/store"
 )
 
 type RouterOptions struct {
+	ClusterAudit         *store.Store
+	ClusterReadOnly      bool
 	ClusterSocketDir     string
 	ElasticSnapshot      string
 	ComputeSocket        string
@@ -115,7 +118,7 @@ func NewRouter(options RouterOptions) http.Handler {
 	RegisterConfigurationRoutes(protected, ConfigurationOptions{Orchestrator: configManager, Auth: options.Auth.Service, PublicOrigin: options.Auth.PublicOrigin, Projects: options.Projects.Projects, ManagedTLS: options.Projects.ManagedTLS})
 	RegisterFunctionsRoutes(protected, FunctionsOptions{Service: options.Functions, Projects: options.Projects.Projects})
 	public.Handle("/api/projects", ProtectAPI(options.Auth, protected))
-	public.Handle("/api/projects/", ProtectAPI(options.Auth, clusterProjects(options, protected)))
+	public.Handle("/api/projects/", ProtectAPI(options.Auth, clusterAudit(options, clusterProjects(options, protected))))
 	public.Handle("/api/host/", ProtectAPI(options.Auth, protected))
 	public.Handle("/api/operations/", ProtectAPI(options.Auth, protected))
 	if options.Nodes != nil {

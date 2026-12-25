@@ -181,5 +181,11 @@ func writeJSON(response http.ResponseWriter, status int, payload any) {
 }
 
 func writeError(response http.ResponseWriter, status int, code, message string) {
+	if w, ok := response.(*auditWriter); ok {
+		switch code {
+		case "JOIN_OFFLINE", "JOIN_BLOCKED", "DRAIN_BLOCKED", "ESS_BLOCKED", "LIFECYCLE_BLOCKED", "RELEASE_BLOCKED", "ENTRY_BLOCKED", "RECENT_AUTH_REQUIRED", "CLUSTER_UNAVAILABLE", "READ_ONLY", "REVOKE_FAILED":
+			w.code = code
+		}
+	}
 	writeJSON(response, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
 }

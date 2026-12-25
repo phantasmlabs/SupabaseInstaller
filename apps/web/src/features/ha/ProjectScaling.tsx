@@ -11,13 +11,13 @@ import { ServerScaling } from './ServerScaling'
 import './ProjectScaling.css'
 
 type Policy = {
-  enabled:boolean; minReplicas:number; maxReplicas:number; cpuPercent:number; maxWorkers:number; budgetCents:number
+  restRps?:number; functionsActive?:number; enabled:boolean; minReplicas:number; maxReplicas:number; cpuPercent:number; maxWorkers:number; budgetCents:number
 }
 type Status = { policy:Policy; preview?:Policy & {approval:string; expires:number}; error?:string }
 type Props = { projectId:string; name:string; refresh:()=>void }
-const fields = ['enabled','minReplicas','maxReplicas','cpuPercent','maxWorkers','budgetCents'] as const
+const fields = ['restRps','functionsActive','enabled','minReplicas','maxReplicas','cpuPercent','maxWorkers','budgetCents'] as const
 const matches = (a:Policy, b:Policy) => fields.every(k => a[k] === b[k])
-const summary = (p:Policy) => p.enabled ? p.minReplicas+'–'+p.maxReplicas+' replicas · '+p.cpuPercent+'% CPU target' : 'Autoscaling off'
+const summary = (p:Policy) => p.enabled ? p.minReplicas+'–'+p.maxReplicas+' replicas · '+p.cpuPercent+'% CPU target'+(p.restRps?' · '+p.restRps+' REST req/s':'')+(p.functionsActive?' · '+p.functionsActive+' active functions':'') : 'Autoscaling off'
 
 export function ProjectScaling({ projectId, name, refresh, onClose }: Props & {onClose?:()=>void}) {
   const [open,setOpen] = useState(!!onClose)
@@ -62,7 +62,7 @@ function ScalingForm({ projectId, refresh, close }: Omit<Props,'name'> & {close:
     event.preventDefault()
     if (busy) return
     const f = new FormData(event.currentTarget)
-    const policy = {enabled:f.has('enabled'),minReplicas:Number(f.get('minReplicas')),maxReplicas:Number(f.get('maxReplicas')),
+    const policy = {restRps:Number(f.get('restRps'))||undefined,functionsActive:Number(f.get('functionsActive'))||undefined,enabled:f.has('enabled'),minReplicas:Number(f.get('minReplicas')),maxReplicas:Number(f.get('maxReplicas')),
       cpuPercent:Number(f.get('cpuPercent')),maxWorkers:0,budgetCents:0}
     setBusy(true)
     setError('')
@@ -99,6 +99,13 @@ function ScalingForm({ projectId, refresh, close }: Omit<Props,'name'> & {close:
         <ReplicaInput label="Maximum replicas" name="maxReplicas" initial={current.maxReplicas} changed={changed}/>
       </div>
       <CpuInput initial={current.cpuPercent}/>
+      <details><summary className="cursor-pointer text-sm">Business metrics · optional</summary>
+        <p className="my-2 text-xs text-muted-foreground">Targets are per Pod. A trusted custom metrics adapter is required. Leave blank for CPU only.</p>
+        <div className="grid grid-cols-2 gap-3">
+          <label>REST requests/s<Input name="restRps" type="number" min={1} max={100000} defaultValue={current.restRps}/></label>
+          <label>Active functions<Input name="functionsActive" type="number" min={1} max={100000} defaultValue={current.functionsActive}/></label>
+        </div>
+      </details>
       <div className="cc-policy" aria-live="polite">
         <div><span>Current</span><strong>{summary(current)}</strong></div>
         {preview && <div><span>Preview</span><strong>{summary(preview)}</strong></div>}

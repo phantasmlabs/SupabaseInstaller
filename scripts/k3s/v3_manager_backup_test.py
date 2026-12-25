@@ -38,6 +38,22 @@ class BackupTest(unittest.TestCase):
         v3_recovery.save(directory,item)
         return item
 
+    def test_drill_projection_is_private_and_bound(self):
+        op="e"*32
+        history=self.repo/"drills"
+        history.mkdir(mode=0o700)
+        (history/op).mkdir(mode=0o700)
+        path=history/op/"report.json"
+        report=dict(operation=op,identity=self.read.identity,status="VERIFIED",startedAt="2026-12-25T00:00:00Z",
+                    verifiedAt="2026-12-25T00:00:20Z",rpoSeconds=1,rtoSeconds=20,withinObjectives=True,private="sensitive")
+        path.write_text(json.dumps(report))
+        path.chmod(0o600)
+        view=bridge.latest_drill(self.repo,self.read.identity)
+        self.assertEqual(view["rtoSeconds"],20)
+        self.assertNotIn("sensitive",str(view))
+        with self.assertRaises(ValueError):
+            bridge.latest_drill(self.repo,{})
+
     def test_readonly(self):
         self.create()
         report=self.read.handle(self.history)

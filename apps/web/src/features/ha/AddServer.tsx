@@ -17,6 +17,7 @@ type Plan = {
   host?: string; port?: number; user?: string; fingerprint?: string
 }
 export type ProjectServersState = {
+  readOnly?: boolean
   health?: import('./ClusterHealth').HealthSample
   runtimeState?: 'running' | 'stopped' | 'deleted'
   busy: boolean; ssh: boolean; cluster: string
@@ -46,7 +47,7 @@ type Props = { candidate?:Candidate; projectId: string; name: string; state: Ret
 export function AddServer({ projectId, name, state, candidate, cloud, onClose }: Props & { cloud?:boolean; onClose?:()=>void }) {
   const [open, setOpen] = useState(!!onClose)
   return <Dialog open={open} onOpenChange={onClose ?? setOpen}>
-    {!onClose && <Button variant={candidate?'outline':'default'} size={candidate?'sm':'default'} disabled={state.data?.busy || !!state.data?.resumeUID} onClick={() => setOpen(true)}>
+    {!onClose && <Button variant={candidate?'outline':'default'} size={candidate?'sm':'default'} disabled={state.data?.readOnly || state.data?.busy || !!state.data?.resumeUID} onClick={() => setOpen(true)}>
       <Plus />{candidate?'Join project':'Add Server'}
     </Button>}
     <DialogContent className="cc-modal">
@@ -283,7 +284,7 @@ export function WorkerActions({ projectId, state, node }: Omit<Props,'name'> & {
       <div className="flex flex-wrap items-center gap-2"><strong className="break-all font-medium">{node.name}</strong><Badge variant="destructive">{resume?'Removal pending':'Offline'}</Badge></div>
       <p className="mt-1 text-xs text-muted-foreground">Worker · <span className="font-mono">{node.ip}</span></p>
     </div>
-    <Button variant="outline" size="sm" disabled={pending || state.data?.busy || state.isError || (!resume && !!state.data?.resumeUID)} onClick={()=>{setFailed(false);setOpen(true)}}>
+    <Button variant="outline" size="sm" disabled={pending || state.data?.readOnly || state.data?.busy || state.isError || (!resume && !!state.data?.resumeUID)} onClick={()=>{setFailed(false);setOpen(true)}}>
       <Unlink />{resume?'Retry removal':'Remove node'}
     </Button>
     <Dialog open={open} onOpenChange={value=>{if(!pending)setOpen(value)}}>

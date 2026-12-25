@@ -93,7 +93,7 @@ func TestProjectJoinBound(t *testing.T) {
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "control.sock")
 	h := auth.NewPasswordHasher(auth.Params{Memory: 1024, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32})
-	client.handler = NewRouter(RouterOptions{ProjectServersSocket: sock, Auth: AuthOptions{Service: auth.NewService(db, h, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin, k3sSocial: map[string]string{"cluster": "cluster", "name": "shop", "namespace": "sbi-shop", "id": id}}})
+	client.handler = NewRouter(RouterOptions{ClusterAudit: db, ProjectServersSocket: sock, Auth: AuthOptions{Service: auth.NewService(db, h, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin, k3sSocial: map[string]string{"cluster": "cluster", "name": "shop", "namespace": "sbi-shop", "id": id}}})
 	client.request(t, "GET", path, nil, 503, "JOIN_OFFLINE")
 	client.request(t, "GET", "/api/projects/other/servers", nil, 404, "")
 	for _, bad := range []string{`{"action":"plan","provider":"aliyun"}`, `{"action":"scalingStatus","enabled":true}`, `{"action":"plan","provider":"ssh","provider":"aliyun"}`, `{"action":"fingerprint","host":"100.100.100.200","port":22}`, `{"action":"apply"}`} {

@@ -34,7 +34,10 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
   const runtime = live?.runtimeState
   const inactive = runtime === 'stopped' || runtime === 'deleted'
   const protectedHA = !!live?.starter?.witness || live?.nodes.some(n=>n.role === 'witness')
-  const blocked = !live || live.busy || !!live.resumeUID
+  const h=live?.health
+  const unsafe=!!live?.readOnly || !!h && (!!h.blocked || h.quorum==='failed' || Date.now()-h.at*1000>60000 || h.at*1000>Date.now()+5000 ||
+    !!h.heartbeat && (Date.now()-h.heartbeat*1000>60000 || h.heartbeat*1000>Date.now()+5000) || h.controller==='busy'||h.controller==='vacant'||h.sync!==h.expected)
+  const blocked = unsafe || !live || live.busy || !!live.resumeUID
   const disabled = blocked || !runtime || live?.phase === 'planned' || live?.phase === 'failed'
   return <>
     {inactive && <span role="status">{runtime === 'deleted' ? 'Soft-deleted' : 'Stopped'}</span>}
@@ -42,7 +45,7 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
       <DropdownMenuTrigger render={<Button variant="secondary" aria-label="Actions" />}>Actions <ChevronDown /></DropdownMenuTrigger>
       <DropdownMenuContent className="project-actions-menu" align="end" sideOffset={8}>
         <DropdownMenuItem onClick={refresh} disabled={refreshing}><RefreshCw /> Refresh</DropdownMenuItem>
-        <DropdownMenuItem disabled={inactive} onClick={()=>setDialog('scale')}><SlidersHorizontal /> Autoscaling</DropdownMenuItem>
+        <DropdownMenuItem disabled={inactive || unsafe} onClick={()=>setDialog('scale')}><SlidersHorizontal /> Autoscaling</DropdownMenuItem>
         <DropdownMenuItem disabled={inactive || blocked} onClick={()=>setDialog('add')}><Plus /> Add Server</DropdownMenuItem>
         <DropdownMenuSeparator />
         {live && !live.busy && !runtime && <p className="px-3 py-2 text-xs text-muted-foreground">Check the lifecycle controller and project binding.</p>}
@@ -76,12 +79,14 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [label,description] = actions[operation]
+  const [password,setPassword]=useState('')
+  const reauth=['delete','services','rollback'].includes(operation)
   const deleting = operation === 'delete'
   async function submit() {
     setBusy(true)
     setError('')
     try {
-      const body = plan ? {action:'lifecycleApply',operation,approval:plan.approval,confirmation:deleting ? confirmation : undefined}
+      const body = plan ? {action:'lifecycleApply',operation,approval:plan.approval,adminPassword:reauth ? password : undefined,confirmation:deleting ? confirmation : undefined}
         : {action:'lifecyclePlan',operation}
       const {lifecycle} = await apiFetch<{lifecycle:Plan}>(projectServersEndpoint(projectId), {method:'POST',body:JSON.stringify(body)})
       if (lifecycle?.operation !== operation || (!plan && !lifecycle.approval)) throw new Error('Unable to verify the cluster response.')
@@ -93,7 +98,7 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
       setError((e as Error).message)
       setPlan(undefined)
       refresh()
-    } finally { setBusy(false) }
+    } finally { setBusy(false);setPassword('') }
   }
   return <Dialog open onOpenChange={open=>{if (!open && !busy) close()}}>
     <DialogContent className="cc-modal">
@@ -103,7 +108,7 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
       </DialogHeader>
       {initial === 'update' && <label>Release scope
         <select className="block w-full rounded-md border bg-background p-2" value={operation} disabled={busy}
-          onChange={event=>{setOperation(event.target.value as Operation);setPlan(undefined);setError('')}}>
+          onChange={event=>{setPassword('');setOperation(event.target.value as Operation);setPlan(undefined);setError('')}}>
           <option value="update">REST and Edge Runtime</option>
           <option value="services">PostgreSQL, Auth, Storage and Realtime</option>
           <option value="rollback">Roll back database and services</option>
@@ -112,13 +117,14 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
       {plan && <>
         <p role="status">{plan.count ? plan.count + (operation === 'clean' ? ' terminated pods' : ' application deployments') : 'No changes needed.'}</p>
         {Object.entries(plan.updates ?? {}).map(([role,image])=><code className="break-all" key={role}>{role} → {image}</code>)}
+        {reauth && <label>Administrator password<Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>}
         {deleting && <label>Type {name} to confirm<Input value={confirmation} onChange={e=>setConfirmation(e.target.value)} /></label>}
       </>}
       {error && <p role="alert">{error}</p>}
       <div className="cc-foot">
         <Button variant="outline" disabled={busy} onClick={close}>Cancel</Button>
         <Button variant={deleting && plan ? 'destructive' : 'default'}
-          disabled={busy || disabled || !!plan && (!plan.count || deleting && confirmation !== name)} onClick={submit}>
+          disabled={busy || disabled || !!plan && (!plan.count || reauth && !password || deleting && confirmation !== name)} onClick={submit}>
           {busy ? 'Working…' : plan ? label : 'Preview changes'}
         </Button>
       </div>

@@ -110,6 +110,38 @@ class ScalingTest(unittest.TestCase):
     def apply(self,plan):
         return self.controller.request(dict(action="scalingApply",approval=plan["approval"]))
 
+    def test_canonical_hpa_target(self):
+        metric = scaling.capacity.business_metric("rest","1k")
+        self.assertEqual(scaling.capacity.business_target("rest",metric),1000)
+        with self.assertRaises(ValueError):
+            scaling.capacity.business_target("functions",metric)
+
+    def test_hpa_business_metrics_match_uid_and_stop_on_stale_samples(self):
+        original=self.call
+        stamp=self.metrics[0]["timestamp"]
+        def api(verb,ref,*args,**kw):
+            if ref=="--raw" and "custom.metrics" in args[0]:
+                metric=args[0].split("?")[0].split("/")[-1]
+                role=next(r for r,v in scaling.capacity.BUSINESS.items() if v[0]==metric)
+                target=dict(kind="Pod",namespace="shop-ns",name="shop-"+role+"-123",uid="rs-uid-"+role)
+                return json.dumps(dict(items=[dict(describedObject=target,metricName=metric,value="500m",timestamp=stamp)]))
+            return original(verb,ref,*args,**kw)
+        self.call=api
+        plan=self.plan(restRps=25,functionsActive=4)
+        current=stamp
+        stamp="2020-01-02T00:00:00Z"
+        with self.assertRaisesRegex(ValueError,"stale"):
+            self.apply(plan)
+        self.assertFalse(self.operations)
+        stamp=current
+        self.apply(plan)
+        for role,value in (("rest",25),("functions",4)):
+            cpu,business=self.hpas["shop-"+role]["spec"]["metrics"]
+            self.assertEqual(cpu["resource"]["name"],"cpu")
+            self.assertEqual(business,scaling.capacity.business_metric(role,value))
+        self.apply(self.plan())
+        self.assertEqual(len(self.hpas["shop-rest"]["spec"]["metrics"]),1)
+
     def test_budget_boundary_for_every_replica_limit(self):
         spec = self.deployments["shop-rest"]["spec"]
         env = spec["template"]["spec"]["containers"][0]["env"]

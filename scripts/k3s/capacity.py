@@ -58,6 +58,8 @@ def _rate(hpa):
 def _quantity(text, resource):
     """Convert node capacity and metrics-server usage to cores or bytes."""
     units = {"": 1, "n": 1e-9, "u": 1e-6, "m": 1e-3}
+    if resource == "business":
+        units.update(k=1000, M=1000000)
     if resource == "memory":
         units.update(Ki=1024, Mi=1024**2, Gi=1024**3, Ti=1024**4,
                      k=1000, M=1000**2, G=1000**3, T=1000**4)
@@ -239,8 +241,10 @@ def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
         if not preflight:
             spec, status = hpa["spec"], hpa["status"]
             conditions = {c["type"]: c["status"] for c in status["conditions"]}
-            configured, = spec["metrics"]
-            observed, = status["currentMetrics"]
+            configured, *extra = spec["metrics"]
+            observed, *reported_extra = status["currentMetrics"]
+            if len(extra)!=len(reported_extra) or len(extra)>1:
+                raise ValueError("incomplete HPA business metrics")
             target = configured["resource"]["target"]["averageUtilization"]
             reported = observed["resource"]["current"]["averageUtilization"]
             if not (all(conditions.get(k) == "True" for k in ("AbleToScale", "ScalingActive"))
@@ -276,11 +280,22 @@ def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
             requested += cpu
             stamps.append(stamp.timestamp())
             used += _quantity(usage["usage"]["cpu"], "cpu")
+        custom = hpa["spec"]["metrics"][1:]
+        if custom:
+            metric, = custom
+            threshold = business_target(role,metric)
+            values = business_samples(call,namespace,name,role,members,BUSINESS[role][0])
         if preflight:
             continue
         result[role] = dict(replicas=count, minimum=spec.get("minReplicas", 1), maximum=spec["maxReplicas"],
                             target=target, reported=reported, measured=round(100 * used / requested, 2),
                             sampledAt=min(stamps))
+        if custom:
+            row, = reported_extra
+            if row["type"]!="Pods" or row["pods"]["metric"]!=metric["pods"]["metric"]:
+                raise ValueError("unexpected HPA business metric")
+            result[role].update(business=max(sum(values)/count,_quantity(row["pods"]["current"]["averageValue"],"business")),
+                                businessTarget=threshold)
     return result
 
 
@@ -311,12 +326,12 @@ def project_observe(call, namespace, name, anchor, operation, workers, proactive
                 return dict(result, signal="up", sampledAt=min(hot),
                             reason="application CPU high at replica ceiling")
             result.update(reason="within application capacity")
-        if all(v["replicas"] == v["minimum"] and max(v["reported"], v["measured"]) < v["target"] * .35
+        if all(v.get("business",0) < v.get("businessTarget",1)*.35 and v["replicas"] == v["minimum"] and max(v["reported"], v["measured"]) < v["target"] * .35
                for v in stats.values()):
             return dict(result, signal="down", sampledAt=min(v["sampledAt"] for v in stats.values()),
                         reason="both applications idle at minimum")
         return result
-    except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError, OverflowError):
+    except (ValueError, KeyError, TypeError, OSError, IndexError, AttributeError, OverflowError, RuntimeError):
         return result
 
 
@@ -601,3 +616,51 @@ def prewarm_rest(call, name, operation, controls, result, preview):
             raise
         result.pop("restPrewarm")
         result["restAlreadyScaled"] = fresh["spec"]["replicas"]
+
+# Explicit, per-Pod custom.metrics.k8s.io contract. Do not infer request
+# counters from CPU, database connections or the number of open sockets.
+BUSINESS = {"rest": ("sbi_rest_rps","restRps"), "functions": ("sbi_functions_active","functionsActive")}
+OBSERVATIONS = {**BUSINESS,"storage":("sbi_storage_queue","storageQueue"),
+                "realtime":("sbi_realtime_connections","realtimeConnections")}
+
+
+def business_metric(role, target):
+    return dict(type="Pods",pods=dict(metric=dict(name=BUSINESS[role][0]),
+                target=dict(type="AverageValue",averageValue=str(target))))
+
+
+def business_target(role, metric):
+    raw = metric["pods"]["target"]["averageValue"]
+    if not re.fullmatch(r"[1-9][0-9]{0,5}k?",raw) or metric != business_metric(role,raw):
+        raise ValueError("unmanaged HPA metric")
+    target = int(raw.removesuffix("k")) * (1000 if raw.endswith("k") else 1)
+    if target > 100000:
+        raise ValueError("invalid business target")
+    return target
+
+
+def business_samples(call, namespace, name, role, pods, metric, labels=None):
+    from urllib.parse import quote
+    selector = f"{topology.INSTANCE}={name},{topology.COMPONENT}={role},{topology.MANAGER}=supabase-manager"
+    if labels:
+        selector = ",".join(f"{k}={v}" for k,v in sorted(labels.items()))
+    path = f"/apis/custom.metrics.k8s.io/v1beta1/namespaces/{namespace}/pods/*/{metric}?labelSelector="
+    page = json.loads(call("get","--raw",path+quote(selector,safe="")))
+    expected = {p["metadata"]["name"]:p["metadata"] for p in pods}
+    if not expected or len(expected)!=len(pods) or page.get("metadata",{}).get("continue"):
+        raise ValueError("incomplete business samples")
+    now = datetime.now(timezone.utc)
+    values = []
+    for row in page["items"]:
+        obj = row["describedObject"]
+        meta = expected.pop(obj["name"],None)
+        stamp = datetime.fromisoformat(row["timestamp"].replace("Z","+00:00"))
+        if (not meta or obj["kind"]!="Pod" or obj["namespace"]!=namespace or obj["uid"]!=meta["uid"]
+                or row["metricName"]!=metric or meta.get("deletionTimestamp")
+                or not -5 <= (now-stamp).total_seconds() <= 60
+                or stamp < datetime.fromisoformat(meta["creationTimestamp"].replace("Z","+00:00"))):
+            raise ValueError("stale or unrelated business metric")
+        values.append(_quantity(row["value"],"business"))
+    if expected:
+        raise ValueError("missing business samples")
+    return values

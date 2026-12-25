@@ -1,7 +1,11 @@
+import { ClusterAlerts, LiveResources, type LiveOperations } from './ClusterOperations'
 import { useEffect, useState } from 'react'
 import type { ProjectServersState } from './AddServer'
 
 export type HealthSample = {
+  operations?:LiveOperations
+  alerts?:string[]
+  heartbeat?:number
   at: number
   blocked?: 'identity' | 'quorum' | 'controller' | 'writer' | 'sync' | 'gateway' | 'external'
   quorum?: 'ready' | 'failed' | 'unknown'
@@ -27,7 +31,7 @@ function fresh(h: HealthSample, now: number) {
 // Observations can suppress a contradictory summary. They cannot enable failover.
 export function healthBlocked(data?: ProjectServersState) {
   const h = data?.health
-  return !!h && (!fresh(h, Date.now()) || !!h.blocked || h.quorum !== 'ready' ||
+  return !!h && (!fresh(h, Date.now()) || (!!h.heartbeat && !fresh({...h,at:h.heartbeat}, Date.now())) || !!h.blocked || h.quorum !== 'ready' ||
     h.writer !== data?.starter?.primary || h.sync !== h.expected || h.controller === 'vacant' ||
     h.controller === 'busy' || h.controller === 'disabled')
 }
@@ -56,6 +60,7 @@ export function ClusterHealth({ data }: { data?: ProjectServersState }) {
       <span className="text-muted-foreground">{data?.busy ? 'Operation in progress' : stale ? 'Stale sample' :
         sample ? 'Sampled '+new Date(sample.at*1000).toLocaleTimeString() : 'No live sample'}</span>
     </header>
+    {data?.readOnly && <p className="px-4 pt-3">Read-only access · Cluster changes disabled</p>}
     {h?.blocked && <p role="alert" className="px-4 pt-3 text-destructive">Verification stopped · {h.blocked === 'identity' ? 'Project identity' : labels[h.blocked]}</p>}
     <dl className="grid grid-cols-1 gap-x-6 gap-y-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
       {(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
@@ -72,5 +77,8 @@ export function ClusterHealth({ data }: { data?: ProjectServersState }) {
         </div>
       })}
     </dl>
+    {h?.heartbeat && <p className="px-4 pb-3 text-muted-foreground">Controller renewal · {new Date(h.heartbeat*1000).toLocaleString()}</p>}
+    <ClusterAlerts codes={stale?['sample']:h?.alerts}/>
+    {h?.operations && <LiveResources value={h.operations}/>}
   </section>
 }

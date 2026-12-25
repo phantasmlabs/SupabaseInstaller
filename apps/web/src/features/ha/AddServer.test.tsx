@@ -309,9 +309,10 @@ it('groups bound cluster actions and requires a preview and exact name before so
   expect(screen.getByRole('button',{name:'Delete Project'})).toBeDisabled()
   await user.clear(input)
   await user.type(input,'shop')
+  await user.type(screen.getByLabelText('Administrator password'),'mock-pass')
   await click('Delete Project')
   expect(commands).toEqual([{action:'lifecyclePlan',operation:'delete'},
-    {action:'lifecycleApply',operation:'delete',confirmation:'shop',approval}])
+    {action:'lifecycleApply',operation:'delete',confirmation:'shop',adminPassword:'mock-pass',approval}])
 })
 
 it.each([['stopped','Start Project','start'],['deleted','Restore Project','restore']])(
@@ -345,7 +346,8 @@ it.each([['services','Upgrade database and services'],['rollback','Roll back dat
     await user.selectOptions(screen.getByRole('combobox',{name:'Release scope'}),operation)
     expect(screen.queryByRole('button',{name:label})).toBeNull()
     await click('Preview changes')
+    await user.type(await screen.findByLabelText('Administrator password'),'mock-pass')
     await click(label)
     expect(commands).toEqual([{action:'lifecyclePlan',operation:'update'},
-      {action:'lifecyclePlan',operation},{action:'lifecycleApply',operation,approval}])
+      {action:'lifecyclePlan',operation},{action:'lifecycleApply',operation,approval,adminPassword:'mock-pass'}])
   })

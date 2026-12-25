@@ -67,6 +67,10 @@ def controller(call,root,r,out):
     holder, nonce = state["holder"].split("/")
     require(holder in (layout["db"]["name"],layout["replicas"][0]["name"])
             and re.fullmatch("[a-f0-9]{32}",nonce) and state["term"]>0, "foreign controller")
+    observed=member.obj["metadata"]["annotations"].get(starter_controller.KEY+"-observed")
+    if observed is not None:
+        require(re.fullmatch("[0-9]{1,11}",observed),"invalid controller timestamp")
+        out["heartbeat"]=int(observed)
     out.update(controller="busy" if state["busy"] else "recorded",holder=holder,term=state["term"])
 
 
@@ -165,6 +169,10 @@ def observe(args,call):
         path = project_starter._state(args)
         root = checkpoint.snapshot(path)
         sample(args,call,root,out=out)
+        try:
+            out["operations"]=telemetry(call,root)
+        except (KeyError,TypeError,ValueError,RuntimeError,OSError,IndexError):
+            out["inventoryUnavailable"]=True
         if checkpoint.snapshot(path)!=root:
             return dict(at=out["at"],blocked="identity")
     except (KeyError,TypeError,ValueError,RuntimeError,OSError,IndexError):
@@ -172,3 +180,114 @@ def observe(args,call):
         # an election decision, nor disclose SQL or a raw exception.
         out.setdefault("blocked","identity")
     return out
+
+
+def resources(call, record):
+    """Return only owned replicas and UID-matched ready service endpoints."""
+    import capacity
+    import topology
+    name,ns,owner = record["name"],record["namespace"],record["operation"]
+    page = json.loads(call("get","deployments,replicasets,pods,services,horizontalpodautoscalers.autoscaling,endpointslices.discovery.k8s.io",
+                           "-o","json",timeout=8))
+    require(not page.get("metadata",{}).get("continue"),"partial inventory")
+    items = [o for o in page["items"] if o["metadata"]["namespace"]==ns and not o["metadata"].get("deletionTimestamp")]
+    def owned(kind):
+        return {o["metadata"]["name"]:o for o in items if o["kind"]==kind and
+                o["metadata"].get("annotations",{}).get(cluster_join.OWNER)==owner}
+    services = owned("Service")
+    deployments = owned("Deployment")
+    sets = {o["metadata"]["uid"]:capacity._owner(o,"Deployment") for o in items if o["kind"]=="ReplicaSet"}
+    pods = [o for o in items if o["kind"]=="Pod"]
+    endpoints = {}
+    for o in items:
+        if o["kind"]!="EndpointSlice":
+            continue
+        m=o["metadata"]
+        service=m.get("labels",{}).get("kubernetes.io/service-name")
+        if service not in services:
+            continue
+        ref, = [r for r in m["ownerReferences"] if r.get("controller")]
+        require(ref["kind"]=="Service" and ref["uid"]==services[service]["metadata"]["uid"],"foreign endpoint slice")
+        for ep in o.get("endpoints",[]):
+            if ep["conditions"].get("ready") and not ep["conditions"].get("terminating"):
+                target=ep["targetRef"]
+                require(target["kind"]=="Pod" and target["namespace"]==ns,"foreign endpoint")
+                endpoints.setdefault(service,set()).add(target["uid"])
+    rows, signals, verified = [],{},set()
+    for dep,obj in sorted(deployments.items()):
+        if not dep.startswith(name+"-"):
+            continue
+        role = dep[len(name)+1:]
+        members = [p for p in pods if sets.get(capacity._owner(p,"ReplicaSet"))==obj["metadata"]["uid"]]
+        instances = []
+        for pod in members:
+            meta = pod["metadata"]
+            verified.add(meta["uid"])
+            routes = sorted(k for k,v in endpoints.items() if meta["uid"] in v)
+            containers=[]
+            for c in pod.get("status",{}).get("containerStatuses",[]):
+                digest = re.search(r"sha256:[a-f0-9]{64}$", c.get("imageID",""))
+                containers.append(dict(name=c["name"],ready=c["ready"],restarts=c["restartCount"],
+                                       digest=digest[0] if digest else ""))
+            instances.append(dict(node=pod["spec"].get("nodeName",""),pod=meta["name"],ready=topology._ready(pod),
+                                  services=routes,containers=containers))
+        rows.append(dict(name=dep,desired=obj["spec"]["replicas"],pods=instances))
+    for service,uids in endpoints.items():
+        if service in deployments:
+            require(uids<=verified,"unowned service endpoint")
+    require(rows and len(rows)<=64 and len(verified)<=128,"invalid inventory")
+    try:
+        api=json.loads(call("get","--raw","/apis/custom.metrics.k8s.io/v1beta1",timeout=3))
+        available={o["name"] for o in api["resources"]}
+        for role,(metric,key) in [*capacity.OBSERVATIONS.items(),("rest",("sbi_rest_latency_ms","restLatencyMs")),
+                                  ("rest",("sbi_gateway_errors_percent","gatewayErrors"))]:
+            dep=deployments.get(name+"-"+role)
+            if not dep or "pods/"+metric not in available:
+                continue
+            members=[p for p in pods if sets.get(capacity._owner(p,"ReplicaSet"))==dep["metadata"]["uid"]]
+            if not members or len(members)!=dep["spec"]["replicas"] or not all(topology._ready(p) for p in members):
+                continue
+            values=capacity.business_samples(call,ns,name,role,members,metric,dep["spec"]["selector"]["matchLabels"])
+            signals[key]=round(max(values) if key in ("restLatencyMs","gatewayErrors") else sum(values),3)
+    except (ValueError,KeyError,RuntimeError,TypeError,OSError):
+        signals={}
+    return dict(workloads=rows,signals=signals,metricsMissing=any(
+        obj["kind"]=="HorizontalPodAutoscaler" and obj["spec"]["scaleTargetRef"]["name"] in deployments
+        and (not any(c["type"]=="ScalingActive" and c["status"]=="True" for c in obj.get("status",{}).get("conditions",[]))
+             or any(k["type"]=="Pods" and key not in signals
+                    for k in obj["spec"]["metrics"] for metric,key in capacity.BUSINESS.values()
+                    if k.get("pods",{}).get("metric",{}).get("name")==metric))
+        for obj in items))
+
+
+def telemetry(call,root):
+    import shutil
+    import v3_pool
+    record=root.get("evolution",{}).get("ha") or root
+    result=resources(call,record)
+    # Only the managed gateway's public certificate is sampled.
+    import standard_gateway,ssl,subprocess
+    chain=standard_gateway.TLS_ROOT/root["operation"]/"fullchain.pem"
+    if chain.is_file() and not chain.is_symlink():
+        try:
+            expiry=subprocess.run(["openssl","x509","-noout","-enddate","-in",str(chain)],
+                capture_output=True,text=True,check=True,timeout=3).stdout.strip()
+            result["certificateDays"]=int((ssl.cert_time_to_seconds(expiry.removeprefix("notAfter="))-time.time())//86400)
+        except (ValueError,OSError,subprocess.SubprocessError):
+            result["certificateDays"]=-1
+    writer=record.get("database",{}).get("failover",{}).get("primary",record["name"]+"-pg")
+    raw=core_pg.sql(call,writer,"supabase_admin","""SELECT json_build_array(
+        current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int+
+        coalesce(current_setting('reserved_connections',true)::int,0),
+        count(*) FILTER (WHERE usename NOT IN ('authenticator','supabase_auth_admin','supabase_storage_admin')),
+        (SELECT count(*) FROM pg_stat_replication), count(*),
+        (SELECT max(pg_wal_lsn_diff(pg_current_wal_flush_lsn(),replay_lsn)) FROM pg_stat_replication))
+        FROM pg_stat_activity WHERE backend_type='client backend' HAVING NOT pg_is_in_recovery()""")
+    maximum,reserved,direct,streams,used,lag=json.loads(raw)
+    disk=shutil.disk_usage("/")
+    result.update(used=used,usable=maximum-reserved,lagBytes=lag,diskFree=round(100*disk.free/disk.total,1))
+    try:
+        result["peak"]=v3_pool.backend_budget(maximum,reserved,direct,streams)["peak"]
+    except ValueError:
+        result["overBudget"]=True
+    return result

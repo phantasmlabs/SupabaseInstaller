@@ -352,6 +352,7 @@ func main() {
 		ClusterSocketDir: os.Getenv("CLUSTER_PROJECT_SOCKET_DIR"),
 		ComputeSocket:    os.Getenv("ELASTIC_COMPUTE_SOCKET"),
 		AliyunSocket:     os.Getenv("ALIYUN_SOCKET"), SSHDeploySocket: os.Getenv("SSH_DEPLOY_SOCKET"), ProjectServersSocket: os.Getenv("PROJECT_SERVERS_SOCKET"),
+		ClusterAudit: database, ClusterReadOnly: os.Getenv("SBI_CLUSTER_READ_ONLY") == "1",
 		ElasticSnapshot: os.Getenv("HA_ELASTIC_SNAPSHOT"),
 		Backups:         backupManager,
 		Nodes:           nodeService,

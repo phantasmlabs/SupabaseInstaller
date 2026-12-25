@@ -49,6 +49,7 @@ type clusterCommand struct {
 	Files       map[string]string           `json:"files,omitempty"`
 }
 type clusterReply struct {
+	Drill               *drillReceipt                       `json:"drill,omitempty"`
 	JointEnabled        bool                                `json:"jointEnabled,omitempty"`
 	JointRestoreEnabled bool                                `json:"jointRestoreEnabled,omitempty"`
 	ManagedSetting      string                              `json:"managedSetting,omitempty"`
@@ -396,6 +397,18 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 				result.Jobs = []clusterJob{}
 			}
 			report := map[string]any{"enabled": true, "reason": "ready", "jobs": result.Jobs, "recovery": hasRecovery(o.ClusterSocketDir, id)}
+			if k3s {
+				now := time.Now()
+				issues := backupAlerts(result.Jobs, result.Drill, now)
+				if alarms(ctx, "recovery", now.Unix(), issues) != nil {
+					fail()
+					return
+				}
+				report["alerts"] = issues
+				if result.Drill != nil {
+					report["drill"] = result.Drill
+				}
+			}
 			if k3s && result.JointEnabled {
 				report["jointEnabled"] = true
 				report["jointRestoreEnabled"] = result.JointRestoreEnabled

@@ -1,5 +1,7 @@
 # Supabase V3 最终方案与真机验收基线
 
+[集群观测、告警、操作审计和 HPA 业务指标](operations/cluster-observability.md)
+
 2026-12-18 · 本地 main · 代码基线 `2fc70bd` · 适用于自托管 Supabase Installer
 
 **当前决策**　保留现有单机部署。需要在线演进的新项目从 K3s V3 single 起步，在节点就绪后直接演进到 ha 或 elastic。下一步验证真实主机上的数据安全、接管、恢复和容量。

@@ -1,3 +1,4 @@
+import { ClusterAudit } from './ClusterOperations'
 import { ClusterHealth, healthBlocked } from './ClusterHealth'
 import { Capabilities } from '../projects/Capabilities'
 import { ElasticHASetup, setupRoles } from './ElasticHASetup'
@@ -232,6 +233,7 @@ export function CapacityProject() {
           ? <ElasticHASetup key={bound.id} projectId={bound.id} state={servers} cloud={session.aliyun}/>
           : live.starter?.entry && <StandardEntry key={bound.id} projectId={bound.id} data={live} refresh={() => servers.refetch()} />)}
         {bound && <ClusterHealth data={live}/>}
+        {bound && serverAccess && <ClusterAudit readOnly={live?.readOnly} key={'audit-'+bound.id} projectId={bound.id}/>}
         <Capabilities mode="K" snapshot={saved} live={live} sampled={servers.dataUpdatedAt}
           disabled={!!bound && !serverAccess} stale={!!stale} error={(serverAccess && servers.error) || (session.elastic && snapshot.error)} />
         {topology}{s ? <ClusterOverview snapshot={s} historical={!!stale} /> : c && <Facts title="Scaling policy" rows={[

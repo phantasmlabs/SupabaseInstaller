@@ -61,20 +61,23 @@ func validHATargets(targets []haTarget) bool {
 }
 
 type joinRequest struct {
-	Operation    string         `json:"operation,omitempty"`
-	Confirmation string         `json:"confirmation,omitempty"`
-	Targets      []haCredential `json:"targets,omitempty"`
-	Role         string         `json:"role,omitempty"`
-	Template     string         `json:"template,omitempty"`
-	UpWindows    *uint          `json:"upWindows,omitempty"`
-	DownWindows  *uint          `json:"downWindows,omitempty"`
-	Cooldown     *uint          `json:"cooldown,omitempty"`
-	Enabled      *bool          `json:"enabled,omitempty"`
-	MinReplicas  *uint          `json:"minReplicas,omitempty"`
-	MaxReplicas  *uint          `json:"maxReplicas,omitempty"`
-	CpuPercent   *uint          `json:"cpuPercent,omitempty"`
-	MaxWorkers   *uint          `json:"maxWorkers,omitempty"`
-	BudgetCents  *uint          `json:"budgetCents,omitempty"`
+	AdminPassword   string         `json:"-"`
+	RestRPS         *uint          `json:"restRps,omitempty"`
+	FunctionsActive *uint          `json:"functionsActive,omitempty"`
+	Operation       string         `json:"operation,omitempty"`
+	Confirmation    string         `json:"confirmation,omitempty"`
+	Targets         []haCredential `json:"targets,omitempty"`
+	Role            string         `json:"role,omitempty"`
+	Template        string         `json:"template,omitempty"`
+	UpWindows       *uint          `json:"upWindows,omitempty"`
+	DownWindows     *uint          `json:"downWindows,omitempty"`
+	Cooldown        *uint          `json:"cooldown,omitempty"`
+	Enabled         *bool          `json:"enabled,omitempty"`
+	MinReplicas     *uint          `json:"minReplicas,omitempty"`
+	MaxReplicas     *uint          `json:"maxReplicas,omitempty"`
+	CpuPercent      *uint          `json:"cpuPercent,omitempty"`
+	MaxWorkers      *uint          `json:"maxWorkers,omitempty"`
+	BudgetCents     *uint          `json:"budgetCents,omitempty"`
 
 	Node        string `json:"node,omitempty"`
 	UID         string `json:"uid,omitempty"`
@@ -98,14 +101,16 @@ type joinPlan struct {
 	Expires     int64  `json:"expires"`
 }
 type scalingPolicy struct {
-	Enabled     bool   `json:"enabled"`
-	MinReplicas uint   `json:"minReplicas"`
-	MaxReplicas uint   `json:"maxReplicas"`
-	CpuPercent  uint   `json:"cpuPercent"`
-	MaxWorkers  uint   `json:"maxWorkers"`
-	BudgetCents uint   `json:"budgetCents"`
-	Approval    string `json:"approval,omitempty"`
-	Expires     int64  `json:"expires,omitempty"`
+	RestRPS         *uint  `json:"restRps,omitempty"`
+	FunctionsActive *uint  `json:"functionsActive,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	MinReplicas     uint   `json:"minReplicas"`
+	MaxReplicas     uint   `json:"maxReplicas"`
+	CpuPercent      uint   `json:"cpuPercent"`
+	MaxWorkers      uint   `json:"maxWorkers"`
+	BudgetCents     uint   `json:"budgetCents"`
+	Approval        string `json:"approval,omitempty"`
+	Expires         int64  `json:"expires,omitempty"`
 }
 type essPolicy struct {
 	Enabled     bool   `json:"enabled"`
@@ -161,27 +166,33 @@ type starterStatus struct {
 	Message      string       `json:"message,omitempty"`
 }
 type lifecycleResult struct {
-	Operation string            `json:"operation"`
-	Approval  string            `json:"approval,omitempty"`
-	Count     uint              `json:"count"`
-	Updates   map[string]string `json:"updates,omitempty"`
+	Compensation string            `json:"compensation,omitempty"`
+	Previous     map[string]string `json:"previous,omitempty"`
+	Operation    string            `json:"operation"`
+	Approval     string            `json:"approval,omitempty"`
+	Count        uint              `json:"count"`
+	Updates      map[string]string `json:"updates,omitempty"`
 }
 
 // Health observations are display-only. They are never accepted as request fields.
 type clusterHealth struct {
-	At         int64  `json:"at"`
-	Blocked    string `json:"blocked,omitempty"`
-	Quorum     string `json:"quorum,omitempty"`
-	Voters     uint   `json:"voters,omitempty"`
-	Controller string `json:"controller,omitempty"`
-	Holder     string `json:"holder,omitempty"`
-	Term       uint64 `json:"term,omitempty"`
-	Writer     string `json:"writer,omitempty"`
-	Sync       *uint  `json:"sync,omitempty"`
-	Expected   *uint  `json:"expected,omitempty"`
-	Gateway    string `json:"gateway,omitempty"`
-	External   string `json:"external,omitempty"`
-	ExternalAt int64  `json:"externalAt,omitempty"`
+	Heartbeat            int64           `json:"heartbeat,omitempty"`
+	Operations           *liveOperations `json:"operations,omitempty"`
+	InventoryUnavailable bool            `json:"inventoryUnavailable,omitempty"`
+	Alerts               []string        `json:"alerts,omitempty"`
+	At                   int64           `json:"at"`
+	Blocked              string          `json:"blocked,omitempty"`
+	Quorum               string          `json:"quorum,omitempty"`
+	Voters               uint            `json:"voters,omitempty"`
+	Controller           string          `json:"controller,omitempty"`
+	Holder               string          `json:"holder,omitempty"`
+	Term                 uint64          `json:"term,omitempty"`
+	Writer               string          `json:"writer,omitempty"`
+	Sync                 *uint           `json:"sync,omitempty"`
+	Expected             *uint           `json:"expected,omitempty"`
+	Gateway              string          `json:"gateway,omitempty"`
+	External             string          `json:"external,omitempty"`
+	ExternalAt           int64           `json:"externalAt,omitempty"`
 }
 
 func (s joinState) validHealth() bool {
@@ -202,7 +213,7 @@ func (s joinState) validHealth() bool {
 		return v == "" || (!strings.Contains(v, " ") && strings.Contains(" "+choices+" ", " "+v+" "))
 	}
 	elected := h.Controller == "recorded" || h.Controller == "busy"
-	return h.At > 0 && oneOf(h.Blocked, "identity quorum controller writer sync gateway external") &&
+	return h.validOperations(known) && h.At > 0 && oneOf(h.Blocked, "identity quorum controller writer sync gateway external") &&
 		oneOf(h.Quorum, "ready unknown failed") && oneOf(h.Controller, "disabled unknown vacant recorded busy") &&
 		oneOf(h.Gateway, "absent starting ready degraded") && oneOf(h.External, "ready failed stale unknown") &&
 		((elected && known(h.Holder) && h.Term > 0) || (!elected && h.Holder == "" && h.Term == 0)) &&
@@ -212,6 +223,7 @@ func (s joinState) validHealth() bool {
 }
 
 type joinState struct {
+	ReadOnly     bool             `json:"readOnly,omitempty"`
 	Health       *clusterHealth   `json:"health,omitempty"`
 	RuntimeState string           `json:"runtimeState,omitempty"`
 	Lifecycle    *lifecycleResult `json:"lifecycle,omitempty"`
@@ -270,6 +282,7 @@ func decodeJoinFields(r io.Reader, fields map[string]any) bool {
 
 func readJoinRequest(r io.Reader, c *joinRequest) bool {
 	fields := map[string]any{
+		"adminPassword": &c.AdminPassword, "restRps": &c.RestRPS, "functionsActive": &c.FunctionsActive,
 		"operation": &c.Operation, "confirmation": &c.Confirmation, "targets": &c.Targets, "role": &c.Role,
 		"template": &c.Template, "upWindows": &c.UpWindows, "downWindows": &c.DownWindows, "cooldown": &c.Cooldown,
 		"node": &c.Node, "uid": &c.UID, "enabled": &c.Enabled, "minReplicas": &c.MinReplicas, "maxReplicas": &c.MaxReplicas, "cpuPercent": &c.CpuPercent, "maxWorkers": &c.MaxWorkers, "budgetCents": &c.BudgetCents, "action": &c.Action, "provider": &c.Provider, "host": &c.Host, "port": &c.Port, "user": &c.User, "fingerprint": &c.Fingerprint, "approval": &c.Approval, "privateKey": &c.PrivateKey}
@@ -281,6 +294,20 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 	ip, e := netip.ParseAddr(c.Host)
 	target := e == nil && ip.Is4() && ip.IsPrivate() && c.Port > 0
 	used := total - len(fields)
+	if _, missing := fields["adminPassword"]; !missing {
+		if c.Action != "lifecycleApply" || len(c.AdminPassword) > 1024 {
+			return false
+		}
+		used--
+	}
+	for k, v := range map[string]*uint{"restRps": c.RestRPS, "functionsActive": c.FunctionsActive} {
+		if _, missing := fields[k]; !missing {
+			if c.Action != "scalingPlan" || v == nil || *v < 1 || *v > 100000 {
+				return false
+			}
+			used--
+		}
+	}
 	pinned := len(c.Node) > 0 && len(c.Node) <= 253 && len(c.UID) > 0 && len(c.UID) <= 64 && e == nil && ip.Is4() && ip.IsPrivate()
 	for _, label := range strings.Split(c.Node, ".") {
 		pinned = pinned && aliyunDNSLabel.MatchString(label)
@@ -400,6 +427,16 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			fail()
 			return
 		}
+		if s.Lifecycle != nil && s.Lifecycle.Compensation != "" {
+			if audit, ok := r.Context().Value(eventKey{}).(*observation); ok && audit.event != nil {
+				switch s.Lifecycle.Compensation {
+				case "blocked", "verified":
+					audit.event.Details = "Compensation " + s.Lifecycle.Compensation
+				}
+			}
+			writeError(w, 409, "RELEASE_BLOCKED", "Release stopped. Check the compensation receipt in operation history.")
+			return
+		}
 		if req.Action == "lifecyclePlan" || req.Action == "lifecycleApply" {
 			if s.Lifecycle == nil || s.Lifecycle.Operation != req.Operation || s.Nodes == nil ||
 				(req.Action == "lifecyclePlan" && !aliyunApproval.MatchString(s.Lifecycle.Approval)) ||
@@ -412,6 +449,9 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 				return
 			}
 		}
+		if s.Lifecycle != nil {
+			versionEvidence(r.Context(), s.Lifecycle)
+		}
 		if s.Starter != nil && s.Starter.Entry != nil && (!safeAliyunMessage(s.Starter.Entry.Message) || !safeAliyunMessage(s.Starter.Entry.Address)) {
 			fail()
 			return
@@ -420,7 +460,10 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			message := "Private ingress could not be verified. Check replication, quorum, and gateway readiness."
 			if s.Error != "" {
 				message = s.Error
-			} else if s.Starter != nil && s.Starter.Entry != nil && s.Starter.Entry.Message != "" {
+			} else if s.Lifecycle != nil {
+				versionEvidence(r.Context(), s.Lifecycle)
+			}
+			if s.Starter != nil && s.Starter.Entry != nil && s.Starter.Entry.Message != "" {
 				message = s.Starter.Entry.Message
 			}
 			writeError(w, 409, "ENTRY_BLOCKED", message)
@@ -462,6 +505,24 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		if (req.Action == "haPlan" && s.HAPlan == nil) || (s.HAPlan != nil && (s.Phase != "planned" || s.Plan != nil || !aliyunApproval.MatchString(s.HAPlan.Approval) || !validHATargets(s.HAPlan.Targets))) {
 			fail()
 			return
+		}
+		if audit, ok := r.Context().Value(eventKey{}).(*observation); ok {
+			s.ReadOnly = audit.readOnly
+			if audit.event != nil {
+				if s.Error != "" || s.Phase == "failed" {
+					audit.event.Outcome = "unconfirmed"
+					audit.event.Details = "Worker reported a failure"
+				} else if s.Busy || s.Phase == "joining" || s.Phase == "draining" {
+					audit.event.Outcome = "accepted"
+				}
+			}
+		}
+		if req.Action == "status" && !s.Busy && s.Health != nil {
+			s.Health.Alerts = s.Health.alarms(time.Now().Unix())
+			if alarms(r.Context(), "health", s.Health.At, s.Health.Alerts) != nil {
+				fail()
+				return
+			}
 		}
 		writeJSON(w, 200, s)
 	}

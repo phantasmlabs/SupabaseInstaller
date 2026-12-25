@@ -49,7 +49,7 @@ def operation(cfg, req):
         reply = json.loads(line)
         require(reply.pop('project') == req['project'] and not reply.get('error'))
         if req["action"]=="history":
-            require({"jobs","backupDisabled"}<=reply.keys()<={"jobs","backupDisabled","jointEnabled","jointRestoreEnabled"})
+            require({"jobs","backupDisabled"}<=reply.keys()<={"jobs","backupDisabled","jointEnabled","jointRestoreEnabled","drill"})
         else:
             require(set(reply)==({"loginReport"} if req["action"]=="loginReport" else {"operationId"}))
         return reply
@@ -57,6 +57,37 @@ def operation(cfg, req):
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')
+
+
+def latest_drill(repo,identity):
+    import v3_archive
+    import v3_joint_assets as assets
+    import v3_recovery
+    from compute import unique
+    directory=repo/"drills"
+    if not directory.exists():
+        return None
+    v3_archive._private(directory,True)
+    latest=None
+    for path in directory.iterdir():
+        if not re.fullmatch("[0-9a-f]{32}",path.name):
+            continue
+        v3_archive._private(path,True)
+        doc=json.loads(assets.private(path/"report.json").read_bytes(),object_pairs_hook=unique)
+        require(doc["identity"]==identity and doc["operation"]==path.name
+                and doc["status"] in ("VERIFIED","RUNNING","FAILED"))
+        if latest is None or v3_recovery.utc(doc["startedAt"])>v3_recovery.utc(latest["startedAt"]):
+            latest=doc
+    if not latest:
+        return None
+    info=dict(status=latest["status"],startedAt=latest["startedAt"])
+    if latest["status"]=="VERIFIED":
+        for field in ("rpoSeconds","rtoSeconds"):
+            require(type(latest[field]) in (float,int) and 0<=latest[field]<1e10)
+            info[field]=round(latest[field],3)
+        require(type(latest["withinObjectives"]) is bool)
+        info.update(verifiedAt=latest["verifiedAt"],withinObjectives=latest["withinObjectives"])
+    return info
 
 
 class Backups:
@@ -147,6 +178,9 @@ class Backups:
         report = dict(backupDisabled=not self.kubeconfig,jobs=rows[:50])
         if self.joint:
             report.update(jointEnabled=True,jointRestoreEnabled=bool(self.joint.target))
+            drill=latest_drill(self.repo,self.identity)
+            if drill:
+                report["drill"]=drill
         return report
 
     def complete_joint(self,job):

@@ -1,4 +1,5 @@
 import { Recovery, useRecovery } from './Recovery'
+import { ClusterAlerts } from '../ha/ClusterOperations'
 import { BackupEditor } from '../ha/ClusterBackupPolicy'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, Clock3, DatabaseBackup, LockKeyhole, RefreshCw } from 'lucide-react'
@@ -86,6 +87,8 @@ type WalArchive = {
 }
 
 type BackupHistory = {
+  alerts?:string[]
+  drill?:{status:string;startedAt:string;verifiedAt?:string;rpoSeconds?:number;rtoSeconds?:number;withinObjectives?:boolean}
   jointEnabled?: boolean
   jointRestoreEnabled?: boolean
   recovery?: boolean
@@ -272,6 +275,9 @@ function ProjectBackups({ projectId }: { projectId: string }) {
       This project does not support local recovery points.
     </p>}
     {data && (joint || !managed || !projectId.startsWith('ha.')) && <>
+      <ClusterAlerts codes={data.alerts}/>
+      {data.drill && <section className="rounded-lg border p-4 text-sm"><strong>Latest isolated restore drill</strong> · {data.drill.status} · <Timestamp value={data.drill.verifiedAt??data.drill.startedAt}/>
+        {data.drill.status==='VERIFIED' && <p>RPO {data.drill.rpoSeconds} s · RTO {data.drill.rtoSeconds} s · {data.drill.withinObjectives?'Within objectives':'Review objectives'}</p>}</section>}
       {projectId.startsWith('ha.') ? <ClusterBackupSummary latest={jobs.find(j => (j.status === 'SUCCEEDED' && j.verified && j.backupId) || (j.scope === 'joint' && jointReceipt(j)))} /> : <BackupSummary latest={jobs.find(verified)} showLocal={localEnabled || jobs.some(isLocalPoint)} wal={data.wal} walUnavailable={walUnavailable} />}
       <Card className="min-w-0 gap-0 py-0">
         <CardHeader className="border-b pt-5">

@@ -183,8 +183,9 @@ class ReleaseFailureBoundaries(unittest.TestCase):
             backup.assert_not_called()
             journal.write.assert_not_called()
             call.side_effect = None
-            with self.assertRaises(ValueError):
+            with self.assertRaises(release.ReleaseFailure) as failure:
                 release.guard(args,call,(),req,journal)
+            self.assertEqual(failure.exception.compensation,"blocked")
             self.assertEqual(state["runtimeRelease"]["phase"],"blocked")
             self.assertEqual(state["runtimeRelease"]["steps"],[])
             self.assertEqual(release.image(objects["standby"]),release.PAIRS["postgres"][1])

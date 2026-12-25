@@ -23,7 +23,8 @@ ROLES = ("rest", "functions")
 
 
 def validate(policy):
-    require(type(policy) is dict and policy.keys() == DEFAULT.keys()
+    require(type(policy) is dict and DEFAULT.keys() <= policy.keys() <= DEFAULT.keys() | {"restRps","functionsActive"}
+            and all(type(policy[k]) is int and 1 <= policy[k] <= 100000 for k in policy.keys()-DEFAULT.keys())
             and all(type(policy[k]) is type(v) for k, v in DEFAULT.items())
             and 1 <= policy["minReplicas"] <= policy["maxReplicas"] <= 8
             and 30 <= policy["cpuPercent"] <= 90
@@ -56,7 +57,7 @@ class Controller:
             plan = state.get("preview")
             require(set(req) == {"action", "approval"} and plan and time.time() < plan["expires"]
                     and secrets.compare_digest(req["approval"], plan["approval"]), "Preview expired or changed")
-            policy = {k:plan[k] for k in DEFAULT}
+            policy = {k:v for k,v in plan.items() if k not in ("approval","expires")}
             validate(policy)
             require(cluster_join._guard(self.args, "scalingDeploy", policy=policy,
                                         proof=state["proof"]) is True, "Scaling not confirmed")
@@ -162,8 +163,6 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
         name = args.project + "-" + role
         obj = json.loads(call("get", "deployment/"+name, "-o", "json"))
         meta, spec = obj["metadata"], obj["spec"]
-        if workloads_by_role is not None:
-            workloads_by_role[role] = (obj, None)
         annotations = meta.get("annotations", {})
         require(meta["name"] == name and meta["namespace"] == args.namespace
                 and meta["uid"] and not meta.get("deletionTimestamp")
@@ -187,6 +186,11 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
                 require(any(n["name"] == pod.get("nodeName") and n["ready"] for n in nodes),
                         "Unknown application placement")
         desired = _manifest(args, name, meta["uid"], policy)
+        key = capacity.BUSINESS[role][1]
+        if key in policy:
+            desired["spec"]["metrics"].append(capacity.business_metric(role,policy[key]))
+        if workloads_by_role is not None:
+            workloads_by_role[role] = (obj,desired)
         mine = [h for h in controllers if h["metadata"]["name"] == name or
                 h["spec"]["scaleTargetRef"]["name"] == name]
         require(len(mine) <= 1, "Multiple autoscalers target this application")
@@ -197,8 +201,11 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
                     and not m.get("deletionTimestamp") and current["spec"]["scaleTargetRef"] == desired["spec"]["scaleTargetRef"]
                     and desired["metadata"]["annotations"].items() <= m.get("annotations", {}).items(),
                     "Refusing to change an unrelated autoscaler")
+            extra = current["spec"]["metrics"][1:]
+            if extra:
+                old, = extra
+                capacity.business_target(role,old)
             require(capacity.PRESSURE not in m["annotations"] and
-                    len(current["spec"]["metrics"]) == 1 and
                     current["spec"]["metrics"][0].get("resource", {}).get("name") == "cpu",
                     "Autoscaler under pressure control or conflicting metric")
             if FLOOR in m["annotations"] and current["spec"]["minReplicas"] == policy["minReplicas"]:
@@ -280,7 +287,9 @@ def stable_writer(args,call,root):
     if root.get("pairedController"):
         status = {}
         project_health.controller(call,root,live,status)
-        require(status["controller"]=="recorded","Controller transition")
+        require(status["controller"]=="recorded" and ("heartbeat" not in status
+                or -5<=time.time()-status["heartbeat"]<=60),"Controller transition or stale heartbeat")
+    require(call("get","--raw=/readyz/etcd").strip()==b"ok","Control plane not ready")
     return v3_recovery.source(call,live)["database"]["failover"]["primary"]
 
 
