@@ -67,6 +67,13 @@ func main() {
 			return
 		}
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "joint-seal" || os.Args[1] == "joint-open" || os.Args[1] == "joint-check-manager") {
+		if jointArchive(os.Args[1:], os.Stdin, os.Stdout) != nil {
+			slog.Error("joint recovery verification failed")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "backup-project-assets" || os.Args[1] == "restore-project-assets") {
 		if projectAssetCommand(os.Args[1:], os.Stdin) != nil {
 			slog.Error("project recovery assets unavailable or invalid")

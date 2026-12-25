@@ -37,9 +37,10 @@ def sources():
         elastic_services ess ess_budget project_ess_cloud ess_cycle ess_peak v3_ess_cycle ess_firewall ess_identity ess_identity_worker ess_stage keda
         metrics project_worker release scaling scaling_group topology v3 v3_apps v3_dual mixed_capacity v3_archive v3_audit
         v3_backup v3_evolve v3_expand v3_metrics v3_move v3_pool v3_profile v3_reads
+        v3_joint v3_joint_assets v3_joint_objects storage_export v3_dispatcher v3_function_logs
         v3_recovery v3_relocate v3_resize v3_restore v3_route v3_sync workloads worker_bundle worker_space starter_evolve starter_controller
     """.split()
-    other = ("bootstrap.sh", "ess-worker-hostname.sh", "sbi-v3-ha@.service",
+    other = ("v3_joint_storage.cjs", "bootstrap.sh", "ess-worker-hostname.sh", "sbi-v3-ha@.service",
              "sbi-v3-backup@.service", "sbi-starter-peer@.service", "aliyun-instance-identity.pem")
     return [HERE.parent / "install-supabase-node.sh", *(HERE / (m + ".py") for m in modules),
             *(HERE / name for name in other),

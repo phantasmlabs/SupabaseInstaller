@@ -405,6 +405,9 @@ def watch(argv):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2]==["joint"]:
+        import v3_joint
+        raise SystemExit(v3_joint.main(sys.argv[2:]))
     if sys.argv[1:2]==["recovery"]:
         import v3_recovery
         return v3_recovery.main(sys.argv[2:])
@@ -422,7 +425,7 @@ def main():
     import v3_profile
     p=argparse.ArgumentParser(description=__doc__,epilog="Use --profile /path/project.json instead of project flags. "
         "For interrupted evolution use resume or rollback with --state --authorize-cluster --kubeconfig. "
-        "Run v3 watch --help for automatic failover and v3 recovery --help for backups.",allow_abbrev=False)
+        "Run v3 watch --help for automatic failover and v3 recovery --help or v3 joint --help for backups.",allow_abbrev=False)
     p.add_argument("action",choices=("plan","install","preview","evolve"))
     p.add_argument("--single",action="store_true")
     for flag in ("kubeconfig","authorize-cluster","namespace","name","database-node","application-node","project-origin"):

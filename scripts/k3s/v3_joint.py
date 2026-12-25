@@ -1,0 +1,306 @@
+"""Offline operator command for a coordinated V3 backup or an isolated restore."""
+import argparse
+from contextlib import closing
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import sys
+import tarfile
+import tempfile
+
+from compute import require, unique
+import core_pg
+import release
+import v3_archive
+import v3_joint_assets as assets
+import v3_joint_objects as objects
+import v3_recovery as recovery
+import v3_restore
+
+FORMAT = "sbi-v3-joint-1"
+FILE = re.compile(r"credentials\.enc|manager\.enc|object-[0-9]+-[0-9]+|set-[0-9a-f]{16}/(?:catalog/checkpoint\.json|archive\.json|base\.tar\.gz|wal/[0-9A-F]{24})")
+
+
+def query(a):
+    # Only a local, independently approved read-only SQL expression. The
+    # archive never supplies SQL, even when its signature is valid.
+    refs = "'[]'::json"
+    if a.references:
+        data = assets.private(a.references).read_bytes()
+        require(hashlib.sha256(data).hexdigest()==a.references_sha256 and len(data)<=16384,
+                "unapproved business references")
+        refs = data.decode()
+        require(not any(c in refs for c in (";","\\","\0")),"expected one SQL expression")
+    else:
+        require(not a.references_sha256,"missing reference query")
+    return ("json_build_object('system',(SELECT system_identifier::text FROM pg_control_system()),"
+            "'catalog',"+objects.CATALOG+",'references',("+refs+"))")
+
+
+def files(repo,item):
+    folder = recovery.directory(repo,item["ref"])
+    require(v3_archive.verify(folder,item["meta"])==item["archive"],"archive mismatch")
+    return [folder/"archive.json",folder/"base.tar.gz",folder/"catalog/checkpoint.json",
+            *sorted((folder/"wal").iterdir())]
+
+
+def encode(a,root,doc,entries,key):
+    payload = root/"payload"
+    doc["files"] = {name:v3_archive._digest(path) for name,path in entries.items()}
+    manifest = root/"manifest.json"
+    manifest.write_bytes(assets.encoded(doc))
+    with tarfile.open(payload,"x",format=tarfile.USTAR_FORMAT) as tar:
+        for name,path in [("manifest.json",manifest),*sorted(entries.items())]:
+            require(name=="manifest.json" or FILE.fullmatch(name),"unsupported recovery input")
+            assets.private(path)
+            tar.add(path,arcname=name,recursive=False)
+    sealed = root/"sealed"
+    with sealed.open("xb") as out:
+        assets.manager(a.manager,"joint-seal",key,payload,output=out)
+        out.flush()
+        os.fsync(out.fileno())
+    pin = v3_archive._digest(sealed)
+    require(manifest.stat().st_size<=64<<20 and all(v3_archive._digest(p)==doc["files"][name]
+            for name,p in entries.items()),"archive input changed or manifest too large")
+    os.link(sealed,a.bundle)
+    sealed.unlink()
+    fd = os.open(a.bundle.parent,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return pin
+
+
+def decode(a,root,key):
+    payload = root/"payload"
+    require(v3_archive._digest(assets.private(a.bundle))==a.sha256,"bundle pin mismatch")
+    with payload.open("xb") as out:
+        assets.manager(a.manager,"joint-open",key,a.bundle,output=out)
+    require(v3_archive._digest(a.bundle)==a.sha256,"bundle changed")
+    with tarfile.open(payload,"r:") as tar:
+        first = tar.next()
+        require(first and first.name=="manifest.json" and first.isreg() and not first.issparse()
+                and first.size<=64<<20,"invalid manifest")
+        doc = json.load(tar.extractfile(first),object_pairs_hook=unique)
+        require(doc["format"]==FORMAT,"unexpected joint archive")
+        for name,digest in sorted(doc["files"].items()):
+            member = tar.next()
+            require(FILE.fullmatch(name) and member and member.name==name and member.isreg()
+                    and not member.issparse(),"unexpected archive member")
+            dest = root/name
+            dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            with dest.open("xb") as out:
+                shutil.copyfileobj(tar.extractfile(member),out,1<<20)
+            require(v3_archive._digest(dest)==digest,"archive member mismatch")
+        require(tar.next() is None,"trailing archive member")
+    payload.unlink()
+    return doc
+
+
+def capture(call,a,r,root,keys):
+    key,control,master = keys
+    statement = query(a)
+    a.phase = "source identity"
+    current = recovery.source(call,r)
+    snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
+    request = objects.store(call,r,snapshot["storage"])
+    # Refuse an active or foreign Manager before creating a physical baseline.
+    dbpath = assets.private(a.database)
+    with closing(sqlite3.connect(dbpath.as_uri()+"?mode=rw",uri=True,timeout=0)) as db:
+        assets.dbcheck(db,snapshot)
+        a.phase = "physical backup"
+        item = recovery.create(call,r,a.repo)
+        meta = item["meta"]
+        writer = current["database"]["failover"]["primary"]
+        require(item["writer"]==writer,"writer changed")
+        a.phase = "Storage catalog and references"
+        before = objects.inventory(call,current,meta,statement)
+        versions = objects.pin(request,before["catalog"]["objects"])
+        # Hold the Manager write reservation only across the common cut.
+        a.phase = "Manager snapshot"
+        db.execute("BEGIN IMMEDIATE")
+        assets.dbcheck(db,snapshot)
+        assets.manager(a.manager,"backup-control-plane",control,root/"manager.enc",db=dbpath)
+        target = core_pg.sql(call,writer,"supabase_admin",recovery.CLOCK)
+        require(before==objects.inventory(call,current,meta,statement),"Storage or references changed")
+        db.rollback()
+    a.phase = "isolated Manager verification"
+    assets.isolated(a.manager,root,snapshot,control,master)
+    a.phase = "function verification"
+    assets.materialize(root,snapshot)
+    require(snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket),"application changed during capture")
+    a.phase = "WAL boundary"
+    item = recovery.seal(call,r,a.repo,item["ref"])
+    require(recovery.utc(item["start"])<=recovery.utc(target)<=recovery.utc(item["end"]),"unsealed point")
+    a.phase = "versioned object capture"
+    blobs = objects.download(request,before["catalog"]["objects"],root,versions)
+    require(snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket)
+            and recovery.snapshot(a.state)==r and recovery.source(call,r)==current
+            and before==objects.inventory(call,current,meta,statement),"source changed during capture")
+    members = {str(p.relative_to(a.repo)):p for p in files(a.repo,item)}
+    members.update({p.name:p for p in root.glob("object-*")})
+    a.phase = "credential archive"
+    assets.seal_inputs(a.manager,root,control,item,snapshot)
+    members["credentials.enc"] = root/"credentials.enc"
+    members["manager.enc"] = root/"manager.enc"
+    doc = dict(format=FORMAT,item=item,target=target,inventory=before,objects=blobs,
+               functionVersion=snapshot["functions"]["sha256"],
+               querySHA256=hashlib.sha256(statement.encode()).hexdigest(),
+               masterProof=hmac.digest(master,assets.encoded([FORMAT,item["identity"],item["ref"]]),"sha256").hex())
+    a.phase = "bundle publication"
+    pin = encode(a,root,doc,members,key)
+    return dict(sha256=pin,ref=item["ref"],target=target,objects=len(blobs),phase="sealed")
+
+
+def verify_inputs(call,a,r,snapshot):
+    live = assets.collect(call,r,a.binding,a.tenant,a.bucket)
+    for k in ("fingerprint","storage"):
+        require(live[k]==snapshot[k],"project or tenant conflict")
+    secrets_only = lambda s:{k:v for k,v in s["inputs"].items() if k.startswith("secret/")}
+    require(secrets_only(snapshot)==secrets_only(live),"credential conflict")
+
+
+def preflight(call,a,r,root,keys):
+    key,control,master = keys
+    a.phase = "bundle authentication"
+    doc = decode(a,root,key)
+    item = doc["item"]
+    meta = item["meta"]
+    require(item["identity"]==recovery.bind(r) and meta["jwtBinding"]==1
+            and recovery.catalog(root,r,item["ref"])==item,"foreign recovery point")
+    require(hmac.compare_digest(doc["masterProof"],hmac.digest(master,
+            assets.encoded([FORMAT,item["identity"],item["ref"]]),"sha256").hex()),"wrong Manager master key")
+    require(doc["querySHA256"]==hashlib.sha256(query(a).encode()).hexdigest(),"reference query changed")
+    recovery.check(call,r)
+    a.phase = "credential and tenant verification"
+    snapshot = assets.open_inputs(a.manager,root,control,item)
+    require(snapshot["functions"]["sha256"]==doc["functionVersion"],"function version conflict")
+    doc["assets"] = snapshot
+    verify_inputs(call,a,r,snapshot)
+    a.phase = "isolated Manager verification"
+    assets.isolated(a.manager,root,snapshot,control,master)
+    a.phase = "function verification"
+    assets.materialize(root,snapshot)
+    a.phase = "WAL and object integrity"
+    expected = {str(p.relative_to(root)) for p in files(root,item)} | {"manager.enc","credentials.enc"}
+    rows = objects.validate(doc["inventory"]["catalog"],meta["system"])["objects"]
+    require(len(rows)==len(doc["objects"]),"incomplete object catalog")
+    for i,(row,obj) in enumerate(zip(rows,doc["objects"])):
+        require(all(row[k]==obj[k] for k in ("bucket","name","version","etag","bytes"))
+                and obj["storage"]["id"] and obj["storage"]["id"]!="null","object identity mismatch")
+        digest = hashlib.sha256()
+        require(len(obj["parts"])==max(1,(obj["bytes"]+objects.BLOCK-1)//objects.BLOCK),"block count mismatch")
+        for j,part in enumerate(obj["parts"]):
+            name = f"object-{i}-{j}"
+            expected.add(name)
+            require(part["file"]==name and doc["files"][name]==part["sha"]
+                    and (root/name).stat().st_size==min(objects.BLOCK,obj["bytes"]-j*objects.BLOCK),
+                    "block binding mismatch")
+            digest.update((root/name).read_bytes())
+        require(digest.hexdigest()==obj["sha"],"object digest mismatch")
+    require(expected==set(doc["files"]),"unexpected payload")
+    return doc
+
+
+def restore(call,a,r,root,keys):
+    doc = preflight(call,a,r,root,keys)
+    item = doc["item"]
+    request = objects.store(call,r,doc["assets"]["storage"])
+    a.phase = "destination isolation"
+    require(request("empty",target=a.destination)=={"empty":True},"target not empty")
+    a.phase = "isolated PITR"
+    pod,uid = recovery.restore(call,r,root,item["ref"],doc["target"],a.node,with_uid=True)
+    try:
+        a.phase = "restored application catalog"
+        require(objects.inventory(call,r,item["meta"],query(a),pod,doc["target"],a.node,doc["querySHA256"],uid)==doc["inventory"],
+                "replayed catalog or business references differ")
+        require(recovery.snapshot(a.state)==r,"ledger changed")
+        verify_inputs(call,a,r,doc["assets"])
+        a.phase = "object staging and readback"
+        versions = objects.stage(request,doc["objects"],root,a.destination)
+        recovery.check(call,r)
+        verify_inputs(call,a,r,doc["assets"])
+        require(v3_restore._pod(call,r,pod)["metadata"]["uid"]==uid and recovery.snapshot(a.state)==r,
+                "restore pod or ledger changed")
+        a.phase = "receipt publication"
+        receipt = dict(phase="isolated",pod=pod,podUID=uid,sha256=a.sha256,target=doc["target"],ref=item["ref"],
+                       bucket=a.destination,versions=versions,functions=doc["assets"]["functions"]["sha256"])
+        (root/"receipt.json").write_bytes(assets.encoded(receipt))
+        # The exclusive marker is the only signal that a private restore completed.
+        with tempfile.NamedTemporaryFile(dir=a.output) as f:
+            f.write(assets.encoded(dict(directory=root.name,**receipt)))
+            f.flush()
+            os.fsync(f.fileno())
+            os.link(f.name,a.output/"COMPLETE")
+        return receipt
+    except BaseException:
+        v3_restore.cleanup(call,r,pod,expected_uid=uid)
+        raise
+
+
+def execute(call,a):
+    keys = assets.keys([a.key,a.control_key,a.master_key])
+    require(a.manager.is_absolute() and a.manager.is_file(),"use trusted Manager binary")
+    require(a.state.resolve()==a.state and a.bundle.resolve()==a.bundle,"unsafe paths")
+    r = recovery.snapshot(a.state)
+    require(r["identity"]["cluster"]==a.authorize_cluster,"wrong cluster")
+    if a.action=="pack":
+        require(a.writers_drained and not os.path.lexists(a.bundle),"quiesce writers and choose a new bundle")
+        parent = a.bundle.parent
+        require(parent.resolve()==parent and a.repo.resolve()==a.repo and a.repo!=a.state
+                and a.state not in a.repo.parents and a.repo not in a.state.parents
+                and a.state not in a.bundle.parents and a.repo not in a.bundle.parents,"unsafe paths")
+        v3_archive._private(parent,True)
+        with recovery.lock(a.repo),tempfile.TemporaryDirectory(dir=parent) as tmp:
+            return capture(call,a,r,Path(tmp),keys)
+    require(a.action=="restore" and a.sha256 and a.node and a.destination and a.output.resolve()==a.output,
+            "isolated restore parameters required")
+    require(a.output!=a.state and a.state not in a.output.parents
+            and re.fullmatch("sbi-restore-[0-9a-f]{16,40}",a.destination)
+            and a.destination!=a.bucket,"invalid destination")
+    v3_archive._private(a.output.parent,True)
+    a.output.mkdir(mode=0o700)
+    root = Path(tempfile.mkdtemp(dir=a.output))
+    try:
+        return restore(call,a,r,root,keys)
+    except BaseException:
+        shutil.rmtree(root)
+        raise
+
+
+def main(argv):
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    commands = parser.add_subparsers(dest="action",required=True)
+    for action in ("pack","restore"):
+        p = commands.add_parser(action,allow_abbrev=False)
+        paths = ["state","manager","binding","key","master-key","control-key","bundle"]
+        if action=="pack":
+            paths.extend(["repo","database"])
+            p.add_argument("--writers-drained",action="store_true",required=True)
+        else:
+            paths.append("output")
+            for name in ("sha256","node","destination"):
+                p.add_argument("--"+name,required=True)
+        for name in paths:
+            p.add_argument("--"+name,required=True,type=Path)
+        for name in ("authorize-cluster","kubeconfig","tenant","bucket"):
+            p.add_argument("--"+name,required=True)
+        p.add_argument("--references",type=Path)
+        p.add_argument("--references-sha256")
+    a = parser.parse_args(argv)
+    try:
+        record = recovery.snapshot(a.state)
+        call = release.kubectl(a.kubeconfig,record["namespace"])
+        print(json.dumps(execute(call,a)))
+    except Exception as exc:
+        # Kubernetes, SQL and SDK diagnostics can contain credentials and object keys.
+        print("Joint recovery stopped at "+getattr(a,"phase","input validation")+" ("+type(exc).__name__+"). Keep targets isolated.",file=sys.stderr)
+        return 1
+    return 0

@@ -28,7 +28,7 @@ class Adoption(unittest.TestCase):
                     shutil.copyfile(source, Path(root)/source.name)
             subprocess.run([sys.executable, "-IB", "-c",
                             "import sys;sys.path.insert(0,sys.argv[1]);"
-                            "import compute,compute_control,ess_budget,project_ess_cloud", root],
+                            "import compute,compute_control,ess_budget,project_ess_cloud,v3_joint,v3_dispatcher,v3_function_logs", root],
                            cwd=root, check=True, timeout=15)
 
     def test_probe_contains_checks(self):

@@ -51,6 +51,8 @@ class PITR(TestCase):
         restore.cleanup(spy,self.r,"shop-pitr-check")
         delete,=[x for x in spy.call_args_list if x.args[0]=="delete"]
         self.assertEqual(json.loads(delete.kwargs["body"])["preconditions"]["uid"],"unique")
+        with self.assertRaisesRegex(ValueError,"replaced"):
+            restore.cleanup(spy,self.r,"shop-pitr-check",expected_uid="old")
         self.obj["metadata"]["annotations"][elastic_pg.OWNER]="foreign"
         for name in ("shop-pitr-check","shop-pg","other-pitr-check"):
             with self.assertRaises(ValueError):

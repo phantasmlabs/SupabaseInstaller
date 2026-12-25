@@ -232,6 +232,8 @@ target=(--profile /etc/sbi/shop-elastic.json)
 
 ## P5 · 备份、时间点恢复与故障演练
 
+需要把 Storage 对象、用户函数、Manager 及凭据与数据库恢复点关联时，请按[联合备份与隔离恢复](v3-joint-recovery.md)操作。
+
 ### 适用范围
 
 支持本版 V3 single、同步 HA 和弹性 HA，包括完成演进的项目。沿用 PostgreSQL 17、16 MiB WAL 段及现有项目密钥。旧 Compose、起步版、P0 独立部署仍使用各自原流程。恢复命令创建临时、只读、无 TCP 数据库监听的独立 Pod。没有改写生产数据目录、提升恢复库或更改原 Service 的操作。

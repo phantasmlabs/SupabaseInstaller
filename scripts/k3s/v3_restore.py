@@ -74,10 +74,11 @@ def _pod(call,record,pod):
     return obj
 
 
-def cleanup(call,record,pod):
+def cleanup(call,record,pod,*,expected_uid=None):
     _cluster(call,record)
     obj=_pod(call,record,pod)
     if obj:
+        require(expected_uid is None or expected_uid==obj["metadata"]["uid"],"restore pod replaced")
         options=dict(apiVersion="v1",kind="DeleteOptions",preconditions=dict(uid=obj["metadata"]["uid"]))
         call("delete","--raw","/api/v1/namespaces/"+record["namespace"]+"/pods/"+pod,
              "-f","-",body=json.dumps(options).encode())
@@ -108,7 +109,7 @@ def _manifest(record,meta,target,node,ref):
                 labels={"sbi-pitr":owner}),spec=spec)
 
 
-def restore(call,record,repo,meta,target,node,ref):
+def restore(call,record,repo,meta,target,node,ref,*,with_uid=False):
     import v3_archive,v3_recovery
     manifest=_manifest(record,meta,target,node,ref)
     _cluster(call,record)
@@ -164,4 +165,4 @@ def restore(call,record,repo,meta,target,node,ref):
                "-d","postgres","-v","ON_ERROR_STOP=1",body=proof.encode(),timeout=10)
     require(match.strip()==b"t","restored database signing identity mismatch")
     guard()
-    return pod
+    return (pod,uid) if with_uid else pod
