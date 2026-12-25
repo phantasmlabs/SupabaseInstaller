@@ -5,6 +5,8 @@ import time
 
 import aliyun_auto as auto
 from aliyun_console import read
+import capacity
+import core_pg
 import cluster_join
 from ecs import require
 import topology
@@ -153,18 +155,20 @@ def _roll_pool(call, change):
         raise
 
 
-def _bound(args, call, nodes, policy, changes=None):
+def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
     controllers = topology._items(call, "horizontalpodautoscalers.autoscaling")
     result = {}
     for role in ROLES:
         name = args.project + "-" + role
         obj = json.loads(call("get", "deployment/"+name, "-o", "json"))
         meta, spec = obj["metadata"], obj["spec"]
+        if workloads_by_role is not None:
+            workloads_by_role[role] = (obj, None)
         annotations = meta.get("annotations", {})
         require(meta["name"] == name and meta["namespace"] == args.namespace
                 and meta["uid"] and not meta.get("deletionTimestamp")
                 and annotations.get(cluster_join.OWNER) == args.operation
-                and topology.AUTOSCALE not in annotations, "Application is not managed by this project")
+                and not meta.get("ownerReferences") and topology.AUTOSCALE not in annotations, "Application is not managed by this project")
         if policy["enabled"]:
             pod = spec["template"]["spec"]
             require(spec["replicas"] > 0 and not spec.get("paused")
@@ -193,6 +197,10 @@ def _bound(args, call, nodes, policy, changes=None):
                     and not m.get("deletionTimestamp") and current["spec"]["scaleTargetRef"] == desired["spec"]["scaleTargetRef"]
                     and desired["metadata"]["annotations"].items() <= m.get("annotations", {}).items(),
                     "Refusing to change an unrelated autoscaler")
+            require(capacity.PRESSURE not in m["annotations"] and
+                    len(current["spec"]["metrics"]) == 1 and
+                    current["spec"]["metrics"][0].get("resource", {}).get("name") == "cpu",
+                    "Autoscaler under pressure control or conflicting metric")
             if FLOOR in m["annotations"] and current["spec"]["minReplicas"] == policy["minReplicas"]:
                 desired["metadata"]["annotations"][FLOOR] = m["annotations"][FLOOR]
         # HPA writes replica counts and status continuously. Pin the template and
@@ -238,7 +246,45 @@ def _write(call, desired, current, enable, dry):
     return meta["uid"]
 
 
-def guard(args, call, nodes, identity, req):
+def check_database(call, writer):
+    raw = core_pg.sql(call, writer, "supabase_admin", """
+        SELECT json_build_array(current_setting('max_connections')::int,
+          current_setting('superuser_reserved_connections')::int +
+            coalesce(current_setting('reserved_connections',true)::int,0),
+          (SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'
+            AND usename NOT IN ('authenticator','supabase_auth_admin','supabase_storage_admin')),
+          (SELECT count(*) FROM pg_stat_replication))
+        WHERE NOT pg_is_in_recovery() AND NOT current_setting('transaction_read_only')::bool
+          AND NOT EXISTS (SELECT FROM pg_settings WHERE pending_restart AND name IN
+            ('max_connections','reserved_connections','superuser_reserved_connections'))
+    """)
+    require(raw, "Writer unavailable or database settings pending restart")
+    return v3_pool.backend_budget(*json.loads(raw))
+
+
+def stable_writer(args,call,root):
+    import project_health
+    import v3_recovery
+    evolution = root.get("evolution",{})
+    require(root["installed"] and not root.get("migration")
+            and root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted")
+            and evolution.get("phase") in (None,"cancelled","complete"),
+            "Scaling frozen during migration or upgrade")
+    live = evolution["ha"] if evolution.get("phase")=="complete" else root
+    require(not live.get("migration") and live["installed"]
+            and v3_recovery.bind(root)==v3_recovery.bind(live)
+            and (live["name"],live["namespace"],live["operation"],live["identity"]["cluster"],
+                 live["identity"]["namespaceUID"]) ==
+                (args.project,args.namespace,args.operation,args.cluster,args.namespace_uid),
+            "Scaling journal conflict")
+    if root.get("pairedController"):
+        status = {}
+        project_health.controller(call,root,live,status)
+        require(status["controller"]=="recorded","Controller transition")
+    return v3_recovery.source(call,live)["database"]["failover"]["primary"]
+
+
+def guard(args, call, nodes, identity, req, *, writer=None):
     """Only project_node_guard invokes this with the verified local K3s binding."""
     deploy = req["action"] == "scalingDeploy"
     require((deploy or req["action"] == "scalingCheck") and
@@ -247,17 +293,15 @@ def guard(args, call, nodes, identity, req):
     policy = req["policy"]
     validate(policy)
     changes = []
-    objects = _bound(args, call, nodes, policy, changes)
-    proof = auto.digest([identity, policy, [
+    apps = {}
+    objects = _bound(args, call, nodes, policy, changes, apps)
+    proof = auto.digest([identity, writer, policy, [
         [desired, template, current and [current["metadata"]["uid"],current["metadata"]["annotations"].get(FLOOR),current["spec"]]]
         for desired, current, template in objects.values()]])
     require(not deploy or proof == req["proof"], "Workload changed since preview")
     if policy["enabled"]:
-        # Never enable a controller on a cluster with no resource metrics API.
-        metrics = json.loads(call("get","--raw","/apis/metrics.k8s.io/v1beta1/namespaces/"+args.namespace+"/pods"))
-        require(all(any(c["name"] == role and c.get("usage",{}).get("cpu")
-                        for pod in metrics["items"] if pod["metadata"]["name"].startswith(args.project+"-"+role+"-")
-                        for c in pod["containers"]) for role in ROLES), "Missing project CPU samples")
+        capacity._project_cpu(call,args.namespace,args.project,apps,None,preflight=True)
+        check_database(call,writer or args.project+"-pg")
     for desired, current, _ in objects.values():
         _write(call, desired, current, policy["enabled"], True)
     for obj, index, target in changes:

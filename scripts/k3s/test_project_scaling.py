@@ -24,6 +24,9 @@ class ScalingTest(unittest.TestCase):
         self.nodes = [dict(name="anchor",uid="uid",ip="10.0.0.1",ready=True)]
         self.deployments = {}
         self.metrics = []
+        sql = patch.object(scaling.core_pg, "sql", return_value="[100,3,7,2]")
+        self.sql = sql.start()
+        self.addCleanup(sql.stop)
         for role in scaling.ROLES:
             name = "shop-"+role
             container = dict(name=role, resources=dict(requests={"cpu":"100m"}))
@@ -34,6 +37,9 @@ class ScalingTest(unittest.TestCase):
             self.deployments[name] = dict(metadata=meta,spec=dict(replicas=1,strategy=dict(rollingUpdate=dict(maxSurge=1)),template=dict(spec=pod)))
             self.metrics.append(dict(metadata=dict(name=name+"-123"),containers=[dict(name=role,usage={"cpu":"2m"})]))
         self.hpas = {}
+        from datetime import datetime,timezone
+        for row in self.metrics:
+            row["timestamp"]=datetime.now(timezone.utc).isoformat()
         self.operations = []
         mock = patch.object(scaling.cluster_join, "_guard", self.guard)
         mock.start()
@@ -46,6 +52,20 @@ class ScalingTest(unittest.TestCase):
         if action=="get":
             if ref=="horizontalpodautoscalers.autoscaling":
                 return json.dumps(dict(items=list(self.hpas.values())))
+            if ref in ("pods","replicasets"):
+                items=[]
+                for name,dep in self.deployments.items():
+                    uid=dep["metadata"]["uid"]
+                    role=name[5:]
+                    rs=ref=="replicasets"
+                    owner=dict(controller=True,apiVersion="apps/v1",kind="Deployment" if rs else "ReplicaSet",
+                               uid=uid if rs else "rs-"+uid)
+                    for i in range(1 if rs else dep["spec"]["replicas"]):
+                        meta=dict(name=name+"-"+str(123+i),uid="rs-"+uid,ownerReferences=[owner],
+                                  labels={scaling.topology.COMPONENT:role},creationTimestamp="2020-01-01T00:00:00Z")
+                        items.append(dict(metadata=meta,spec=dep["spec"]["template"]["spec"],
+                                          status=dict(phase="Running",conditions=[dict(type="Ready",status="True")])))
+                return json.dumps(dict(items=items))
             if ref=="--raw":
                 self.assertIn("metrics.k8s.io",args[0])
                 return json.dumps(dict(items=self.metrics))
@@ -96,7 +116,7 @@ class ScalingTest(unittest.TestCase):
         for peak in range(1, 9):
             for size in range(257):
                 env[0]["value"] = str(size)
-                remaining = 256 - 16 - (peak + 1) * (size + 1)
+                remaining = 256 - 33 - (peak + 1) * (size + 1)
                 self.assertEqual(scaling.v3_pool.fits_rest_budget(spec, peak),
                                  size > 0 and remaining >= 1, (peak, size))
 
@@ -176,6 +196,23 @@ class ScalingTest(unittest.TestCase):
         for hpa in self.hpas.values():
             self.assertNotIn(scaling.FLOOR,hpa["metadata"]["annotations"])
 
+    def test_transition_blocks_before_database_access(self):
+        for extra in (dict(migration=True),dict(evolution=dict(phase="joining")),
+                      dict(runtimeRelease=dict(phase="applying"))):
+            with self.assertRaisesRegex(ValueError,"frozen"):
+                scaling.stable_writer(self.args,self.call,dict(installed=True,**extra))
+        self.sql.assert_not_called()
+
+    def test_stale_or_over_budget(self):
+        plan=self.plan()
+        self.sql.return_value="[70,3,3,2]"
+        with self.assertRaisesRegex(ValueError,"direct limit"):
+            self.apply(plan)
+        self.metrics[0]["timestamp"]="2020-01-02T00:00:00Z"
+        with self.assertRaisesRegex(ValueError,"stale"):
+            self.plan()
+        self.assertFalse(self.operations)
+
     def test_no_metrics_or_other_hpa(self):
         self.metrics.pop()
         with self.assertRaises(ValueError):
@@ -189,6 +226,7 @@ class ScalingTest(unittest.TestCase):
         self.apply(self.plan())
         change=self.plan(maxReplicas=4)
         self.deployments["shop-functions"]["spec"]["replicas"]=2
+        self.metrics.append(dict(self.metrics[-1],metadata=dict(name="shop-functions-124")))
         self.hpas["shop-rest"]["status"]={"desiredReplicas":2}
         self.apply(change)
         self.assertEqual(self.hpas["shop-rest"]["spec"]["maxReplicas"],4)

@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -50,6 +50,8 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         def launch(node,images):
             voter = starter and node not in extra
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
+            if cpu_metrics:
+                opts[1]=opts[1].replace("metrics-server,","")
             if isolation:
                 opts=["server","--disable=traefik,servicelb,metrics-server,local-storage","--secrets-encryption"]
             script='ip route add default via "$1"; shift; '
@@ -122,6 +124,8 @@ done
         def registered():
             return lab.docker("exec",server,"test","-s","/var/lib/rancher/k3s/server/agent-token")==""
         def save_images(role,*images):
+            if cpu_metrics:
+                images=(*images,cpu_metrics)
             archive=root/role
             lab.docker("save","-o",str(archive),"rancher/mirrored-pause:3.6",*images,timeout=300)
             return archive
@@ -146,6 +150,9 @@ done
         if not install_single:
             call("create","namespace","lab")
         call("wait",*("node/"+n for n in ([db] if evolving else [db,app,*peers,*extra])),"--for=condition=Ready","--timeout=60s")
+        if cpu_metrics:
+            lab.wait(lambda:bool(call("get","-n","kube-system","deployment/metrics-server","--ignore-not-found","-o","name")))
+            call("set","image","-n","kube-system","deployment/metrics-server","metrics-server="+cpu_metrics)
         uid=json.loads(call("get","namespace/kube-system","-o","json"))["metadata"]["uid"]
         args=argparse.Namespace(name="shop",namespace="lab",authorize_cluster=uid,database_node=db,application_node=app,
             s3_files=certs/"inputs",init_supabase=True,functions_dir=functions_dir,project_origin="https://app.example.test",
@@ -155,7 +162,7 @@ done
             args.restore_node=extra[-1]
         if readers:
             args.reader_node=extra[:readers]
-            args.read_policy=dict(upRps=3,downRps=1,upSamples=2,downSamples=3,cooldown=2,maxLagBytes=65536)
+            args.read_policy=dict(eventualTables=['catalog_items'],upRps=3,downRps=1,upSamples=2,downSamples=3,cooldown=2,maxLagBytes=65536)
         if install_single:
             assert evolving
             install_single(call,args,db,certs/"journal")

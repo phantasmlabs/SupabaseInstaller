@@ -180,10 +180,10 @@ class CapacityTest(unittest.TestCase):
 
     def test_only_live_capacity_failures_count(self):
         self.pending("1 Insufficient memory")
-        for message in ("1 Insufficient memory", "3 Too many pods", "2 Insufficient cpu, 1 untolerated taint"):
+        for message in ("1 Insufficient memory", "3 Too many pods"):
             self.pods[-1]["status"]["conditions"][0]["message"] = message
             self.assertEqual(self.read()["signal"], "up")
-        for message in ("2 nodes were unschedulable", "1 node(s) did not match affinity",
+        for message in ("2 Insufficient cpu, 1 untolerated taint", "2 nodes were unschedulable", "1 node(s) did not match affinity",
                         "preemption: 1 Insufficient cpu"):
             self.pods[-1]["status"]["conditions"][0]["message"] = message
             self.assertEqual(self.read()["signal"], "hold")

@@ -3,6 +3,7 @@ import base64
 import ipaddress
 import json
 import math
+import re
 import secrets
 import time
 from urllib.parse import urlsplit
@@ -18,12 +19,20 @@ import v3_pool
 def policy(overrides=None):
     settings=dict(upRps=100,downRps=20,upSamples=2,downSamples=5,cooldown=60,maxLagBytes=1048576)
     if overrides is not None:
-        require(isinstance(overrides,dict) and overrides.keys()<=settings.keys(),"invalid read policy")
-        settings.update(overrides)
+        require(isinstance(overrides,dict) and overrides.keys()<=settings.keys()|{"eventualTables"},"invalid read policy")
+        settings.update({k:v for k,v in overrides.items() if k!="eventualTables"})
     require(all(type(x) is int and 0<=x<=2**40 for x in settings.values())
             and settings["upRps"]>settings["downRps"]
             and min(settings["upSamples"],settings["downSamples"])>=2
             and settings["cooldown"]>0,"unsafe read policy")
+    if overrides is not None and "eventualTables" in overrides:
+        tables=overrides["eventualTables"]
+        require(type(tables) is list and len(tables)<=64 and all(
+            type(t) is str and re.fullmatch("[a-z][a-z0-9_]{0,62}",t)
+            and not set(t.split("_")) & {"auth","users","orders","order","balances","balance","wallet","wallets",
+                                         "rpc","assets","payments","sessions","tokens","pg","sbi"}
+            for t in tables) and len(set(tables))==len(tables),"unsafe eventual read tables")
+        settings["eventualTables"]=sorted(tables)
     return settings
 
 
@@ -201,7 +210,8 @@ def tick(call,record,journal):
     hba(layout)
     failover=record["database"]["failover"]
     generation=failover["generation"]
-    stable=failover["phase"]=="watch" and not record.get("migration")
+    stable=(failover["phase"]=="watch" and not failover.get("failures") and not failover.get("suspected")
+            and not record.get("migration") and bool(settings.get("eventualTables")))
     name=record["name"]
     owner=record["operation"]
     state=journal.read() or dict(operation=owner,members=[],slots={},high=0,low=0)
@@ -212,7 +222,8 @@ def tick(call,record,journal):
             all(slots.get(m["name"])==m["node"] for m in members),"invalid reader slots")
     svc=json.loads(call("get","service/"+name+"-pg","-o","json"))
     require(svc["metadata"]["uid"]==failover["serviceUID"] and
-            svc["metadata"]["annotations"][elastic_host.OWNER]==owner,"writer service replaced")
+            not svc["metadata"].get("deletionTimestamp") and failover["selector"] and
+            svc["spec"]["selector"]==failover["selector"] and svc["metadata"]["annotations"][elastic_host.OWNER]==owner,"writer service replaced")
     address=svc["spec"]["clusterIP"]
     available={n["name"]:n for n in compute.nodes.discover(call)} if stable else {}
     def pinned(node):
@@ -237,9 +248,13 @@ def tick(call,record,journal):
             m["phase"]="active"
     direction=demand(state,observed,settings,now)
     if not stable:
+        state.pop("sample",None)
         state.update(high=0,low=0)
         journal.write(state)
         return state
+    if any(m["phase"]=="active" and m["name"] not in state["healthy"] for m in members):
+        direction=0
+        state.update(high=0,low=0)
     if direction>0:
         for ref,node in slots.items():
             if (not any(m["name"]==ref for m in members) and pinned(node)

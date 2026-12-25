@@ -491,6 +491,8 @@ class Pool:
                 self.place(w)
         elif action == "draining":
             if self.project_hpa and not op.get("evacuated"):
+                if not nodes.can_withdraw(*base, *pin(w)):
+                    return action
                 self.place(w, remove=True)
                 op["evacuated"] = True
                 self.save()

@@ -16,6 +16,7 @@
     "read-b"
   ],
   "readPolicy": {
+    "eventualTables": [],
     "upRps": 100,
     "downRps": 20,
     "upSamples": 2,

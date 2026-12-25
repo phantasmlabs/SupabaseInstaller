@@ -18,6 +18,7 @@ from compute import require
 PROXY = r"""
 const http=require('node:http'), net=require('node:net')
 const epoch=require('node:crypto').randomUUID()
+const allowed=new Set(JSON.parse(process.env.EVENTUAL_TABLES||'[]'))
 const writer={name:'primary',ip:process.env.PRIMARY}
 let pool=[], until=0, cursor=0, requests=0
 const pending=new Map()
@@ -43,8 +44,13 @@ http.createServer((req,res)=>{
     return res.writeHead(405).end()
   }
   expire()
-  requests++
-  const peer=pool.length ? pool[cursor++ % pool.length] : writer
+  // Never let profile changes, embeds or method overrides bypass the table policy.
+  const [path,query]=req.url.split('?')
+  const eventual=allowed.has(path.slice(1)) && !req.headers['accept-profile'] &&
+    !req.headers['content-profile'] && !req.headers['x-http-method-override'] &&
+    !/[()!%]/.test(query||'') && req.url.split('?').length<=2
+  if(eventual)requests++
+  const peer=eventual && pool.length ? pool[cursor++ % pool.length] : writer
   const out=http.request({host:peer.ip,port:3000,path:req.url,method:req.method,headers:headers(req.headers),
                           agent:peer.agent || false,signal:AbortSignal.timeout(15000)},up=>{
     up.on('error',()=>res.destroy())
@@ -127,6 +133,10 @@ def install(call, record):
                              readOnlyRootFilesystem=True,capabilities={"drop":["ALL"]}),
         resources=dict(requests=dict(cpu="50m",memory="48Mi"),limits=dict(memory="192Mi")),
         readinessProbe=dict(tcpSocket=dict(port=3000),periodSeconds=2))
+    import v3_reads
+    tables=v3_reads.policy(record["identity"].get("readPolicy")).get("eventualTables",[])
+    if tables:
+        container["env"].extend(workloads._env(EVENTUAL_TABLES=json.dumps(tables)))
     spec=dict(nodeName=record["identity"]["app"]["name"],containers=[container],
               automountServiceAccountToken=False,enableServiceLinks=False)
     elastic_host.create(call,"Deployment",ref,owner,spec=dict(replicas=1,strategy=dict(type="Recreate"),
@@ -147,6 +157,22 @@ def eligible(row, writer, name, ip, budget):
 def sample(call,record,readers,max_lag_bytes=1048576):
     start=time.monotonic()
     state=record["database"]["failover"]
+    import v3_reads
+    tables=v3_reads.policy(record["identity"].get("readPolicy")).get("eventualTables",[])
+    ref="deployment/"+record["name"]+"-read"
+    dep=json.loads(call("get",ref,"-o","json",timeout=4))
+    meta=dep["metadata"]
+    require(meta["name"]==record["name"]+"-read" and meta["namespace"]==record["namespace"]
+            and meta["annotations"][elastic_host.OWNER]==record["operation"]
+            and not meta.get("deletionTimestamp") and dep["spec"]["replicas"]==1,
+            "read proxy ownership conflict")
+    route,=dep["spec"]["template"]["spec"]["containers"]
+    if readers:
+        require(tables and route["command"]==["node","-e",PROXY]
+                and [item.get("value") for item in route["env"] if item["name"]=="EVENTUAL_TABLES"]==[json.dumps(tables)]
+                and dep["status"]["observedGeneration"]==meta["generation"]
+                and all(dep["status"].get(k)==1 for k in ("replicas","readyReplicas","updatedReplicas")),
+                "read proxy policy changed or rollout incomplete")
     def bounded(*args,body):
         return call(*args,body=body,timeout=4)
     def inspect(name):
@@ -166,7 +192,8 @@ def sample(call,record,readers,max_lag_bytes=1048576):
         except (KeyError,ValueError,TypeError,RuntimeError,OSError):
             return None
     routes=[]
-    if readers and state["phase"]=="watch":
+    stable=state["phase"]=="watch" and not state.get("failures") and not state.get("suspected") and not record.get("migration")
+    if readers and stable:
         try:
             writer=json.loads(core_pg.sql(bounded,state["primary"],"supabase_admin",PRIMARY))
             require(writer["system"]==record["database"]["replication"]["identity"]["system"],"wrong writer")
@@ -178,6 +205,6 @@ def sample(call,record,readers,max_lag_bytes=1048576):
     if ttl<=0:
         routes=[]
         ttl=1
-    payload=dict(routes=routes,retain=list(readers),ttl=ttl,failover=state["phase"]!="watch")
+    payload=dict(routes=routes,retain=list(readers),ttl=ttl,failover=not stable)
     return json.loads(call("exec","-i","deployment/"+record["name"]+"-read","-c","route","--","node","-e",PUBLISH,
                            body=json.dumps(payload).encode(),timeout=25))

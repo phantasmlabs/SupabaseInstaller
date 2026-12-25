@@ -69,7 +69,13 @@ def handle(args, req):
     if req == {"action":"placementMinimum"}:
         return project_balance.minimum(args)
     if req.get("action") in ("scalingCheck","scalingDeploy"):
-        return project_scaling.guard(args,call,nodes,identity,req)
+        import checkpoint
+        import project_starter
+        path = project_starter._state(args)
+        with checkpoint.runtime_reader(path):
+            root = checkpoint.snapshot(path)
+            writer = project_scaling.stable_writer(args,call,root)
+            return project_scaling.guard(args,call,nodes,identity,req,writer=writer)
     if req.get('action') in ('starterJoin','starterPreview'):
         try:
             return join.starter_request(args,req,nodes)

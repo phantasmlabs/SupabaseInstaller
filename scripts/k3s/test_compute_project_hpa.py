@@ -42,6 +42,9 @@ class ManagerCapacity(unittest.TestCase):
                     status=dict(phase="Running",conditions=[dict(type="Ready",status="True")])))
                 self.pages["--raw"]["items"].append(dict(metadata=dict(name=name),timestamp=self.now.isoformat(),
                     containers=[dict(name=role,usage=dict(cpu="90m" if role=="rest" else "2m"))]))
+        pressure = patch.object(capacity,"_pressure",return_value=(80,40,False))
+        self.pressure = pressure.start()
+        self.addCleanup(pressure.stop)
         self.api = Mock(side_effect=self.get)
         self.cfg = dict(anchor=self.anchor, cluster="lab", minNodes=1,maxNodes=2,workers=[],proactive=True,
                         ess={"group":"test"}, join={})
@@ -93,6 +96,12 @@ class ManagerCapacity(unittest.TestCase):
         self.pool.data["workers"]=[self.worker]
         self.assertEqual(self.pool.demand()["signal"], "hold")
 
+    def test_spare_node_capacity_blocks_purchase(self):
+        self.pressure.return_value=(40,50,False)
+        self.assertEqual(self.pool.demand()["signal"],"hold")
+        self.pressure.side_effect=ValueError("stale node metrics")
+        self.assertEqual(self.pool.demand()["signal"],"hold")
+
     def test_both_idle_for_down_and_no_room_for_up(self):
         self.pages["pods"]["items"].pop(2)
         dep,hpa = self.pair["rest"]
@@ -106,10 +115,11 @@ class ManagerCapacity(unittest.TestCase):
             sample["containers"][0]["usage"]["cpu"]="1m"
         self.assertEqual(self.pool.demand()["signal"], "down")
 
+    @patch.object(compute.nodes,"can_withdraw",return_value=True)
     @patch.object(compute.nodes,"drain",return_value=False)
     @patch.object(project_balance,"ess_change")
     @patch.object(compute.nodes,"verify")
-    def test_restart_pins_worker_before_placement_and_evacuates_before_drain(self,verify,place,drain):
+    def test_restart_pins_worker_before_placement_and_evacuates_before_drain(self,verify,place,drain,withdraw):
         pool = self.pool
         pool.cloud.inspect.return_value=dict(status="Running",ip=self.worker["ip"])
         pool.start("joining",self.worker,1)
@@ -451,9 +461,11 @@ class WriterMetrics(unittest.TestCase):
         response = client.return_value.getresponse.return_value
         response.status = 200
         ok = b"sbi_pool_up 1\nsbi_pg_up 1\nsbi_pool_waiting 0\nsbi_pool_transactions_total 60\nsbi_pool_wait_seconds_total 0.05\n"
+        ok += (b"sbi_pg_max_connections 100\nsbi_pg_reserved_connections 3\nsbi_pg_connections 16\nsbi_pg_streaming_replicas 2\n"
+               b"sbi_pool_backends 8\nsbi_pool_backend_limit 32\nsbi_pool_clients 15\n")
         response.read.return_value = ok
         self.assertEqual(read(),dict(uid="pod",waiting=0,transactions=60,seconds=.05))
-        for raw in (ok+ok,ok.replace(b"0.05",b"nan"),ok.replace(b"0.05",b"1e400"),ok.replace(b"up 1",b"up 0"),b""):
+        for raw in (ok.replace(b"connections 100",b"connections 70"),ok+ok,ok.replace(b"0.05",b"nan"),ok.replace(b"0.05",b"1e400"),ok.replace(b"up 1",b"up 0"),b""):
             response.read.return_value = raw
             with self.assertRaises(ValueError):
                 read()

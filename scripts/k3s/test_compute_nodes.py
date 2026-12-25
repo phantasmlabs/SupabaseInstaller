@@ -45,6 +45,8 @@ class WorkerTest(unittest.TestCase):
         return pod
 
     def call(self, verb, arg, *args, body=None):
+        if verb == "exec":
+            return b" sl local_address\n 0: 00000000:0BB8 remote 0A\n sl local_address\n" + getattr(self,"extra",b"")
         if verb == "get":
             if arg in self.deps:
                 return json.dumps(self.deps[arg])
@@ -80,6 +82,16 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(args[0], "/api/v1/nodes/worker-a")
         self.assertEqual(data, dict(apiVersion="v1", kind="DeleteOptions", preconditions=expected))
         self.nodes.clear()
+
+    def test_active_socket_or_unknown_blocks_withdrawal(self):
+        self.add_pod()
+        self.extra=b"1: 00000000:0BB8 remote 01\n"
+        self.assertFalse(worker.can_withdraw(*self.args))
+        self.assertFalse(worker.drain(*self.args))
+        self.extra=b"invalid\n"
+        with self.assertRaises(ValueError):
+            worker.can_withdraw(*self.args)
+        self.assertFalse(self.mutations)
 
     def test_dedicated_worker_park_resume(self):
         self.assertTrue(worker.verify(self.call, *self.args[3:])["schedulable"])

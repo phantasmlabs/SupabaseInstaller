@@ -27,7 +27,11 @@ def _shortage(pod):
         if (condition["type"] == "PodScheduled" and condition["status"] == "False"
                 and condition.get("reason") == "Unschedulable"):
             message = condition.get("message", "").split("preemption:", 1)[0]
-            return bool(re.search(r"\b(Insufficient (cpu|memory)|Too many pods)\b", message))
+            reasons = message.split("are available:")[-1].strip().rstrip(".").split(",")
+            shortage = r"(?:[0-9]+ )?(?:Insufficient (?:cpu|memory)|Too many pods)"
+            return (any(re.fullmatch(shortage, s.strip()) for s in reasons)
+                    and all(re.fullmatch(shortage + r"|[0-9]+ node\(s\) were unschedulable", s.strip())
+                            for s in reasons))
     return False
 
 
@@ -66,9 +70,15 @@ def _quantity(text, resource):
     return value
 
 
-def _pressure(call):
+def _pressure(call, seats=None):
     """Aggregate only schedulable workers. A missing sample cannot mean idle."""
-    nodes = {n["name"]: obj for n, obj in compute_nodes._inventory(call) if n["schedulable"]}
+    nodes = {n["name"]: obj for n, obj in compute_nodes._inventory(call)
+             if n["schedulable"] or (seats is not None and n["ready"] and not n["cordoned"])}
+    if seats is not None:
+        nodes = {s["name"]: nodes[s["name"]] for s in seats
+                 if nodes[s["name"]]["metadata"]["uid"] == s["uid"]}
+        if len(nodes) != len(seats):
+            raise ValueError("application node changed")
     page = json.loads(call("get", "--raw", "/apis/metrics.k8s.io/v1beta1/nodes"))
     if not nodes or page.get("metadata", {}).get("continue"):
         raise ValueError("missing nodes or truncated metrics")
@@ -210,7 +220,7 @@ def decide(observation, previous, now, up_windows=3, down_windows=12, cooldown=3
     return (signal if count >= limit else "hold"), state
 
 
-def _project_cpu(call, namespace, name, pair, seats):
+def _project_cpu(call, namespace, name, pair, seats, *, preflight=False):
     """Require both an active HPA and fresh usage for the exact running replicas."""
     selector = f"{topology.INSTANCE}={name},{topology.MANAGER}=supabase-manager"
     replicas = topology._items(call, "replicasets", "-l", selector)
@@ -225,30 +235,34 @@ def _project_cpu(call, namespace, name, pair, seats):
     result = {}
     for role in compute_nodes.ROLES:
         dep, hpa = pair[role]
-        spec, status = hpa["spec"], hpa["status"]
         count = dep["spec"]["replicas"]
-        conditions = {c["type"]: c["status"] for c in status["conditions"]}
-        configured, = spec["metrics"]
-        observed, = status["currentMetrics"]
-        target = configured["resource"]["target"]["averageUtilization"]
-        reported = observed["resource"]["current"]["averageUtilization"]
-        if not (all(conditions.get(k) == "True" for k in ("AbleToScale", "ScalingActive"))
-                and status["currentReplicas"] == status["desiredReplicas"] == count
-                and len(seats) <= spec.get("minReplicas", 1) <= count <= spec["maxReplicas"] <= 8
-                and configured["type"] == observed["type"] == "Resource"
-                and configured["resource"]["name"] == observed["resource"]["name"] == "cpu"
-                and configured["resource"]["target"]["type"] == "Utilization"
-                and type(target) is int and 30 <= target <= 90 and type(reported) is int and reported >= 0):
-            raise ValueError("application HPA inactive or changing")
-        owners = {r["metadata"]["uid"] for r in replicas if _owner(r, "Deployment") == dep["metadata"]["uid"]}
+        if not preflight:
+            spec, status = hpa["spec"], hpa["status"]
+            conditions = {c["type"]: c["status"] for c in status["conditions"]}
+            configured, = spec["metrics"]
+            observed, = status["currentMetrics"]
+            target = configured["resource"]["target"]["averageUtilization"]
+            reported = observed["resource"]["current"]["averageUtilization"]
+            if not (all(conditions.get(k) == "True" for k in ("AbleToScale", "ScalingActive"))
+                    and status["currentReplicas"] == status["desiredReplicas"] == count
+                    and len(seats) <= spec.get("minReplicas", 1) <= count <= spec["maxReplicas"] <= 8
+                    and configured["type"] == observed["type"] == "Resource"
+                    and configured["resource"]["name"] == observed["resource"]["name"] == "cpu"
+                    and configured["resource"]["target"]["type"] == "Utilization"
+                    and type(target) is int and 30 <= target <= 90 and type(reported) is int and reported >= 0):
+                raise ValueError("application HPA inactive or changing")
+        owners = {r["metadata"]["uid"] for r in replicas if not r["metadata"].get("deletionTimestamp") and _owner(r, "Deployment") == dep["metadata"]["uid"]}
         members = [p for p in pods if p["metadata"]["labels"].get(topology.COMPONENT) == role]
-        if len(members) != count or {p["spec"]["nodeName"] for p in members} != {s["name"] for s in seats}:
+        if len(members) != count or (not preflight and
+                {p["spec"]["nodeName"] for p in members} != {s["name"] for s in seats}):
             raise ValueError("application pods changing")
         requested = used = 0
         stamps = []
         for pod in members:
             meta = pod["metadata"]
-            row = samples[meta["name"]]
+            row = samples.get(meta["name"])
+            if not row or row["metadata"].get("namespace", namespace) != namespace:
+                raise ValueError("missing project CPU samples")
             usage, = row["containers"]
             container, = pod["spec"]["containers"]
             stamp = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
@@ -262,6 +276,8 @@ def _project_cpu(call, namespace, name, pair, seats):
             requested += cpu
             stamps.append(stamp.timestamp())
             used += _quantity(usage["usage"]["cpu"], "cpu")
+        if preflight:
+            continue
         result[role] = dict(replicas=count, minimum=spec.get("minReplicas", 1), maximum=spec["maxReplicas"],
                             target=target, reported=reported, measured=round(100 * used / requested, 2),
                             sampledAt=min(stamps))
@@ -288,6 +304,10 @@ def project_observe(call, namespace, name, anchor, operation, workers, proactive
             hot = [v["sampledAt"] for v in stats.values() if v["replicas"] == v["maximum"]
                    and min(v["reported"], v["measured"]) > v["target"]]
             if proactive and hot:
+                cpu, memory, _ = _pressure(call, seats)
+                result.update(cpuPercent=round(cpu,2),memoryPercent=round(memory,2))
+                if cpu < 75 and memory < 80:
+                    return dict(result, reason="replica ceiling without node pressure")
                 return dict(result, signal="up", sampledAt=min(hot),
                             reason="application CPU high at replica ceiling")
             result.update(reason="within application capacity")
@@ -341,19 +361,48 @@ def _pool_sample(call, namespace, name, operation):
     finally:
         conn.close()
     fields = {"sbi_pg_up", "sbi_pool_up", "sbi_pool_waiting",
-              "sbi_pool_transactions_total", "sbi_pool_wait_seconds_total"}
+              "sbi_pool_transactions_total", "sbi_pool_wait_seconds_total",
+              "sbi_pg_max_connections", "sbi_pg_connections", "sbi_pg_streaming_replicas",
+              "sbi_pool_backends", "sbi_pool_backend_limit", "sbi_pool_clients"}
+    reserved_key = "sbi_pg_reserved_connections"
     values = {}
     for line in raw.decode().splitlines():
         key, _, value = line.partition(" ")
-        if key in fields:
+        if key in fields or key == reserved_key:
             if key in values or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", value):
                 raise ValueError("invalid database metric")
             values[key] = float(value)
+    reserved = values.pop(reserved_key,None)
     if (fields != values.keys() or values["sbi_pg_up"] != 1 or values["sbi_pool_up"] != 1
             or not all(math.isfinite(x) for x in values.values())
             or not values["sbi_pool_waiting"].is_integer()
             or not values["sbi_pool_transactions_total"].is_integer()):
         raise ValueError("incomplete database metrics")
+    import v3_pool
+    if (any(not v.is_integer() for k,v in values.items() if k!="sbi_pool_wait_seconds_total")
+            or values["sbi_pool_backend_limit"] != v3_pool.MAX_BACKENDS
+            or values["sbi_pool_backends"] > v3_pool.MAX_BACKENDS
+            or values["sbi_pool_clients"] >= v3_pool.MAX_CLIENTS-1):
+        raise ValueError("database capacity conflict")
+    # The exporter reports all clients, including PgBouncer's server connections.
+    direct = max(0, int(values["sbi_pg_connections"] - values["sbi_pool_backends"]))
+    if reserved is None:
+        # Pre-upgrade exporters lack this field. Read only settings from the
+        # already bound original writer. A promoted or replaced target must wait.
+        import core_pg
+        dep = json.loads(call("get","deployment/"+ref,"-o","json"))
+        if (dep["metadata"]["annotations"][OWNER] != operation or dep["metadata"].get("deletionTimestamp")
+                or not service["spec"]["selector"].items() <= dep["spec"]["template"]["metadata"]["labels"].items()):
+            raise ValueError("legacy writer binding changed")
+        raw = core_pg.sql(call,ref,"supabase_admin","""SELECT current_setting('superuser_reserved_connections')::int
+            + coalesce(current_setting('reserved_connections',true)::int,0) WHERE NOT pg_is_in_recovery()""")
+        if not raw.isdecimal():
+            raise ValueError("unknown database reserves")
+        reserved = int(raw)
+    elif not reserved.is_integer() or not math.isfinite(reserved):
+        raise ValueError("invalid database reserves")
+    v3_pool.backend_budget(int(values["sbi_pg_max_connections"]), int(reserved), direct,
+                           int(values["sbi_pg_streaming_replicas"]))
     return dict(uid=target["uid"], waiting=int(values["sbi_pool_waiting"]),
                 transactions=int(values["sbi_pool_transactions_total"]), seconds=values["sbi_pool_wait_seconds_total"])
 
@@ -363,7 +412,7 @@ def guard_project(call, namespace, name, operation, observation, previous, now):
     import http.client
     try:
         state = _pool_sample(call, namespace, name, operation)
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, http.client.HTTPException):
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, RuntimeError, http.client.HTTPException):
         return dict(observation, signal="hold", reason="writer pool metrics unavailable",
                     database=dict(status="unknown")), {}
     state.update(at=now, recovery=0)

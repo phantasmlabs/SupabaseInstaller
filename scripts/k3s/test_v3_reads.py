@@ -13,9 +13,9 @@ class ElasticReads(TestCase):
             dict(name=s,uid=s+"-uid",ip="10.1.0."+str(i),cidr=f"10.42.{i}.0/24")
             for i,s in enumerate(("primary","app","b","c","reader"),1)]
         self.layout=dict(app=self.app,db=self.primary,replicas=[self.b,self.c],readers=[self.reader],
-                         cidr=self.app["cidr"],readPolicy=r.policy(dict(upRps=3,downRps=1,upSamples=2,
+                         cidr=self.app["cidr"],readPolicy=r.policy(dict(eventualTables=["catalog_items"],upRps=3,downRps=1,upSamples=2,
                          downSamples=3,cooldown=2,maxLagBytes=65536)))
-        self.ha=dict(phase="watch",generation=0,serviceUID="vip")
+        self.ha=dict(phase="watch",generation=0,selector={"db":"writer"},serviceUID="vip")
         self.record=dict(operation="a"*32,name="shop",namespace="lab",identity=self.layout,
                          database=dict(failover=self.ha,replication=dict(identity=dict(system="123"))))
         self.member=dict(name="shop-ro-1",node=self.reader,generation=0,phase="active")
@@ -61,6 +61,8 @@ class ElasticReads(TestCase):
 
     def test_bad_thresholds_and_sample_resets(self):
         for bad in (dict(upRps=20),dict(upSamples=1),dict(cooldown=0),
+                    dict(eventualTables=["orders"]),dict(eventualTables=["account_balance"]),
+                    dict(eventualTables=["users"]),dict(eventualTables=["products","products"]),
                     dict(upSamples=True),dict(maxLagBytes=-1),dict(other=1)):
             with self.assertRaises(ValueError):
                 r.policy(bad)
@@ -91,7 +93,7 @@ class ElasticReads(TestCase):
                 return json.dumps(dict(items=[]))
             self.assertEqual(name,"service/shop-pg")
             return json.dumps(dict(metadata=dict(uid="vip",annotations={r.elastic_host.OWNER:"a"*32}),
-                                   spec=dict(clusterIP=self.vip)))
+                                   spec=dict(clusterIP=self.vip,selector=self.ha["selector"])))
         healthy=True
         with patch.object(r,"_admit",return_value="pod"),patch("v3_route.sample",side_effect=sample),patch.object(r,"_deployment",side_effect=deploy), \
                 patch.object(r.compute.nodes,"discover",return_value=[dict(self.reader,ready=True,schedulable=True)]), \
@@ -153,7 +155,7 @@ class ElasticReads(TestCase):
             if name=="pods":
                 return json.dumps(dict(items=[]))
             return json.dumps(dict(metadata=dict(uid="vip",annotations={r.elastic_host.OWNER:"a"*32}),
-                                   spec=dict(clusterIP=self.vip)))
+                                   spec=dict(clusterIP=self.vip,selector=self.ha["selector"])))
         with patch("v3_route.sample",return_value=dict(requests=10,epoch="a",active=0,healthy=[])) as sample, \
                 patch.object(r,"_deployment") as deploy,patch.object(r.compute.nodes,"discover",
                 return_value=[dict(self.reader,ready=True,schedulable=True)]):

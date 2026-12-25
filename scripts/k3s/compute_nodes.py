@@ -205,6 +205,37 @@ def _peer(call, item, node):
              "last available " + role + " replica; add a peer before draining")
 
 
+def idle(call, item):
+    """Conservatively count established sockets, including idle keep-alives."""
+    role = item["metadata"]["labels"][topology.COMPONENT]
+    port = {"rest":"0BB8", "functions":"2328"}[role]
+    raw = call("exec","pod/"+item["metadata"]["name"],"-c",role,"--","cat",
+               "/proc/net/tcp","/proc/net/tcp6").decode()
+    headers = 0
+    listening = False
+    for row in raw.splitlines():
+        fields = row.split()
+        if fields and fields[0]=="sl":
+            headers += 1
+            continue
+        _require(len(fields)>=4 and re.fullmatch(r"[0-9A-F]{8}(?:[0-9A-F]{24})?:[0-9A-F]{4}", fields[1]),
+                 "invalid connection sample")
+        if fields[1].endswith(":"+port):
+            if fields[3]=="0A":
+                listening = True
+            elif fields[3]!="06":
+                return False
+    _require(headers==2 and listening,"incomplete application connection sample")
+    return True
+
+
+def can_withdraw(call, namespace, app, node, ip, uid):
+    _, obj = _pin(call,node,ip,uid)
+    stable, pods = _inspect(call,namespace,app,obj)
+    return stable and all(not p["metadata"].get("deletionTimestamp") and topology._ready(p)
+                          and idle(call,p) for p in pods)
+
+
 def drained(call, namespace, app, node, ip, uid):
     owner = _binding(namespace, app, uid)
     _, obj = _pin(call, node, ip, uid)
@@ -224,6 +255,8 @@ def drain(call, namespace, app, node, ip, uid):
         return False
     for item in pods:
         _peer(call, item, node)
+        if not idle(call,item):
+            return False
     if not paused:
         _set(call, obj, owner, True)
         return drained(call, namespace, app, node, ip, uid)

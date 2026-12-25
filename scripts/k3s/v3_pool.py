@@ -27,7 +27,7 @@ def fits_rest_budget(spec, peak):
     values = [e.get("value") for e in containers[0].get("env", []) if e["name"] == "PGRST_DB_POOL"]
     if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]{0,8}", str(values[0])):
         return False
-    reserve = MAX_BACKENDS - POOL_SIZES["authenticator"]
+    reserve = 2 * (MAX_BACKENDS - POOL_SIZES["authenticator"]) + 1
     return peak > 0 and (peak + 1) * (int(values[0]) + 1) + reserve < MAX_CLIENTS
 
 
@@ -98,3 +98,18 @@ def attach(pod,name,namespace,data):
         resources=dict(requests=dict(cpu="50m",memory="32Mi")),
         readinessProbe=dict(tcpSocket=dict(port=6432),periodSeconds=3,timeoutSeconds=2),
         volumeMounts=[dict(name="pool",mountPath="/pool",readOnly=True)]))
+
+def backend_budget(maximum, reserved, direct, streams):
+    """Postgres backends only. Never add PgBouncer clients to its server pool."""
+    if any(type(x) is not int or x < 0 for x in (maximum,reserved,direct,streams)):
+        raise ValueError("invalid database budget")
+    # Realtime plus replacement, two synchronous peers, five async peers
+    # and one bootstrap. Keep independent slots for operations during failover.
+    fixed = dict(pool=MAX_BACKENDS, replication=max(8,streams), monitoring=2,
+                 administration=4, backup=3, failover=5)
+    available = maximum - reserved
+    limit = available - sum(fixed.values()) - 10 - 1
+    peak = sum(fixed.values()) + max(10,direct) + 10
+    if peak >= available:
+        raise ValueError(f"Database backend budget exceeded: peak {peak}, usable {available}, direct limit {limit}")
+    return dict(peak=peak, usable=available, directLimit=limit, reserves=fixed)

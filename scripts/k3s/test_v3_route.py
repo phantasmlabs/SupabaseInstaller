@@ -64,7 +64,13 @@ class ReadRoute(unittest.TestCase):
     @patch.object(route.core_pg,"sql")
     def test_lag_isolate_rejoin_drain_and_failover(self,sql):
         pod=dict(metadata={"uid":"read-1"},status=dict(podIP="10.0.1.2",conditions=[dict(type="Ready",status="True")]))
+        self.record["identity"]["readPolicy"]=dict(eventualTables=["catalog_items"])
         def call(verb,*args,**kwargs):
+            if args[0]=="deployment/shop-read":
+                container=dict(command=["node","-e",route.PROXY],env=[dict(name="EVENTUAL_TABLES",value='["catalog_items"]')])
+                return json.dumps(dict(metadata=dict(name="shop-read",namespace="lab",generation=1,
+                    annotations={route.elastic_host.OWNER:"owner"}),status=dict(observedGeneration=1,replicas=1,
+                    readyReplicas=1,updatedReplicas=1),spec=dict(replicas=1,template=dict(spec=dict(containers=[container])))))
             if verb=="get":
                 return json.dumps(dict(items=[pod]))
             return kwargs["body"]
@@ -110,14 +116,15 @@ httpMock.request=opts=>{
   send('GET','/orders?select=id')
   const cfg={routes:[{name:'shop-ro-1',ip:'10.0.1.2'}],retain:[],ttl:1000}
   await endpoints[9091]([JSON.stringify(cfg)],{end(){}})
-  send('HEAD','/orders')
+  send('GET','/orders')
+  send('HEAD','/catalog_items')
   tick=2000
   send('GET','/orders')
-  assert.deepEqual(calls,['10.0.0.2','10.0.1.2','10.0.0.2'])
+  assert.deepEqual(calls,['10.0.0.2','10.0.0.2','10.0.1.2','10.0.0.2'])
 })()
 """
         import os
-        subprocess.run(["node","-e",script],env={**os.environ,"PRIMARY":"10.0.0.2"},check=True,timeout=10)
+        subprocess.run(["node","-e",script],env={**os.environ,"EVENTUAL_TABLES":'["catalog_items"]',"PRIMARY":"10.0.0.2"},check=True,timeout=10)
 
 
     @unittest.skipUnless(shutil.which("node"), "local Node unavailable")
@@ -127,7 +134,7 @@ httpMock.request=opts=>{
                  .replace("http.createServer(async", "const admin=http.createServer(async")
                  .replace("port:3000", "port:backend.address().port")
                  .replace("3000,'0.0.0.0'", "0,'127.0.0.1'").replace("9091,'127", "0,'127"))
-        script = proxy + """
+        script = '''process.env.EVENTUAL_TABLES='["catalog_items"]';''' + proxy + """
 const assert=require('node:assert/strict')
 let connections=0
 const backend=http.createServer((req,res)=>res.end(req.headers.authorization))
@@ -141,7 +148,7 @@ backend.listen(0,'127.0.0.1',async()=>{
     return (await r.json()).healthy
   }
   const read=async authorization=>{
-    const r=await fetch(url(data)+'/orders',{headers:{authorization}})
+    const r=await fetch(url(data)+'/catalog_items',{headers:{authorization}})
     assert.equal(r.headers.get('x-sbi-read-source'),'reader')
     assert.equal(await r.text(),authorization)
   }
