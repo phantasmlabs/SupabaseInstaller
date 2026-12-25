@@ -35,6 +35,17 @@ sample=apps/provisioner/cmd/ha-app-check/testdata
 go run ./apps/provisioner/cmd/ha-app-check "$sample/allocation.json" "$sample/server.json"
 ```
 
+## Compose 同版本修复和回退演练
+
+在 **Actions → Update Supabase runtime** 发起新的同步操作，即使标签相同也会检查挂载文件。Worker 的预期内容由官方源文件和后台配置生成。遇到 `runtime file conflict` 时操作会停止，请保留报错路径的本地副本并核对来源。不要用手工改写项目缓存的方式消除冲突。详见[更新与恢复](../audits/official-runtime-upgrade.md#已有单机项目的更新与恢复)。
+
+演练需要可用的 Docker Compose、前述两个快照环境变量，以及本机镜像 `supabase/edge-runtime:v1.74.0`、`supabase/edge-runtime:v1.79.2`、`postgres:16` 和 `busybox:1.37.0`。Worker 启动需要访问 JSR。将 `SBI_LEGACY_WORKER` 指向归档的早期官方 main/index.ts，测试在启动容器前校验其完整摘要。该文件只用于复现历史安装，不参与打包。测试创建独立 Compose 项目，不发布端口，结束时清理自己的容器和卷。
+
+```bash
+SBI_DOCKER_TEMPLATE_TEST=1 SBI_LEGACY_WORKER=/path/to/archived/main/index.ts \
+  go test -tags integration -count=1 -v -run '^TestDockerTemplateRepair$' ./apps/provisioner/internal/projectfs
+```
+
 ## 新旧数据库的恢复点
 
 self-hosted/v0.8.7 的初始化 SQL 只设置 JWT 有效期。Installer 在应用配置时登记数据库身份，不向 PostgreSQL 补写 JWT 明文。旧库的原有身份设置继续接受核验。Manager 在启动时检查本机或远程独立部署并自动迁移。HA 和 K3s 使用[各自的登记入口](../audits/database-identity-upgrade.md)。核验通过后，请创建并演练新的本机恢复点，无需重新应用配置。详见[核对 JWT 身份](local-recovery-points.md#核对-jwt-身份)。

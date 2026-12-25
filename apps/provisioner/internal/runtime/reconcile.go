@@ -199,11 +199,18 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return fail(err)
 			}
 		}
+		var visitCached func(func(map[string][]byte)) error
+		if source, ok := backend.templates.(interface {
+			VisitCached(func(map[string][]byte)) error
+		}); ok && request.ForceRecreate {
+			visitCached = source.VisitCached
+		}
 		candidateRef, restore, commit, err := backend.projectFS.StageRuntimeFilesWithRef(request.Slug, projectfs.RuntimeFiles{
 			Compose: []byte(rendered.Compose), Env: []byte(rendered.Env), FunctionsEnv: []byte(rendered.FunctionsEnv), MailerTemplates: rendered.MailerTemplates,
 			TemplateRef: snapshot.Ref, TemplateSHA256: snapshot.SHA256, TemplateFiles: snapshot.Files,
 			PreviousFunctions: previousConfig.Functions, Functions: request.Configuration.Functions,
-			OnlyWorker: !initial && !request.ForceRecreate,
+			OnlyWorker: !initial && !request.ForceRecreate, SyncTemplate: request.ForceRecreate,
+			PreviousTemplateSHA256: metadata.TemplateSHA256, VisitCached: visitCached,
 		})
 		if err != nil {
 			return fail(reconcileFailure(err, false))
@@ -407,6 +414,9 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		}
 		slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "wait_healthy", "services", newServices)
 		if err := backend.waitHealthy(ctx, request.Slug, newServices); err != nil {
+			return fail(rollback(err))
+		}
+		if err := candidateRef.VerifyTemplate(); err != nil {
 			return fail(rollback(err))
 		}
 		if request.Configuration.Services.Database {

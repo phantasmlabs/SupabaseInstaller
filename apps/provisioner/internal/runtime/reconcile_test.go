@@ -1678,7 +1678,9 @@ func TestOfficialUpgradeWithWorkerLimitsAndRollback(t *testing.T) {
 	}
 	original, oldAPI, oldDB, oldVector := read(main), read(api), read(db), read(removed)
 	write(user, "user function")
-	write("volumes/pooler/pooler.exs", "local override")
+	const pooler = "volumes/pooler/pooler.exs"
+	oldPooler := read(pooler)
+	write(pooler, "local override")
 	timeout, memory := 120000, 512
 	cfg.Functions.WorkerTimeoutMs = &timeout
 	cfg.Functions.MemoryLimitMb = &memory
@@ -1705,8 +1707,16 @@ func TestOfficialUpgradeWithWorkerLimitsAndRollback(t *testing.T) {
 	snapshot.Files[added] = []byte("#!/bin/sh")
 	delete(snapshot.Files, removed)
 	backend.templates = fixtureTemplateSource{snapshot}
-	inspector.reports = []health.Report{{Health: contracts.HealthUnhealthy}, {Health: contracts.HealthHealthy}}
 	var failure *contracts.ReconcileFailure
+	calls := len(runner.calls)
+	if err := apply(30, true); !errors.As(err, &failure) || !strings.Contains(failure.Response.Diagnostic, "runtime file conflict: "+pooler) || failure.RuntimeChanged {
+		t.Fatalf("missing actionable conflict: %+v", failure)
+	}
+	if len(runner.calls) != calls || read(pooler) != "local override" || read(main) != configured || read(".manager-template/files/"+main) != original {
+		t.Fatal("conflict changed runtime")
+	}
+	write(pooler, oldPooler)
+	inspector.reports = []health.Report{{Health: contracts.HealthUnhealthy}, {Health: contracts.HealthHealthy}}
 	if err := apply(3, true); !errors.As(err, &failure) || !failure.RollbackSucceeded {
 		t.Fatalf("rollback: %v", err)
 	}
@@ -1719,7 +1729,7 @@ func TestOfficialUpgradeWithWorkerLimitsAndRollback(t *testing.T) {
 	if err := apply(4, true); err != nil {
 		t.Fatal(err)
 	}
-	if read(main) != "// new release\n"+configured || read(api) != "new gateway" || read(db) != oldDB || read(user) != "user function" || read("volumes/pooler/pooler.exs") != "local override" {
+	if read(main) != "// new release\n"+configured || read(api) != "new gateway" || read(db) != oldDB || read(user) != "user function" || read(pooler) != "new pooler" {
 		t.Fatal("upgrade lost settings or user data")
 	}
 	cached, err := root.OfficialTemplateFiles("bee")
@@ -1745,4 +1755,55 @@ func TestOfficialUpgradeWithWorkerLimitsAndRollback(t *testing.T) {
 
 func (*fakeReconcileRunner) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, string, string) (string, error) {
 	return "123", nil
+}
+
+type editAtHealthCheck struct {
+	path   string
+	edited bool
+}
+
+func (i *editAtHealthCheck) Project(context.Context, health.ProjectRef) (health.Report, error) {
+	if !i.edited {
+		i.edited = true
+		if err := os.WriteFile(i.path, []byte("concurrent edit"), 0600); err != nil {
+			return health.Report{}, err
+		}
+	}
+	return health.Report{Health: contracts.HealthHealthy}, nil
+}
+
+func TestHealthyRuntimeWithChangedMountCannotPublish(t *testing.T) {
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	runner := &fakeReconcileRunner{}
+	backend := NewBackend(root, runner, &sequenceInspector{})
+	cfg := baseConfig()
+	if _, err := backend.Reconcile(t.Context(), reconcileRequest(cfg, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := root.ProjectPath("bee")
+	const worker = "volumes/functions/main/index.ts"
+	const api = "volumes/api/envoy/envoy.yaml"
+	read := func(name string) string { return string(mustReadRuntime(t, filepath.Join(dir, name))) }
+	original := read(worker)
+	release, err := fixtureTemplateSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release.Files[worker] = []byte("// updated\n" + original)
+	backend.templates = fixtureTemplateSource{release}
+	backend.inspector = &editAtHealthCheck{path: filepath.Join(dir, api)}
+	req := reconcileRequest(cfg, 1, 2)
+	req.ForceRecreate = true
+	_, err = backend.Reconcile(t.Context(), req)
+	var failure *contracts.ReconcileFailure
+	if !errors.As(err, &failure) || !failure.RollbackSucceeded || !strings.Contains(failure.Response.Diagnostic, "runtime file verification failed: "+api) {
+		t.Fatalf("missing post-health failure: %+v", failure)
+	}
+	if runner.recreatedRuntime != 2 || read(api) != "concurrent edit" || read(worker) != original || read(".manager-template/files/"+worker) != original {
+		t.Fatal("wrong rollback or external edit lost")
+	}
 }

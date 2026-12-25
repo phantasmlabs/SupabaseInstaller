@@ -104,6 +104,11 @@ type RuntimeFiles struct {
 	TemplateFiles                map[string][]byte
 	PreviousFunctions, Functions contracts.FunctionsConfig
 	OnlyWorker                   bool
+	// Explicit sync can use earlier verified sources even when the project
+	// snapshot is incomplete or was advanced by an older provisioner.
+	SyncTemplate           bool
+	PreviousTemplateSHA256 string
+	VisitCached            func(func(map[string][]byte)) error
 }
 
 // testTemplateFiles is populated only by projectfs tests. Production code must
@@ -122,6 +127,16 @@ type RuntimeRef struct {
 	ComposeFile   string
 	EnvFile       string
 	FunctionsFile string
+	template      *templatePlan
+}
+
+// VerifyTemplate rechecks the published bind mounts after service startup,
+// including files which already matched when the candidate was staged.
+func (ref RuntimeRef) VerifyTemplate() error {
+	if ref.template == nil {
+		return nil
+	}
+	return ref.template.verify()
 }
 
 // RuntimePath returns the stable project/data root. Compose must use this as
@@ -492,7 +507,7 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 		}
 		return nil
 	}
-	candidate = RuntimeRef{ProjectDir: projectPath, ComposeFile: filepath.Join(candidateDir, "docker-compose.yml"), EnvFile: filepath.Join(candidateDir, ".env"), FunctionsFile: filepath.Join(candidateDir, ".env.functions")}
+	candidate = RuntimeRef{template: changes, ProjectDir: projectPath, ComposeFile: filepath.Join(candidateDir, "docker-compose.yml"), EnvFile: filepath.Join(candidateDir, ".env"), FunctionsFile: filepath.Join(candidateDir, ".env.functions")}
 	return candidate, restore, commit, nil
 }
 

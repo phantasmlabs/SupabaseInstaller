@@ -396,6 +396,36 @@ func (s *Source) store(snapshot Snapshot) error {
 	return nil
 }
 
+// VisitCached reads only complete, checksum-verified releases. A damaged or
+// unrelated cache entry cannot establish ownership of a project file.
+func (s *Source) VisitCached(visit func(map[string][]byte)) error {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+	entries, err := os.ReadDir(s.cacheRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		ref := strings.Replace(entry.Name(), "_", "/", 1)
+		if !entry.IsDir() || !tagPattern.MatchString(ref) {
+			continue
+		}
+		snapshot, err := ReadSnapshot(s.path(ref), ref)
+		if err == nil {
+			visit(snapshot.Files)
+		}
+	}
+	return nil
+}
+
+// MatchesDigest checks the complete project snapshot against its last receipt.
+func MatchesDigest(files map[string][]byte, digest string) bool {
+	return digest != "" && filesDigest(files) == digest
+}
+
 func (s *Source) load(ref string) (Snapshot, error) {
 	s.cacheMu.RLock()
 	defer s.cacheMu.RUnlock()

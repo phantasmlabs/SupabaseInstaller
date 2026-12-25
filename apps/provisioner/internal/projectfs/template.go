@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"supabase-manager/apps/provisioner/internal/officialtemplate"
 	"supabase-manager/internal/contracts"
 )
 
@@ -51,9 +52,10 @@ type templateChange struct {
 	before, after templateFile
 }
 type templatePlan struct {
-	root    string
-	changes []templateChange
-	applied int
+	root     string
+	changes  []templateChange
+	applied  int
+	expected map[string]templateFile
 }
 
 // Reject links in every component, including links to another project file.
@@ -98,7 +100,10 @@ func managedVolume(name string) bool {
 }
 
 func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePlan, error) {
-	plan := &templatePlan{root: root}
+	plan := &templatePlan{root: root, expected: map[string]templateFile{}}
+	var snapshots []templateChange
+	history := files.historyMatcher()
+	oldFiles := map[string]templateFile{}
 	limits := files.Functions.WorkerTimeoutMs != nil || files.Functions.MemoryLimitMb != nil
 	previousLimits := files.PreviousFunctions.WorkerTimeoutMs != nil || files.PreviousFunctions.MemoryLimitMb != nil
 	if field, message := files.Functions.WorkerLimitsError(); field != "" {
@@ -139,6 +144,12 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			if err != nil {
 				return err
 			}
+			name = filepath.ToSlash(name)
+			old, err := readTemplateFile(root, snapshotDir+name)
+			if err != nil {
+				return err
+			}
+			oldFiles[name] = old
 			if _, ok := files.TemplateFiles[name]; !ok {
 				names = append(names, name)
 			}
@@ -148,19 +159,36 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			return nil, err
 		}
 	}
+	trustedPrevious := !files.SyncTemplate
+	if files.SyncTemplate {
+		previous := make(map[string][]byte, len(oldFiles))
+		for name, f := range oldFiles {
+			previous[name] = f.data
+		}
+		trustedPrevious = officialtemplate.MatchesDigest(previous, files.PreviousTemplateSHA256)
+		if oldFiles[mainWorker].mode != 0 && len(files.TemplateFiles[mainWorker]) == 0 {
+			return nil, errors.New("official main worker missing")
+		}
+	}
 	sort.Strings(names)
 	for _, name := range names {
 		data, exists := files.TemplateFiles[name]
-		old, err := readTemplateFile(root, snapshotDir+name)
-		if err != nil {
-			return nil, err
-		}
-		if !files.OnlyWorker && (exists != (old.mode != 0) || !bytes.Equal(old.data, data)) {
+		old := oldFiles[name]
+		if files.OnlyWorker {
+			var err error
+			old, err = readTemplateFile(root, snapshotDir+name)
+			if err != nil {
+				return nil, err
+			}
+		} else {
 			next := templateFile{}
 			if exists {
 				next = templateFile{data, 0600}
 			}
-			plan.changes = append(plan.changes, templateChange{snapshotDir + name, old, next})
+			plan.expected[snapshotDir+name] = next
+			if exists != (old.mode != 0) || !bytes.Equal(old.data, data) {
+				snapshots = append(snapshots, templateChange{snapshotDir + name, old, next})
+			}
 		}
 		db := strings.HasPrefix(name, "volumes/db/")
 		bootstrapAsset := db || (!strings.HasPrefix(name, "volumes/") && !strings.HasPrefix(name, ".") && name != "docker-compose.yml" && name != "project.json")
@@ -176,13 +204,12 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 		}
 		previous := old.data
 		if name == mainWorker {
-			// Earlier syncs could leave the project snapshot behind the tag.
-			// A settings edit must keep the installed worker until an explicit sync.
+			// Settings edits never change the installed worker release.
 			if files.OnlyWorker && old.mode != 0 {
 				data = old.data
 			}
-			if old.mode != 0 {
-				previous, err = workerSource(previous, files.PreviousFunctions)
+			if old.mode != 0 && trustedPrevious {
+				previous, err = workerSource(old.data, files.PreviousFunctions)
 				if err != nil {
 					return nil, err
 				}
@@ -192,16 +219,25 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 				return nil, err
 			}
 		}
-		if live.mode != 0 && (old.mode == 0 || !bytes.Equal(live.data, previous)) {
-			if name == mainWorker && !bytes.Equal(live.data, data) && (limits || previousLimits) {
-				return nil, errors.New("local main worker differs from managed source; back up and restore the official main worker before changing limits")
+		matchesTarget := exists && (bytes.Equal(live.data, data) || files.SyncTemplate && bytes.Equal(live.data, files.TemplateFiles[name]))
+		matchesPrevious := trustedPrevious && old.mode != 0 && (bytes.Equal(live.data, previous) || bytes.Equal(live.data, old.data))
+		if live.mode != 0 && !matchesTarget && !matchesPrevious {
+			recognized := false
+			if files.SyncTemplate {
+				recognized, err = history(name, live.data)
+				if err != nil {
+					return nil, err
+				}
 			}
-			continue
+			if !recognized {
+				return nil, fmt.Errorf("runtime file conflict: %s differs from verified managed sources. Back up local changes and restore the official file before retrying", name)
+			}
 		}
 		// Realtime runs as nobody. Repair the old installer mode even when
 		// the managed script itself has not changed.
 		realtimeEntry := name == "volumes/realtime/docker-entrypoint.sh"
 		if exists == (live.mode != 0) && bytes.Equal(live.data, data) && !(realtimeEntry && live.mode == 0700) {
+			plan.expected[name] = live
 			continue
 		}
 		next := templateFile{}
@@ -216,9 +252,25 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			}
 			next = templateFile{data, mode}
 		}
+		plan.expected[name] = next
 		plan.changes = append(plan.changes, templateChange{name, live, next})
 	}
+	// Publish the project snapshot only after all live writes succeeded.
+	plan.changes = append(plan.changes, snapshots...)
 	return plan, nil
+}
+
+func (p *templatePlan) verify() error {
+	for name, want := range p.expected {
+		got, err := readTemplateFile(p.root, name)
+		if err != nil {
+			return err
+		}
+		if (got.mode == 0) != (want.mode == 0) || !bytes.Equal(got.data, want.data) {
+			return fmt.Errorf("runtime file verification failed: %s changed during update", name)
+		}
+	}
+	return nil
 }
 
 func (p *templatePlan) replace(name string, from, to templateFile) error {
@@ -246,6 +298,9 @@ func (p *templatePlan) apply() error {
 			return errors.Join(err, p.rollback())
 		}
 		p.applied++
+	}
+	if err := p.verify(); err != nil {
+		return errors.Join(err, p.rollback())
 	}
 	return nil
 }

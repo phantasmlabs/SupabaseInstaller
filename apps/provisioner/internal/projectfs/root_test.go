@@ -211,8 +211,11 @@ func TestOfficialTemplateUpdateReplacesOnlyUnmodifiedManagedFiles(t *testing.T) 
 		t.Fatal(err)
 	}
 	updated["volumes/api/config.yml"] = []byte("version: three\n")
-	if err := copyOfficialTemplate(destination, updated); err != nil {
-		t.Fatal(err)
+	if err := copyOfficialTemplate(destination, updated); err == nil || !strings.Contains(err.Error(), "runtime file conflict: volumes/api/config.yml") {
+		t.Fatalf("missing conflict: %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(destination, snapshotDir, "volumes/api/config.yml"))); got != "version: two\n" {
+		t.Fatal("advanced snapshot on conflict")
 	}
 	if got, _ := os.ReadFile(apiPath); string(got) != "operator override\n" {
 		t.Fatalf("operator file was overwritten: %q", got)

@@ -231,3 +231,36 @@ func TestSelectedSnapshotRequiresTrustedDigest(t *testing.T) {
 		t.Fatal("modified cache accepted")
 	}
 }
+
+func TestVisitCachedRejectsCorruptionAndLinks(t *testing.T) {
+	dir := t.TempDir()
+	source, err := New(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for path, data := range fixtureDockerFiles() {
+		files[strings.TrimPrefix(path, "docker/")] = data
+	}
+	for _, ref := range []string{"self-hosted/v1.0.0", "self-hosted/v1.1.0"} {
+		if err := source.store(Snapshot{Ref: ref, Files: files, SHA256: filesDigest(files)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(source.path("self-hosted/v1.1.0"), "files", "docker-compose.yml"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source.path("self-hosted/v1.0.0"), source.path("self-hosted/v1.2.0")); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	err = source.VisitCached(func(got map[string][]byte) {
+		if !MatchesDigest(got, filesDigest(files)) {
+			t.Fatal("unverified release")
+		}
+		count++
+	})
+	if err != nil || count != 1 {
+		t.Fatalf("visited %d: %v", count, err)
+	}
+}
