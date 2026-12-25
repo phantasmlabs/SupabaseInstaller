@@ -19,7 +19,7 @@ def drill(call,args,journal,join):
     exercise(call,args,journal,"all")
 
 
-def exercise(call,args,journal,action,*,workload=None,deployer=None):
+def exercise(call,args,journal,action,*,workload=None,deployer=None,faults=None):
     if action=="control":
         import starter_controller_smoke
         return starter_controller_smoke.verify(call,args,journal)
@@ -32,7 +32,12 @@ def exercise(call,args,journal,action,*,workload=None,deployer=None):
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         image = 'haproxy:3.0'
-        lab.docker('save','-o',str(root/'image'),image,'nginx:alpine')
+        extra = []
+        if faults:
+            import standard_vip
+            import standard_vip_smoke
+            extra.append(standard_vip.IMAGE)
+        lab.docker('save','-o',str(root/'image'),image,'nginx:alpine',*extra)
         for node in (a,b,c):
             with (root/'image').open('rb') as f:
                 lab.docker('exec','-i',node,'ctr','images','import','-',stdin=f)
@@ -43,7 +48,7 @@ def exercise(call,args,journal,action,*,workload=None,deployer=None):
         if cache:
             import standard_cache_smoke
             standard_cache_smoke.prepare(call,record,root)
-        vip = None
+        vip = standard_vip_smoke.reserve(record,root)[1] if faults else None
         if action in ('all','vip','havip'):
             if action=='havip':
                 import standard_havip_smoke as vip_test
@@ -136,6 +141,14 @@ def exercise(call,args,journal,action,*,workload=None,deployer=None):
             standard_cache_smoke.verify(call,record,client,addr)
             if workload:
                 workload(call,record,root,addr)
+            return
+        if faults:
+            import v3_fault_entry
+            import starter_controller_smoke
+            inside,client = client,outside
+            v3_fault_entry.exercise(call,record,faults,root,outside,inside,vip,probe)
+            starter_controller_smoke.verify(call,args,journal,faults=faults)
+            v3_fault_entry.final(call,journal.read(),faults,outside,vip)
             return
         if vip:
             inside,client=client,outside

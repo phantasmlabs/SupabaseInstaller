@@ -103,6 +103,26 @@ class ElasticHA(unittest.TestCase):
         self.assertNotIn("secret-marker",self.service.path.read_text())
         return self.request("status")
 
+    def test_simultaneous_approval_starts_only_one_ha_operation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier, Event
+        plan = self.request("haPlan",targets=self.targets)["haPlan"]
+        gate, started = Barrier(2), Event()
+        def submit():
+            gate.wait(timeout=5)
+            try:
+                return self.request("haApply",approval=plan["approval"],targets=self.targets)["busy"]
+            except ValueError:
+                return False
+        # Leave the single admitted operation in joining until both callers return.
+        with patch.object(self.service,"execute_ha",side_effect=lambda *_:started.set()) as launch:
+            with ThreadPoolExecutor(2) as pool:
+                results = [pool.submit(submit) for _ in range(2)]
+                self.assertEqual(sorted(f.result(timeout=10) for f in results),[False,True])
+            self.assertTrue(started.wait(5))
+            launch.assert_called_once()
+        self.assertNotIn("secret-marker",self.service.path.read_text())
+
     def test_combined_plan(self):
         result = self.deploy()
         self.assertEqual(result["phase"],"joined")

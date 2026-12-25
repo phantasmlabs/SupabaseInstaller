@@ -1,5 +1,7 @@
 # V3 · 独立数据库与同步高可用
 
+开发环境的故障接管验证参见 [V3 故障演练](v3-fault-drill.md)。
+
 内嵌 etcd 的快照、Server Token 异机托管与隔离演练参见[控制面灾备](v3-control-recovery.md)。
 
 用于已有 K3s 集群的新项目及本版 V3 单机项目的在线演进。[V3 规划](../superpowers/plans/2026-12-17-v3-elastic.md)中的标准生产拓扑还需独立保障控制面仲裁和入口冗余。未指定 --replica-node 时，P0 只有一个 PostgreSQL 实例，数据保存在指定数据库节点的 `/var/lib/sbi/elastic-pg/<操作 ID>`。节点故障会中断服务。单机、已有 HA 项目和 Manager 继续使用原入口。安装器不会购买机器或配置公网入口。

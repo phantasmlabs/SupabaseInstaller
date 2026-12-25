@@ -12,7 +12,7 @@ import v3_smoke
 from compute import require
 
 
-def verify(call, args, journal, join, *, pause_witness=False, observe=None):
+def verify(call, args, journal, join, *, pause_witness=False, observe=None, faults=None):
     def sql(name, query):
         return core_pg.sql(call, name, "supabase_admin", query)
     b, w = args.replica_node
@@ -29,18 +29,28 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
                                  anon=anon>>20,workingPeak=high,oom=oom,kills=killed),flush=True)
         require(not oom and not killed, "out of memory")
     def traffic(expected):
+        count = 1 if faults else 20
         pods=json.loads(call("get","pods","-o","json"))["items"]
         for role in ("rest","functions"):
             pod,=[p for p in pods if p["metadata"]["name"].startswith("shop-"+role+"-")
                   and p["spec"]["nodeName"]==b and not p["metadata"].get("deletionTimestamp")]
             url="http://"+pod["status"]["podIP"]+(":3000/starter_orders?order=id.desc&limit=1" if role=="rest" else ":9000/health")
             body=lab.docker("exec",args.database_node,"sh","-ec",
-                            'for i in $(seq 1 20);do wget -q -T 5 -O- "$1"; echo; done',"check",url)
+                            'for i in $(seq 1 "$2");do wget -q -T 5 -O- "$1"; echo; done',"check",url,str(count))
             replies=body.strip().splitlines()
-            require(len(replies)==20 and all((json.loads(x)==[{"id":expected}] if role=="rest" else x=="ok")
+            require(len(replies)==count and all((json.loads(x)==[{"id":expected}] if role=="rest" else x=="ok")
                                              for x in replies), "mixed endpoint mismatch")
     sql("shop-pg", "CREATE TABLE starter_orders(id int PRIMARY KEY); INSERT INTO starter_orders SELECT generate_series(1,100); GRANT SELECT ON starter_orders TO anon; NOTIFY pgrst,'reload schema'")
     join("mixed")
+    if faults:
+        # etcd membership has just changed. Only poll a read-only readiness
+        # endpoint before the first placement transaction. Never replay apply.
+        def api_ready():
+            try:
+                return call("get","--raw=/readyz").strip()==b"ok"
+            except RuntimeError:
+                return False
+        lab.wait(api_ready,60)
     sample("import")
     print("two nodes joined", flush=True)
     import starter_evolve
@@ -59,6 +69,8 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
         project_balance.apply(cfg,peer)
         print("REST and Functions endpoints distributed",flush=True)
     traffic(100)
+    if faults and not faults.entry_controller:
+        faults.pod(call,args,before)
     sample("applications")
     starter_evolve.start(call, journal, b, None, role="mixed", preview=True)
     require(before == journal.read(), "preview changed journal")
@@ -72,8 +84,13 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
         try:
             v3.reconcile(call, live)
         except (ValueError, RuntimeError) as error:
+            if faults and str(error) not in ("configured synchronous receivers must be ready",
+                    "probe inconclusive while Kubernetes reports a healthy writer"):
+                raise
             print("waiting", str(error)[:100], flush=True)
             return False
+        if faults:
+            faults.transition(state())
         return state()["generation"] == generation and bool(state().get("armed"))
 
     try:
@@ -91,6 +108,8 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     traffic(101)
     if observe:
         observe("pair",call,args,live.read())
+    if faults:
+        faults.pair(call,live.read())
     sample("synchronous")
     print("two-node synchronous replication verified, adding witness", flush=True)
     join("witness")
@@ -99,6 +118,22 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     require(before == journal.read(), "witness preview changed journal")
     starter_evolve.start(call, journal, b, w, role="mixed")
     require(state() == before["evolution"]["ha"]["database"]["failover"], "failover state replaced")
+    def heartbeat():
+        if not faults.voters_ready(call,live.read()):
+            return False
+        try:
+            starter_evolve.live_witness(call,live.read()["identity"])
+        except RuntimeError as exc:
+            if not str(exc).startswith("kubectl failed: get --raw=/apis/coordination.k8s.io/"):
+                raise
+            return False
+        except ValueError as exc:
+            if str(exc)!="witness heartbeat expired":
+                raise
+            return False
+        return True
+    if faults:
+        lab.wait(heartbeat,60)
     lab.wait(lambda: arm(0), 120)
     if pause_witness:
         # A stale cached Ready status must never substitute for a live voter.
@@ -114,16 +149,24 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
                         ("witness heartbeat expired", "starter voter unavailable")),
                         "unexpected witness error: "+str(exc))
                 print("voter check rejected",str(exc),flush=True)
+                if faults:
+                    faults.event("witness-unavailable",generation=state()["generation"])
             else:
                 raise ValueError("automatic controller accepted an absent witness")
             require(state()["generation"]==0 and state()["phase"]=="watch",
                     "unexpected transition without witness")
         finally:
             lab.docker("unpause",w)
+        if faults:
+            lab.wait(heartbeat,120)
+            faults.event("voters-recovered",generation=state()["generation"])
         lab.wait(lambda: arm(0),120)
         starter_evolve.live_witness(call, live.read()["identity"])
     print("101 rows replicated, stopping writer", flush=True)
-    call("scale", "deployment/shop-pg", "--replicas=0")
+    if faults:
+        faults.stop_writer(call,live.read())
+    else:
+        call("scale", "deployment/shop-pg", "--replicas=0")
     started = time.monotonic()
     lab.wait(lambda: arm(1), 240)
     require(state()["anchor"]["name"] == b, "wrong writer")
@@ -139,6 +182,8 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     traffic(102)
     if observe:
         observe("promoted",call,args,live.read())
+    if faults:
+        faults.promoted(call,live.read())
     sample("promoted")
     print("takeover, rejoin and 102 rows confirmed", round(time.monotonic()-started,1), flush=True)
 
