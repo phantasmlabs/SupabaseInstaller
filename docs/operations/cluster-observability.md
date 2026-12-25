@@ -32,9 +32,17 @@
 每个项目使用两个分布在不同节点的 Envoy 副本和一个内部 Service。它沿用 Envoy 对 REST 和 Functions 的转发规则，适配器仅在 Pod 内通过回环地址读取各后端的请求计数和活跃数。每 4 秒核对 Deployment UID、ReplicaSet、就绪 Pod UID 和地址，超过 12 秒不给出旧读数。两个适配器通过双向 TLS 在 Pod 间的 9443 端口交换计数，校验对端证书和 Pod UID。只汇总通过计量入口转发的请求。延迟、队列、Realtime 连接和网关错误率仍需其他兼容数据源。
 
 1. 在仓库根目录运行 `CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" go build -o "$BUILD_DIR/adapter" ./apps/metrics-adapter`，选择与节点匹配的架构。将其命名为 adapter 并与 apps/metrics-adapter/Dockerfile 放在同一个空构建目录。构建镜像，按摘要预装到可调度节点，同时预装 envoyproxy/envoy:v1.39.6。需要 CoreDNS、metrics-server 和 K3s 聚合层。生产入口只接受固定 SHA-256 镜像引用。
-2. 选择两个不同主机名的就绪节点。仅允许已登记的应用节点或归属本项目的 Worker，排除数据库、读副本和见证节点。节点不足时保留现有策略。在受信管理主机核对 /etc/sbi/manager/join.env 中的项目、操作 ID 和命名空间 UID。使用与 project_node_guard 相同的 SBI_JOIN_* 环境，在 scripts/k3s 下运行 `python3 -B demand_adapter.py --image "$PINNED_IMAGE" --confirm-operation "$REVIEWED_OPERATION" --meter-node "$NODE_A=$UID_A" --meter-node "$NODE_B=$UID_B"`。该程序先做服务端预检，只操作新建资源。旧单副本安装不会被自动覆盖。已有 custom.metrics.k8s.io、同名对象、现有网络隔离策略或外部副本控制器时停止。保留隔离策略，不应为安装而删除它们。中途失败时先核对已创建资源的 UID 和归属，禁止覆盖重试。
+2. 选择两个不同主机名的就绪节点。仅允许已登记的应用节点或归属本项目的 Worker，排除数据库、读副本和见证节点。节点不足时保留现有策略。在受信管理主机核对 /etc/sbi/manager/join.env 中的项目、操作 ID 和命名空间 UID。使用与 project_node_guard 相同的 SBI_JOIN_* 环境，在 scripts/k3s 下运行 `python3 -B demand_adapter.py --image "$PINNED_IMAGE" --confirm-operation "$REVIEWED_OPERATION" --meter-node "$NODE_A=$UID_A" --meter-node "$NODE_B=$UID_B"`。该程序先做服务端预检，只操作新建资源。旧单副本安装不会被自动覆盖。已有 custom.metrics.k8s.io、同名对象、未审核的隔离策略或外部副本控制器时停止。保留隔离策略，不应为安装而删除它们。中途失败时先核对已创建资源的 UID 和归属，禁止覆盖重试。
 3. 安装不修改当前 Service、应用或网关。先通过内网的 <项目>-demand 服务验证 REST 3000 和 Functions 9000。保留现有鉴权和入口路由，只将审核过的内部上游接到计量端口。确认两个就绪 EndpointSlice 端点分属两台主机，核实 APIService Available 和两项指标后再接入。完成流量覆盖及故障回退核验后才启用对应业务目标。若已有兼容的高可用适配器，直接使用原有提供方。聚合服务使用独立证书和请求头代理客户端证书校验，服务证书有效期 365 天，须在到期前计划轮换。
 4. 退出时先恢复 CPU 策略，再恢复原上游，核实无使用者后按部署记录撤下专属 APIService 和新增资源。不要删除原有项目服务、凭据或卷。
+
+### 已有网络隔离策略
+
+仅在专用命名空间中使用。先核对网关、计量及后端选择器的使用者，限制写入 Pod 标签的权限，确认 CNI 已实际执行 NetworkPolicy。支持项目拥有的完整 V3 隔离策略集，或仅含 REST 和 Functions 两项入口隔离的阶段。已有其他策略或来源不明时停止。
+
+在上述安装命令追加 `--review-network` 只读导出当前清单和增量规则。核对原策略 UID、版本、出入口、节点私网地址、API 服务及本次放行范围。仅允许项目网关访问计量入口的 3000 和 9000，计量副本间通过 9443 互认，聚合 API 走 8443。计量端出站限于对应后端、项目计量副本、集群 DNS 和经核对的 Kubernetes API 地址。保留已有直连路径，不自动改上游。
+
+审核通过后用 `--network-sha256 <已核对的摘要>` 替换预览参数。程序只创建增量策略。清单、服务身份或端点改变即停止。验证网关可发送鉴权请求、无关 Pod 被拒绝，等待两个副本产生完整新样本。HTTP 503 代表暂不可用。退出时先恢复原上游并撤下计量组件，再核对新增策略的 UID、版本和归属，按相反顺序撤销增量，不删除原有策略。
 
 ### 故障处理和本机验收
 

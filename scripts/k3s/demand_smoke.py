@@ -20,12 +20,12 @@ SOURCE="""Deno.serve(async req=>{
 })"""
 
 
-def run(verify):
+def run(verify,*,isolate=False):
     with tempfile.TemporaryDirectory() as root:
         customer=Path(root)/"orders"
         customer.mkdir()
         (customer/"index.ts").write_text(SOURCE)
-        v3_smoke.run(verify,version=v3_smoke.lab.NEW,ssh_hosts={},enable_dns=True,
+        v3_smoke.run(verify,version=v3_smoke.lab.NEW,ssh_hosts={},enable_dns=True,network_policy=isolate,
                      functions_dir=root,meter_worker=True,
                      extra_images=(IMAGE,metrics.ENVOY,"rancher/mirrored-coredns-coredns:1.14.1"),
                      cpu_metrics="rancher/mirrored-metrics-server:v0.8.0")
@@ -53,7 +53,7 @@ class Drill:
     def get(self,ref):
         return json.loads(self.call("get",ref,"-o","json"))
 
-    def setup(self):
+    def setup(self,*,isolate=False):
         import cluster_join
         import secrets
         scaling.stable_writer(self.a,self.call,self.root)
@@ -65,7 +65,23 @@ class Drill:
         ops.append(dict(op="add",path="/spec/taints",value=[dict(key=cluster_join.GUARD,value=guard,effect="NoSchedule")]))
         self.call("patch","node/"+self.worker,"--type=json","-p",json.dumps(ops))
         cluster_join._admit(self.call,self.worker,member["ip"],guard,self.a.operation)
-        demand_adapter.install(self.call,self.a,self.root,IMAGE,hosts=self.hosts,lab_node=self.app)
+        review=None
+        if isolate:
+            import v3_isolation as net
+            for role,port in metrics.PORTS.items():
+                gates=[net.labels({net.gateway.LABEL:self.a.operation+"-"+slot}) for slot in "ab"]
+                if role=="rest":
+                    gates.append(net.labels({"sbi-v3-app":"shop-storage"}))
+                policy=dict(kind="NetworkPolicy",apiVersion="networking.k8s.io/v1",
+                            metadata=dict(namespace="lab",name="shop-isolate-"+role,
+                                          annotations={cluster_join.OWNER:self.a.operation}),
+                            spec=dict(podSelector=dict(matchLabels=metrics._labels("shop",role)),
+                                      policyTypes=["Ingress"],ingress=[net.rule("from",gates,port)]))
+                self.call("create","-f","-",body=json.dumps(policy).encode())
+            self.baseline=demand_adapter.policy_inventory(self.call,self.a)
+            _,review=demand_adapter.network_plan(self.call,self.a,self.baseline)
+        demand_adapter.install(self.call,self.a,self.root,IMAGE,hosts=self.hosts,lab_node=self.app,
+                               network_digest=review)
         self.call("wait","--for=condition=Available","apiservice/v1beta1.custom.metrics.k8s.io","--timeout=90s")
 
     def apply(self,policy):
@@ -89,7 +105,7 @@ class Drill:
                     result[node]=(ref["name"],ref["uid"],endpoint["addresses"][0])
         return result
 
-    def order(self,addresses,rounds=1):
+    def order(self,addresses,rounds=1,source="deployment/shop-storage"):
         # Keep the anon credential inside the fixture. No token in argv or logs.
         code="""
         const urls=process.argv.slice(2).map(ip=>'http://'+ip+':9000/orders')
@@ -107,7 +123,7 @@ class Drill:
           process.stdout.write("ok")
         })().catch(()=>process.exit(1))
         """
-        assert self.call("exec","deployment/shop-storage","--","node","-e",code,str(rounds),*addresses,timeout=100).strip()==b"ok"
+        assert self.call("exec",source,"--","node","-e",code,str(rounds),*addresses,timeout=100).strip()==b"ok"
 
     def ready(self,count,role="functions"):
         d=self.get("deployment/shop-"+role)
@@ -211,9 +227,51 @@ def verify(call,args,journal,*,rest=False):
     drill.finish()
 
 
+def verify_network(call,args,journal):
+    import standard_gateway
+    import v3_isolation_probe
+    drill=Drill(call,args,journal)
+    drill.setup(isolate=True)
+    pod=drill.get("deployment/shop-storage")["spec"]["template"]["spec"]["containers"][0]
+    anon, = [e for e in pod["env"] if e["name"]=="ANON_KEY"]
+    client=dict(apiVersion="v1",kind="Pod",metadata=dict(name="gateway-check",namespace="lab",
+                labels={standard_gateway.LABEL:drill.a.operation+"-a"}),
+                spec=dict(nodeName=drill.app,automountServiceAccountToken=False,restartPolicy="Never",
+                containers=[dict(name="client",image=pod["image"],imagePullPolicy="Never",env=[anon],
+                                 command=["node","-e","setTimeout(()=>{},120000)"])]))
+    call("create","-f","-",body=json.dumps(client).encode())
+    call("wait","pod/gateway-check","--for=condition=Ready","--timeout=60s")
+    drill.svc=drill.get("service/shop-demand")
+    ip=drill.svc["spec"]["clusterIP"]
+    assert drill.endpoints().keys()==drill.hosts.keys()
+    drill.order([ip],source="pod/gateway-check")
+    assert v3_isolation_probe.sockets(call,[(ip,3000),(ip,9000)],"pod/gateway-check")==[True,True]
+    assert v3_isolation_probe.sockets(call,[(ip,3000),(ip,9000)])==[False,False]
+    # APIService availability precedes the first complete peer sample.
+    deadline=time.monotonic()+30
+    while True:
+        try:
+            assert drill.signal()==0
+            break
+        except RuntimeError as error:
+            if time.monotonic()>=deadline or "ServiceUnavailable" not in str(error):
+                raise
+            time.sleep(2)
+    live=demand_adapter.policy_inventory(call,drill.a)
+    assert all(live[k]==v for k,v in drill.baseline.items())
+    assert drill.get(drill.config)==drill.original and journal.read()==drill.root
+    scaling.stable_writer(drill.a,call,drill.root)
+    print("PASS: isolated gateway order, denied non-gateway, metrics and unchanged policies")
+
+
 if __name__=="__main__":
     import argparse
     from functools import partial
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rest",action="store_true",help="Run only the previous REST cycle")
-    run(partial(verify,rest=parser.parse_args().rest))
+    parser.add_argument("--isolate",action="store_true",help="Only exercise isolated metering")
+    opts=parser.parse_args()
+    if opts.isolate:
+        run(verify_network,isolate=True)
+    else:
+        run(partial(verify,rest=opts.rest))

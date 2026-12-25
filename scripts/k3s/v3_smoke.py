@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -53,6 +53,8 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         def launch(node,images):
             voter = starter and node not in extra
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
+            if network_policy:
+                opts.remove("--disable-network-policy")
             if enable_dns:
                 opts[1]=opts[1].replace(",coredns","")
             if cpu_metrics:
@@ -109,7 +111,7 @@ done
                 else:
                     with archive.open("rb") as f:
                         lab.docker("exec","-i",cid,"ctr","images","import","-",stdin=f,timeout=240)
-            if evolving and (node==db or starter and node==peers[0] and not mixed_mib):
+            if evolving and (node==db or starter and node==peers[0] and not mixed_mib or register_images and not starter and node in peers):
                 load(applications.result())
             load(images.result())
             if register_images:
@@ -119,7 +121,7 @@ done
                                          "linux/"+{"aarch64":"arm64","x86_64":"amd64"}[arch])
             print("loaded",node,flush=True)
         def call(*args,body=None,timeout=210):
-            if isolation:
+            if isolation or network_policy or register_images:
                 from v3_isolation_smoke import request
                 return request(server,args,body,timeout)
             try:

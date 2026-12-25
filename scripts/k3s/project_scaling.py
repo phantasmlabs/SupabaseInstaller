@@ -298,7 +298,7 @@ def stable_writer(args,call,root):
     import project_health
     import v3_recovery
     evolution = root.get("evolution",{})
-    require(root["installed"] and not root.get("migration")
+    require(root["installed"] and not root.get("migration") and not root.get("runtimeScaling")
             and root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted")
             and evolution.get("phase") in (None,"cancelled","complete"),
             "Scaling frozen during migration or upgrade")

@@ -148,22 +148,27 @@ def snapshot(path):
 
 @contextmanager
 def runtime_reader(path):
-    """K2 backup and placement hold a shared lease against the upgrade writer."""
+    """Backup and placement hold a shared lease against the upgrade writer."""
     path = Path(path).absolute()
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         journal = _Journal(path, fd)
         root = journal.read() or {}
-        # Other topologies can have a long-lived HA writer and cannot release in place.
+        # A long-lived failover controller owns the exclusive lock. Never
+        # interfere with its readers when an in-place release is ineligible.
         ha = root.get("evolution", {}).get("ha", {})
         layout = ha.get("identity", {})
-        if layout.get("starterRole") in ("mixed", "standby") and not layout.get("witness"):
+        state = ha.get("database",{}).get("failover",{})
+        if root.get("runtimeScaling") or root.get("runtimeRelease",{}).get("phase") not in (None,"complete","reverted"):
+            raise ValueError("runtime state needs reconciliation")
+        bound = root.get("identity",{}).get("single") or layout.get("starterRole") in ("mixed","standby")
+        if bound and "pairedController" not in root and not state.get("armed") and not state.get("generation"):
             try:
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise ValueError("runtime operation in progress") from error
             current = journal.read()
-            if current != root or current.get("runtimeRelease", {}).get("phase") not in (None, "complete", "reverted"):
+            if current != root:
                 raise ValueError("runtime state needs reconciliation")
         yield
     finally:

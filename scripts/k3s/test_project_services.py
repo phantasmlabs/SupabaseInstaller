@@ -108,7 +108,7 @@ class ServiceRelease(unittest.TestCase):
     def test_compensation_refuses_replaced_or_edited_workloads(self):
         before = {"auth":deployment("auth")}
         after = deployment("auth",1)
-        with patch.object(release,"verify_db"), patch.object(release.starter_evolve,"guard"), \
+        with patch.object(release,"verify_db"), patch.object(release,"voters"), \
              patch.object(release.v3_evolve,"source_binding",return_value={}), \
              patch.object(release.v3_evolve,"_get") as get, patch.object(release.life,"_patch") as write:
             for field,value in (("generation",3),("uid","other"),("annotations",{"changed":"yes"})):
@@ -168,7 +168,7 @@ class ReleaseFailureBoundaries(unittest.TestCase):
             stub(release.life,"_current",side_effect=lambda c,o:o)
             stub(release.topology,"_items",return_value=[])
             stub(release,"verify_db")
-            stub(release.starter_evolve,"guard")
+            stub(release,"voters")
             stub(release.v3_evolve,"source_binding",return_value="binding")
             stub(release.v3_evolve,"_get",side_effect=lambda c,r,n:objects[n.split("/")[1]])
             backup = stub(release.v3_backup,"backup",return_value=dict(sha256="verified"))
@@ -211,3 +211,152 @@ class ReleaseFailureBoundaries(unittest.TestCase):
         init["imageID"] = "sha256:"+"0"*64
         with self.assertRaises(ValueError):
             catalog.running(evidence,obj,[pod])
+
+
+class ScalingRelease(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        sc = release.scaling
+        args = SimpleNamespace(namespace="lab",operation="a"*32)
+        self.apps,self.pair = {},[]
+        for k in sc.ROLES:
+            name = "shop-"+k
+            uid = name+"-uid"
+            self.apps[k] = dict(metadata=dict(name=name,namespace="lab",uid=uid,
+                annotations={sc.cluster_join.OWNER:args.operation}),spec=dict(replicas=1))
+            obj = sc._manifest(args,name,uid,sc.DEFAULT)
+            obj["metadata"].update(uid=name,resourceVersion="10")
+            for rule in obj["spec"]["behavior"].values():
+                rule["selectPolicy"]="Max"
+            self.pair.append(obj)
+
+    def test_reject_incomplete_replaced_and_competing_controllers(self):
+        for bad in (self.pair[:1],self.pair+self.pair,copy.deepcopy(self.pair)):
+            if len(bad)==2:
+                bad[0]["metadata"]["annotations"][release.scaling.TARGET]="replacement"
+            with self.assertRaises(ValueError):
+                release.controllers(Mock(return_value=json.dumps(dict(items=bad))),self.apps)
+
+    def test_status_cycle_and_resume_cas(self):
+        state = copy.deepcopy(self.pair[0])
+        original = copy.deepcopy(state)
+        def call(verb,ref,*args,body):
+            self.assertEqual((verb,ref),("patch","horizontalpodautoscaler/shop-rest"))
+            uid,rv,spec,edit = json.loads(body)
+            self.assertEqual([p["op"] for p in (uid,rv,spec)],["test"]*3)
+            self.assertEqual([p["value"] for p in (uid,rv,spec)],
+                             ["shop-rest",state["metadata"]["resourceVersion"],state["spec"]])
+            state["spec"]["behavior"]=edit["value"]
+            state["metadata"]["resourceVersion"]=str(int(rv["value"])+1)
+            return json.dumps(state)
+        frozen=release.set_behavior(call,original,release.paused(original))
+        self.assertTrue(all(rule["selectPolicy"]=="Disabled" for rule in frozen["spec"]["behavior"].values()))
+        state["metadata"]["resourceVersion"]="22"
+        self.assertEqual(release.hpa_proof({"rest":state}),release.hpa_proof({"rest":frozen}))
+        resumed=release.set_behavior(call,copy.deepcopy(state),original["spec"]["behavior"])
+        self.assertEqual(resumed["spec"],original["spec"])
+        for k,v in (("uid","changed"),("labels",dict(other="project"))):
+            changed=copy.deepcopy(resumed)
+            changed["metadata"][k]=v
+            self.assertNotEqual(release.hpa_proof({"rest":resumed}),release.hpa_proof({"rest":changed}))
+
+    def test_witness_must_be_live_and_no_controller_bypass(self):
+        with patch.object(release.starter_evolve,"guard") as membership, \
+             patch.object(release.starter_evolve,"live_witness",side_effect=ValueError("stale")):
+            with self.assertRaisesRegex(ValueError,"stale"):
+                release.voters(None,dict(identity=dict(starterRole="mixed",witness={"uid":"w"}),operation="op"))
+            self.assertFalse(membership.call_args.kwargs["allow_pair"])
+
+    def test_stateless_update_preserves_pair_and_user_environment(self):
+        from types import SimpleNamespace
+        from test_project_lifecycle import Lifecycle
+        fixture=Lifecycle()
+        fixture.setUp()
+        pair={}
+        for role in release.scaling.ROLES:
+            name="shop-"+role
+            dep=fixture.apps["deployment/"+name]
+            ref=release.scaling._manifest(fixture.args,name,dep["metadata"]["uid"],release.scaling.DEFAULT)
+            ref["metadata"].update(uid="hpa-"+role,resourceVersion="1")
+            for rule in ref["spec"]["behavior"].values():
+                rule["selectPolicy"]="Max"
+            pair[name]=ref
+        original=copy.deepcopy(pair)
+        fn=fixture.apps["deployment/shop-functions"]["spec"]["template"]["spec"]["containers"][0]
+        fn["image"]=release.life.workloads.FUNCTIONS_IMAGE
+        rest=fixture.apps["deployment/shop-rest"]["spec"]["template"]["spec"]["containers"][0]
+        rest["image"]="postgrest/postgrest:v14.1"
+        fixture.items["nodes"]=[dict(spec={},status=dict(images=[dict(names=[release.life.workloads.REST_IMAGE])]))]
+        def call(verb,ref,*args,body=None):
+            if verb=="get":
+                if ref=="horizontalpodautoscalers.autoscaling":
+                    return json.dumps(dict(items=list(pair.values())))
+                return fixture.call(verb,ref,*args)
+            if verb=="rollout":
+                return
+            self.assertEqual(verb,"patch")
+            ops=json.loads(body)
+            if ref.startswith("horizontalpodautoscaler/"):
+                live=pair[ref.split("/")[1]]
+                self.assertEqual(ops[2]["value"],live["spec"])
+                self.assertEqual(ops[1]["value"],live["metadata"]["resourceVersion"])
+                after=copy.deepcopy(live)
+                after["spec"]["behavior"]=ops[-1]["value"]
+                if "--dry-run=server" not in args:
+                    after["metadata"]["resourceVersion"]=str(int(live["metadata"]["resourceVersion"])+1)
+                    live.update(after)
+                return json.dumps(after)
+            after=copy.deepcopy(fixture.apps[ref])
+            release.pod(after)["containers"][0]["image"]=ops[-1]["value"]
+            if "--dry-run=server" not in args:
+                self.assertTrue(all(rule["selectPolicy"]=="Disabled" for h in pair.values()
+                                    for rule in h["spec"]["behavior"].values()))
+                fixture.apps[ref]=after
+            return json.dumps(after)
+        state={"installed":True,"identity":{"single":True}}
+        journal=SimpleNamespace(read=lambda:copy.deepcopy(state),write=Mock())
+        def invoke(action,**kw):
+            return release.update_apps(fixture.args,call,fixture.identity,
+                                       dict(action=action,operation="update",**kw),journal)
+        with patch.object(release.scaling,"stable_writer"):
+            plan=invoke("lifecycleCheck")
+            journal.write.assert_not_called()
+            invoke("lifecycleDeploy",proof=plan["proof"])
+        for name,h in pair.items():
+            self.assertEqual(h["metadata"]["uid"],original[name]["metadata"]["uid"])
+            self.assertEqual(h["spec"],original[name]["spec"])
+        self.assertEqual(release.pod(fixture.apps["deployment/shop-rest"])["containers"][0]["env"],rest["env"])
+        journal.write.assert_called_with(state)
+
+    def test_mid_pause_conflict_stops_before_second_write(self):
+        original=release.controllers(Mock(return_value=json.dumps(dict(items=self.pair))),self.apps)
+        active=dict(original)
+        record=dict(phase="applying",autoscalers=release.scaling_receipt(original))
+        changed=copy.deepcopy(self.pair[0])
+        changed["spec"]["behavior"]=release.paused(changed)
+        review=Mock(side_effect=[original,ValueError("replacement")])
+        save=Mock()
+        with patch.object(release.life,"_current"), patch.object(release,"set_behavior",return_value=changed) as write:
+            with self.assertRaises(release.ReleaseFailure):
+                release.change_scaling(None,self.apps,original,active,record,True,review,save)
+            write.assert_called_once()
+        self.assertEqual(record["phase"],"blocked")
+        self.assertEqual(record["blockedAt"],"pause")
+        self.assertTrue(record["autoscalers"]["rest"]["paused"])
+        self.assertNotIn("paused",record["autoscalers"]["functions"])
+        self.assertEqual(save.call_count,2)
+
+    def test_runtime_lock_and_interrupted_hpa_transition(self):
+        import checkpoint
+        import tempfile
+        for ha in ({},{"identity":{"starterRole":"mixed","witness":{"uid":"w"}}},
+                   {"identity":{"replicas":[{"uid":"b"},{"uid":"c"}]}}):
+            with tempfile.TemporaryDirectory() as path:
+                root=dict(identity=dict(single=True),evolution=dict(ha=ha))
+                with checkpoint.locked(path) as journal:
+                    journal.write(root)
+                    with self.assertRaisesRegex(ValueError,"operation in progress"), checkpoint.runtime_reader(path):
+                        self.fail()
+                    journal.write(dict(root,runtimeScaling=dict(phase="applying")))
+                with self.assertRaisesRegex(ValueError,"reconciliation"), checkpoint.runtime_reader(path):
+                    self.fail()

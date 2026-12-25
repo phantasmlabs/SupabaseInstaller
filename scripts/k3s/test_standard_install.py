@@ -139,7 +139,7 @@ class Anchor(unittest.TestCase):
                 path = self.state.parent / item.name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(archive.extractfile(item).read())
-        for name in ("standard_install", "standard_deploy", "project_servers", "v3_isolation"):
+        for name in ("standard_install", "standard_deploy", "project_servers", "v3_isolation", "demand_adapter"):
             subprocess.run([sys.executable, "-IB", f"scripts/k3s/{name}.py", "--help"],
                            cwd=self.state.parent, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([sys.executable, "-IB", "-c",

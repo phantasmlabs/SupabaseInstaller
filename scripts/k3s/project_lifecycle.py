@@ -149,16 +149,20 @@ def _current(call, expected):
     return obj
 
 
-def _roll(call, changes):
+def _roll(call, changes, *, recheck=None):
     applied = []
     try:
         for obj, ops in changes:
+            if recheck:
+                recheck()
             after = _patch(call, _current(call, obj), ops)
             applied.append((obj, after))
             call("rollout", "status", "deployment/"+obj["metadata"]["name"], "--timeout=90s")
     except Exception:
         # Roll back only our own revision, never overwrite a concurrent edit.
         for before, after in reversed(applied):
+            if recheck:
+                recheck()
             name = before["metadata"]["name"]
             live = json.loads(call("get", "deployment/"+name, "-o", "json"))
             def annotations(obj):
@@ -173,6 +177,8 @@ def _roll(call, changes):
                 undo.append(dict(op="add", path=key, value=annotations(before)[MARK])
                             if MARK in annotations(before) else dict(op="remove", path=key))
             _patch(call, live, undo)
+            if recheck:
+                call("rollout","status","deployment/"+name,"--timeout=90s")
         raise
 
 

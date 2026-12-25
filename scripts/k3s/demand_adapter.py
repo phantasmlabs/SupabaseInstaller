@@ -1,10 +1,15 @@
 """Explicit, create-only V3 metering tier. Never redirect existing traffic."""
 import base64
+import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+
+if __name__ == "__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 import cluster_join
 import compute_nodes
@@ -82,7 +87,87 @@ def verify_routes(call,ident,labels,hosts,deployment_uid,service_uid):
         time.sleep(1)
 
 
-def install(call,args,root,image,*,hosts,lab_node=None):
+def policy_inventory(call,args):
+    policies = {}
+    for obj in topology._items(call,"networkpolicies"):
+        m = obj["metadata"]
+        require(m["namespace"]==args.namespace and m["uid"] and m["resourceVersion"]
+                and not m.get("deletionTimestamp") and not m.get("ownerReferences")
+                and m.get("annotations",{}).get(cluster_join.OWNER)==args.operation
+                and m["name"] not in policies,"Foreign or unstable network policy")
+        policies[m["name"]] = obj
+    return policies
+
+
+def network_plan(call,args,policies,root=None):
+    """Build only additive, directional rules. Never isolate a previously open backend."""
+    from v3_isolation import labels, rule, address
+    from standard_gateway import LABEL
+    name,ns,op = args.project,args.namespace,args.operation
+    gate = [labels({LABEL:op+"-"+slot}) for slot in "ab"]
+    meter = labels(metrics._labels(name,"demand"))
+    backends = {k:labels(metrics._labels(name,k)) for k in metrics.PORTS}
+    prefix = name+"-isolate-"
+    roles = {"rest","functions"}
+    full = roles | {"entry","gateway-a","gateway-b","auth","storage","realtime","primary","prepared","prom","default"}
+    require(set(policies) in ({prefix+k for k in roles},{prefix+k for k in full}),
+            "Expected reviewed V3 isolation profile or isolated REST/Functions pair")
+    if len(policies)==2:
+        for k,p in metrics.PORTS.items():
+            sources = gate + ([labels({"sbi-v3-app":name+"-storage"})] if k=="rest" else [])
+            require(policies[prefix+k]["spec"]==dict(podSelector=backends[k]["podSelector"],
+                    policyTypes=["Ingress"],ingress=[rule("from",sources,p)]),"Unreviewed backend isolation")
+    else:
+        # Rebuild the entire V3 profile, including the reviewed external
+        # destinations. A matching name alone cannot authorize a new path.
+        import v3_isolation
+        r = root["evolution"]["ha"]
+        def host(peer):
+            return peer["ipBlock"]["cidr"].removesuffix("/32")
+        client = host(policies[prefix+"entry"]["spec"]["ingress"][0]["from"][0])
+        storage = policies[prefix+"storage"]["spec"]["egress"][-1]
+        endpoint = host(storage["to"][0]),storage["ports"][0]["port"]
+        https = {k:[host(peer) for route in policies[prefix+k]["spec"]["egress"]
+                    for peer in route["to"] if "ipBlock" in peer] for k in ("auth","functions")}
+        profile = v3_isolation.profile(r,client,endpoint,https)
+        approved = {item["metadata"]["name"]:item["spec"] for batch in profile.values() for item in batch}
+        require(approved=={k:v["spec"] for k,v in policies.items()},"V3 isolation profile changed")
+
+    # Use the real Service address and its post-DNAT API destinations.
+    svc = json.loads(call("get","service/kubernetes","-n","default","-o","json"))
+    api = json.loads(call("get","endpoints/kubernetes","-n","default","-o","json"))
+    nodes = {n["ip"] for n,_ in compute_nodes._inventory(call) if n["control"] and n["ready"] and n["ip"]}
+    ips = set()
+    for group in api["subsets"]:
+        require(not group.get("notReadyAddresses") and len(group["ports"])==1
+                and group["ports"][0]["port"]==6443 and group["ports"][0]["protocol"]=="TCP",
+                "Unsupported API endpoint")
+        ips.update(a["ip"] for a in group["addresses"])
+    require(ips and ips <= nodes and any(p["port"]==443 and p["targetPort"]==6443 for p in svc["spec"]["ports"]),
+            "Unbound API endpoints")
+    servers = [address(ip) for ip in sorted(ips)]
+    dns = dict(namespaceSelector=dict(matchLabels={"kubernetes.io/metadata.name":"kube-system"}),
+               podSelector=dict(matchLabels={"k8s-app":"kube-dns"}))
+    ingress = [rule("from",gate,3000,9000),rule("from",[meter],9443),rule("from",servers,8443)]
+    egress = [rule("to",[meter],9443),rule("to",servers,6443),
+              rule("to",[address(svc["spec"]["clusterIP"])],443),
+              dict(to=[dns],ports=[dict(protocol=p,port=53) for p in ("UDP","TCP")])]
+    egress += [rule("to",[backends[k]],p) for k,p in metrics.PORTS.items()]
+    def policy(key,peer,**rules):
+        return dict(apiVersion="networking.k8s.io/v1",kind="NetworkPolicy",
+                    metadata=dict(name=name+"-demand-"+key,namespace=ns,annotations={cluster_join.OWNER:op}),
+                    spec=dict(podSelector=peer["podSelector"],policyTypes=[k.title() for k in rules],**rules))
+    additions = [policy("meter",meter,ingress=ingress,egress=egress)]
+    additions += [policy(k,backends[k],ingress=[rule("from",[meter],p)]) for k,p in metrics.PORTS.items()]
+    if len(policies)>2:
+        additions += [policy("gateway-"+slot,peer,egress=[rule("to",[meter],3000,9000)])
+                      for slot,peer in zip("ab",gate)]
+    scope = dict(cluster=args.cluster,namespaceUID=args.namespace_uid,operation=op,existing=policies,
+                 apiUID=svc["metadata"]["uid"],endpointsUID=api["metadata"]["uid"],additions=additions)
+    return scope,hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+
+
+def install(call,args,root,image,*,hosts,lab_node=None,network_digest=None):
     """Call only from an operator-controlled session holding the runtime lease."""
     ns,name=args.namespace,args.project
     metrics._validate(ns,name)
@@ -90,8 +175,20 @@ def install(call,args,root,image,*,hosts,lab_node=None):
             (lab_node and image=="sbi-demand:lab9-final" and ns=="lab" and lab_node.startswith("sbi-v3-")), "Pinned adapter image required")
     project_scaling.stable_writer(args,call,root)
     seats(call,args,root,hosts)
-    require(not json.loads(call("get","networkpolicies","-o","json"))["items"],
-            "Review isolated topology separately; never relax network policies")
+    existing = policy_inventory(call,args)
+    expected = dict(existing)
+    additions = []
+    if existing:
+        scope,review = network_plan(call,args,existing,root)
+        require(network_digest==review,"Review network rules and confirm the exact digest")
+        additions = scope["additions"]
+    else:
+        require(network_digest is None,"Reviewed network policies missing")
+
+    def verify_network():
+        require(policy_inventory(call,args)==expected,"Network policy changed during installation")
+        if existing:
+            require(network_plan(call,args,existing,root)[1]==network_digest,"API or network binding changed")
     services=json.loads(call("get","apiservices","-o","json"))["items"]
     require(not any(s["spec"].get("group")=="custom.metrics.k8s.io" for s in services),
             "Existing custom metrics provider; do not replace")
@@ -179,22 +276,34 @@ def install(call,args,root,image,*,hosts,lab_node=None):
              metadata=dict(name="v1beta1.custom.metrics.k8s.io",annotations=meta["annotations"]),
              spec=dict(group="custom.metrics.k8s.io",version="v1beta1",groupPriorityMinimum=100,versionPriority=100,
                        service=dict(namespace=ns,name=ident,port=443),caBundle=cert["tls.crt"]))])
+    resources = additions + resources
     for obj in resources:
         require(not call("get",obj["kind"].lower()+"/"+obj["metadata"]["name"],"--ignore-not-found","-o","name").strip(),
                 "Resource already exists; stop before installation")
     # Validate scheduling and disruption constraints before reserving names.
     for obj in resources:
         call("create","--dry-run=server","-f","-",body=json.dumps(obj).encode())
+    verify_network()
     for obj in resources:
+        if obj["kind"]=="NetworkPolicy":
+            verify_network()
+            live=json.loads(call("create","-f","-","-o","json",body=json.dumps(obj).encode()))
+            require(live["spec"]==obj["spec"] and all(live["metadata"].get(k)==v for k,v in obj["metadata"].items()),
+                    "Network policy mutated by admission")
+            expected[obj["metadata"]["name"]]=live
+            verify_network()
+            continue
         if obj["kind"]=="Service" and obj["metadata"]["name"]==ident:
             service_uid=json.loads(call("create","-f","-","-o","json",body=json.dumps(obj).encode()))["metadata"]["uid"]
             continue
         if obj["kind"]=="Deployment":
+            verify_network()
             created=json.loads(call("create","-f","-","-o","json",body=json.dumps(obj).encode()))
             uid=created["metadata"]["uid"]
             cert["deployment"]=base64.b64encode(uid.encode()).decode()
             continue
         if obj["kind"]=="APIService":
+            verify_network()
             seats(call,args,root,hosts)
             ops=[dict(op="test",path="/metadata/uid",value=uid),
                  dict(op="test",path="/metadata/generation",value=created["metadata"]["generation"]),
@@ -207,6 +316,7 @@ def install(call,args,root,image,*,hosts,lab_node=None):
                     "Metering deployment changed")
             verify_routes(call,ident,labels,hosts,uid,service_uid)
             project_scaling.stable_writer(args,call,root)
+            verify_network()
             for role in metrics.PORTS:
                 live=json.loads(call("get","deployment/"+name+"-"+role,"-o","json"))["metadata"]
                 require(live["uid"]==pins[role.upper()+"_UID"] and not live.get("deletionTimestamp")
@@ -223,6 +333,9 @@ if __name__=="__main__":
     parser.add_argument("--image",required=True)
     parser.add_argument("--confirm-operation",required=True)
     parser.add_argument("--meter-node",action="append",required=True,metavar="NAME=UID")
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--review-network",action="store_true")
+    group.add_argument("--network-sha256")
     cli=parser.parse_args()
     require(len(cli.meter_node)==2,"Review two node names and UIDs")
     hosts=dict(value.split("=",1) for value in cli.meter_node)
@@ -234,6 +347,13 @@ if __name__=="__main__":
     call,_,_=cluster_join._cluster(args)
     path=project_starter._state(args)
     with checkpoint.runtime_reader(path):
-        install(call,args,checkpoint.snapshot(path),cli.image,hosts=hosts)
+        root=checkpoint.snapshot(path)
+        if cli.review_network:
+            project_scaling.stable_writer(args,call,root)
+            seats(call,args,root,hosts)
+            plan,checksum=network_plan(call,args,policy_inventory(call,args),root)
+            print(json.dumps(dict(plan=plan,sha256=checksum),sort_keys=True))
+            raise SystemExit(0)
+        install(call,args,root,cli.image,hosts=hosts,network_digest=cli.network_sha256)
     call("wait","--for=condition=Available","apiservice/v1beta1.custom.metrics.k8s.io","--timeout=90s")
     print("Adapter registered. Traffic routing and HPA policies are unchanged.")

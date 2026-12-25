@@ -12,7 +12,7 @@ import aliyun_boot
 
 MODULES = """
 aliyun_auto aliyun_boot aliyun_console aliyun_delivery aliyun_ess_stack aliyun_inventory
-aliyun_ops aliyun_single aliyun_stack cluster_join compute_reads project_balance project_departure
+aliyun_ops aliyun_single aliyun_stack cluster_join compute_reads demand_adapter project_balance project_departure
 project_drain project_ha project_lifecycle project_services project_network project_node_guard project_retire project_scaling
 project_servers project_health project_starter ssh_deploy standard_binding standard_cache standard_deploy
 standard_entry standard_envoy standard_gateway standard_havip standard_havip_service standard_images

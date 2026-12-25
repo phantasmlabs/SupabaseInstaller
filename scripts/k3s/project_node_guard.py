@@ -23,14 +23,20 @@ def handle(args, req):
         # A change of member or role invalidates the reviewed scope even when
         # the database UID and the Deployment revisions have not changed.
         members = sorted((n["name"], n["uid"], n.get("role",""), n["ready"]) for n in nodes)
-        if req.get("operation") in ("stop","restart","delete","update"):
+        coordinated=False
+        if req.get("operation")=="update":
+            import topology
+            targets={args.project+"-"+role for role in project_scaling.ROLES}
+            coordinated=any(h["spec"]["scaleTargetRef"]["name"] in targets
+                            for h in topology._items(call,"horizontalpodautoscalers.autoscaling"))
+        if not coordinated and req.get("operation") in ("stop","restart","delete","update"):
             import checkpoint
             import project_starter
             path = project_starter._state(args)
             with checkpoint.runtime_reader(path):
                 project_scaling.stable_writer(args,call,checkpoint.snapshot(path))
                 return project_lifecycle.guard(args, call, (*identity, members), req)
-        if req.get("operation") in ("services","rollback"):
+        if coordinated or req.get("operation") in ("services","rollback"):
             import checkpoint
             import project_services
             import project_starter
@@ -40,6 +46,8 @@ def handle(args, req):
             with checkpoint.locked(path, reader_journal=True) as journal:
                 project_scaling.stable_writer(args,call,journal.read())
                 try:
+                    if coordinated:
+                        return project_services.update_apps(args,call,(*identity,members),req,journal)
                     return project_services.guard(args, call, (*identity, members), req, journal)
                 except project_services.ReleaseFailure as error:
                     # No operation or approval field. Older Managers also reject this reply.

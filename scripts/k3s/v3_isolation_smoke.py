@@ -29,12 +29,12 @@ def request(server,args,body,timeout):
         if not result.returncode:
             return result.stdout.strip()
         # Never disclose raw admission errors, command payloads or secrets.
-        reason = next((s for s in ("Conflict","Forbidden","NotFound","AlreadyExists","Invalid","Unauthorized",
-                       "connection refused","unexpected EOF","connection reset","error from daemon",
+        reason = next((s for s in ("Conflict","Forbidden","NotFound","AlreadyExists","Invalid","Unauthorized","ServiceUnavailable",
+                       "connection refused","unexpected EOF","connection reset","error from daemon","Cannot connect to the Docker daemon",
                        "timeout","no space","unable to upgrade connection","OCI runtime")
                        if s.lower().encode() in result.stderr.lower()),"unclassified")
         if attempt or not listing or reason not in ("connection refused","unexpected EOF","connection reset",
-                                                     "error from daemon","timeout","OCI runtime"):
+                                                     "error from daemon","Cannot connect to the Docker daemon","timeout","OCI runtime"):
             error = ReadUnavailable if reason in ("connection refused","connection reset","unexpected EOF") else RuntimeError
             raise error("kubectl failed: "+" ".join(args[:3])+f" ({result.returncode}, {reason})")
         time.sleep(1)

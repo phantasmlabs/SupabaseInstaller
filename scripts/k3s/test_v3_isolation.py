@@ -68,3 +68,69 @@ class Isolation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"identity conflict"):
                 probe.audit(None,self.record)
             read.assert_called_once()
+
+
+class MeteringIsolation(unittest.TestCase):
+    def test_full_profile_keeps_default_deny_and_only_adds_meter_paths(self):
+        import demand_adapter as adapter
+        from types import SimpleNamespace
+        args=SimpleNamespace(project="shop",namespace="lab",operation="b"*32,cluster="c",namespace_uid="n")
+        base=Isolation()
+        base.setUp()
+        root=dict(evolution=dict(ha=base.record))
+        profile=net.profile(base.record,base.client,base.storage)
+        policies={p["metadata"]["name"]:p for batch in profile.values() for p in batch}
+        def call(verb,ref,*args):
+            if ref=="service/kubernetes":
+                return json.dumps(dict(metadata=dict(uid="s"),spec=dict(clusterIP="10.43.0.1",
+                    ports=[dict(port=443,targetPort=6443)])))
+            return json.dumps(dict(metadata=dict(uid="e"),subsets=[dict(addresses=[dict(ip="10.1.0.1")],
+                        ports=[dict(port=6443,protocol="TCP")])]))
+        node = dict(ip="10.1.0.1",control=True,ready=True)
+        with patch.object(adapter.compute_nodes,"_inventory",return_value=[(node,{})]):
+            plan,proof = adapter.network_plan(call,args,policies,root)
+            self.assertEqual(len(plan["additions"]),5)
+            self.assertFalse(any(x in json.dumps(plan["additions"]) for x in ("0.0.0.0/0","5432","6432")))
+            policies["shop-isolate-rest"]["metadata"]["uid"]="replacement"
+            self.assertNotEqual(adapter.network_plan(call,args,policies,root)[1],proof)
+            with self.assertRaises(ValueError):
+                adapter.network_plan(call,args,dict(policies,foreign={}))
+            policies["shop-isolate-default"]["spec"]["ingress"]=[{}]
+            with self.assertRaises(ValueError):
+                adapter.network_plan(call,args,policies,root)
+
+    def test_reviewed_backend_pair_does_not_change_gateway_egress(self):
+        import demand_adapter as adapter
+        from types import SimpleNamespace
+        args=SimpleNamespace(project="shop",namespace="lab",operation="b"*32,cluster="c",namespace_uid="n")
+        gates=[net.labels({net.gateway.LABEL:args.operation+"-"+slot}) for slot in "ab"]
+        pair={}
+        for role,port in net.metrics.PORTS.items():
+            sources=gates+([net.labels({"sbi-v3-app":"shop-storage"})] if role=="rest" else [])
+            pair["shop-isolate-"+role]=dict(spec=dict(podSelector=dict(matchLabels=net.metrics._labels("shop",role)),
+                            policyTypes=["Ingress"],ingress=[net.rule("from",sources,port)]))
+        api=dict(metadata=dict(uid="e"),subsets=[dict(addresses=[dict(ip="10.1.0.1")],
+                 ports=[dict(port=6443,protocol="TCP")])])
+        svc=dict(metadata=dict(uid="s"),spec=dict(clusterIP="10.43.0.1",ports=[dict(port=443,targetPort=6443)]))
+        call=Mock(side_effect=[json.dumps(svc),json.dumps(api)])
+        with patch.object(adapter.compute_nodes,"_inventory",return_value=[(dict(ip="10.1.0.1",control=True,ready=True),{})]):
+            plan,_=adapter.network_plan(call,args,pair)
+        self.assertEqual([x["metadata"]["name"] for x in plan["additions"]],
+                         ["shop-demand-meter","shop-demand-rest","shop-demand-functions"])
+        pair["shop-isolate-rest"]["spec"]["ingress"]=[{}]
+        with self.assertRaises(ValueError):
+            adapter.network_plan(call,args,pair)
+
+    def test_lab_transport_never_replays_writes_or_conflicts(self):
+        import v3_isolation_smoke as lab
+        from types import SimpleNamespace
+        lost=SimpleNamespace(returncode=1,stderr=b"Cannot connect to the Docker daemon")
+        conflict=SimpleNamespace(returncode=1,stderr=b"Conflict")
+        ok=SimpleNamespace(returncode=0,stdout=b"ok")
+        with patch("time.sleep"),patch.object(lab.subprocess,"run",side_effect=[lost,ok,lost,conflict]) as run:
+            self.assertEqual(lab.request("node",("get","pods"),None,10),b"ok")
+            with self.assertRaises(RuntimeError):
+                lab.request("node",("patch","hpa"),b"[]",10)
+            with self.assertRaisesRegex(RuntimeError,"Conflict"):
+                lab.request("node",("get","pods"),None,10)
+            self.assertEqual(run.call_count,4)

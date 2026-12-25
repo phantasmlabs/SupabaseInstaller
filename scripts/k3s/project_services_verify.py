@@ -11,7 +11,7 @@ import v3_apps
 import v3_recovery
 
 
-def exercise(call,args,journal):
+def exercise(call,args,journal,*,coordinated=False):
     import checkpoint
     import cluster_join
     import project_node_guard
@@ -39,10 +39,10 @@ def exercise(call,args,journal):
             listener.bind(str(client.guard_socket))
             listener.listen()
             listener.settimeout(10)
-            _exercise(call,args,SimpleNamespace(read=lambda:checkpoint.snapshot(path)),request)
+            _exercise(call,args,SimpleNamespace(read=lambda:checkpoint.snapshot(path)),request,coordinated)
 
 
-def _exercise(call,args,journal,request):
+def _exercise(call,args,journal,request,coordinated):
     def get(ref):
         return json.loads(call("get",ref,"-o","json"))
 
@@ -50,7 +50,7 @@ def _exercise(call,args,journal,request):
         return core_pg.sql(call,"shop-pg","supabase_admin",statement)
 
     root = journal.read()
-    r = root["evolution"]["ha"]
+    r = v3_recovery.source(call,root.get("evolution",{}).get("ha",root))
     system = r["database"]["replication"]["identity"]["system"]
     with tempfile.TemporaryDirectory() as repo:
         v3_recovery.verify_writer(call,r,Path(repo),system,initialize=True)
@@ -66,7 +66,17 @@ def _exercise(call,args,journal,request):
         return {v["metadata"]["uid"]:v.get("data") for kind in ("secrets","configmaps")
                 for v in get(kind)["items"] if v["metadata"]["name"].startswith("shop-")}
     original = config()
-    ref, = r["expansion"]["refs"]
+    refs = r.get("expansion",{}).get("refs",[])
+    if coordinated:
+        import project_scaling
+        for role in project_scaling.ROLES:
+            name = "shop-"+role
+            dep = get("deployment/"+name)
+            obj = project_scaling._manifest(bound,name,dep["metadata"]["uid"],project_scaling.DEFAULT)
+            call("create","-f","-",body=json.dumps(obj).encode())
+    def policies():
+        return {h["metadata"]["uid"]:h["spec"] for h in get("hpa")["items"]}
+    expected = policies()
     def specs():
         return {v["metadata"]["name"]:v["spec"] for v in get("deployments")["items"]}
     initial = specs()
@@ -87,26 +97,28 @@ def _exercise(call,args,journal,request):
     def check(count,new):
         nonlocal session
         services.verify_db(call,r)
-        assert config()==original
+        assert config()==original and policies()==expected
         live = specs()
         if not new:
             assert live == initial
-        for key in ("standby",*services.PAIRS):
-            name = ref if key=="standby" else "shop-"+("pg" if key=="postgres" else key)
+        for key in (*("standby","standby2")[:len(refs)],*services.PAIRS):
+            name = refs[("standby","standby2").index(key)] if key.startswith("standby") else "shop-"+("pg" if key=="postgres" else key)
             assert live[name]["template"]["spec"]["containers"][0]["image"] == services.PAIRS[services.role(key)][int(new)]
         v3_apps.wait_tenant(call,"shop")
         session = core_apps_smoke.verify(call,"shop-storage",session)
         answer = call("exec","-i","deployment/shop-storage","-c","storage","--","node","-e",probe,
                       body=json.dumps([*hosts,count]).encode())
         assert answer.strip()==b"ok",answer[:50]
-        assert core_pg.sql(call,ref,"supabase_admin","SELECT count(*) FROM orders")==str(count)
+        assert all(core_pg.sql(call,ref,"supabase_admin","SELECT count(*) FROM orders")==str(count) for ref in refs)
         print("Business checks passed, rows", count, "new release",new,flush=True)
 
     def apply(op):
         plan = request(bound,"lifecycleCheck",operation=op)
         print("Preview",op,plan["updates"],flush=True)
-        assert plan["count"]==5
-        request(bound,"lifecycleDeploy",operation=op,proof=plan["proof"])
+        assert plan["count"]==4+len(refs)
+        result = request(bound,"lifecycleDeploy",operation=op,proof=plan["proof"])
+        assert result.get("operation")==op and result["updates"]==plan["updates"], (
+            result.get("compensation"),journal.read().get("runtimeRelease",{}).get("blockedAt"))
         print("Applied",op,flush=True)
 
     check(1,False)
@@ -116,6 +128,10 @@ def _exercise(call,args,journal,request):
     apply("rollback")
     sql("INSERT INTO orders VALUES (3)")
     check(3,False)
+    if coordinated:
+        assert len(expected)==2 and journal.read()["runtimeRelease"]["phase"]=="reverted"
+        print("PASS: coordinated upgrade, rollback and HPA restoration")
+        return
     apply("services")
     sql("INSERT INTO orders VALUES (4)")
     check(4,True)
