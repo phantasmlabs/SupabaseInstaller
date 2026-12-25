@@ -214,7 +214,7 @@ def _private(address):
 
 def _guard(args, action, **params):
     with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout({"lifecycleDeploy":600,"entryDeploy":280,"starterStart":3600,"starterJoin":5400,"starterPreview":240,"admit":720,"drainMove":720,"drainRollback":360,
+        sock.settimeout({"lifecycleDeploy":5400,"lifecycleCheck":180,"entryDeploy":280,"starterStart":3600,"starterJoin":5400,"starterPreview":240,"admit":720,"drainMove":720,"drainRollback":360,
                          "drainFinish":155}.get(action,75))
         sock.connect(str(args.guard_socket))
         sock.sendall(json.dumps(dict(action=action, **params)).encode()+b'\n')

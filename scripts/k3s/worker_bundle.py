@@ -35,7 +35,8 @@ def select(role, tags):
         return images(role)
     import standard_images
     optional = dict(entryVIP=True, entryHaVip=True, cachePublicTable=True)
-    return standard_images.required_images({}, role) | (
+    upgrades = standard_images.SERVICE_TARGETS & tags if role == "mixed" else frozenset()
+    return upgrades | standard_images.required_images({}, role) | (
         standard_images.entry_images(optional, role) & tags)
 
 

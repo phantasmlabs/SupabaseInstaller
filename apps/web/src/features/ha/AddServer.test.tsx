@@ -334,3 +334,18 @@ it('keeps failover prerequisites online on a witnessed cluster',async()=>{
     expect(await screen.findByRole('menuitem',{name})).toHaveAttribute('aria-disabled','true')
   }
 })
+
+it.each([['services','Upgrade database and services'],['rollback','Roll back database and services']])(
+  'requires a fresh preview for %s', async(operation,label)=>{
+    const {commands} = mount()
+    await screen.findByText(/10.0.0.11/)
+    await menu('Update Supabase runtime')
+    await click('Preview changes')
+    await screen.findByText('5 application deployments')
+    await user.selectOptions(screen.getByRole('combobox',{name:'Release scope'}),operation)
+    expect(screen.queryByRole('button',{name:label})).toBeNull()
+    await click('Preview changes')
+    await click(label)
+    expect(commands).toEqual([{action:'lifecyclePlan',operation:'update'},
+      {action:'lifecyclePlan',operation},{action:'lifecycleApply',operation,approval}])
+  })

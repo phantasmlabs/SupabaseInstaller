@@ -13,7 +13,9 @@ const actions = {
   stop: ['Stop Project', 'Scale application services to zero. Their replica counts are saved for the next start.'],
   start: ['Start Project', 'Start application services with their saved replica counts.'],
   restart: ['Restart Project', 'Restart application services one at a time. Connections may be interrupted.'],
-  update: ['Update Supabase runtime', 'Update REST and Edge Runtime from the installed K3s release. Services with database migrations are excluded.'],
+  update: ['Update Supabase runtime', 'Update REST and Edge Runtime from the installed K3s release.'],
+  services: ['Upgrade database and services', 'Upgrade PostgreSQL, Auth, Storage and Realtime on a synchronous two-node cluster. A verified database backup is required. Expect temporary interruptions.'],
+  rollback: ['Roll back database and services', 'Revert the last compatible service images. Keep current data and compatible schema migrations. Expect temporary interruptions.'],
   clean: ['Clean project workspace', 'Remove only completed and failed application pods, including their local logs. Running pods are untouched.'],
   delete: ['Delete Project', 'Soft-delete this project. Application services will go offline. You can restore them here.'],
   restore: ['Restore Project', 'Undo soft deletion and start application services with their saved replica counts.'],
@@ -65,9 +67,10 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
   </>
 }
 
-function Review({projectId,name,refresh,close,operation,disabled}: Pick<Props,'projectId'|'name'|'refresh'> & {
+function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<Props,'projectId'|'name'|'refresh'> & {
   close:()=>void; operation:Operation; disabled:boolean
 }) {
+  const [operation,setOperation] = useState(initial)
   const [plan,setPlan] = useState<Plan>()
   const [confirmation,setConfirmation] = useState('')
   const [busy,setBusy] = useState(false)
@@ -98,9 +101,17 @@ function Review({projectId,name,refresh,close,operation,disabled}: Pick<Props,'p
         <DialogTitle>{label}</DialogTitle>
         <DialogDescription><strong>{name}</strong> · {description} Database, storage, configuration and function source are retained.</DialogDescription>
       </DialogHeader>
+      {initial === 'update' && <label>Release scope
+        <select className="block w-full rounded-md border bg-background p-2" value={operation} disabled={busy}
+          onChange={event=>{setOperation(event.target.value as Operation);setPlan(undefined);setError('')}}>
+          <option value="update">REST and Edge Runtime</option>
+          <option value="services">PostgreSQL, Auth, Storage and Realtime</option>
+          <option value="rollback">Roll back database and services</option>
+        </select>
+      </label>}
       {plan && <>
         <p role="status">{plan.count ? plan.count + (operation === 'clean' ? ' terminated pods' : ' application deployments') : 'No changes needed.'}</p>
-        {Object.values(plan.updates ?? {}).map(image=><code key={image}>{image}</code>)}
+        {Object.entries(plan.updates ?? {}).map(([role,image])=><code className="break-all" key={role}>{role} → {image}</code>)}
         {deleting && <label>Type {name} to confirm<Input value={confirmation} onChange={e=>setConfirmation(e.target.value)} /></label>}
       </>}
       {error && <p role="alert">{error}</p>}

@@ -266,7 +266,7 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 			c.DownWindows != nil && *c.DownWindows >= 1 && *c.DownWindows <= 120 && c.Cooldown != nil && *c.Cooldown <= 3600
 	case "lifecyclePlan", "lifecycleApply":
 		switch c.Operation {
-		case "start", "stop", "restart", "update", "clean", "delete", "restore":
+		case "start", "stop", "restart", "update", "services", "rollback", "clean", "delete", "restore":
 		default:
 			return false
 		}
@@ -333,7 +333,12 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		defer conn.Close()
 		msg := map[string]any{"cluster": b["cluster"], "namespace": b["namespace"], "project": b["name"], "id": b["id"], "request": req}
 		timeout := 90 * time.Second
-		if req.Action == "lifecycleApply" {
+		if req.Operation == "services" || req.Operation == "rollback" {
+			timeout = 4 * time.Minute
+			if req.Action == "lifecycleApply" {
+				timeout = 91 * time.Minute
+			}
+		} else if req.Action == "lifecycleApply" {
 			timeout = 11 * time.Minute
 		} else if req.Action == "haPlan" {
 			timeout = 10 * time.Minute
@@ -353,6 +358,10 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			if s.Lifecycle == nil || s.Lifecycle.Operation != req.Operation || s.Nodes == nil ||
 				(req.Action == "lifecyclePlan" && !aliyunApproval.MatchString(s.Lifecycle.Approval)) ||
 				(req.Action == "lifecycleApply" && s.Lifecycle.Approval != "") {
+				if req.Operation == "services" || req.Operation == "rollback" {
+					writeError(w, 409, "RELEASE_BLOCKED", "Release not confirmed. Check the two-node journal, database identity, synchronous replication, local images and rollback point before retrying.")
+					return
+				}
 				writeError(w, 409, "LIFECYCLE_BLOCKED", "Operation not confirmed. Refresh and check ownership, workload health, autoscaling, local images and preview expiry.")
 				return
 			}

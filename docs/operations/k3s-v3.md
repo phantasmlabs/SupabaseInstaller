@@ -299,3 +299,26 @@ kubectl --kubeconfig "$KUBECONFIG" -n lab exec "$POD" -- psql -X -h /tmp -U supa
 恢复秒数包括校验、传输、回放和只读核账，不含人工业务回填或切流。双备同时断网时真实提交停在 SyncRep，恢复连接后才确认。两轮自动接管后，206 笔故障演练订单及 624 笔商城订单均未发现丢失。旧主只读回归，两路 TLS 同步复制、登录、对象读取、Realtime 和监控检查通过。带外隔离用 Docker exec 模拟。没有新增云资源费用。上述数据不代表生产容量、最坏 RPO、跨可用区延迟或云端单位成本。
 
 另用 `TMPDIR="$PWD" python3 -I -B scripts/k3s/v3_single_recovery_smoke.py` 在只有一个 K3s 节点的 V3 single 项目复验。第二个归档周期沿用原备份集，目标时间后没有新的业务事务。删除原表数据后，临时库恢复出两条记录，原表仍为空。369 项 K3s 测试、节点安装冒烟和 6 项节点管理测试通过。
+
+## 双节点集群运行时升级与回退
+
+在项目的 **Actions → Update Supabase runtime** 打开 **Release scope**。REST 和 Edge Runtime 保留原来的独立升级流程。选择 **PostgreSQL, Auth, Storage and Realtime** 后先预览，确认每个部署的目标镜像，再在维护窗口内执行。切换范围会清除审批。已经在目标版本的组件会跳过。
+
+| 组件 | 支持的来源 | 目标 |
+| --- | --- | --- |
+| PostgreSQL 主备 | `supabase/postgres:17.6.1.136` | `public.ecr.aws/supabase/postgres:17.6.1.156` |
+| Auth | `public.ecr.aws/supabase/gotrue:v2.194.0` | `supabase/gotrue:v2.199.0` |
+| Storage | `supabase/storage-api:v1.60.4` | `public.ecr.aws/supabase/storage-api:v1.67.20` |
+| Realtime | `supabase/realtime:v2.102.3` | `supabase/realtime:v2.120.3` |
+
+两套 PostgreSQL 镜像均使用 PostgreSQL 17.6。该流程只切换兼容构建，不执行跨大版本数据转换。仅适用于 V3 单机演进完成、有一台同步备机、尚未发生主备切换的双投票节点项目。带见证节点、读副本、活动迁移、工作负载自动扩缩或未在表内的版本会被拒绝。实际演练使用 mixed 备机。
+
+1. 提前完成 V3 备份和数据库身份登记，保留独立的异机备份。核对项目日志、主备节点、不可变凭据和 TLS 同步状态。升级不会写入缺失的身份标记。使用可信离线包将当前和目标镜像预载到所有可能运行它们的节点，保留旧镜像。节点库存检查按镜像标签进行，导入前需校验离线包摘要。
+2. 安排短暂停写和连接重试。每次执行前主库所在卷的可用空间需大于数据目录占用的两倍再加 1 GiB。Installer 执行物理备份并使用 `pg_verifybackup` 校验，在项目日志的 `runtimeBackups` 中记录路径和摘要。快照保存在主库同一卷的 `backups/`，不会自动清理。按保留策略单独管理容量和异机副本。
+3. 升级依次切换备库、主库、Auth、Storage、Realtime。每次变更数据库后都等待同步复制和 WAL 回放。完成后核对实时租户健康、部署和数据库身份。通过 API 验证应用读写、登录、对象和自定义函数。
+4. 需要恢复时选择 **Roll back database and services**，重新预览并确认。只允许撤销最近一次成功升级，要求部署仍和升级完成时一致。回退按相反顺序切换程序，沿用当前数据目录和兼容的数据库迁移，保留升级后的业务写入。不会回放旧快照、删除对象或替换函数。
+5. 健康检查失败时，仅在身份、复制、部署内容和代次都能确认时反向撤销已确认的修改。若出现未知写入结果、身份冲突或中断，保留快照和 `runtimeRelease` 记录。看到 `applying` 或 `blocked` 时，先核对主备、现场部署和备份，禁止直接清除日志或覆盖数据目录。
+
+### 隔离验证
+
+准备[官方初始化 SQL 缓存](official-template.md)、上述两套镜像及本章 Docker 联测依赖，运行 `python3 -B scripts/k3s/project_services_smoke.py`。该脚本创建内网中的两个临时特权 K3s 容器和 HTTPS MinIO，测试升级、回退、再次升级和一次模拟健康检查失败。每个阶段检查原会话、对象内容、Realtime、REST、备库业务行、函数鉴权、Secret 和 ConfigMap。脚本不使用宿主机的 kubeconfig。

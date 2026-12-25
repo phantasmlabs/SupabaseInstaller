@@ -1,9 +1,10 @@
 from pathlib import Path
 import tarfile,hashlib,json,io,re
 import sys
-import bundle,metrics,keda,standard_images
+import bundle,metrics,keda,standard_images,project_services
 all_options=dict(cachePublicTable=True,entryHaVip=True,entryVIP=True)
 expected=standard_images.required_images(all_options)|{metrics.ENVOY,metrics.PROMETHEUS,*keda.IMAGES}
+expected |= standard_images.SERVICE_TARGETS
 seen=set(); idx=[]; manifests=[]
 sources=sorted(Path('..').glob('*-amd64.tar'))+sorted(Path('images').glob('*.tar'))
 if '--entry' in sys.argv:
