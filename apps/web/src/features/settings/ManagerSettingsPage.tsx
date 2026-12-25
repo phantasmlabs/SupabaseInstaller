@@ -1,3 +1,4 @@
+import { AlertSettings } from './AlertSettings'
 import { AccessPanel } from './AccessPanel'
 import type { SessionResponse } from '../../api/session'
 import { useQuery } from '@tanstack/react-query'
@@ -52,6 +53,8 @@ export function ManagerSettingsPage() {
         </Card>
       </div>
       {account?.role==='admin'&&!account.mustChangePassword&&(!account.mfa||account.projectServers)&&<AccessPanel account={account}/>}
+      {account?.role==='admin' && account.projectServers && account.mfa && !account.mustChangePassword &&
+        <AlertSettings username={account.username} />}
     </main>
   )
 }

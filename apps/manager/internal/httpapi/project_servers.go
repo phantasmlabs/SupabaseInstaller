@@ -519,7 +519,11 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		}
 		if req.Action == "status" && !s.Busy && s.Health != nil {
 			s.Health.Alerts = s.Health.alarms(time.Now().Unix())
-			if alarms(r.Context(), "health", s.Health.At, s.Health.Alerts) != nil {
+			if recordHealth(r.Context(), s.Health) != nil {
+				fail()
+				return
+			}
+			if obs, ok := r.Context().Value(eventKey{}).(*observation); ok && businessAlerts(r.Context(), obs.db, obs.project, s.Health) != nil {
 				fail()
 				return
 			}

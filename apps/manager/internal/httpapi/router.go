@@ -51,6 +51,7 @@ func NewRouter(options RouterOptions) http.Handler {
 	options.Auth.projectServers = options.ProjectServersSocket != "" && clusterID.MatchString(b["id"]) && b["namespace"] != "docker" && b["cluster"] != ""
 	RegisterAuthRoutes(public, options.Auth)
 	registerAccess(public, options)
+	registerAlerts(public, options)
 
 	protected := http.NewServeMux()
 	if b := options.Auth.k3sSocial; b["studioPort"] == "18092" && b["namespace"] != "docker" {

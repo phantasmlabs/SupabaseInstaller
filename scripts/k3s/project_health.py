@@ -213,12 +213,14 @@ def resources(call, record):
                 target=ep["targetRef"]
                 require(target["kind"]=="Pod" and target["namespace"]==ns,"foreign endpoint")
                 endpoints.setdefault(service,set()).add(target["uid"])
+    grouped, advertised = {}, set()
     rows, signals, verified = [],{},set()
     for dep,obj in sorted(deployments.items()):
         if not dep.startswith(name+"-"):
             continue
         role = dep[len(name)+1:]
         members = [p for p in pods if sets.get(capacity._owner(p,"ReplicaSet"))==obj["metadata"]["uid"]]
+        grouped[dep] = members
         instances = []
         for pod in members:
             meta = pod["metadata"]
@@ -244,13 +246,17 @@ def resources(call, record):
             dep=deployments.get(name+"-"+role)
             if not dep or "pods/"+metric not in available:
                 continue
-            members=[p for p in pods if sets.get(capacity._owner(p,"ReplicaSet"))==dep["metadata"]["uid"]]
+            advertised.add(key)
+            members=grouped[name+"-"+role]
             if not members or len(members)!=dep["spec"]["replicas"] or not all(topology._ready(p) for p in members):
                 continue
             values=capacity.business_samples(call,ns,name,role,members,metric,dep["spec"]["selector"]["matchLabels"])
             signals[key]=round(max(values) if key in ("restLatencyMs","gatewayErrors") else sum(values),3)
     except (ValueError,KeyError,RuntimeError,TypeError,OSError):
         signals={}
+    else:
+        import business_signals
+        business_signals.collect(call,name,ns,deployments,grouped,signals,advertised)
     return dict(workloads=rows,signals=signals,metricsMissing=any(
         obj["kind"]=="HorizontalPodAutoscaler" and obj["spec"]["scaleTargetRef"]["name"] in deployments
         and (not any(c["type"]=="ScalingActive" and c["status"]=="True" for c in obj.get("status",{}).get("conditions",[]))

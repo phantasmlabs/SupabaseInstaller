@@ -45,3 +45,15 @@ class Health(TestCase):
             data.update(host="other.example.test")
             with self.assertRaises(ValueError):
                 health.probe(args,root,101)
+
+    def test_bounded_rest_observation(self):
+        from business_signals import rest_window
+        from datetime import datetime, timezone, timedelta
+        now = datetime(2026,12,25,20,12,30,tzinfo=timezone.utc)
+        good = b"2026-12-25T20:12:27.016021134Z SBI_REST 10.42.0.16:3000 17 200"
+        bad = b"2026-12-25T20:12:27.016021134Z SBI_REST - 3 503"
+        self.assertEqual(rest_window([good,bad],now),dict(restLatencyMs=10,gatewayErrors=50))
+        self.assertEqual(rest_window([good],now+timedelta(minutes=1)),{})
+        self.assertEqual(rest_window([good,bad+b"invalid"],now),{})
+        self.assertEqual(rest_window([b"",b""],now),{})
+        self.assertEqual(rest_window([(good+b"\n")*10001],now),{})

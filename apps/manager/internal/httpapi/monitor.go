@@ -42,6 +42,9 @@ func sampleHealth(ctx context.Context, o RouterOptions) (*clusterHealth, error) 
 		return nil, errSample
 	}
 	s.Health.Alerts = s.Health.alarms(time.Now().Unix())
+	if _, monitoring := ctx.Value(eventKey{}).(*observation); !monitoring && businessAlerts(ctx, o.ClusterAudit, b["id"], s.Health) != nil {
+		return nil, errSample
+	}
 	return s.Health, nil
 }
 
@@ -79,7 +82,7 @@ func (m monitor) poll(ctx context.Context) {
 		record("health.probe", []string{"sample"})
 	} else {
 		record("health.probe", nil)
-		if alarms(ctx, "health", h.At, h.Alerts) != nil {
+		if recordHealth(ctx, h) != nil || businessAlerts(ctx, o.ClusterAudit, b["id"], h) != nil {
 			slog.Error("health alert persistence failed")
 		}
 	}

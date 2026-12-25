@@ -83,3 +83,28 @@ func TestClusterMetricAllowlist(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleMeterCannotClearErrorAlarm(t *testing.T) {
+	db := deploymentDatabase(t)
+	ctx := context.WithValue(t.Context(), eventKey{}, &observation{db: db, project: "shop", notify: true})
+	h := clusterHealth{At: time.Now().Unix(), Alerts: []string{"errors"}, Operations: &liveOperations{Signals: map[string]float64{"gatewayErrors": 2}}}
+	if err := recordHealth(ctx, &h); err != nil {
+		t.Fatal(err)
+	}
+	h.Alerts = nil
+	h.Operations.Signals = nil
+	if err := recordHealth(ctx, &h); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if db.DB().QueryRow("SELECT count(*) FROM alert_outbox").Scan(&n) != nil || n != 1 {
+		t.Fatal("idle window fired a recovery")
+	}
+	h.Operations.Signals = map[string]float64{"gatewayErrors": 0}
+	if err := recordHealth(ctx, &h); err != nil {
+		t.Fatal(err)
+	}
+	if db.DB().QueryRow("SELECT count(*) FROM alert_outbox").Scan(&n) != nil || n != 2 {
+		t.Fatal("missing recovery")
+	}
+}

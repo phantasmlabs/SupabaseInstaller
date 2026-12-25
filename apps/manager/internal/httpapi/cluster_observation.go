@@ -53,7 +53,7 @@ func (h *clusterHealth) validOperations(known func(string) bool) bool {
 		default:
 			return false
 		}
-		if v < 0 || v > 1e12 {
+		if v < 0 || v > 1e12 || k == "gatewayErrors" && v > 100 {
 			return false
 		}
 	}

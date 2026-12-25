@@ -234,3 +234,15 @@ func (s *Service) Access(ctx context.Context, u Identity, in AccessRequest, proj
 	}
 	return answer, nil
 }
+
+// VerifyAdminFactor consumes a fresh TOTP. Recovery sessions cannot administer delivery.
+func (s *Service) VerifyAdminFactor(ctx context.Context, u Identity, password, code string) error {
+	if u.Role != "admin" || !u.MFA || u.Recovery || u.MustChangePassword || len(code) != 6 || s.VerifyPassword(ctx, u, password) != nil {
+		return ErrUnauthenticated
+	}
+	active, err := s.factor(ctx, u.AdminID, code, false)
+	if err != nil || len(active) == 0 {
+		return ErrUnauthenticated
+	}
+	return nil
+}

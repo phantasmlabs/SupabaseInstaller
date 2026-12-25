@@ -224,6 +224,12 @@ def install(call,args,root,image,*,hosts,lab_node=None,network_digest=None):
     config=metrics._envoy(ns,name)
     # Only the loopback admin listener is needed by the sidecar.
     config["static_resources"]["listeners"]=config["static_resources"]["listeners"][1:]
+    # Fixed numeric fields only. No headers, query strings, paths or request bodies.
+    rest, = [x for x in config["static_resources"]["listeners"] if x["name"]=="rest"]
+    manager=rest["filter_chains"][0]["filters"][0]["typed_config"]
+    manager["access_log"]=[{"name":"envoy.access_loggers.stdout","typed_config":{
+        "@type":"type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog",
+        "log_format":{"text_format_source":{"inline_string":"SBI_REST %UPSTREAM_HOST% %DURATION% %RESPONSE_CODE%\n"}}}}]
     deployment=metrics._deployment(ns,name,"meter")
     spec=deployment["spec"]
     # Bind the new Deployment UID before allowing the first pod to run.

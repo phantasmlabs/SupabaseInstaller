@@ -77,13 +77,32 @@ type observation struct {
 
 // Store only changes to the fixed alarm codes. Never persist a worker reply.
 func alarms(ctx context.Context, source string, at int64, codes []string) error {
+	return recordAlarms(ctx, source, at, codes, 0, false)
+}
+
+func recordHealth(ctx context.Context, h *clusterHealth) error {
+	var measured bool
+	if h.Operations != nil {
+		_, measured = h.Operations.Signals["gatewayErrors"]
+	}
+	return recordAlarms(ctx, "health", h.At, h.Alerts, 0, !measured)
+}
+func recordAlarms(ctx context.Context, source string, at int64, codes []string, revision int64, retainErrors bool) error {
 	o, ok := ctx.Value(eventKey{}).(*observation)
 	if !ok {
 		return nil
 	}
-	sort.Strings(codes)
-	state := strings.Join(codes, ", ")
+	codes = append([]string(nil), codes...)
 	return o.db.InTx(ctx, func(tx *sql.Tx) error {
+		if revision > 0 {
+			var current int64
+			if err := tx.QueryRowContext(ctx, "SELECT revision FROM cluster_alert_policy WHERE project=?", o.project).Scan(&current); err != nil {
+				return err
+			}
+			if revision != current {
+				return errPolicyChanged
+			}
+		}
 		var previous string
 		var sampled int64
 		var notified bool
@@ -94,6 +113,12 @@ func alarms(ctx context.Context, source string, at int64, codes []string) error 
 		if at < sampled {
 			return nil
 		}
+		// An idle or unavailable meter has no denominator. Wait for a measured window.
+		if retainErrors && strings.Contains(", "+previous+", ", ", errors, ") {
+			codes = append(codes, "errors")
+		}
+		sort.Strings(codes)
+		state := strings.Join(codes, ", ")
 		if _, err = tx.ExecContext(ctx, `INSERT INTO cluster_alert_state VALUES(?,?,?,?,?) ON CONFLICT(project,source) DO UPDATE SET sampled=excluded.sampled,alarms=excluded.alarms,notified=excluded.notified`, o.project, source, at, state, o.notify || previous == state && notified); err != nil {
 			return err
 		}

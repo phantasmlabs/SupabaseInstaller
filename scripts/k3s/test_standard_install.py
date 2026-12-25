@@ -144,7 +144,7 @@ class Anchor(unittest.TestCase):
                            cwd=self.state.parent, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([sys.executable, "-IB", "-c",
                         "import sys;sys.path.insert(0,'scripts/k3s');import project_node_guard,"
-                        "standard_binding,project_health,project_starter,elastic_pg,v3_manager_settings,"
+                        "standard_binding,business_signals,project_health,project_starter,elastic_pg,v3_manager_settings,"
                         "v3_joint_drill,v3_control,v3_manager_joint,v3_joint_cut,v3_joint,v3_recovery,v3_backup,v3_archive,v3_restore,starter_evolve,project_worker,v3_manager_backup,v3_auth_keys,v3_rotation;"
                         "assert len(elastic_pg.supabase_sql.read()) == 8"],
                        cwd=self.state.parent, check=True)
