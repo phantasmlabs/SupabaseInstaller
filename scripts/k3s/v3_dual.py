@@ -162,6 +162,8 @@ def _patch(call, record, obj, spec):
            dict(op="test", path="/metadata/annotations/"+OWNER.replace("/", "~1"), value=record["operation"]),
            dict(op="test", path="/spec", value=obj["spec"]),
            dict(op="replace", path="/spec", value=spec)]
+    if "resourceVersion" in meta:
+        ops.insert(1,dict(op="test",path="/metadata/resourceVersion",value=meta["resourceVersion"]))
     call("patch", "deployment/"+meta["name"], "--type=json", "--patch-file=/dev/stdin", body=json.dumps(ops).encode())
 
 
@@ -185,13 +187,43 @@ def _healthy(call, record, role, dual):
     core_pg.wait(ready)
 
 
-def reconcile(call, record, roles):
+def stable(obj,role):
+    import topology
+    spec,meta,status=obj["spec"],obj["metadata"],obj["status"]
+    count=spec["replicas"]
+    require(meta["resourceVersion"] and not meta.get("ownerReferences") and topology.AUTOSCALE not in meta["annotations"],
+            "conflicting application controller")
+    require(status.get("observedGeneration")==meta["generation"] and
+            all(status.get(k)==count for k in ("replicas","availableReplicas","readyReplicas","updatedReplicas")),
+            "application rollout pending")
+    c,=spec["template"]["spec"]["containers"]
+    memory,cpu,limit=LIMITS[role]
+    expected = (dict(requests=dict(cpu=f"{cpu}m",memory=f"{memory}Mi"),limits=dict(memory=f"{limit}Mi"))
+                if count==2 else dict(requests=dict(cpu="150m",memory="256Mi")))
+    pool,=[e["value"] for e in c["env"] if e["name"]==POOL[role]]
+    rolling = dict(type="RollingUpdate",rollingUpdate=dict(maxSurge=0 if count==2 else 1,
+                                                           maxUnavailable=1 if count==2 else 0))
+    require((spec["strategy"]==rolling or count==1 and spec["strategy"]==dict(type="Recreate"))
+            and c["resources"]==expected and int(pool)*count==v3_pool.POOL_SIZES["supabase_"+role+"_admin"],
+            "custom resource or pool policy")
+
+
+def reconcile(call, record, roles, *, bound=None, guard=None):
     """Called under the project placement lock after resource admission, with the active HA record."""
     roles = set(roles)
     require(roles <= LIMITS.keys(), "invalid dual application")
     _writer(call, record)
     observed = {role:_inspect(call, record, role) for role in LIMITS}
     require(observed["auth"][1] == observed["storage"][1], "JWT or database CA mismatch")
+    def verify():
+        guard()
+        _writer(call,record)
+        for name in LIMITS:
+            live,identity=_inspect(call,record,name)
+            require((live["metadata"]["uid"],live["spec"])==bound[name] and identity==observed[name][1],
+                    "application changed during placement")
+            stable(live,name)
+            observed[name]=(live,identity)
     # Release capacity before growing. Roll back only a revision we actually wrote.
     for role in sorted(LIMITS, key=lambda role: role in roles):
         obj = observed[role][0]
@@ -199,15 +231,27 @@ def reconcile(call, record, roles):
         spec = _desired(record, obj["spec"], role, dual)
         if spec == obj["spec"]:
             continue
+        if bound is not None:
+            verify()
+            obj=observed[role][0]
         _patch(call, record, obj, spec)
         try:
             _healthy(call, record, role, dual)
-            _writer(call, record)
-        except Exception:
+        except Exception as exc:
+            if bound is not None:
+                if isinstance(exc,ValueError):
+                    raise
+                guard()
+                _writer(call,record)
             live = owned(call, record, "deployment", obj["metadata"]["name"])
             require(live["metadata"]["uid"] == obj["metadata"]["uid"] and live["spec"] == spec,
                     "deployment changed, refusing to overwrite")
             _patch(call, record, live, obj["spec"])
             _healthy(call, record, role, not dual)
             raise
+        if bound is not None:
+            bound[role]=(obj["metadata"]["uid"],spec)
+            verify()
+        else:
+            _writer(call,record)
     return sorted(roles)

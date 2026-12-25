@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import sys
 import time
+import math
+import topology
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import capacity
@@ -14,26 +16,52 @@ from compute import require
 
 
 class Policy:
-    def __init__(self):
+    def __init__(self, fixed=None):
+        self.fixed = {} if fixed is None else fixed
+        require(isinstance(self.fixed,dict) and self.fixed.keys() <= v3_dual.LIMITS.keys()
+                and all(type(n) is int and n in (1,2) for n in self.fixed.values()),
+                "invalid mixed replica policy")
+        self.reason = "initializing"
         self.blocked_until = 0
         self.hot = 0
 
     def plan(self, active, readings, now):
         require(len(readings)==2 and all(cores>0 and used>=0 and free>=0 for cores,used,free in readings), "invalid capacity sample")
+        require(active <= v3_dual.LIMITS.keys() and all(type(v) in (int,float) and math.isfinite(v)
+                for row in readings for v in row), "invalid capacity sample")
+        forced = {role for role,n in self.fixed.items() if n==2}
+        single = set(self.fixed)-forced
+        allowed = set(v3_dual.LIMITS)-single
+        free = min(x[2] for x in readings)-384
+        reserve = sum(v3_dual.LIMITS[r][2] for r in forced-active)
+        self.reason = "capacity available"
         hot = readings[1][1] >= readings[1][0]*.90 or readings[1][2] < 320
         self.hot = self.hot + 1 if hot else 0
+        if forced-active:
+            require(free>=reserve and now>=self.blocked_until and not hot and
+                    all(used<=cores*.75 for cores,used,_ in readings),
+                    "fixed replicas exceed headroom or cooldown")
+        if single & active:
+            require(readings[0][2]>=384+256 and readings[0][1]<=readings[0][0]*.9,
+                    "single seat lacks rollout capacity")
+        active = (active-single) | forced
+        free -= reserve
         if readings[1][2]<192 or self.hot>=2:
             self.blocked_until=now+120
             self.hot=0
-            return set() if readings[1][2]<192 else active-({"storage"} if "storage" in active else {"auth"})
+            self.reason = "secondary pressure; fixed seats retained" if forced else "secondary pressure"
+            candidates = active-forced
+            return forced if readings[1][2]<192 else active-({"storage"} if "storage" in candidates else candidates)
         if hot or now<self.blocked_until or readings[1][1]>readings[1][0]*.75:
+            self.reason = "cooldown" if now<self.blocked_until else "secondary load"
             return active
         chosen=set(active)
-        free=min(x[2] for x in readings)-384
         for role,(_,_,limit) in v3_dual.LIMITS.items():
-            if role not in active and free>=limit:
+            if role in allowed-active and free>=limit:
                 chosen.add(role)
                 free-=limit
+        if chosen!=allowed:
+            self.reason = "insufficient memory headroom"
         return chosen
 
 
@@ -59,10 +87,43 @@ def read(call,obj):
     return cpu,usage/1e9,free
 
 
-def tick(call,record,policy,sample=None):
+def configured(raw,operation):
+    if raw is None:
+        return Policy()
+    def unique(pairs):
+        require(len(pairs)==len(dict(pairs)), "duplicate policy key")
+        return dict(pairs)
+    data = json.loads(raw,object_pairs_hook=unique)
+    require(isinstance(data,dict) and set(data)=={"operation","replicas"} and data["operation"]==operation
+            and isinstance(data["replicas"],dict), "policy binding mismatch")
+    return Policy(data["replicas"])
+
+
+def exclusive(call,record):
+    targets = {record["name"]+"-"+r for r in (*v3_dual.LIMITS,"realtime")}
+    for hpa in topology._items(call,"horizontalpodautoscalers.autoscaling"):
+        target = hpa["spec"]["scaleTargetRef"]
+        require(target["kind"].lower()!="deployment" or target["name"] not in targets,
+                "conflicting application autoscaler")
+
+
+def unchanged(before,pair):
+    require(pair is not None,"controller busy or topology unavailable")
+    _,after=pair
+    for key in ("identity","operation","keysUID","name","namespace"):
+        require(before[key]==after[key],"placement identity changed")
+    old,new=(r["database"]["failover"] for r in (before,after))
+    require(not after.get("migration") and not new.get("failures") and
+            all(old[k]==new[k] for k in ("phase","generation","uid","serviceUID","selector","anchor","followers",
+                                           "receiverNames","primary")), "controller transition")
+
+
+def tick(call,record,policy,sample=None,*,refresh=None):
     layout=record["identity"]
     if layout.get("starterRole")!="mixed" or record["database"]["failover"]["phase"]!="watch":
+        policy.reason = "not a stable mixed pair"
         return None
+    exclusive(call,record)
     nodes=starter_evolve.checked_voters(call,layout,record["operation"],allow_pair=True)
     if layout["witness"]:
         starter_evolve.live_witness(call,layout)
@@ -71,14 +132,22 @@ def tick(call,record,policy,sample=None):
         obj=nodes[n["name"]][1]
         readings.append(sample(obj) if sample else read(call,obj))
     active=set()
+    bound={}
     for role in v3_dual.LIMITS:
         obj=v3_dual.owned(call,record,"deployment",record["name"]+"-"+role)
         v3_dual.check_placement(record,obj,role)
+        bound[role]=(obj["metadata"]["uid"],obj["spec"])
         if obj["spec"]["replicas"]==2:
             active.add(role)
     desired=policy.plan(active,readings,time.monotonic())
     if desired!=active:
-        return v3_dual.reconcile(call,record,desired)
+        def guard():
+            import v3_recovery
+            v3_recovery.source(call,record)
+            exclusive(call,record)
+            if refresh:
+                unchanged(record,refresh())
+        return v3_dual.reconcile(call,record,desired,bound=bound,guard=guard)
     return sorted(active)
 
 
@@ -113,20 +182,27 @@ def watch(project):
         k:os.environ["SBI_JOIN_"+k.upper()] for k in
         ("cluster","namespace","namespace_uid","operation","project","server")})
     require(args.project==project,"wrong mixed project")
-    policy=Policy()
+    policy=configured(os.environ.get("SBI_MIXED_REPLICAS"),args.operation)
     previous=None
     while True:
         try:
             with checkpoint.runtime_reader(project_starter._state(args)):
                 pair=current(args)
-                result=tick(*pair,policy) if pair else None
+                result=tick(*pair,policy,refresh=lambda:current(args)) if pair else None
+            result=(result,policy.reason if pair else "controller busy or topology unavailable")
             if result!=previous:
                 print("Mixed dual services",result,flush=True)
             previous=result
             time.sleep(20)
         except Exception as error:
             policy.hot=0
-            print("Placement deferred",type(error).__name__,flush=True)
+            reason = str(error) if type(error) is ValueError and str(error) in (
+                "fixed replicas exceed headroom or cooldown","single seat lacks rollout capacity",
+                "conflicting application autoscaler","stale resource sample","JWT or database CA mismatch",
+                "synchronous peer unavailable","application rollout pending","custom resource or pool policy",
+                "application changed during placement","controller transition","placement identity changed",
+                "controller busy or topology unavailable","conflicting application controller") else type(error).__name__
+            print("Placement deferred",reason,flush=True)
             time.sleep(45)
 
 
