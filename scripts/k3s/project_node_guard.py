@@ -33,6 +33,9 @@ def handle(args, req):
             with checkpoint.locked(path, reader_journal=True) as journal:
                 return project_services.guard(args, call, (*identity, members), req, journal)
         return project_lifecycle.guard(args, call, (*identity, members), req)
+    if req == {"action":"healthStatus"}:
+        import project_health
+        return project_health.observe(args,call)
     if req == {"action":"starterStatus"} or req.get("action")=="starterStart":
         import project_starter
         if req["action"]=="starterStatus":

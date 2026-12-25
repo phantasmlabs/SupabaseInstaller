@@ -258,3 +258,22 @@ func TestEntryDeploymentRequest(t *testing.T) {
 		t.Fatal(string(data))
 	}
 }
+
+func TestIndependentClusterHealth(t *testing.T) {
+	var s joinState
+	if err := json.Unmarshal([]byte(`{"nodes":[{"name":"a"},{"name":"b"}],"health":{"at":1,"quorum":"ready","voters":2,"controller":"recorded","holder":"b","term":7,"writer":"a","sync":1,"expected":1,"gateway":"ready","external":"failed"}}`), &s); err != nil || !s.validHealth() {
+		t.Fatal("independent status rejected")
+	}
+	s.Health.Holder = "foreign"
+	if s.validHealth() {
+		t.Fatal("foreign controller")
+	}
+	s.Health.Holder = "b"
+	s.Health.Writer = "other"
+	if s.validHealth() {
+		t.Fatal("foreign writer")
+	}
+	if readJoinRequest(strings.NewReader(`{"action":"status","health":{"quorum":"ready"}}`), &joinRequest{}) {
+		t.Fatal("client supplied health")
+	}
+}

@@ -60,12 +60,12 @@ export function RoleSummary({role}: {role:Role}) {
   return <div className="cc-hint"><Icon/><div><strong>{title}</strong><p>{detail}</p></div></div>
 }
 
-export function StarterStatus({ starter }: {starter?: Starter}) {
+export function StarterStatus({ starter, blocked }: {starter?: Starter; blocked?: boolean}) {
   if (!starter || (!starter.standby && !starter.witness)) return null
   return <div className="sp-starter" aria-label="Elastic HA status" role="group">
     <strong><ShieldCheck/>Elastic HA</strong>
     <span>{starter.phase === 'degraded' ? 'Degraded' : starter.phase === 'synchronizing' ? 'Synchronizing' : starter.standby ? starter.synchronous ? 'Synchronous replication' : 'Sync unconfirmed' : 'Standby needed'}</span>
     <span>{starter.witness ? 'Witness · '+starter.witness : 'Witness needed'}</span>
-    <span>{starter.automatic && starter.witness && starter.standby && starter.synchronous ? 'Automatic failover enabled' : 'Automatic failover off'}</span>
+    <span>{blocked && starter.automatic ? 'Automatic failover unconfirmed' : starter.automatic && starter.witness && starter.standby && starter.synchronous ? 'Automatic failover enabled' : 'Automatic failover off'}</span>
   </div>
 }

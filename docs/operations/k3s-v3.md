@@ -326,3 +326,34 @@ kubectl --kubeconfig "$KUBECONFIG" -n lab exec "$POD" -- psql -X -h /tmp -U supa
 ### 隔离验证
 
 准备[官方初始化 SQL 缓存](official-template.md)、上述两套镜像及本章 Docker 联测依赖，运行 `python3 -B scripts/k3s/project_services_smoke.py`。该脚本创建内网中的两个临时特权 K3s 容器和 HTTPS MinIO，测试升级、回退、再次升级和一次模拟健康检查失败。每个阶段检查原会话、对象内容、Realtime、REST、备库业务行、函数鉴权、Secret 和 ConfigMap。脚本不使用宿主机的 kubeconfig。
+
+## Manager 集群状态分离
+
+集群 Overview 与 Servers 的 Cluster health 从项目节点守护进程读取同一次采样。只有标准 V3 绑定且可访问服务器清单的项目提供在线数据。监控快照、旧守护进程和无读取权限的环境可能只显示 Unknown。超过 60 秒的样本显示 Stale，变更期间不沿用上一次健康结果。此接口只做观测，禁止用作故障切换授权。
+
+| 项目 | 核验依据 |
+| --- | --- |
+| etcd quorum | 本机 K3s 的 127.0.0.1:2381/readyz/linearizable_read 与 API Server 的 /readyz/etcd。数字为 Kubernetes 登记的 etcd 节点数，不代表在线票数。缺少本机检查端点显示 Unknown。 |
+| Controller holder | 配对控制器的受信 Secret UID、项目绑定、任期和持有者。Recorded 是最后登记值，不能证明进程存活。不会触发选举。未部署配对控制器时不能从主库或 VIP 推断持有者。 |
+| Database writer | 核对项目 Service、唯一就绪地址、Pod、ReplicaSet、Deployment、节点、数据库系统号及可写状态。 |
+| Synchronous replicas | 使用备份链的登记拓扑、TLS、复制流与 WAL 重放检查。两数据节点必须有一条，三数据节点必须有两条。 |
+| HAProxy gateway | 项目专用冗余入口及其内部健康检查。Not deployed 仅表示未部署这套入口，不判断已有外置 443。 |
+| External probe | 仅认独立监控提供的最近一次项目回执，不从网关、VIP、NodeReady 或数据库状态推断。 |
+
+身份不一致时停止采样，显示 Verification stopped 和所在阶段，后续项保持未知。原有写入、围栏、见证及自动接管检查独立执行。双节点无独立见证时仍然禁止自动接管。升级时同时更新标准包、节点守护进程、项目服务和 Manager。回退展示可恢复旧版本，不涉及项目账本或业务卷变更。
+
+### 可选外部探测回执
+
+在集群外通过真实域名和受信 TLS 探测指定项目的业务响应。由已授权的本机监控接收器核实来源后，原子写入 /var/lib/sbi-starter-join/probe-<operation>.json，文件必须由 root 持有，权限 0600，禁止符号链接。未接入独立监控时不创建文件。严禁将凭据、响应正文或控制器随机标识放入回执。样例中的 at 是探测时刻的 Unix 秒数，host 为项目绑定的 HTTPS 主机名，identity 来自可信项目登记。建议每 30 秒更新一次。超过 60 秒判为过期，超前超过两秒或绑定不符会阻断采样。
+
+```json
+{
+  "identity": {
+    "cluster": "<kube-system UID>", "namespace": "shop", "namespaceUID": "<namespace UID>",
+    "name": "shop", "operation": "<operation>", "keysUID": "<pg-keys UID>"
+  },
+  "host": "api.example.test",
+  "at": 1798192800,
+  "ok": true
+}
+```

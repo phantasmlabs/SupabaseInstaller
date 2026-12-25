@@ -1,3 +1,4 @@
+import { ClusterHealth, healthBlocked } from './ClusterHealth'
 import { memberLabel, StarterStatus } from './StarterRoles'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw, Server, ShieldCheck } from 'lucide-react'
@@ -165,7 +166,8 @@ export function HANodesPage() {
         <div className="flex items-center gap-2">{live.isSuccess && <Badge variant="outline">{live.data.nodes.filter(n=>n.ready).length} / {live.data.nodes.length} ready</Badge>}<AddServer projectId={binding.id} name={binding.name} state={live}/></div>
       </CardTitle></CardHeader>
       <CardContent className="divide-y text-sm">
-        <StarterStatus starter={live.data?.starter}/>
+        <StarterStatus starter={live.data?.starter} blocked={live.isError || healthBlocked(live.data)}/>
+        <ClusterHealth data={live.isSuccess ? live.data : undefined}/>
         <ServerProgress state={live}/>
         {live.isLoading && <p>Loading cluster servers…</p>}
         {live.isError && <p role="alert">Cluster inventory unavailable. <Button variant="outline" onClick={()=>live.refetch()}>Retry</Button></p>}

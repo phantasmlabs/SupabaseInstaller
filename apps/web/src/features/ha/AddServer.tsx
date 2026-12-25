@@ -17,6 +17,7 @@ type Plan = {
   host?: string; port?: number; user?: string; fingerprint?: string
 }
 export type ProjectServersState = {
+  health?: import('./ClusterHealth').HealthSample
   runtimeState?: 'running' | 'stopped' | 'deleted'
   busy: boolean; ssh: boolean; cluster: string
   starter?: Starter

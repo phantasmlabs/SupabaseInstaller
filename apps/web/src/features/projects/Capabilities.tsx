@@ -1,3 +1,4 @@
+import { healthBlocked } from '../ha/ClusterHealth'
 import { APIError } from '@/api/client'
 import type { Project } from '@/api/types'
 import type { ProjectServersState } from '../ha/AddServer'
@@ -36,7 +37,7 @@ export function capabilities({mode,project,snapshot,live,sampled,error,disabled,
     : error instanceof APIError && error.status===404 ? 'Not installed'
     : error ? 'Unreachable' : stale || snapshot?.stale ? 'Stale'
     : disabled ? 'Disabled' : topology==='unknown' ? 'Missing topology evidence' : undefined
-  const automatic = !state && topology==='K3' && starter?.phase==='protected' && starter.automatic===true &&
+  const automatic = !healthBlocked(live) && !state && topology==='K3' && starter?.phase==='protected' && starter.automatic===true &&
     starter.synchronous===true && !live?.busy && ready(starter.primary) && ready(starter.standby) &&
     ready(witness) && nodes.filter(n=>n.role==='witness').length===1 && nodes.some(n=>n.role==='witness' && n.name===witness)
   const reason = state ?? (topology==='S'||topology==='K1' ? 'No standby'

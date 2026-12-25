@@ -166,7 +166,53 @@ type lifecycleResult struct {
 	Count     uint              `json:"count"`
 	Updates   map[string]string `json:"updates,omitempty"`
 }
+
+// Health observations are display-only. They are never accepted as request fields.
+type clusterHealth struct {
+	At         int64  `json:"at"`
+	Blocked    string `json:"blocked,omitempty"`
+	Quorum     string `json:"quorum,omitempty"`
+	Voters     uint   `json:"voters,omitempty"`
+	Controller string `json:"controller,omitempty"`
+	Holder     string `json:"holder,omitempty"`
+	Term       uint64 `json:"term,omitempty"`
+	Writer     string `json:"writer,omitempty"`
+	Sync       *uint  `json:"sync,omitempty"`
+	Expected   *uint  `json:"expected,omitempty"`
+	Gateway    string `json:"gateway,omitempty"`
+	External   string `json:"external,omitempty"`
+	ExternalAt int64  `json:"externalAt,omitempty"`
+}
+
+func (s joinState) validHealth() bool {
+	h := s.Health
+	if h == nil {
+		return true
+	}
+	known := func(name string) bool {
+		count := 0
+		for _, n := range s.Nodes {
+			if n.Name == name {
+				count++
+			}
+		}
+		return count == 1 && name != "" && len(name) <= 253 && safeAliyunMessage(name)
+	}
+	oneOf := func(v, choices string) bool {
+		return v == "" || (!strings.Contains(v, " ") && strings.Contains(" "+choices+" ", " "+v+" "))
+	}
+	elected := h.Controller == "recorded" || h.Controller == "busy"
+	return h.At > 0 && oneOf(h.Blocked, "identity quorum controller writer sync gateway external") &&
+		oneOf(h.Quorum, "ready unknown failed") && oneOf(h.Controller, "disabled unknown vacant recorded busy") &&
+		oneOf(h.Gateway, "absent starting ready degraded") && oneOf(h.External, "ready failed stale unknown") &&
+		((elected && known(h.Holder) && h.Term > 0) || (!elected && h.Holder == "" && h.Term == 0)) &&
+		(h.Writer == "" || known(h.Writer)) && (h.Expected == nil || *h.Expected <= 2) &&
+		(h.Sync == nil || (h.Expected != nil && *h.Sync <= *h.Expected && h.Writer != "")) &&
+		(h.Blocked != "" || (h.Quorum != "" && h.Controller != "" && h.Sync != nil && h.Gateway != "" && h.External != ""))
+}
+
 type joinState struct {
+	Health       *clusterHealth   `json:"health,omitempty"`
 	RuntimeState string           `json:"runtimeState,omitempty"`
 	Lifecycle    *lifecycleResult `json:"lifecycle,omitempty"`
 	HAPlan       *haPlan          `json:"haPlan,omitempty"`
@@ -350,7 +396,7 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			return
 		}
 		var s joinState
-		if json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&s) != nil || s.Cluster != b["cluster"] || !safeAliyunMessage(s.Error) || !safeAliyunMessage(s.Progress) {
+		if json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&s) != nil || s.Cluster != b["cluster"] || !s.validHealth() || !safeAliyunMessage(s.Error) || !safeAliyunMessage(s.Progress) {
 			fail()
 			return
 		}

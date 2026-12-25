@@ -295,6 +295,12 @@ class Console:
                         result["runtimeState"] = cluster_join._guard(args, "lifecycleStatus")
                     except (ValueError, OSError):
                         pass  # A legacy guard cannot authorize lifecycle changes.
+                    try:
+                        health = cluster_join._guard(args, "healthStatus")
+                        if isinstance(health,dict) and "at" in health:
+                            result["health"] = health
+                    except (ValueError,OSError):
+                        pass  # Legacy guards have no independent observations.
                 return result
             require(self.record["phase"] not in ("joining","draining"))
             if self.record.get("stopped"):

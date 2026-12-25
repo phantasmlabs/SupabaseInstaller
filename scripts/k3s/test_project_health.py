@@ -1,0 +1,47 @@
+import json
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+import project_health as health
+import starter_controller as pair
+
+
+class Health(TestCase):
+    def test_controller_no_election_or_nonce_exposure(self):
+        record = dict(name="shop",operation="a"*32,cluster="c",namespace="lab",keysUID="k",installed=True,
+                      identity=dict(db=dict(name="a"),replicas=[dict(name="b")],
+                                    starterRole="mixed",witness=dict(name="w")),
+                      database=dict(failover=dict(generation=1)))
+        root = dict(pairedController=dict(pair._binding(record),uid="secret"))
+        state = dict(record=record,term=7,holder="b/"+"f"*32,busy=False)
+        def call(*args):
+            self.assertEqual(args,("get","secret/shop-controller","-o","json"))
+            return json.dumps(dict(type="Opaque",metadata=dict(namespace="lab",uid="secret",
+                resourceVersion="123",annotations={pair.KEY:record["operation"]}),data=pair._payload(state)))
+        out = {}
+        health.controller(call,root,record,out)
+        self.assertEqual(out,dict(controller="recorded",holder="b",term=7))
+        state["holder"] = "w/"+"f"*32
+        with self.assertRaises(ValueError):
+            health.controller(call,root,record,{})
+
+    def test_external_probe_must_match_identity_host_and_time(self):
+        args = SimpleNamespace(operation="a"*32)
+        root = dict(operation=args.operation,name="shop",namespace="lab",keysUID="secret",
+                    identity=dict(cluster="c",namespaceUID="ns"))
+        data = dict(identity=health.v3_recovery.bind(root),host="api.example.test",ok=True,at=100)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(health.cluster_join,"STARTER_STATE",Path(tmp)), \
+                patch.object(health.project_starter,"entry_binding",return_value=(data["host"],)), \
+                patch.object(health.cluster_join,"_root_json",return_value=data):
+            self.assertEqual(health.probe(args,root,101),"unknown")
+            (Path(tmp)/("probe-"+args.operation+".json")).touch()
+            self.assertEqual(health.probe(args,root,101),"ready")
+            self.assertEqual(health.probe(args,root,161),"stale")
+            data.update(ok=False)
+            self.assertEqual(health.probe(args,root,101),"failed")
+            data.update(host="other.example.test")
+            with self.assertRaises(ValueError):
+                health.probe(args,root,101)

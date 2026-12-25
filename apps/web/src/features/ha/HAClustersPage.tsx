@@ -1,3 +1,4 @@
+import { ClusterHealth, healthBlocked } from './ClusterHealth'
 import { Capabilities } from '../projects/Capabilities'
 import { ElasticHASetup, setupRoles } from './ElasticHASetup'
 import { StandardEntry } from './StandardEntry'
@@ -219,7 +220,7 @@ export function CapacityProject() {
     notice={<>
       {bound && live?.nodes.map(node => <WorkerActions key={[node.uid,node.name,node.ip].join("/")} projectId={bound.id} node={node} state={servers} />)}
       {serverAccess && servers.isError && <p role="alert">Live server inventory unavailable.</p>}
-      {bound && <StarterStatus starter={starter}/>}
+      {bound && <StarterStatus starter={starter} blocked={healthBlocked(live)}/>}
       {bound && <ServerProgress state={servers}/>}
       {stale && <p role="alert" className="cluster-alert">Historical snapshot · Refresh before making changes.</p>}
       {snapshot.isError && !s && <p role="alert">Cluster metrics unavailable.</p>}
@@ -230,6 +231,7 @@ export function CapacityProject() {
         {bound && live && (setupRoles(live).length > 0
           ? <ElasticHASetup key={bound.id} projectId={bound.id} state={servers} cloud={session.aliyun}/>
           : live.starter?.entry && <StandardEntry key={bound.id} projectId={bound.id} data={live} refresh={() => servers.refetch()} />)}
+        {bound && <ClusterHealth data={live}/>}
         <Capabilities mode="K" snapshot={saved} live={live} sampled={servers.dataUpdatedAt}
           disabled={!!bound && !serverAccess} stale={!!stale} error={(serverAccess && servers.error) || (session.elastic && snapshot.error)} />
         {topology}{s ? <ClusterOverview snapshot={s} historical={!!stale} /> : c && <Facts title="Scaling policy" rows={[
