@@ -16,6 +16,7 @@ SERVICE_PAIRS = {
     "storage": ("supabase/storage-api:v1.60.4", "public.ecr.aws/supabase/storage-api:v1.67.20"),
     "realtime": ("supabase/realtime:v2.102.3", "supabase/realtime:v2.120.3"),
 }
+SERVICE_BUILDS = frozenset(tag for pair in SERVICE_PAIRS.values() for tag in pair)
 SERVICE_TARGETS = frozenset(pair[1] for pair in SERVICE_PAIRS.values())
 
 

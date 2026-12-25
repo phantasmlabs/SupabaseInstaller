@@ -1,10 +1,12 @@
 from pathlib import Path
 import tarfile,hashlib,json,io,re
 import sys
+import runtime_catalog
+catalog = runtime_catalog.catalog()[0]
 import bundle,metrics,keda,standard_images,project_services
 all_options=dict(cachePublicTable=True,entryHaVip=True,entryVIP=True)
 expected=standard_images.required_images(all_options)|{metrics.ENVOY,metrics.PROMETHEUS,*keda.IMAGES}
-expected |= standard_images.SERVICE_TARGETS
+expected |= standard_images.SERVICE_BUILDS
 seen=set(); idx=[]; manifests=[]
 sources=sorted(Path('..').glob('*-amd64.tar'))+sorted(Path('images').glob('*.tar'))
 if '--entry' in sys.argv:
@@ -27,8 +29,12 @@ with tarfile.open(archive_name,'w:') as out:
             ref=refs[0]; item=items[0]
             assert ref['platform']['architecture']=='amd64' and ref['platform']['os']=='linux'
             name=ref['annotations']['io.containerd.image.name'].removeprefix('docker.io/').removeprefix('library/')
-            assert [name]==item['RepoTags'],(name,item['RepoTags'])
             image=read('blobs/'+ref['digest'].replace(':','/'))
+            if name in catalog["platforms"]["linux/amd64"]:
+                pin = runtime_catalog.pin(catalog,"linux/amd64",name)
+                bundle.require(ref["digest"]==pin["manifest"] and image["config"]["digest"]==pin["config"],
+                               "Image differs from reviewed release: "+name)
+            assert [name]==item['RepoTags'],(name,item['RepoTags'])
             assert ['blobs/'+e['digest'].replace(':','/') for e in [image['config'],*image['layers']]]==[item['Config'],*item['Layers']]
             for m in archive:
                 if not m.isfile() or not m.name.startswith('blobs/'):continue

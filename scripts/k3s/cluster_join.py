@@ -11,6 +11,7 @@ import socket
 import tempfile
 import time
 
+import bundle
 import compute_nodes
 import worker_bundle
 import worker_space
@@ -478,6 +479,8 @@ bash scripts/k3s/bootstrap.sh {mode} --bundle /opt/sbi/offline --digest {prepare
 """, data=_token(args) if role=="worker" else _server_token(), timeout=1200)
         if role=='mixed':
             import starter_controller
+            if "haproxy:3.0" in bundle.check_workloads(prepared.bundle/"workloads.tar","amd64"):
+                run("python3 -IB /opt/sbi/scripts/k3s/runtime_catalog.py",timeout=180)
             call, _, current = _cluster(args)
             require(current == identity, 'Project replaced during join')
             binding=starter_controller.stage_peer(call,run,args,hostname)

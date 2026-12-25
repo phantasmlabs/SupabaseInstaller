@@ -33,7 +33,7 @@ def sources():
     # Never include operator files, local tests, unrelated scripts or private keys in OSS.
     modules = """
         aliyun_host aliyun_runtime aliyun_preflight autoscale bundle capacity checkpoint compute compute_control compute_nodes
-        core_failover core_fence core_pg db_promote ecs elastic elastic_host elastic_pg supabase_sql
+        core_failover core_fence core_pg db_promote ecs elastic elastic_host elastic_pg supabase_sql runtime_catalog
         elastic_services ess ess_budget project_ess_cloud ess_cycle ess_peak v3_ess_cycle ess_firewall ess_identity ess_identity_worker ess_stage keda
         metrics project_worker release scaling scaling_group topology v3 v3_apps v3_dual mixed_capacity v3_archive v3_audit
         v3_backup v3_evolve v3_expand v3_metrics v3_move v3_pool v3_profile v3_reads
@@ -44,7 +44,7 @@ def sources():
              "sbi-v3-backup@.service", "sbi-starter-peer@.service", "aliyun-instance-identity.pem")
     return [HERE.parent / "install-supabase-node.sh", *(HERE / (m + ".py") for m in modules),
             *(HERE / name for name in other),
-            *supabase_sql.sources()]
+            supabase_sql.runtime_catalog.PATH, *supabase_sql.sources()]
 
 
 def release_digest():

@@ -35,14 +35,14 @@ def select(role, tags):
         return images(role)
     import standard_images
     optional = dict(entryVIP=True, entryHaVip=True, cachePublicTable=True)
-    upgrades = standard_images.SERVICE_TARGETS & tags if role == "mixed" else frozenset()
+    upgrades = standard_images.SERVICE_BUILDS & tags if role == "mixed" else frozenset()
     return upgrades | standard_images.required_images({}, role) | (
         standard_images.entry_images(optional, role) & tags)
 
 
 def _filter(source, output, expected, wanted):
     # Docker save can also contain an OCI index with *all* upstream images.
-    # Emit a plain Docker save manifest and only its referenced configs/layers.
+    # Preserve only the selected platform manifests in a standard mixed bundle.
     with bundle.regular(source) as stream, tarfile.open(fileobj=stream, mode="r:") as src:
         before = os.fstat(stream.fileno())
         members = {str(PurePosixPath(m.name)):m for m in src if m.isfile()}
@@ -57,7 +57,39 @@ def _filter(source, output, expected, wanted):
                 selected.append(dict(image, RepoTags=sorted(tags)))
                 files.update([image["Config"], *image["Layers"]])
         require(found == wanted and "manifest.json" not in files, "missing worker images")
+        descriptors = []
+        if "haproxy:3.0" in wanted and TAGS <= wanted and "oci-layout" in members:
+            require(members["index.json"].size <= bundle.LIMIT,"oversized image index")
+            with src.extractfile(members["index.json"]) as stream_index:
+                index = json.load(stream_index)
+            selected_names = set()
+            for ref in index["manifests"]:
+                name = ref["annotations"]["io.containerd.image.name"].removeprefix("docker.io/").removeprefix("library/")
+                if name not in wanted:
+                    continue
+                require(name not in selected_names and ref["digest"].startswith("sha256:") and
+                        bundle.DIGEST.fullmatch(ref["digest"][7:]),"invalid platform descriptor")
+                selected_names.add(name)
+                blob = "blobs/sha256/"+ref["digest"][7:]
+                require(members[blob].size<=bundle.LIMIT,"oversized image manifest")
+                with src.extractfile(members[blob]) as f:
+                    raw = f.read()
+                require(hashlib.sha256(raw).hexdigest()==ref["digest"][7:],"image manifest changed")
+                manifest = json.loads(raw)
+                item, = (i for i in selected if name in i["RepoTags"])
+                require(["blobs/"+d["digest"].replace(":","/") for d in [manifest["config"],*manifest["layers"]]]
+                        == [item["Config"],*item["Layers"]],"worker manifest mismatch")
+                files.add(blob)
+                descriptors.append(ref)
+            require(selected_names==wanted,"missing worker platform manifest")
         with tarfile.open(output, "x:") as dest:
+            if descriptors:
+                for filename,data in (("index.json",dict(schemaVersion=2,manifests=descriptors)),
+                                      ("oci-layout",dict(imageLayoutVersion="1.0.0"))):
+                    raw = bundle.encode(data)
+                    entry = tarfile.TarInfo(filename)
+                    entry.size = len(raw)
+                    dest.addfile(entry,io.BytesIO(raw))
             for name in sorted(files):
                 member = members[name]
                 # Do not propagate PAX overrides, ownership or arbitrary metadata.
@@ -118,7 +150,7 @@ def prepare(source: Path, digest: str, cache: Path, arch="amd64", role="worker")
     if role in ("mixed", "witness"):
         wanted = select(role, {tag.removeprefix("docker.io/") for tag in
                                bundle.check_workloads(source / "workloads.tar", arch)})
-    key = hashlib.sha256(bundle.encode([1, digest, sorted(wanted)])).hexdigest()
+    key = hashlib.sha256(bundle.encode([2, digest, sorted(wanted)])).hexdigest()
     cache.mkdir(mode=0o700, exist_ok=True)
     root = cache / key
     fd = os.open(cache, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

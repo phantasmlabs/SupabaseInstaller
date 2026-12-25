@@ -559,3 +559,13 @@ func (p ProjectRef) validateServices(services []string) error {
 	}
 	return nil
 }
+
+// CheckStorageRLS only observes policy state. Storage's new startup migration
+// can change access for a project that intentionally disabled row security.
+func (r *Runner) CheckStorageRLS(ctx context.Context, project ProjectRef) error {
+	out, err := r.databaseQuery(ctx, project, "SELECT NOT EXISTS (SELECT FROM pg_tables WHERE schemaname='storage' AND NOT rowsecurity)")
+	if err != nil || strings.TrimSpace(string(out)) != "t" {
+		return errors.New("Storage RLS disabled or unverifiable; review policies before runtime upgrade")
+	}
+	return nil
+}

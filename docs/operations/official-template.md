@@ -1,13 +1,13 @@
 # 官方模板与离线构建
 
-单机 Manager 通过 Provisioner 获取官方稳定版，不需要手工准备下列文件。以下步骤适用于 K3s 构建机、HA 校验和需要真实运行时的集成测试。准备机需要项目指定的 Go 工具链。离线节点只读取已打包的文件。
+单机 Manager 通过 Provisioner 获取已审阅的官方稳定版，不需要手工准备下列文件。以下步骤适用于 K3s 构建机、HA 校验和需要真实运行时的集成测试。准备机需要项目指定的 Go 工具链。离线节点只读取已打包的文件。
 
 ## 选择发布快照
 
-在可信的仓库根目录运行。命令从官方仓库选择最高的稳定版本号，在标准错误输出发行标签与 SHA-256，在标准输出返回缓存目录。首次下载需要网络。复现已有版本时，补充 `-ref self-hosted/vX.Y.Z` 并指定已有缓存。
+在可信的仓库根目录运行。命令从官方仓库读取指定稳定版本，在标准错误输出发行标签与 SHA-256，在标准输出返回缓存目录。首次下载需要网络。选择其他候选版本时，替换 `-ref self-hosted/vX.Y.Z` 并指定已有缓存。
 
 ```bash
-SBI_TEMPLATE_SNAPSHOT=$(go run ./apps/provisioner/cmd/official-template -cache "$HOME/.cache/sbi/templates")
+SBI_TEMPLATE_SNAPSHOT=$(go run ./apps/provisioner/cmd/official-template -ref self-hosted/v0.8.7 -cache "$HOME/.cache/sbi/templates")
 export SBI_TEMPLATE_SNAPSHOT
 export SBI_TEMPLATE_SHA256='<经核对的 64 位文件集 SHA-256>'
 sh scripts/verify-template.sh
@@ -49,3 +49,16 @@ SBI_DOCKER_TEMPLATE_TEST=1 SBI_LEGACY_WORKER=/path/to/archived/main/index.ts \
 ## 新旧数据库的恢复点
 
 self-hosted/v0.8.7 的初始化 SQL 只设置 JWT 有效期。Installer 在应用配置时登记数据库身份，不向 PostgreSQL 补写 JWT 明文。旧库的原有身份设置继续接受核验。Manager 在启动时检查本机或远程独立部署并自动迁移。HA 和 K3s 使用[各自的登记入口](../audits/database-identity-upgrade.md)。核验通过后，请创建并演练新的本机恢复点，无需重新应用配置。详见[核对 JWT 身份](local-recovery-points.md#核对-jwt-身份)。
+
+## 发行清单与兼容边界
+
+部署依据是 `apps/provisioner/internal/officialtemplate/releases.json`。命令行的 latest 只用于发现候选。构建机可用 `go run ./apps/provisioner/cmd/official-template -manifest` 从已选缓存导出标签、提交、文件和 SQL 摘要。审阅时还需对照官方 upgrades.json，核实各镜像索引、linux/amd64 和 linux/arm64 的平台清单与配置摘要，在清单中登记兼容路径。旧缓存缺少提交号时，仅在文件集与已审阅记录完全一致时复用。不得通过修改缓存元数据处理冲突。
+
+- Compose 新装选择 v0.8.7，显式升级支持 v0.8.6 到 v0.8.7。已有其他版本保留日常配置能力。未知基线只报告受管文件差异，禁止自动覆盖。官方清单中提示的 Storage RLS 和 Edge Runtime 移除功能会触发检查。静态检查无法证明动态导入或远端依赖兼容，发布前仍须核验业务函数。回退使用原有代际补偿，不能据此推断任意数据库迁移可逆。
+- K2 的 PostgreSQL、Auth、Storage 和 Realtime 经独立配对验证。两个官方目录的版本号不代表整个集群的镜像版本。兼容回退从已完成的回执逆序恢复，保留写入。带见证、已切主、有读副本、活跃 HPA 或不确定的控制器状态拒绝执行。
+- 旧离线节点只显示标签时，先在每台候选节点核实安装包与镜像来源。可在受信安装目录运行 `python3 -IB /opt/sbi/scripts/k3s/runtime_catalog.py`。它只为平台和 CRI 配置摘要匹配的镜像补充本地摘要别名，不拉取或覆盖镜像。等待 kubelet 更新清单后重新预览。缺失或冲突时停止，不要手工把未知镜像改成受信标签。
+- 处于 applying、blocked 或 PATCH 结果不明时停止操作，保留日志和备份。逐项核对集群、数据库身份、同步副本、Deployment UID、代际、模板签名、镜像和最后确认步骤。不能确认时保持停用升级，禁止删除回执、重置任期、用旧卷覆盖新写入或将部分补偿标为成功。
+
+## 需要独立迁移的变更
+
+PostgreSQL 大版本、扩展不兼容或不可逆 schema 变更须另立迁移计划。先在新卷恢复联合备份并验证账号、租户对象和函数，再同步增量。记录停写时刻及最终 LSN，验证追平、业务校验和、同步副本与唯一写入口后才能切流。切流前可放弃新卷并恢复原入口。切流后如有新增写入，必须停写并验证反向同步或者前向修复。无法证明完整性时保持隔离，保留两侧卷和日志。

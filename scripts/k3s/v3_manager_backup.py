@@ -150,14 +150,16 @@ class Backups:
         return report
 
     def complete_joint(self,job):
+        import checkpoint
         import release
         result = dict(status="FAILED",verified=False)
         try:
-            r = self.record()
-            call = release.kubectl(self.kubeconfig,r["namespace"])
-            details = self.joint.run(call,r,job)
-            require(self.record()==r)
-            result.update(details,status="SUCCEEDED",verified=True)
+            with checkpoint.runtime_reader(self.state):
+                r = self.record()
+                call = release.kubectl(self.kubeconfig,r["namespace"])
+                details = self.joint.run(call,r,job)
+                require(self.record()==r)
+                result.update(details,status="SUCCEEDED",verified=True)
         except Exception:
             # Never include subprocess output, keys or archive contents in HTTP history.
             phase = getattr(self.joint,"phase","identity validation")
@@ -167,12 +169,13 @@ class Backups:
             self.persist()
 
     def complete(self, job):
+        import checkpoint
         import v3_recovery as recovery
         import v3_archive
         import release
         result = dict(status='FAILED',verified=False)
         try:
-            with recovery.lock(self.repo):
+            with checkpoint.runtime_reader(self.state), recovery.lock(self.repo):
                 r = self.record()
                 call = release.kubectl(self.kubeconfig,r['namespace'])
                 item = recovery.create(call,r,self.repo)

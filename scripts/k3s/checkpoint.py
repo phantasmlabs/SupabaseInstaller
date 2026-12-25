@@ -144,3 +144,27 @@ def snapshot(path):
         return _Journal(path, fd).read()
     finally:
         os.close(fd)
+
+
+@contextmanager
+def runtime_reader(path):
+    """K2 backup and placement hold a shared lease against the upgrade writer."""
+    path = Path(path).absolute()
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        journal = _Journal(path, fd)
+        root = journal.read() or {}
+        # Other topologies can have a long-lived HA writer and cannot release in place.
+        ha = root.get("evolution", {}).get("ha", {})
+        layout = ha.get("identity", {})
+        if layout.get("starterRole") in ("mixed", "standby") and not layout.get("witness"):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise ValueError("runtime operation in progress") from error
+            current = journal.read()
+            if current != root or current.get("runtimeRelease", {}).get("phase") not in (None, "complete", "reverted"):
+                raise ValueError("runtime state needs reconciliation")
+        yield
+    finally:
+        os.close(fd)

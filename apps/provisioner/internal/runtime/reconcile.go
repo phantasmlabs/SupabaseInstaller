@@ -146,13 +146,14 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 			}
 		}
 		// A regular configuration update uses the exact snapshot that created the
-		// current server. Only an explicit runtime sync resolves official latest.
+		// current server. Only an explicit sync selects a reviewed upgrade.
 		requestedTemplate := metadata.TemplateRef
 		if request.ForceRecreate || requestedTemplate == "" {
 			requestedTemplate = "self-hosted/latest"
 		}
 		snapshot, templateErr := backend.templates.Resolve(ctx, requestedTemplate, request.ForceRecreate)
-		if templateErr != nil && request.ForceRecreate && metadata.TemplateRef != "" {
+		reviewedSource, reviewed := backend.templates.(officialtemplate.DeployedSource)
+		if templateErr != nil && !reviewed && request.ForceRecreate && metadata.TemplateRef != "" {
 			cached, cacheErr := backend.templates.Resolve(ctx, metadata.TemplateRef, false)
 			if cacheErr == nil {
 				slog.Warn("official template refresh failed; using verified current cache", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "template_ref", cached.Ref, "refresh_error", templateErr)
@@ -165,6 +166,58 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		composeTemplate, templateErr := render.LoadOfficialCompose(request.Configuration, snapshot.Files)
 		if templateErr != nil {
 			return fail(templateErr)
+		}
+		if reviewed {
+			if err := snapshot.PinCompose(composeTemplate); err != nil {
+				return fail(err)
+			}
+			if initial || request.ForceRecreate {
+				if err := snapshot.CheckTransition(snapshot.Ref, snapshot.SHA256); err != nil {
+					return fail(err)
+				}
+			}
+			if !initial && request.ForceRecreate {
+				if previousRefErr != nil {
+					return fail(previousRefErr)
+				}
+				diff, err := projectfs.PreviewTemplate(previousProject.Dir, projectfs.RuntimeFiles{
+					TemplateFiles: snapshot.Files, PreviousTemplateSHA256: metadata.TemplateSHA256,
+					PreviousFunctions: previousConfig.Functions, Functions: request.Configuration.Functions,
+					VisitCached: reviewedSource.VisitCached,
+				})
+				if err != nil {
+					return fail(err)
+				}
+				slog.Info("official runtime file comparison", "project_id", request.ProjectID, "verified_baseline", diff.BaselineVerified, "changes", diff.Changes)
+				if !diff.BaselineVerified {
+					return fail(errors.New("unknown runtime file baseline; comparison only"))
+				}
+				if err := snapshot.CheckTransition(metadata.TemplateRef, metadata.TemplateSHA256); err != nil {
+					return fail(err)
+				}
+				if metadata.TemplateRef != snapshot.Ref {
+					if previousConfig.Services.Database {
+						if err := checkReviewedDatabaseImage(previousProject.ComposeFile, composeTemplate); err != nil {
+							return fail(err)
+						}
+					}
+					if err := projectfs.CheckEdge182(previousProject.Dir); err != nil {
+						return fail(err)
+					}
+					if previousConfig.Services.Storage {
+						runner, ok := backend.runner.(interface {
+							CheckStorageRLS(context.Context, compose.ProjectRef) error
+						})
+						if !ok {
+							return fail(errors.New("cannot verify Storage RLS"))
+						}
+						if err := runner.CheckStorageRLS(ctx, previousProject); err != nil {
+							return fail(err)
+						}
+					}
+				}
+			}
+
 		}
 		composeBytes, templateErr := yaml.Marshal(composeTemplate)
 		if templateErr != nil {
@@ -965,4 +1018,29 @@ func unique(values []string) []string {
 		}
 	}
 	return out
+}
+
+func checkReviewedDatabaseImage(path string, candidate map[string]any) error {
+	if err := validateRuntimeInput(path); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var current struct {
+		Services map[string]struct{ Image string }
+	}
+	if err := yaml.Unmarshal(raw, &current); err != nil {
+		return err
+	}
+	services, _ := candidate["services"].(map[string]any)
+	db, _ := services["db"].(map[string]any)
+	expected, _ := db["image"].(string)
+	live := current.Services["db"].Image
+	tag, _, pinned := strings.Cut(expected, "@sha256:")
+	if !pinned || tag != "supabase/postgres:17.6.1.136" || live != tag && live != expected {
+		return errors.New("PostgreSQL build changed; separate migration required")
+	}
+	return nil
 }

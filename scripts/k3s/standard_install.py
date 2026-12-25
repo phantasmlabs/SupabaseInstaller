@@ -310,6 +310,10 @@ def execute(args, manager):
     call = release.kubectl(aliyun_host.KUBE, args.namespace)
     aliyun_host._wait_nodes(call, {"data-a": node})
     wait_images(expected)
+    if not current:
+        import runtime_catalog
+        runtime_catalog.register(lambda *args:subprocess.check_output(["k3s",*args],text=True,timeout=30),
+                                 "linux/amd64")
     record = install_project(call, args, node, state)
     with standard_host.enrollment(CONFIG, SYSTEM):
         control = services(record, directory, args.digest, verify_entry=bool(args.entry_config))

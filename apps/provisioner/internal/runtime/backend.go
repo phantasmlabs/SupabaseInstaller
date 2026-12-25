@@ -92,7 +92,9 @@ func NewBackend(projectFS *projectfs.Root, runner LifecycleRunner, inspector Hea
 		templates = testTemplateSourceFactory(projectFS)
 	} else {
 		var err error
-		templates, err = officialtemplate.New(filepath.Join(projectFS.BasePath(), ".manager-template-cache"), nil)
+		var source *officialtemplate.Source
+		source, err = officialtemplate.New(filepath.Join(projectFS.BasePath(), ".manager-template-cache"), nil)
+		templates = officialtemplate.DeployedSource{Source: source}
 		if err != nil {
 			panic(err)
 		}

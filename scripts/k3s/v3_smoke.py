@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -105,6 +105,11 @@ done
             if evolving and (node==db or starter and node==peers[0] and not mixed_mib):
                 load(applications.result())
             load(images.result())
+            if register_images:
+                import runtime_catalog
+                arch = lab.docker("exec",cid,"uname","-m")
+                runtime_catalog.register(lambda *cmd:lab.docker("exec",cid,*cmd),
+                                         "linux/"+{"aarch64":"arm64","x86_64":"amd64"}[arch])
             print("loaded",node,flush=True)
         def call(*args,body=None,timeout=210):
             if isolation:

@@ -12,6 +12,37 @@ import v3_recovery
 
 
 def exercise(call,args,journal):
+    import checkpoint
+    import cluster_join
+    import project_node_guard
+    import project_starter
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp, ThreadPoolExecutor(1) as pool:
+        path = Path(tmp).resolve()/"state"
+        with checkpoint.locked(path) as state:
+            state.write(journal.read())
+        client = SimpleNamespace(guard_socket=Path(tmp)/"guard.sock")
+        def serve(listener,bound):
+            with listener.accept()[0] as conn, conn.makefile("rb") as stream:
+                req = json.loads(stream.readline(65537))
+                result = project_node_guard.handle(bound,req)
+                conn.sendall(json.dumps(result).encode()+b"\n")
+        def request(bound,action,**params):
+            job = pool.submit(serve,listener,bound)
+            try:
+                return cluster_join._guard(client,action,**params)
+            finally:
+                job.result()
+        with socket.socket(socket.AF_UNIX) as listener, patch.object(project_starter,"_state",return_value=path), \
+             patch.object(cluster_join.release,"kubectl",return_value=call):
+            listener.bind(str(client.guard_socket))
+            listener.listen()
+            listener.settimeout(10)
+            _exercise(call,args,SimpleNamespace(read=lambda:checkpoint.snapshot(path)),request)
+
+
+def _exercise(call,args,journal,request):
     def get(ref):
         return json.loads(call("get",ref,"-o","json"))
 
@@ -25,7 +56,8 @@ def exercise(call,args,journal):
         v3_recovery.verify_writer(call,r,Path(repo),system,initialize=True)
     bound = SimpleNamespace(project="shop",namespace="lab",operation=r["operation"],
                             namespace_uid=root["identity"]["namespaceUID"],cluster=args.authorize_cluster)
-    identity = (bound.namespace_uid,get("deployment/shop-pg")["metadata"]["uid"],bound.operation)
+    bound.server = root["identity"]["db"]["ip"]
+    bound.kubeconfig = "disposable"
     sql("CREATE TABLE orders(id int primary key); GRANT SELECT ON orders TO anon; INSERT INTO orders VALUES (1)")
     call("rollout","restart","deployment/shop-rest")
     call("rollout","status","deployment/shop-rest","--timeout=90s")
@@ -71,10 +103,10 @@ def exercise(call,args,journal):
         print("Business checks passed, rows", count, "new release",new,flush=True)
 
     def apply(op):
-        plan = services.guard(bound,call,identity,dict(action="lifecycleCheck",operation=op),journal)
+        plan = request(bound,"lifecycleCheck",operation=op)
         print("Preview",op,plan["updates"],flush=True)
         assert plan["count"]==5
-        services.guard(bound,call,identity,dict(action="lifecycleDeploy",operation=op,proof=plan["proof"]),journal)
+        request(bound,"lifecycleDeploy",operation=op,proof=plan["proof"])
         print("Applied",op,flush=True)
 
     check(1,False)

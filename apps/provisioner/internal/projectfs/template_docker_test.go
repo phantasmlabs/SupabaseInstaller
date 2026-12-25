@@ -28,8 +28,24 @@ func TestDockerTemplateRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := mustRead(t, os.Getenv("SBI_LEGACY_WORKER"))
-	if fmt.Sprintf("%x", sha256.Sum256(legacy)) != legacyDigests[mainWorker] {
+	var previous officialtemplate.Snapshot
+	var legacy []byte
+	if cache := os.Getenv("SBI_RELEASE_CACHE"); cache != "" {
+		src, err := officialtemplate.New(cache, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deployment := officialtemplate.DeployedSource{Source: src}
+		previous, err = deployment.Resolve(t.Context(), "self-hosted/v0.8.6", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewed, err := deployment.Resolve(t.Context(), "self-hosted/latest", true)
+		if err != nil || reviewed.SHA256 != snapshot.SHA256 {
+			t.Fatalf("unreviewed target: %v", err)
+		}
+		legacy = previous.Files[mainWorker]
+	} else if legacy = mustRead(t, os.Getenv("SBI_LEGACY_WORKER")); fmt.Sprintf("%x", sha256.Sum256(legacy)) != legacyDigests[mainWorker] {
 		t.Fatal("unexpected legacy worker")
 	}
 	root, err := New(t.TempDir())
@@ -68,6 +84,10 @@ volumes:
 	}
 	old := RuntimeFiles{Compose: compose("v1.74.0"), FunctionsEnv: []byte("CUSTOM_SETTING=preserved\n"),
 		TemplateFiles: map[string][]byte{mainWorker: legacy, "volumes/db/_supabase.sql": []byte("select 1;")}}
+	if previous.Ref != "" {
+		old.TemplateFiles = previous.Files
+		old.Compose = compose("v1.79.2")
+	}
 	stage := func(files RuntimeFiles) (RuntimeRef, func() error) {
 		t.Helper()
 		ref, restore, commit, err := root.StageRuntimeFilesWithRef(project, files)
@@ -132,7 +152,18 @@ volumes:
 	timeout, memory := 123000, 321
 	next := old
 	next.Compose = compose("v1.79.2")
+	if previous.Ref != "" {
+		if err := snapshot.CheckTransition(previous.Ref, previous.SHA256); err != nil {
+			t.Fatal(err)
+		}
+		svc := map[string]any{"image": "supabase/edge-runtime:v1.82.0"}
+		if err := snapshot.PinCompose(map[string]any{"services": map[string]any{"functions": svc}}); err != nil {
+			t.Fatal(err)
+		}
+		next.Compose = compose(strings.TrimPrefix(svc["image"].(string), "supabase/edge-runtime:"))
+	}
 	next.SyncTemplate = true
+	next.PreviousTemplateSHA256 = previous.SHA256
 	next.TemplateFiles = snapshot.Files
 	next.Functions = contracts.FunctionsConfig{WorkerTimeoutMs: &timeout, MemoryLimitMb: &memory}
 	expected, err := workerSource(snapshot.Files[mainWorker], next.Functions)
@@ -146,8 +177,13 @@ volumes:
 		t.Fatal(err)
 	}
 	check(original, legacy, "1,2")
+	sql("insert into orders values(3)")
 	updated, _ = stage(next)
-	check(updated, expected, "1,2")
+	check(updated, expected, "1,2,3")
+	sql("insert into orders values(4)")
+	if previous.Ref != "" {
+		next.VisitCached = func(visit func(map[string][]byte)) error { visit(previous.Files); return nil }
+	}
 	next.PreviousTemplateSHA256 = snapshot.SHA256
 	next.PreviousFunctions = next.Functions
 	path := filepath.Join(dir, mainWorker)
@@ -159,7 +195,7 @@ volumes:
 		t.Fatal(err)
 	}
 	repaired, _ := stage(next)
-	check(repaired, expected, "1,2")
+	check(repaired, expected, "1,2,3,4")
 	if err := os.WriteFile(path, append(configuredLegacy, []byte("// local edit")...), 0600); err != nil {
 		t.Fatal(err)
 	}

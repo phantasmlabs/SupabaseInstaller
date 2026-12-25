@@ -44,13 +44,42 @@ class ServiceRelease(unittest.TestCase):
 
     def test_require_local_rollback_image(self):
         source,target = release.PAIRS["auth"]
+        catalog = release.runtime_catalog
+        images = catalog.catalog()[0]["platforms"]["linux/arm64"]
+        def row(tag):
+            name = catalog.canonical(tag)
+            return dict(names=[name,name.split(":")[0]+"@"+images[tag]["index"]])
+        node = dict(metadata=dict(name="node",uid="u"),
+                    status=dict(nodeInfo=dict(operatingSystem="linux",architecture="arm64"),
+                                conditions=[dict(type="Ready",status="True")],images=[row(target)]))
         def call(*args):
-            return json.dumps(dict(items=[dict(metadata=dict(name="node"),status=dict(images=[dict(names=tags)]))]))
-        tags = [target]
+            return json.dumps(dict(items=[node]))
+        def check():
+            return release.available(call,{"auth":deployment("auth")},{"auth":target})
         with self.assertRaises(ValueError):
-            release.available(call,{"auth":deployment("auth")},{"auth":target})
-        tags.append(source)
-        release.available(call,{"auth":deployment("auth")},{"auth":target})
+            check()
+        node["status"]["images"].append(row(source))
+        check()
+        node["status"]["images"][0]["names"][1] += "0"
+        with self.assertRaises(ValueError):
+            check()
+
+    def test_release_excludes_placement_and_backup(self):
+        import checkpoint
+        import tempfile
+        with tempfile.TemporaryDirectory() as path:
+            with checkpoint.locked(path) as journal:
+                state = dict(evolution=dict(ha=dict(identity=dict(starterRole="mixed"))))
+                journal.write(state)
+                with self.assertRaises(ValueError), checkpoint.runtime_reader(path):
+                    self.fail()
+            with checkpoint.runtime_reader(path):
+                with self.assertRaises(ValueError), checkpoint.locked(path):
+                    self.fail()
+            with checkpoint.locked(path) as journal:
+                journal.write(dict(state,runtimeRelease=dict(phase="applying")))
+            with self.assertRaises(ValueError), checkpoint.runtime_reader(path):
+                self.fail()
 
     def test_standard_mixed_bundle_includes_only_available_upgrade_images(self):
         tags = standard_images.required_images({}) | standard_images.SERVICE_TARGETS
@@ -109,3 +138,75 @@ class ServiceRelease(unittest.TestCase):
              patch.object(release.topology,"_items",side_effect=[sample(0),sample(0),sample(1)]):
             with self.assertRaisesRegex(ValueError,"restarted"):
                 release.stable_tenant(None,dict(name="shop"))
+
+
+class ReleaseFailureBoundaries(unittest.TestCase):
+    def test_receipt_on_disk_failure_or_lost_patch_reply(self):
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        objects = {k:deployment(k) for k in ("standby",*release.PAIRS)}
+        record = dict(name="shop",identity={},operation="shop")
+        journal = Mock()
+        state = {}
+        journal.read.return_value = state
+        call = Mock()
+        def patch_image(call,obj,ops,dry=False):
+            result = deployment(obj["metadata"]["name"],1)
+            result["metadata"]["generation"] = 2
+            if not dry:
+                objects[obj["metadata"]["name"]] = result
+                raise TimeoutError("PATCH acknowledgement lost")
+            return result
+        with ExitStack() as stack:
+            def stub(module,name,**kw):
+                return stack.enter_context(patch.object(module,name,**kw))
+            stub(release,"inspect",return_value=(record,dict(objects)))
+            stub(release,"fingerprint",return_value="before")
+            stub(release,"available",return_value=dict(catalog="reviewed"))
+            stub(release,"running",return_value={})
+            stub(release.life,"_patch",side_effect=patch_image)
+            stub(release.life,"_current",side_effect=lambda c,o:o)
+            stub(release.topology,"_items",return_value=[])
+            stub(release,"verify_db")
+            stub(release.starter_evolve,"guard")
+            stub(release.v3_evolve,"source_binding",return_value="binding")
+            stub(release.v3_evolve,"_get",side_effect=lambda c,r,n:objects[n.split("/")[1]])
+            backup = stub(release.v3_backup,"backup",return_value=dict(sha256="verified"))
+            state["singleBinding"]="binding"
+            req = dict(action="lifecycleCheck",operation="services")
+            args = SimpleNamespace()
+            plan = release.guard(args,call,(),req,journal)
+            req.update(action="lifecycleDeploy",proof=plan["proof"])
+            call.side_effect = OSError("disk full")
+            with self.assertRaises(OSError):
+                release.guard(args,call,(),req,journal)
+            backup.assert_not_called()
+            journal.write.assert_not_called()
+            call.side_effect = None
+            with self.assertRaises(ValueError):
+                release.guard(args,call,(),req,journal)
+            self.assertEqual(state["runtimeRelease"]["phase"],"blocked")
+            self.assertEqual(state["runtimeRelease"]["steps"],[])
+            self.assertEqual(release.image(objects["standby"]),release.PAIRS["postgres"][1])
+            backup.assert_called_once()
+
+    def test_init_identity_and_restart_are_bound(self):
+        import runtime_catalog as catalog
+        tag = release.PAIRS["postgres"][0]
+        pin = catalog.pin(catalog.catalog()[0],"linux/arm64",tag)
+        evidence = dict(nodes={"seat":dict(images={tag:pin})})
+        obj = deployment("standby")
+        obj["spec"]["selector"] = dict(matchLabels={"role":"standby"})
+        spec = dict(release.pod(obj),nodeName="seat")
+        def status(name):
+            return dict(name=name,imageID=pin["config"],containerID=name,restartCount=0)
+        init = status("prepare")
+        pod = dict(metadata=dict(uid="id",labels={"role":"standby"}),spec=spec,
+                   status=dict(conditions=[dict(type="Ready",status="True")],
+                               containerStatuses=[status("postgres")],initContainerStatuses=[init]))
+        first = catalog.running(evidence,obj,[pod])
+        init["restartCount"] += 1
+        self.assertNotEqual(first,catalog.running(evidence,obj,[pod]))
+        init["imageID"] = "sha256:"+"0"*64
+        with self.assertRaises(ValueError):
+            catalog.running(evidence,obj,[pod])

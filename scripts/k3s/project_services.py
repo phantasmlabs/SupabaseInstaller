@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import secrets
+import runtime_catalog
 import time
 
 import core_pg
@@ -88,7 +89,7 @@ def inspect(args,call,identity,root):
             and root["name"] == args.project and root["namespace"] == args.namespace
             and root["identity"]["cluster"] == args.cluster
             and root["identity"]["namespaceUID"] == args.namespace_uid == identity[0]
-            and not root.get("migration") and root["evolution"]["phase"] == "complete")
+            and not root.get("pairedController") and not root.get("migration") and root["evolution"]["phase"] == "complete")
     r = root["evolution"]["ha"]
     layout = r["identity"]
     require(v3_recovery.bind(r) == v3_recovery.bind(root) and r["installed"] and not r.get("migration")
@@ -128,14 +129,19 @@ def inspect(args,call,identity,root):
 
 
 def available(call,objects,targets):
-    nodes = {n["metadata"]["name"]:n for n in topology._items(call,"nodes")}
-    for key,target in targets.items():
-        obj = objects[key]
-        seats = [nodes[pod(obj)["nodeName"]]] if pod(obj).get("nodeName") else list(nodes.values())
-        for node in seats:
-            tags = {n for entry in node["status"]["images"] for n in entry["names"]}
-            require(all(tag in tags or "docker.io/"+tag in tags for tag in (image(obj),target)),
-                    "Stage both releases on all eligible nodes first")
+    groups = []
+    for key,obj in objects.items():
+        spec = pod(obj)
+        tags = {c["image"] for kind in ("containers","initContainers") for c in spec.get(kind,[])}
+        if key in targets:
+            tags.add(targets[key])
+        groups.append((spec.get("nodeName"),tags))
+    return runtime_catalog.evidence(topology._items(call,"nodes"),groups)
+
+
+def running(call,objects,proof):
+    pods = topology._items(call,"pods")
+    return {key:runtime_catalog.running(proof,obj,pods) for key,obj in objects.items()}
 
 
 def fingerprint(r,objects):
@@ -167,10 +173,15 @@ def guard(args,call,identity,req,journal):
     order = list(current) if op == "services" else list(reversed(current))
     targets = {k:desired[k] for k in order if current[k] != desired[k]}
     generations = {k:obj["metadata"]["generation"] for k,obj in objects.items()}
-    proof = digest([identity,op,before,generations,targets,previous])
+    if deploy:
+        require(targets and len(req["proof"])==64)
+    evidence = available(call,objects,targets)
+    if op=="rollback" and "catalog" in previous:
+        require(previous["catalog"]==evidence["catalog"],"Release catalog changed; review rollback")
+    instances = running(call,objects,evidence)
+    proof = digest([identity,op,before,generations,targets,previous,evidence,instances])
     if deploy:
         require(targets and secrets.compare_digest(req["proof"],proof))
-    available(call,objects,targets)
     planned = {}
     for k,v in targets.items():
         obj = objects[k]
@@ -201,24 +212,49 @@ def guard(args,call,identity,req,journal):
         return fingerprint(r,live)
 
     confirm(objects)
-    available(call,objects,targets)
-    record = dict(phase="applying",operation=op,backup=backup,before=before,**{"from":current},to=desired)
+    def recheck():
+        require(available(call,objects,targets)==evidence,"Release scope changed")
+        names = {obj["metadata"]["name"] for obj in objects.values()}
+        require(not any(h["spec"]["scaleTargetRef"]["name"] in names for h in topology._items(call,"hpa")))
+    recheck()
+    require(running(call,objects,evidence)==instances,"Runtime restarted after preview")
+    record = dict(catalog=evidence["catalog"],steps=[],phase="applying",operation=op,backup=backup,before=before,**{"from":current},to=desired)
     root["runtimeRelease"] = record
     journal.write(root)
     applied = []
     try:
         for k,v in targets.items():
+            recheck()
             obj = objects[k]
             live = life._current(call,obj)
             after = life._patch(call,live,edits(obj,k,v))
             require(signature(after) == signature(planned[k]))
             applied.append((k,after))
             rollout(call,r,k,obj)
+            try:
+                running(call,{k:after},evidence)
+            except Exception:
+                record["phase"] = "blocked"
+                journal.write(root)
+                raise
+            record["steps"].append(dict(key=k,signature=signature(after),generation=after["metadata"]["generation"]))
+            journal.write(root)
         stable_tenant(call,r)
+        recheck()
+        try:
+            running(call,dict(objects,**planned),evidence)
+        except Exception:
+            record["phase"] = "blocked"
+            journal.write(root)
+            raise
         after = confirm(dict(objects,**planned))
     except Exception:
+        if record["phase"]=="blocked":
+            raise
         try:
-            undo(call,r,objects,applied,root)
+            recheck()
+            undo(call,r,objects,applied,root,recheck)
+            running(call,objects,evidence)
             stable_tenant(call,r)
             confirm(objects)
         except Exception:
@@ -236,7 +272,7 @@ def guard(args,call,identity,req,journal):
     return result
 
 
-def undo(call,r,objects,applied,root):
+def undo(call,r,objects,applied,root,recheck=None):
     # An unacknowledged PATCH or an external edit must stop compensation.
     verify_db(call,r)
     starter_evolve.guard(call,r["identity"],r["operation"],allow_pair=True)
@@ -250,6 +286,8 @@ def undo(call,r,objects,applied,root):
     for obj in expected.values():
         pinned(obj)
     for key,after in reversed(applied):
+        if recheck:
+            recheck()
         obj = objects[key]
         live = pinned(after)
         restored = life._patch(call,live,edits(live,key,image(obj)))

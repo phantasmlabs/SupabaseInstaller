@@ -99,7 +99,25 @@ func managedVolume(name string) bool {
 	return false
 }
 
+// TemplateDiff contains managed paths and classifications only. No file content
+// or tenant function names leave the project directory.
+type TemplateDiff struct {
+	BaselineVerified bool
+	Changes          map[string]string
+}
+
+func PreviewTemplate(root string, files RuntimeFiles) (TemplateDiff, error) {
+	report := TemplateDiff{Changes: map[string]string{}}
+	files.SyncTemplate = true
+	_, err := compareTemplate(root, files, false, &report)
+	return report, err
+}
+
 func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePlan, error) {
+	return compareTemplate(root, files, bootstrap, nil)
+}
+
+func compareTemplate(root string, files RuntimeFiles, bootstrap bool, report *TemplateDiff) (*templatePlan, error) {
 	plan := &templatePlan{root: root, expected: map[string]templateFile{}}
 	var snapshots []templateChange
 	history := files.historyMatcher()
@@ -170,6 +188,9 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			return nil, errors.New("official main worker missing")
 		}
 	}
+	if report != nil {
+		report.BaselineVerified = trustedPrevious
+	}
 	sort.Strings(names)
 	for _, name := range names {
 		data, exists := files.TemplateFiles[name]
@@ -230,6 +251,13 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 				}
 			}
 			if !recognized {
+				if report != nil {
+					report.Changes[name] = "conflict"
+					if trustedPrevious && exists && old.mode != 0 && bytes.Equal(old.data, files.TemplateFiles[name]) {
+						report.Changes[name] = "local-override"
+					}
+					continue
+				}
 				return nil, fmt.Errorf("runtime file conflict: %s differs from verified managed sources. Back up local changes and restore the official file before retrying", name)
 			}
 		}
@@ -253,6 +281,16 @@ func planTemplate(root string, files RuntimeFiles, bootstrap bool) (*templatePla
 			next = templateFile{data, mode}
 		}
 		plan.expected[name] = next
+		if report != nil {
+			switch {
+			case !exists:
+				report.Changes[name] = "upstream-removed"
+			case old.mode == 0 && live.mode == 0:
+				report.Changes[name] = "added"
+			default:
+				report.Changes[name] = "managed-update"
+			}
+		}
 		plan.changes = append(plan.changes, templateChange{name, live, next})
 	}
 	// Publish the project snapshot only after all live writes succeeded.

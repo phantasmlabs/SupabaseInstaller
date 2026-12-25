@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 import bundle
+import runtime_catalog
 
 DIRECTORY = Path(__file__).resolve().parent / "supabase-init"
 SCRIPTS = ("webhooks.sql", "jwt.sql", "_supabase.sql", "logs.sql", "pooler.sql", "realtime.sql", "roles.sql", "privileges.sql")
@@ -30,6 +31,11 @@ def read(directory=None):
                        and isinstance(doc["sha256"], str) and bundle.DIGEST.fullmatch(doc["sha256"])
                        and isinstance(doc["files"], dict) and set(doc["files"]) == set(SCRIPTS),
                        "invalid Supabase initialization manifest")
+        release = runtime_catalog.catalog()[0]["releases"].get(doc["ref"])
+        if release:
+            bundle.require(release["sha256"] == doc["sha256"] and all(
+                release["sql"]["volumes/db/"+k] == v for k,v in doc["files"].items()),
+                "SQL differs from reviewed release")
         data = {name: bundle.small(root / name) for name in SCRIPTS}
         for name, body in data.items():
             bundle.require(hashlib.sha256(body).hexdigest() == doc["files"][name],
@@ -62,5 +68,7 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     assets = json.loads(subprocess.check_output(
         ["go", "run", "./apps/provisioner/cmd/official-template", "-assets"], cwd=root))
+    bundle.require(assets["ref"] == runtime_catalog.catalog()[0]["selected"],
+                   "Prepare SQL only from the reviewed release")
     prepare(assets, DIRECTORY)
     print(assets["ref"], assets["sha256"], DIRECTORY)

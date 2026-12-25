@@ -19,7 +19,27 @@ func main() {
 	cache := flag.String("cache", "", "download into this cache and print the snapshot directory")
 	ref := flag.String("ref", "self-hosted/latest", "stable self-hosted release")
 	assets := flag.Bool("assets", false, "emit verified bootstrap and pooler assets as JSON")
+	manifest := flag.Bool("manifest", false, "export a candidate release entry from a pinned offline snapshot")
 	flag.Parse()
+	if *manifest {
+		if *cache != "" || *assets || flag.NArg() != 0 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		snapshot, err := officialtemplate.SelectedSnapshot()
+		if err == nil {
+			var r officialtemplate.Release
+			r, err = snapshot.Release()
+			if err == nil {
+				err = json.NewEncoder(os.Stdout).Encode(r)
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if flag.NArg() != 0 || (*cache != "" && *assets) {
 		flag.Usage()
 		os.Exit(2)

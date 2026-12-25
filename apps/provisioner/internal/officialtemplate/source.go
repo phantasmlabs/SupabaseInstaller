@@ -32,10 +32,13 @@ const (
 
 var tagPattern = regexp.MustCompile(`^self-hosted/v([0-9]+)\.([0-9]+)\.([0-9]+)$`)
 
+var commitPattern = regexp.MustCompile("^[a-f0-9]{40}$")
+
 // Snapshot is a validated, immutable copy of the official docker directory.
 // Files are relative to that directory and include bootstrap assets as well as
 // Compose overlays. SHA256 is the digest of the verified template file set.
 type Snapshot struct {
+	Commit    string            `json:"commit,omitempty"`
 	Ref       string            `json:"ref"`
 	SHA256    string            `json:"sha256"`
 	FetchedAt time.Time         `json:"fetchedAt"`
@@ -162,7 +165,7 @@ func (s *Source) download(ctx context.Context, ref string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Ref: ref, SHA256: filesDigest(files), FetchedAt: time.Now().UTC(), Files: files}
+	snapshot := Snapshot{Ref: ref, Commit: commit, SHA256: filesDigest(files), FetchedAt: time.Now().UTC(), Files: files}
 	if err := s.store(snapshot); err != nil {
 		return Snapshot{}, err
 	}
@@ -204,7 +207,7 @@ func (s *Source) releaseCommit(ctx context.Context, ref string) (string, error) 
 		}
 		object = annotated.Object
 	}
-	if object.Type != "commit" || len(object.SHA) != 40 {
+	if object.Type != "commit" || !commitPattern.MatchString(object.SHA) {
 		return "", fmt.Errorf("official Supabase template ref %s does not resolve to a commit", ref)
 	}
 	return object.SHA, nil
@@ -352,11 +355,7 @@ func (s *Source) store(snapshot Snapshot) error {
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		return err
 	}
-	manifest, err := json.Marshal(struct {
-		Ref       string    `json:"ref"`
-		SHA256    string    `json:"sha256"`
-		FetchedAt time.Time `json:"fetchedAt"`
-	}{snapshot.Ref, snapshot.SHA256, snapshot.FetchedAt})
+	manifest, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
 	}
@@ -378,6 +377,27 @@ func (s *Source) store(snapshot Snapshot) error {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	current, previous := s.path(snapshot.Ref), filepath.Join(stage, "old")
+	if dir, err := os.Lstat(current); err == nil {
+		// A damaged file tree can be repaired only from the same pinned release.
+		path := filepath.Join(current, "manifest.json")
+		if !dir.IsDir() {
+			return errors.New("unsafe release cache")
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return errors.New("unsafe release metadata")
+		}
+		raw, err := os.ReadFile(path)
+		var old Snapshot
+		if err != nil || json.Unmarshal(raw, &old) != nil || old.Ref != snapshot.Ref {
+			return errors.New("invalid release metadata")
+		}
+		if old.SHA256 != snapshot.SHA256 || old.Commit != "" && old.Commit != snapshot.Commit {
+			return errors.New("official release tag changed; cache retained")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	moved := true
 	if err := os.Rename(current, previous); errors.Is(err, os.ErrNotExist) {
 		moved = false
@@ -452,7 +472,7 @@ func ReadSnapshot(dir, expectedRef string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	var snapshot Snapshot
-	if err := json.Unmarshal(manifest, &snapshot); err != nil || !tagPattern.MatchString(snapshot.Ref) || (expectedRef != "" && snapshot.Ref != expectedRef) || len(snapshot.SHA256) != 64 {
+	if err := json.Unmarshal(manifest, &snapshot); err != nil || !tagPattern.MatchString(snapshot.Ref) || (expectedRef != "" && snapshot.Ref != expectedRef) || snapshot.Commit != "" && !commitPattern.MatchString(snapshot.Commit) || len(snapshot.SHA256) != 64 {
 		return Snapshot{}, errors.New("official template cache manifest is invalid")
 	}
 	root := filepath.Join(dir, "files")

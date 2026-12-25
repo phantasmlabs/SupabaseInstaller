@@ -106,6 +106,8 @@ def current(args):
 
 
 def watch(project):
+    import checkpoint
+    import project_starter
     from types import SimpleNamespace
     args=SimpleNamespace(kubeconfig="/etc/rancher/k3s/k3s.yaml",**{
         k:os.environ["SBI_JOIN_"+k.upper()] for k in
@@ -115,8 +117,9 @@ def watch(project):
     previous=None
     while True:
         try:
-            pair=current(args)
-            result=tick(*pair,policy) if pair else None
+            with checkpoint.runtime_reader(project_starter._state(args)):
+                pair=current(args)
+                result=tick(*pair,policy) if pair else None
             if result!=previous:
                 print("Mixed dual services",result,flush=True)
             previous=result

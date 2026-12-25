@@ -180,3 +180,19 @@ func TestVerifyDetectsDriftEvenOnUnchangedPaths(t *testing.T) {
 		t.Fatal("missed changed live file")
 	}
 }
+
+func TestPreviewWithoutBaselineIsReadOnly(t *testing.T) {
+	root := t.TempDir()
+	const name = "volumes/api/kong.yml"
+	if err := copyOfficialTemplate(root, map[string][]byte{name: []byte("old")}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, name)
+	if err := os.WriteFile(path, []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	diff, err := PreviewTemplate(root, RuntimeFiles{TemplateFiles: map[string][]byte{name: []byte("new"), "volumes/api/new": []byte("added")}})
+	if err != nil || diff.BaselineVerified || diff.Changes[name] != "conflict" || diff.Changes["volumes/api/new"] != "added" || string(mustRead(t, path)) != "local" {
+		t.Fatal(diff, err)
+	}
+}

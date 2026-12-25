@@ -264,3 +264,32 @@ func TestVisitCachedRejectsCorruptionAndLinks(t *testing.T) {
 		t.Fatalf("visited %d: %v", count, err)
 	}
 }
+
+func TestCacheRejectsTagReplacement(t *testing.T) {
+	server, _ := newOfficialGitServer(t, fixtureDockerFiles(), nil)
+	defer server.Close()
+	source, err := New(t.TempDir(), server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.repository, source.rawBase = server.URL, server.URL+"/raw"
+	snapshot, err := source.Resolve(t.Context(), "self-hosted/v9.8.7", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := snapshot
+	changed.Commit = "0000000000000000000000000000000000000000"
+	if err := source.store(changed); err == nil {
+		t.Fatal("accepted changed commit")
+	}
+	changed = snapshot
+	changed.Files["docker-compose.yml"] = []byte("changed")
+	changed.SHA256 = filesDigest(changed.Files)
+	if err := source.store(changed); err == nil {
+		t.Fatal("accepted changed content")
+	}
+	current, err := source.load(snapshot.Ref)
+	if err != nil || current.SHA256 != snapshot.SHA256 || current.Commit != snapshot.Commit {
+		t.Fatal("lost prior cache", err)
+	}
+}
