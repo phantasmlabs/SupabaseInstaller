@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"supabase-manager/apps/provisioner/internal/officialtemplate"
 )
 
@@ -19,8 +21,13 @@ func main() {
 	cache := flag.String("cache", "", "download into this cache and print the snapshot directory")
 	ref := flag.String("ref", "self-hosted/latest", "stable self-hosted release")
 	assets := flag.Bool("assets", false, "emit verified bootstrap and pooler assets as JSON")
+	withEnvoy := flag.Bool("envoy", false, "include official Envoy documents with -assets")
 	manifest := flag.Bool("manifest", false, "export a candidate release entry from a pinned offline snapshot")
 	flag.Parse()
+	if *withEnvoy && !*assets {
+		flag.Usage()
+		os.Exit(2)
+	}
 	if *manifest {
 		if *cache != "" || *assets || flag.NArg() != 0 {
 			flag.Usage()
@@ -44,13 +51,13 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*cache, *ref, *assets); err != nil {
+	if err := run(*cache, *ref, *assets, *withEnvoy); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(cache, ref string, assets bool) error {
+func run(cache, ref string, assets, withEnvoy bool) error {
 	if cache != "" {
 		root, err := filepath.Abs(cache)
 		if err != nil {
@@ -84,5 +91,17 @@ func run(cache, ref string, assets bool) error {
 		}
 		files[name] = data
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"ref": snapshot.Ref, "sha256": snapshot.SHA256, "sql": files, "pooler": snapshot.Files["volumes/pooler/pooler.exs"]})
+	payload := map[string]any{"ref": snapshot.Ref, "sha256": snapshot.SHA256, "sql": files, "pooler": snapshot.Files["volumes/pooler/pooler.exs"]}
+	if withEnvoy {
+		envoy := map[string]any{}
+		for _, name := range []string{"envoy.yaml", "cds.yaml", "lds.template.yaml"} {
+			var doc map[string]any
+			if err := yaml.Unmarshal(snapshot.Files["volumes/api/envoy/"+name], &doc); err != nil || doc == nil {
+				return fmt.Errorf("invalid official Envoy asset %s", name)
+			}
+			envoy[name] = doc
+		}
+		payload["envoy"] = envoy
+	}
+	return json.NewEncoder(os.Stdout).Encode(payload)
 }

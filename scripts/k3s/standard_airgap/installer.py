@@ -15,7 +15,7 @@ aliyun_auto aliyun_boot aliyun_console aliyun_delivery aliyun_ess_stack aliyun_i
 aliyun_ops aliyun_single aliyun_stack cluster_join compute_reads project_balance project_departure
 project_drain project_ha project_lifecycle project_services project_network project_node_guard project_retire project_scaling
 project_servers project_health project_starter ssh_deploy standard_binding standard_cache standard_deploy
-standard_entry standard_gateway standard_havip standard_havip_service standard_images
+standard_entry standard_envoy standard_gateway standard_havip standard_havip_service standard_images
 standard_host standard_manager_install standard_install standard_redis standard_vip v3_auth_gateway v3_auth_keys v3_dispatcher
 v3_isolation v3_joint_cut v3_manager_joint v3_function_logs v3_manager_backup v3_manager_settings v3_manager_snapshot v3_rotation
 """.split()
@@ -36,9 +36,14 @@ def sources():
 def release_files():
     sql = aliyun_boot.supabase_sql
     sql.read()
+    import standard_envoy
+    files = sources()
+    if standard_envoy.BASE.exists() or standard_envoy.BASE.is_symlink():
+        standard_envoy.official()
+        files.add(standard_envoy.BASE)
     payload = set(sql.sources())
     return {(f"scripts/k3s/supabase-init/{path.name}" if path in payload
-             else path.relative_to(ROOT).as_posix()): path for path in sources()}
+             else path.relative_to(ROOT).as_posix()): path for path in files}
 
 
 def package(output):

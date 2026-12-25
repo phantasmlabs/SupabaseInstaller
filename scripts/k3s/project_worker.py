@@ -226,6 +226,7 @@ class Project:
         annotations = meta.get("annotations", {})
         pointers = json.loads(annotations.get("sbi.local/function-history", "{}"))
         if pointers.get("current") != current:
+            require(not pointers or "supabase-manager.io/worker-limits" not in annotations)
             pointers = {"current": current, "previous": {}}
         previous = pointers["previous"]
         action = req["action"]
@@ -269,11 +270,21 @@ class Project:
         if cfg.get("dispatcherEnv"):
             enable_dispatcher(items)
         new = items[0]
+        if "supabase-manager.io/worker-limits" in annotations:
+            import v3_worker_limits as limits
+            *_,values,prior = limits.source(self,dep)
+            if action!="upgradeDispatcher":
+                require(("HA_EDGE_EC_PUBLIC" in prior)==bool(cfg.get("dispatcherEnv")))
+            new["data"]["main.index.ts"] = limits.render(new["data"]["main.index.ts"],values)
+            new["metadata"]["name"] = app+"-fn-"+digest(new["data"])[:16]
         target = new["metadata"]["name"]
         existing = self.call("get", "configmap/" + target, "--ignore-not-found", "-o", "json", timeout=5)
         if not existing:
             self.call("create", "-f", "-", body=json.dumps(new).encode(), timeout=5)
-        require(self.config(target)["data"] == new["data"])
+        saved = self.config(target)
+        require(saved["data"] == new["data"])
+        if "supabase-manager.io/worker-limits" in annotations:
+            limits.owned(self,saved)
         rendered = next(x for x in items if x["kind"] == "Deployment" and x["metadata"]["name"] == app + "-functions")
         mounts = [v for v in containers[0]["volumeMounts"] if v["name"] != "source"]
         mounts += [v for v in rendered["spec"]["template"]["spec"]["containers"][0]["volumeMounts"] if v["name"] == "source"]

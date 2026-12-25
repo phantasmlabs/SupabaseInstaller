@@ -35,6 +35,9 @@ export async function readConfiguration(id:string): Promise<ConfigurationSnapsho
       else if (typeof current==='string') Reflect.set(target,key,raw)
     }
   }
+  for (const key of ['workerTimeoutMs','memoryLimitMb'] as const) {
+    if (v[key]) config.functions[key] = Number(v[key])
+  }
   config.functions.defaultJwtVerification = v.verifyJWT !== 'false'
   config.auth.enabled = config.services.auth
   config.auth.email.doubleConfirmChanges = config.auth.email.secureEmailChange
@@ -60,7 +63,7 @@ export async function readConfiguration(id:string): Promise<ConfigurationSnapsho
   if (v.storage) Object.assign(config.storage, JSON.parse(v.storage))
   config.storage.localPath = '/var/lib/storage'
   config.functions.variables = runtime.secrets.map(name=>({name,valueSet:true,value:{action:''}}))
-  return {projectId:id, projectUrl:v.apiOrigin || v.site, revision:runtime.revision,lastGoodRevision:runtime.applied,configuration:config as ConfigurationSnapshot['configuration']}
+  return {projectId:id, workerLimitsEnabled:v.workerLimitsEnabled==='true', projectUrl:v.apiOrigin || v.site, revision:runtime.revision,lastGoodRevision:runtime.applied,configuration:config as ConfigurationSnapshot['configuration']}
 }
 
 export async function saveRuntime(id:string,revision:number,pending:PendingConfigurationSave) {
@@ -76,6 +79,9 @@ export async function saveRuntime(id:string,revision:number,pending:PendingConfi
     for (const key of ['gateway','auth','rest','functions','storage','realtime','supavisor','studio','postgresMeta','imgproxy','directDb','logs','vector']) changes.set('services.'+key,String(Reflect.get(pending.value as object,key)))
   } else if (pending.section === 'functions') {
     const functions = pending.value as FunctionsConfig
+    for (const key of ['workerTimeoutMs','memoryLimitMb'] as const) {
+      if (pending.labels.includes(key)) changes.set(key,String(functions[key] ?? ''))
+    }
     if (pending.labels.includes('defaultJwtVerification')) changes.set('verifyJWT',String(functions.defaultJwtVerification))
     for (const {name,value} of functions.variables) {
       if (value.action==='replace') {

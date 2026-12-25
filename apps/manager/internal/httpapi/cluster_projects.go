@@ -319,6 +319,7 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 					"ingress":      "This project uses an external HTTPS gateway. Manage its domain and certificate on the gateway.",
 					"storage":      "Changing this storage connection requires a separate migration. The current bucket and credentials were preserved.",
 					"verification": "The connected project requires JWT verification for Edge Functions.",
+					"workerLimits": "Save worker limits separately. This requires a project worker with a configured resource budget.",
 					"services":     "This service is managed independently of this project. No services were changed.",
 				}
 				if message, ok := messages[result.ManagedSetting]; ok {

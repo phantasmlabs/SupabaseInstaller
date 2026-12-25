@@ -49,3 +49,18 @@ it('submits secret edits in one revision and skips retained values', async () =>
     ]}})
   expect(changes).toEqual([{key:'batch',value:JSON.stringify({'secret:NEW':'example','secret:OLD':''}),revision:3}])
 })
+
+it('reads worker overrides and clears only the selected field at the bound revision', async () => {
+  const { readConfiguration, saveRuntime } = await import('./runtimeConfiguration')
+  const fetcher = vi.fn(async (_url:string, options:RequestInit) => options.method==='PUT'
+    ? Response.json({revision:8,applied:8})
+    : Response.json({revision:7,applied:7,secrets:[],values:{site:'https://shop.test',workerLimitsEnabled:'true',memoryLimitMb:'144',workerTimeoutMs:'90000'}}))
+  vi.stubGlobal('fetch',fetcher)
+  const id='ha.k3s-test'
+  const state=await readConfiguration(id)
+  expect(state.workerLimitsEnabled).toBe(true)
+  expect(state.configuration.functions).toMatchObject({memoryLimitMb:144,workerTimeoutMs:90000})
+  await saveRuntime(id,7,{section:'functions',labels:['workerTimeoutMs'],services:[],impact:'recreate',
+    value:{defaultJwtVerification:true,memoryLimitMb:144,variables:[]}})
+  expect(JSON.parse(String(fetcher.mock.calls[1][1].body))).toEqual({key:'batch',value:'{"workerTimeoutMs":""}',revision:7})
+})

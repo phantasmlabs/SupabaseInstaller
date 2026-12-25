@@ -211,8 +211,14 @@ def materialize(root,assets):
             f.write(content.encode())
     rendered = workloads.render(assets["binding"]["namespace"],assets["binding"]["name"],"unused",functions)["items"]
     if rendered[0]["data"]!=files:
-        import project_worker
-        project_worker.enable_dispatcher(rendered)
+        import v3_worker_limits as limits
+        source = files["main.index.ts"]
+        values = {}
+        for key in limits.LIMITS:
+            matches = re.findall(key+r":([0-9]+)",source)
+            require(len(matches)==1,"function limit missing or ambiguous")
+            values[key] = matches[0]
+        rendered[0]["data"]["main.index.ts"] = limits.render(limits.checked(files,values),values)
     require(rendered[0]["data"]==files,"function payload or dispatcher mismatch")
 
 

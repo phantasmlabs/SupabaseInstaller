@@ -60,6 +60,7 @@ import {
 import { useConfigurationMutation } from "./useConfigurationMutation";
 
 type Snapshot = {
+  workerLimitsEnabled?: boolean;
   projectId: string;
   revision: number;
   lastGoodRevision: number;
@@ -417,6 +418,7 @@ export function ConfigurationPage() {
             )}
             {section === "functions" && (
               <FunctionsSection
+                workerLimitsEnabled={configuration.data.workerLimitsEnabled}
                 cluster={cluster}
                 revision={configuration.data.revision}
                 initial={config.functions as FunctionsConfig}

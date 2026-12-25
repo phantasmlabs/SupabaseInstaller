@@ -12,6 +12,7 @@ import secrets
 from urllib.parse import urlsplit
 
 from project_worker import require
+import v3_worker_limits as workers
 
 # Reuse the panel's allowlists. The standalone worker distribution copies the
 # same module next to this file under the unambiguous name v3_fields.py.
@@ -78,7 +79,7 @@ def read(p):
     ref = cfg["application"]+"-pg"
     deployments["pg"] = p.get("deployment/"+ref)
     validate(deployments["pg"],cfg,ref)
-    return deployments, envs, rev, applied
+    return deployments, envs, rev, applied and workers.applied(p,deployments["functions"])
 
 
 def invert(v):
@@ -226,6 +227,11 @@ def snapshot(cfg, deps, envs):
         values["storage"] = json.dumps(dict(backend="local",
             s3CompatibleApi=store.get("S3_PROTOCOL_ENABLED", {}).get("value") == "true",
             forcePathStyle=False, secretAccessKeySet=False))
+    overrides = json.loads(deps["functions"]["metadata"]["annotations"].get(workers.MARK,"{}"))
+    workers.limits(overrides)
+    values.update(overrides)
+    values["workerLimitsEnabled"] = str(bool(cfg.get("workerBudget") and cfg.get("functionWrite") is True
+        and cfg.get("runtimeWrite") is True and "functions" in cfg.get("runtimeRoles",ROLES))).lower()
     values["verifyJWT"] = envs["functions"].get("HA_VERIFY_JWT", {}).get("value", "true")
     annotations = deps["auth"]["metadata"]["annotations"]
     channels = json.loads(annotations.get(CHANNELS, "{}"))
@@ -348,6 +354,15 @@ def write(p, deps, envs, state, change, rev):
     edits = json.loads(change["value"]) if change["key"] == "batch" else {change["key"]:change["value"]}
     require(isinstance(edits, dict) and 0 < len(edits) <= 100 and all(isinstance(v,str) for v in edits.values()))
     values = state["values"]
+    if edits.keys() & workers.LIMITS.keys():
+        if values["workerLimitsEnabled"]!="true" or not edits.keys() <= workers.LIMITS.keys():
+            raise ManagedSetting("workerLimits")
+        dep = deps["functions"]
+        require(dep["spec"].get("replicas",1)>0)
+        annotations = dict(dep["metadata"]["annotations"], **{REV:str(rev+1)})
+        changes = workers.update(p,dep,edits,annotations)
+        return patch(p,"deployment/"+dep["metadata"]["name"],dep,changes+[
+            dict(op="replace",path="/metadata/annotations",value=annotations)])
     if any(key.startswith(("database.", "pooler.")) for key in edits):
         raise ManagedSetting("database")
     if edits.keys() & {"network.gateway", "networkTLS", "publicBase"}:

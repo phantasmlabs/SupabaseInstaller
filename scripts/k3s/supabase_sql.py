@@ -67,8 +67,10 @@ def prepare(assets, destination):
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     assets = json.loads(subprocess.check_output(
-        ["go", "run", "./apps/provisioner/cmd/official-template", "-assets"], cwd=root))
+        ["go", "run", "./apps/provisioner/cmd/official-template", "-assets", "-envoy"], cwd=root))
     bundle.require(assets["ref"] == runtime_catalog.catalog()[0]["selected"],
                    "Prepare SQL only from the reviewed release")
+    import standard_envoy
+    standard_envoy.prepare(assets)
     prepare(assets, DIRECTORY)
     print(assets["ref"], assets["sha256"], DIRECTORY)
