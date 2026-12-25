@@ -57,11 +57,16 @@ def run(call,args,journal,join):
             control_key=root/"control",master_key=root/"master-key",tenant="stub",bucket="shared-objects",
             authorize_cluster=args.authorize_cluster,writers_drained=True,references=root/"refs.sql",
             references_sha256=hashlib.sha256(refs).hexdigest())
-        seal = v3_joint.execute(call,a)
+        if "--manager" in sys.argv:
+            import v3_manager_joint_smoke
+            seal,result = v3_manager_joint_smoke.exercise(call,r,a,root,binding,args.restore_node,
+                                                        lambda:storage("replace",host))
+        else:
+            seal = v3_joint.execute(call,a)
+            storage("replace",host)
+            sql("INSERT INTO invoices VALUES(2,'after')")
         print("joint archive sealed",seal["objects"],flush=True)
         assert seal["objects"]==2
-        storage("replace",host)
-        sql("INSERT INTO invoices VALUES(2,'after')")
         a.action = "restore"
         a.destination = "sbi-restore-"+"a"*16
         a.sha256,a.node = seal["sha256"],args.restore_node
@@ -72,11 +77,13 @@ def run(call,args,journal,join):
                 v3_joint.execute(call,attempt)
             except ValueError:
                 assert not (attempt.output/"COMPLETE").exists()
-                assert not json.loads(call("get","pods","-l","sbi-pitr="+r["operation"],"-o","json"))["items"]
+                pods = json.loads(call("get","pods","-l","sbi-pitr="+r["operation"],"-o","json"))["items"]
+                assert [p["metadata"]["uid"] for p in pods]==([result["podUID"]] if "--manager" in sys.argv else [])
             else:
                 raise AssertionError("conflict accepted: "+key)
-        a.output = root/"result"
-        result = v3_joint.execute(call,a)
+        if "--manager" not in sys.argv:
+            a.output = root/"result"
+            result = v3_joint.execute(call,a)
         pod = result["pod"]
         assert get("pod/"+pod)["spec"]["nodeName"]==a.node!=args.database_node
         restored = a.output/json.loads((a.output/"COMPLETE").read_text())["directory"]
@@ -106,4 +113,5 @@ if __name__=="__main__":
         fn.mkdir()
         (fn/"index.ts").write_text('Deno.serve(() => new Response("invoice-v1"))')
         v3_smoke.run(run,evolving=True,starter=True,recovery=True,functions_dir=fn.parent,
+                     ssh_hosts={} if "--manager" in sys.argv else None,
                      mixed_mib=3072 if "--witness" in sys.argv else None)

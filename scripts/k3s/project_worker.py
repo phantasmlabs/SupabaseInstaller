@@ -312,6 +312,13 @@ class Project:
         if self.id.startswith("ha.k3s-"):
             require(all(req[k] == self.cfg[k] for k in ("cluster", "namespace", "application")))
         action = req["action"]
+        if self.cfg.get("backupSocket") and (action in ("deploy","delete","rollback","upgradeDispatcher","changeKeys")
+                or action=="settings" and req.get("change")):
+            # UnixStreamServer serializes admission with joint submissions.
+            import v3_manager_backup as bridge
+            report = bridge.operation(self.cfg,dict(action="history",**{k:self.cfg[k] for k in bridge.FIELDS}))
+            require(not any(j.get("scope") in ("joint","jointRestore") and j["status"]=="RUNNING"
+                            for j in report["jobs"]))
         if action == "settings" and self.cfg.get("v3View"):
             import v3_manager_settings
             try:
@@ -338,7 +345,7 @@ class Project:
             require(self.cfg.get("authKeysSocket"))
             import v3_auth_keys
             return v3_auth_keys.operation(self.cfg, req)
-        if action in ("history", "backup", "loginReport") and self.cfg.get("backupSocket"):
+        if action in ("history", "backup", "loginReport", "joint", "jointRestore") and self.cfg.get("backupSocket"):
             import v3_manager_backup
             return v3_manager_backup.operation(self.cfg, req)
         if self.cfg.get("readOnly"):

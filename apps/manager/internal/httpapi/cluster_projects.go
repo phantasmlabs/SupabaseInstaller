@@ -36,6 +36,7 @@ type clusterChange struct {
 	Value    string `json:"value"`
 }
 type clusterCommand struct {
+	Point       string                      `json:"point,omitempty"`
 	LogQuery    *contracts.FunctionLogQuery `json:"logQuery,omitempty"`
 	Change      *clusterChange              `json:"change,omitempty"`
 	Cluster     string                      `json:"cluster,omitempty"`
@@ -48,22 +49,29 @@ type clusterCommand struct {
 	Files       map[string]string           `json:"files,omitempty"`
 }
 type clusterReply struct {
-	ManagedSetting string                              `json:"managedSetting,omitempty"`
-	LoginReport    *contracts.LoginReport              `json:"loginReport,omitempty"`
-	StaleSettings  bool                                `json:"staleSettings,omitempty"`
-	BackupDisabled bool                                `json:"backupDisabled,omitempty"`
-	Secret         string                              `json:"secret,omitempty"`
-	Cleared        *contracts.FunctionLogCleanupResult `json:"cleared,omitempty"`
-	LogPage        *contracts.FunctionLogPage          `json:"logPage,omitempty"`
-	Settings       *clusterSettings                    `json:"settings,omitempty"`
-	Services       map[string]bool                     `json:"services,omitempty"`
-	Project        string                              `json:"project"`
-	Error          string                              `json:"error"`
-	OperationID    string                              `json:"operationId,omitempty"`
-	Functions      []clusterFunction                   `json:"functions,omitempty"`
-	Jobs           []clusterJob                        `json:"jobs,omitempty"`
+	JointEnabled        bool                                `json:"jointEnabled,omitempty"`
+	JointRestoreEnabled bool                                `json:"jointRestoreEnabled,omitempty"`
+	ManagedSetting      string                              `json:"managedSetting,omitempty"`
+	LoginReport         *contracts.LoginReport              `json:"loginReport,omitempty"`
+	StaleSettings       bool                                `json:"staleSettings,omitempty"`
+	BackupDisabled      bool                                `json:"backupDisabled,omitempty"`
+	Secret              string                              `json:"secret,omitempty"`
+	Cleared             *contracts.FunctionLogCleanupResult `json:"cleared,omitempty"`
+	LogPage             *contracts.FunctionLogPage          `json:"logPage,omitempty"`
+	Settings            *clusterSettings                    `json:"settings,omitempty"`
+	Services            map[string]bool                     `json:"services,omitempty"`
+	Project             string                              `json:"project"`
+	Error               string                              `json:"error"`
+	OperationID         string                              `json:"operationId,omitempty"`
+	Functions           []clusterFunction                   `json:"functions,omitempty"`
+	Jobs                []clusterJob                        `json:"jobs,omitempty"`
 }
 type clusterJob struct {
+	Failure     string     `json:"failure,omitempty"`
+	Scope       string     `json:"scope,omitempty"`
+	Point       string     `json:"point,omitempty"`
+	Target      string     `json:"target,omitempty"`
+	Objects     *int       `json:"objects,omitempty"`
 	BackupID    string     `json:"backupId,omitempty"`
 	OperationID string     `json:"operationId"`
 	Status      string     `json:"status"`
@@ -356,12 +364,15 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 				cmd.System = policy.SystemID
 			}
 			if r.Method == "POST" {
-				var body struct{}
-				if decodeJSON(w, r, &body) != nil {
-					writeError(w, 400, "INVALID_BACKUP", "Only database backups are supported")
+				var body contracts.ClusterBackupRequest
+				if decodeJSON(w, r, &body) != nil || (!k3s && body.Scope != "") {
+					writeError(w, 400, "INVALID_BACKUP", "Unsupported backup scope or recovery point")
 					return
 				}
 				cmd.Action = "backup"
+				if body.Scope != "" {
+					cmd.Action, cmd.Point = body.Scope, body.Point
+				}
 			}
 			result, err := runClusterCommand(ctx, o.ClusterSocketDir, cmd)
 			if err != nil {
@@ -383,7 +394,12 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			if result.Jobs == nil {
 				result.Jobs = []clusterJob{}
 			}
-			writeJSON(w, 200, map[string]any{"enabled": true, "reason": "ready", "jobs": result.Jobs, "recovery": hasRecovery(o.ClusterSocketDir, id)})
+			report := map[string]any{"enabled": true, "reason": "ready", "jobs": result.Jobs, "recovery": hasRecovery(o.ClusterSocketDir, id)}
+			if k3s && result.JointEnabled {
+				report["jointEnabled"] = true
+				report["jointRestoreEnabled"] = result.JointRestoreEnabled
+			}
+			writeJSON(w, 200, report)
 			return
 		}
 		switch {

@@ -128,7 +128,7 @@ class Anchor(unittest.TestCase):
             self.assertTrue({"v3.py","sbi-v3-backup@.service","v3_manager_backup.py","v3_recovery.py",
                              "v3_backup.py","v3_archive.py","v3_restore.py","project_worker.py","core_pg.py",
                              "starter_evolve.py","compute_nodes.py","v3_joint.py","v3_joint_assets.py",
-                             "v3_joint_objects.py","storage_export.py","v3_joint_storage.cjs"}.issubset(names))
+                             "v3_manager_backup@.service","v3_joint_cut.py","v3_manager_joint.py","v3_joint_objects.py","storage_export.py","v3_joint_storage.cjs"}.issubset(names))
             self.assertNotIn("v3_joint_fixture.cjs",names)
             self.assertFalse(any("smoke" in name or name.startswith("manager_recovery_") for name in names))
             for item in archive:
@@ -144,7 +144,7 @@ class Anchor(unittest.TestCase):
         subprocess.run([sys.executable, "-IB", "-c",
                         "import sys;sys.path.insert(0,'scripts/k3s');import project_node_guard,"
                         "standard_binding,project_starter,elastic_pg,v3_manager_settings,"
-                        "v3_joint,v3_recovery,v3_backup,v3_archive,v3_restore,starter_evolve,project_worker,v3_manager_backup,v3_auth_keys,v3_rotation;"
+                        "v3_manager_joint,v3_joint_cut,v3_joint,v3_recovery,v3_backup,v3_archive,v3_restore,starter_evolve,project_worker,v3_manager_backup,v3_auth_keys,v3_rotation;"
                         "assert len(elastic_pg.supabase_sql.read()) == 8"],
                        cwd=self.state.parent, check=True)
 

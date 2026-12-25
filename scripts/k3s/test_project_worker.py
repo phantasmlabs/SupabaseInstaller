@@ -47,6 +47,18 @@ class ProjectWorkerTest(unittest.TestCase):
     def request(self, action, **kwargs):
         return self.p.handle({**self.binding, "action":action, "name":"hello", **kwargs})
 
+    def test_joint_job_interlocks_cluster_mutations(self):
+        self.p.cfg.update(backupSocket="/private/bridge",v3View=True,functionWrite=True)
+        report = dict(jobs=[dict(scope="joint",status="RUNNING")])
+        with patch("v3_manager_backup.operation",return_value=report) as check:
+            for action in ("deploy","rollback","delete","settings","changeKeys","upgradeDispatcher"):
+                with self.assertRaises(ValueError):
+                    self.request(action,change={"revision":1})
+                check.assert_called_with(self.p.cfg,dict(self.binding,action="history"))
+            report["jobs"][0]["status"]="FAILED"
+            with patch.object(self.p,"functions",return_value={"ok":True}):
+                self.assertTrue(self.request("deploy")["ok"])
+
     def test_release(self):
         with self.assertRaises(ValueError):
             self.request("list", namespace="other")

@@ -17,7 +17,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 FIELDS = ('project', 'application', 'namespace', 'cluster')
-ACTIONS = ('history', 'backup', 'loginReport')
+ACTIONS = ('history', 'backup', 'loginReport', 'joint', 'jointRestore')
 
 
 def require(ok):
@@ -25,10 +25,18 @@ def require(ok):
         raise ValueError('invalid V3 backup request or binding')
 
 
+def validate(cfg,req):
+    action = req.get("action")
+    fields = set(FIELDS) | {"action"}
+    if action=="jointRestore":
+        fields.add("point")
+        require(isinstance(req.get("point"),str) and re.fullmatch("[a-f0-9]{32}",req["point"]))
+    require(action in ACTIONS and set(req)==fields and all(req[k]==cfg[k] for k in FIELDS))
+
+
 def operation(cfg, req):
     """Unprivileged project worker entry point. No host paths come from HTTP."""
-    require(set(req) == set(FIELDS) | {'action'} and req['action'] in ACTIONS)
-    require(all(req[k] == cfg[k] for k in FIELDS))
+    validate(cfg,req)
     path = Path(cfg['backupSocket'])
     require(path.is_absolute() and path.resolve() == path)
     with socket.socket(socket.AF_UNIX) as conn:
@@ -40,8 +48,10 @@ def operation(cfg, req):
         require(line.endswith(b'\n'))
         reply = json.loads(line)
         require(reply.pop('project') == req['project'] and not reply.get('error'))
-        require(set(reply) == {'backup':{'operationId'},'history':{'jobs','backupDisabled'},
-                               'loginReport':{'loginReport'}}[req['action']])
+        if req["action"]=="history":
+            require({"jobs","backupDisabled"}<=reply.keys()<={"jobs","backupDisabled","jointEnabled","jointRestoreEnabled"})
+        else:
+            require(set(reply)==({"loginReport"} if req["action"]=="loginReport" else {"operationId"}))
         return reply
 
 
@@ -50,7 +60,7 @@ def now():
 
 
 class Backups:
-    def __init__(self, binding, state, repo, kubeconfig=None):
+    def __init__(self, binding, state, repo, kubeconfig=None, joint_profile=None):
         self.binding = dict(project='ha.k3s-'+binding['operation'], cluster=binding['cluster'],
                             namespace=binding['namespace'], application=binding['name'])
         self.state, self.repo, self.kubeconfig = state, repo, kubeconfig
@@ -62,6 +72,10 @@ class Backups:
         import checkpoint
         import v3_recovery as recovery
         self.identity = recovery.bind(self.record())
+        self.joint = None
+        if joint_profile:
+            from v3_manager_joint import Policy
+            self.joint = Policy(self,joint_profile)
         history = checkpoint.snapshot(self.journal) if self.journal.exists() else None
         if history:
             require(history['identity']==self.identity)
@@ -93,6 +107,17 @@ class Backups:
         import v3_recovery as recovery
         known = {j['backupId']:j for j in self.jobs if 'backupId' in j}
         rows = [dict(j) for j in self.jobs if 'backupId' not in j]
+        included = set()
+        if self.joint:
+            for row in rows:
+                if row.get("scope")=="joint" and row["status"]=="SUCCEEDED":
+                    try:
+                        proof = self.joint.point(row["point"])
+                        require(row["point"]==row["operationId"] and row["verified"] is True
+                                and all(proof[k]==row[k] for k in ("target","objects")))
+                        included.add(proof["ref"])
+                    except (OSError,ValueError,KeyError):
+                        row.update(status="FAILED",verified=False,failure="Joint receipt or archive unavailable.")
         for folder in self.repo.glob('set-*'):
             if not (folder/'catalog'/'checkpoint.json').exists():
                 continue
@@ -103,6 +128,9 @@ class Backups:
             if end:
                 require(recovery.utc(end)>recovery.utc(start))
             prior = known.pop(ref,None)
+            if not prior and ref in included:
+                # The base is a component of the joint job, not another request.
+                continue
             # A saved, sealed set is not proof of a completed verification.
             sealed = bool(end and item.get('archive',{}).get('segments',0)>0)
             if prior:
@@ -116,7 +144,27 @@ class Backups:
                                  status='SUCCEEDED' if sealed else 'FAILED'))
         rows.extend(dict(j,status='FAILED',verified=False) for j in known.values())
         rows.sort(key=lambda j: (j['status']=='RUNNING', recovery.utc(j['createdAt'])),reverse=True)
-        return dict(backupDisabled=not self.kubeconfig,jobs=rows[:50])
+        report = dict(backupDisabled=not self.kubeconfig,jobs=rows[:50])
+        if self.joint:
+            report.update(jointEnabled=True,jointRestoreEnabled=bool(self.joint.target))
+        return report
+
+    def complete_joint(self,job):
+        import release
+        result = dict(status="FAILED",verified=False)
+        try:
+            r = self.record()
+            call = release.kubectl(self.kubeconfig,r["namespace"])
+            details = self.joint.run(call,r,job)
+            require(self.record()==r)
+            result.update(details,status="SUCCEEDED",verified=True)
+        except Exception:
+            # Never include subprocess output, keys or archive contents in HTTP history.
+            phase = getattr(self.joint,"phase","identity validation")
+            result["failure"] = "Joint operation stopped during "+phase+". Keep any partial output isolated."
+        with self.lock:
+            job.update(result,finishedAt=now())
+            self.persist()
 
     def complete(self, job):
         import v3_recovery as recovery
@@ -167,7 +215,7 @@ class Backups:
         return dict(loginReport=dict(days=rows))
 
     def handle(self, req):
-        require(req.get('action') in ACTIONS and req == dict(self.binding,action=req['action']))
+        validate(self.binding,req)
         with self.lock:
             r = self.record()
             if req['action']=='loginReport':
@@ -176,9 +224,17 @@ class Backups:
                 return self.history(r)
             require(self.kubeconfig and not any(j['status']=='RUNNING' for j in self.jobs))
             job = dict(operationId=uuid.uuid4().hex,status='RUNNING',createdAt=now(),verified=False)
+            target = self.complete
+            if req["action"] in ("joint","jointRestore"):
+                require(self.joint)
+                if req["action"]=="jointRestore":
+                    require(self.joint.target)
+                    self.joint.point(req["point"])
+                job.update(scope=req["action"],point=req.get("point",job["operationId"]))
+                target = self.complete_joint
             self.jobs = [job]+self.jobs[:49]
             self.persist()
-            self.thread = threading.Thread(target=self.complete,args=(job,))
+            self.thread = threading.Thread(target=target,args=(job,))
             self.thread.start()
             return dict(operationId=job['operationId'])
 
@@ -191,7 +247,8 @@ class Handler(socketserver.StreamRequestHandler):
             line = self.rfile.readline(4097)
             require(len(line)<=4096 and line.endswith(b'\n'))
             svc = self.server.backups
-            reply = dict(project=svc.binding['project'], **svc.handle(json.loads(line)))
+            from compute import unique
+            reply = dict(project=svc.binding['project'], **svc.handle(json.loads(line,object_pairs_hook=unique)))
         except Exception:
             reply = dict(error='unavailable')
         self.wfile.write(json.dumps(reply).encode()+b'\n')
@@ -204,6 +261,8 @@ def main():
     p.add_argument('--group',required=True)
     p.add_argument('--allow-backup',action='store_true')
     p.add_argument('--kubeconfig')
+    p.add_argument('--joint-profile',type=Path)
+    p.add_argument('--register-joint-receipt',type=Path)
     a = p.parse_args()
     require(a.allow_backup == bool(a.kubeconfig) and (not a.kubeconfig or Path(a.kubeconfig).is_absolute()))
     os.umask(0o077)
@@ -211,7 +270,19 @@ def main():
     require(parent.resolve()==parent and parent.stat().st_uid==os.geteuid() and not parent.stat().st_mode & 0o022)
     with (parent/'backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        svc = Backups(json.loads(a.binding.read_text()),a.state,a.repo,a.kubeconfig)
+        svc = Backups(json.loads(a.binding.read_text()),a.state,a.repo,a.kubeconfig,a.joint_profile)
+        if a.register_joint_receipt:
+            import release
+            require(svc.joint)
+            r = svc.record()
+            try:
+                job = svc.joint.import_receipt(release.kubectl(a.kubeconfig,r["namespace"]),r,a.register_joint_receipt)
+                job.update(createdAt=now(),finishedAt=now())
+                svc.jobs = [job]+svc.jobs[:49]
+                svc.persist()
+            except Exception:
+                raise SystemExit("Joint receipt registration failed. Verify the original archive and binding.") from None
+            return
         if a.socket.exists():
             require(stat.S_ISSOCK(a.socket.lstat().st_mode))
             a.socket.unlink()

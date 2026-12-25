@@ -17,7 +17,7 @@ project_drain project_ha project_lifecycle project_services project_network proj
 project_servers project_starter ssh_deploy standard_binding standard_cache standard_deploy
 standard_entry standard_gateway standard_havip standard_havip_service standard_images
 standard_host standard_manager_install standard_install standard_redis standard_vip v3_auth_gateway v3_auth_keys v3_dispatcher
-v3_function_logs v3_manager_backup v3_manager_settings v3_manager_snapshot v3_rotation
+v3_joint_cut v3_manager_joint v3_function_logs v3_manager_backup v3_manager_settings v3_manager_snapshot v3_rotation
 """.split()
 TEMPLATES = """
 sbi-standard-manager.service install-starter-ha.py local-workers/settings.py sbi-project-servers.service sbi-project-guard.socket
@@ -27,6 +27,7 @@ sbi-project-guard@.service sbi-starter-guard.conf.example sbi-starter-ha@.servic
 
 def sources():
     sources = set(aliyun_boot.sources()) | {ROOT / "internal/contracts/social-audit.sql"}
+    sources.add(K3S / "v3_manager_backup@.service")
     sources.update(K3S / (module + ".py") for module in MODULES)
     sources.update(ROOT / "deploy" / name for name in TEMPLATES)
     return sources

@@ -2,9 +2,45 @@
 
 仅限受信任运维人员在隔离管理机操作。入口为 `scripts/install-supabase-node.sh k3s v3 joint` 或下方 Python 命令。此格式覆盖 V3 PostgreSQL 物理基备、同时间线 WAL、Storage 目录及对象、激活的用户函数、回退指针、Manager SQLite 和凭据。每次封装都新建基备，不向旧归档续写。切主或迁移期间禁止执行。已有单机及原生 HA 分别沿用[单机恢复点](local-recovery-points.md)和[原生 HA 区域恢复](ha-region-cluster.md)，不能混用。
 
-Manager 的普通数据库备份按钮和定时任务仍只承诺其原有范围。联合备份需要单独的密钥、受信 Manager 可执行文件和明确停写窗口。不要向 Web 进程分发 kubeconfig、备份密钥或任意 SQL 执行权限。
+Manager 的 **Backups** 页面在 V3 备份桥配置完成后提供 **Create joint recovery point** 和 **Restore isolated copy**。原 **Create backup**、定时任务、历史数据库备份和独立恢复服务保持原有范围。联合操作需要单独的密钥、受信 Manager 可执行文件和维护窗口。不要向 Web 进程分发 kubeconfig、备份密钥或任意 SQL 执行权限。
 
-## 准备
+## Manager 接入
+
+先按[项目工作进程](../../deploy/cluster-projects.md)绑定项目套接字及 backupSocket。使用同一发行版的 Manager、project_worker、备份桥和联合恢复模块。备份桥服务模板位于 `scripts/k3s/v3_manager_backup@.service`。在原有写入授权 `--allow-backup --kubeconfig /绝对路径` 基础上，通过 BACKUP_OPTIONS 增加 `--joint-profile /etc/sbi/manager/joint.json`。保留原有的 --repo、--state、--binding 和项目专用组。ProtectSystem=strict 下通过对应实例的 systemd drop-in 仅为备份库、联合目录和在线 SQLite 所在的专用目录配置 ReadWritePaths。服务目录及密钥保持私有。仅安装标准包不会自动启用此能力。
+
+配置示例如下。逐项从已有受信登记记录填入真实值。identity 必须与 v3_recovery.bind 的六个字段完全一致。恢复节点必须是集群内独立、非控制面、可调度的工作节点，检查名称和 UID。省略整个 restore 字段可仅开启备份。references 和 references_sha256 可以同时省略。
+
+```json
+{
+  "identity": {
+    "operation": "<登记的操作 ID>", "name": "shop", "namespace": "shop",
+    "cluster": "<kube-system UID>", "namespaceUID": "<项目命名空间 UID>", "keysUID": "<pg-keys UID>"
+  },
+  "manager": "/opt/sbi/bin/manager",
+  "binding": "/etc/sbi/manager/binding",
+  "database": "/srv/manager-state/manager.db",
+  "master_key": "/etc/sbi/manager/master",
+  "control_key": "/etc/sbi/recovery/control",
+  "key": "/etc/sbi/recovery/archive",
+  "tenant": "shop", "bucket": "shared-objects",
+  "directory": "/srv/sbi-joint/shop",
+  "references": "/etc/sbi/recovery/refs.sql", "references_sha256": "<已审批的摘要>",
+  "restore": {"node": "recovery-1", "uid": "<节点 UID>", "destination": "sbi-restore-0123456789abcdef"}
+}
+```
+
+配置、绑定、密钥、SQL 及**实际在线 Manager 数据库**要求 0600、无链接、备份桥运行用户所有。联合目录预建为 0700，和数据库备份库及账本目录互不嵌套。不得把旧 SQLite 副本配置成在线库。若 DynamicUser 的映射路径或文件属主无法满足要求，保持此入口关闭并使用下方运维流程，不要修改服务属主、向 Web 进程授权或跳过校验。策略变更后须重新加载备份桥进程。
+
+- 在维护窗口确认联合备份。备份桥新建物理基备并固定对象版本，随后对在线 SQLite 取得写保留锁，在 PostgreSQL 17 同一事务中按 OID 顺序锁定非系统普通表和分区表。SHARE 锁允许查询，阻止表写入。取得锁后切到只读模式，同时读取恢复时间、目录和已批准的业务引用并核验所有锁。锁等待上限 5 秒，整个 PostgreSQL 事务上限 30 秒。事务回滚、会话断开或数据库超时会释放锁。SQLite 连接在成功或异常退出时释放写保留锁。项目工作进程还会在联合任务期间拒绝部署、配置写入和密钥变更。
+- 自动协调仅覆盖上述写入。禁止并发 DDL、外部部署、直接写桶、其他控制器变更和绕过数据库的写入。数据库写锁不覆盖整个对象复制过程。对象或引用在最终检查中发生变化会导致任务失败。失败后不自动退回数据库备份。保留部分输出，检查同一操作 ID 的状态后再处理。
+- 只有经验证的联合恢复点提供隔离恢复。管理请求只传 scope 和恢复点编号，路径、目标桶、主机、密钥和 SQL 均由主机策略决定。恢复到预置的独立空版本桶和只读 Pod，源服务持续工作。核对 `directory/restore-<恢复任务ID>/COMPLETE`。已使用的桶须保留，再次演练前配置新目标。禁止直接接流。
+- 密文为 `directory/<恢复点ID>.enc`，回执在 `repo/joint-points/<恢复点ID>/checkpoint.json` 的 data 中。另行保管密文、回执及原密钥。历史仅展示最近 50 条。关闭联合能力时去掉 --joint-profile 并重启空闲备份桥，保留文件和旧任务。
+
+### 接入既有备份
+
+数据库 set-* 继续使用[原有流程](k3s-v3.md)。早期 joint pack 生成的联合包可以继续用下方 CLI 恢复，也可停用空闲备份桥后离线登记。将原包复制到联合目录，文件名为原始受信 SHA-256 的前 32 位加 `.enc`，不得覆盖已有文件。用同一备份桥命令、同一运行身份和配置，额外传入 `--register-joint-receipt /原始私有回执.json`。回执为原封装命令成功时输出的 JSON，含 phase、sha256、ref、objects、target。登记会验证在线写主、原身份回执、加密包、业务查询、控制面及对象完整性，成功后退出，再启动备份桥。不要根据待导入文件重新计算授权摘要。
+
+## 运维命令准备
 
 1. 确认项目、集群和命名空间 UID、投票名册及不可变 Secret 与登记记录一致。两数据节点需要一条同步 TLS 流，三数据节点需要两条。见证不计入流数。保留原始账本、数据库身份回执和旧归档。恢复仍须在原集群身份下运行，不能修改 UID 或补登记来接管新集群。
 2. 确认 Storage 使用 HTTPS S3、明确租户前缀和已启用版本的桶。对象键须为租户、桶 ID、对象路径和 Storage 版本 UUID 的组合。读取需要列桶版本和按版本读取权限。没有对象版本、元数据冲突或不支持条件写入的后端必须停止。不要把未启用版本的历史对象当作可验证版本。
@@ -50,16 +86,17 @@ common=(--state "$STATE" --authorize-cluster "$CLUSTER_UID" --kubeconfig "$KUBEC
 
 ## 在本机复现
 
-使用[本地恢复基线](../audits/architecture-baseline.md)中的受信 SQL、K3s、Supabase 镜像和本地测试客户端 `sbi-ecs:patroni`。两个命令分别创建独立的一次性 Docker 网络，需要可销毁的特权 K3s 实验环境。测试使用真实 Manager 数据库迁移和合成密钥，临时 kubeconfig 传输由实验容器内 kubectl 完成。不要对生产集群执行演练脚本。
+使用[本地恢复基线](../audits/architecture-baseline.md)中的受信 SQL、K3s、Supabase 镜像和本地测试客户端 `sbi-ecs:patroni`。每次演练均创建独立的一次性 Docker 网络，需要可销毁的特权 K3s 实验环境。测试使用真实 Manager 数据库迁移和合成密钥，临时 kubeconfig 传输由实验容器内 kubectl 完成。不要对生产集群执行演练脚本。
 
 ```bash
-lab=$(mktemp -d)
+lab=$(cd "$(mktemp -d)" && pwd -P)
 export SBI_JOINT_MANAGER="$lab/manager"
 go build -o "$SBI_JOINT_MANAGER" ./apps/manager/cmd/manager
 go test ./apps/manager/cmd/manager
 (cd scripts/k3s && python3 -B -m unittest test_v3_joint test_v3_restore test_v3_recovery test_standard_install)
 python3 -B scripts/k3s/v3_joint_smoke.py
 python3 -B scripts/k3s/v3_joint_smoke.py --witness
+python3 -B scripts/k3s/v3_joint_smoke.py --manager --witness
 ```
 
-第一种布局为 V3 single 加独立恢复节点。第二种布局为两数据节点、一见证和第四台非投票恢复节点。验证中创建普通对象和 7 MiB 加 13 字节的对象。备份后覆盖同名文件并写入第二笔订单，检查恢复端仍为第一版，源端仍有新写入。只在断网容器内执行固定的合成函数，核对无令牌请求被拒绝、恢复令牌可以调用。脚本的成功条件包含独立的控制面恢复、加密字段解密和对象版本读回。不要把这些本机演练换算成跨物理机的 RPO 或 RTO。
+默认布局为 V3 single 加独立恢复节点。--witness 使用两数据节点、一见证和第四台非投票恢复节点。--manager 经 Go 认证路由和两个 Unix 套接字发起联合备份与恢复。在测试中延长持锁观察窗口 6 秒，验证写入被阻断，随后确认写入恢复。还会验证独立回执登记及篡改拒绝。验证中创建普通对象和 7 MiB 加 13 字节的对象。备份后覆盖同名文件并写入第二笔订单，检查恢复端仍为第一版，源端仍有新写入。只在断网容器内执行固定的合成函数，核对无令牌请求被拒绝、恢复令牌可以调用。脚本的成功条件包含独立的控制面恢复、加密字段解密和对象版本读回。不要把这些本机演练换算成跨物理机的 RPO 或 RTO。

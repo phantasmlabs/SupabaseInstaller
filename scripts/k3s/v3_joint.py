@@ -67,6 +67,8 @@ def encode(a,root,doc,entries,key):
     pin = v3_archive._digest(sealed)
     require(manifest.stat().st_size<=64<<20 and all(v3_archive._digest(p)==doc["files"][name]
             for name,p in entries.items()),"archive input changed or manifest too large")
+    if hasattr(a,"guard"):
+        a.guard()
     os.link(sealed,a.bundle)
     sealed.unlink()
     fd = os.open(a.bundle.parent,os.O_RDONLY|os.O_DIRECTORY)
@@ -127,7 +129,12 @@ def capture(call,a,r,root,keys):
         db.execute("BEGIN IMMEDIATE")
         assets.dbcheck(db,snapshot)
         assets.manager(a.manager,"backup-control-plane",control,root/"manager.enc",db=dbpath)
-        target = core_pg.sql(call,writer,"supabase_admin",recovery.CLOCK)
+        if getattr(a,"coordinate",False):
+            import v3_joint_cut
+            a.phase = "coordinated cut"
+            target = v3_joint_cut.coordinated_time(call,writer,statement,before)
+        else:
+            target = core_pg.sql(call,writer,"supabase_admin",recovery.CLOCK)
         require(before==objects.inventory(call,current,meta,statement),"Storage or references changed")
         db.rollback()
     a.phase = "isolated Manager verification"
@@ -211,10 +218,15 @@ def preflight(call,a,r,root,keys):
 def restore(call,a,r,root,keys):
     doc = preflight(call,a,r,root,keys)
     item = doc["item"]
+    if hasattr(a,"proof"):
+        require(item["ref"]==a.proof["ref"] and doc["target"]==a.proof["target"]
+                and len(doc["objects"])==a.proof["objects"],"joint receipt conflict")
     request = objects.store(call,r,doc["assets"]["storage"])
     a.phase = "destination isolation"
     require(request("empty",target=a.destination)=={"empty":True},"target not empty")
     a.phase = "isolated PITR"
+    if hasattr(a,"guard"):
+        a.guard()
     pod,uid = recovery.restore(call,r,root,item["ref"],doc["target"],a.node,with_uid=True)
     try:
         a.phase = "restored application catalog"
@@ -222,12 +234,16 @@ def restore(call,a,r,root,keys):
                 "replayed catalog or business references differ")
         require(recovery.snapshot(a.state)==r,"ledger changed")
         verify_inputs(call,a,r,doc["assets"])
+        if hasattr(a,"guard"):
+            a.guard()
         a.phase = "object staging and readback"
         versions = objects.stage(request,doc["objects"],root,a.destination)
         recovery.check(call,r)
         verify_inputs(call,a,r,doc["assets"])
         require(v3_restore._pod(call,r,pod)["metadata"]["uid"]==uid and recovery.snapshot(a.state)==r,
                 "restore pod or ledger changed")
+        if hasattr(a,"guard"):
+            a.guard()
         a.phase = "receipt publication"
         receipt = dict(phase="isolated",pod=pod,podUID=uid,sha256=a.sha256,target=doc["target"],ref=item["ref"],
                        bucket=a.destination,versions=versions,functions=doc["assets"]["functions"]["sha256"])
@@ -250,8 +266,10 @@ def execute(call,a):
     require(a.state.resolve()==a.state and a.bundle.resolve()==a.bundle,"unsafe paths")
     r = recovery.snapshot(a.state)
     require(r["identity"]["cluster"]==a.authorize_cluster,"wrong cluster")
+    if hasattr(a,"guard"):
+        a.guard()
     if a.action=="pack":
-        require(a.writers_drained and not os.path.lexists(a.bundle),"quiesce writers and choose a new bundle")
+        require((getattr(a,"coordinate",False) or a.writers_drained) and not os.path.lexists(a.bundle),"quiesce writers and choose a new bundle")
         parent = a.bundle.parent
         require(parent.resolve()==parent and a.repo.resolve()==a.repo and a.repo!=a.state
                 and a.state not in a.repo.parents and a.repo not in a.state.parents
