@@ -87,8 +87,7 @@ def bootstrap(args):
         compute.require(origin.scheme == "https" and origin.hostname and "@" not in origin.netloc
                         and origin.port != 0 and not any(c.isspace() for c in args.project_origin)
                         and not (origin.query or origin.fragment or origin.path), "use --project-origin https://api.example.com")
-        compute.require(all((elastic_pg.TEMPLATE/name).is_file() for name in elastic_pg.SCRIPTS),
-                        "missing Supabase initialization SQL")
+        elastic_pg.supabase_sql.read()
         services = elastic_pg.elastic_services
         options = services.options(args)
         if options.get("shared"):

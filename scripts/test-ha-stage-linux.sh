@@ -24,7 +24,7 @@ docker run --rm --pull=never --network none --user 10001:10001 --read-only \
   -v "$work/hastage:/tests/hastage:ro" -v "$work/httpapi:/tests/httpapi:ro" \
   -v "$work/haworkspace:/tests/haworkspace:ro" \
   -v "$work/hatruststore:/tests/hatruststore:ro" \
-  -v "$PWD/internal/templates/self-hosted-v0.8.0:/src/internal/templates/self-hosted-v0.8.0:ro" \
+  -v "$PWD/tests/testdata/runtime:/src/tests/testdata/runtime:ro" \
   -v "$PWD/docs/examples/node-standalone.json:/src/docs/examples/node-standalone.json:ro" \
   --entrypoint /bin/sh "$image" -ec '
     /tests/hastage -test.count=2 -test.timeout=30s

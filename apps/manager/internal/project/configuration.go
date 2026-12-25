@@ -606,6 +606,9 @@ func validateRealtime(realtime contracts.RealtimeConfig, validation *ValidationE
 }
 
 func validateFunctions(functions contracts.FunctionsConfig, validation *ValidationError) {
+	if field, message := functions.WorkerLimitsError(); field != "" {
+		validation.add(field, message)
+	}
 	for index, variable := range functions.Variables {
 		field := fmt.Sprintf("functions.variables[%d].name", index)
 		if !envNamePattern.MatchString(variable.Name) {

@@ -171,3 +171,51 @@ func TestPrivateBackupsRequireIdentityAndRecoverWithoutSource(t *testing.T) {
 		t.Fatal("failed to isolate unreadable WAL status")
 	}
 }
+
+func TestMigrationRequiresStableLiveProject(t *testing.T) {
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	backend := provisionerruntime.NewBackend(root, compose.NewRunner(&serverCaptureExecutor{}), nil)
+	handler := New(Options{ManagerToken: strings.Repeat("a", 32), ProjectFS: root, Backend: backend})
+	req := contracts.BackupIdentityMigration{ProjectID: "project-1", Slug: "bee", Revision: 1, Proof: strings.Repeat("f", 64)}
+	attempt := func(want int) {
+		t.Helper()
+		response := authenticatedJSON(t, handler, "/internal/v1/backups/migrate-identity", req)
+		if response.Code != want || req.Proof != "" && strings.Contains(response.Body.String(), req.Proof) {
+			t.Fatalf("unsafe migration result, status %d, expected %d", response.Code, want)
+		}
+	}
+	_, err = root.UpdateMetadata(req.Slug, func(m *projectfs.Metadata) error {
+		m.ProjectID = req.ProjectID
+		m.Revision = 1
+		m.Configuration.Revision = 1
+		m.Configuration.Services.Database = true
+		m.Rotation = &projectfs.RotationJournal{Phase: "pending"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt(503)
+	_, err = root.UpdateMetadata(req.Slug, func(m *projectfs.Metadata) error { m.Rotation = nil; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Revision = 2
+	attempt(409)
+	req.Revision = 1
+	req.ProjectID = "another"
+	attempt(409)
+	req.ProjectID = "project-1"
+	req.Proof = ""
+	attempt(400)
+	req.Proof = strings.Repeat("f", 64)
+	attempt(409) // No live generation. Never reconstruct it from a backup.
+	meta, err := root.Metadata(req.Slug)
+	if err != nil || meta.Revision != 1 || meta.BackupSystemID != "" {
+		t.Fatal("modified unverified metadata")
+	}
+}

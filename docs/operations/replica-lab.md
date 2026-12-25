@@ -1,5 +1,7 @@
 # 应用副本、连接池与实时订阅的本机演练
 
+运行实验前先按[官方模板与离线构建](official-template.md)设置快照目录与摘要。
+
 2026-12-13 · [应用副本报告](../../tests/replicas/evidence/2026-12-13-replicas.json) · [会话报告](../../tests/replicas/evidence/2026-12-13-sessions.json) · [数据库接管实验](ha-lab.md) · [独立主机验收](ha-host-acceptance.md)
 
 各个场景都可独立重跑，只使用一台 Docker Engine、内部网络、临时卷和合成业务数据。脚本拒绝远程 Docker 地址，不读取真实项目、管理令牌或 `deploy/.env`，也不发布端口。需要本机 Linux arm64 容器环境、Python 3 和报告中锁定的镜像。Docker Desktop 本轮分配 10 个 CPU 和约 8 GiB 内存。先检查本地缓存。清理仅限本轮记录的资源。
@@ -106,7 +108,7 @@ make test-session-failover HA_CACHE="$work" HA_REPORT="$work/session-failover.js
 python3 -I -B scripts/run-replica-acceptance.py --session-failover "$work" --existing-tenant --report "$work/tenant-failover.json"
 ```
 
-在空白实验集群中，先用仓库 v0.8.0 的原始 `pooler.exs` 创建直连 `pg-a` 的 `lab` 租户。再把 `POSTGRES_HOST` 改成 `writer`，原样重跑初始化，持久化的 `db_host` 仍是 `pg-a`。仅修改环境变量无法修复此次迁移。
+在空白实验集群中，先用所选官方快照的原始 `pooler.exs` 创建直连 `pg-a` 的 `lab` 租户。再把 `POSTGRES_HOST` 改成 `writer`，原样重跑初始化，持久化的 `db_host` 仍是 `pg-a`。仅修改环境变量无法修复此次迁移。
 
 在两个连接池开始服务前，[测试专用迁移](../../tests/replicas/tenant.exs)核对原地址、租户 ID、数据库和目标，显式更新一次 `db_host`。重新获取并核对 ID、端口、容量与鉴权查询，重复执行时保持原值。后续启动两个连接池，再执行上述主库故障演练。该脚本只处理固定实验数据。它没有修改上游模板或任何已安装的项目。真实迁移还须处理旧池排空、其他租户、竞争更新、失败恢复与回退。
 

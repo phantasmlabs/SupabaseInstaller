@@ -201,6 +201,8 @@ export interface FunctionVariable {
 }
 export interface FunctionsConfig {
   defaultJwtVerification: boolean;
+  workerTimeoutMs?: number;
+  memoryLimitMb?: number;
   variables: FunctionVariable[];
 }
 export interface FunctionRelease {
@@ -328,6 +330,8 @@ export interface RedactedFunctionVariable {
 }
 export interface RedactedFunctionsConfig {
   defaultJwtVerification: boolean;
+  workerTimeoutMs?: number;
+  memoryLimitMb?: number;
   variables?: RedactedFunctionVariable[];
 }
 export interface RedactedDatabaseConfig {

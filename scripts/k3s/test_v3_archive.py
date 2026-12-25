@@ -85,3 +85,10 @@ class Archive(TestCase):
         call=mock.Mock(side_effect=[b"bad",hashlib.sha256(self.base).hexdigest().encode(),b"",hashlib.sha256(self.base).hexdigest().encode()])
         arch.upload(call,"restore",self.repo/"base.tar.gz","/work/base.tar.gz")
         self.assertEqual(call.call_args_list[0].kwargs["body"],self.base)
+
+    def test_lost_publish_reply_reuses_same_boundary(self):
+        digest=hashlib.sha256(self.base).hexdigest().encode()
+        call=mock.Mock(side_effect=[digest,RuntimeError("lost response"),b"",digest])
+        arch.upload(call,"restore",self.repo/"base.tar.gz","/work/base.tar.gz")
+        self.assertEqual(call.call_args_list[1],call.call_args_list[2])
+        self.assertEqual(call.call_args_list[1].args[-2:],("0",str(len(self.base))))

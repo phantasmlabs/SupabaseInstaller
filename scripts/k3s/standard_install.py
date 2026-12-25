@@ -122,10 +122,7 @@ def preflight(args):
     expected = required_images(config) | {v3_metrics.PROMETHEUS}
     missing = expected - tags
     require(not missing, "missing standard images: " + ", ".join(sorted(missing)))
-    for name in elastic_pg.SCRIPTS:
-        source = elastic_pg.TEMPLATE / name
-        require(source.is_file() and not source.is_symlink() and source.stat().st_size,
-                "missing database initialization script " + name)
+    elastic_pg.supabase_sql.read()
     if not (STATE / args.project).exists() or not (checkpoint.snapshot(STATE / args.project) or {}).get("installed"):
         elastic_services.shared_files(args.s3_files)
     return expected
@@ -187,7 +184,7 @@ def publish_bundle(args):
     else:
         bundle.verify(argparse.Namespace(bundle=dest, arch=args.arch, digest=args.digest))
     args.bundle = dest
-    for source in (dest / bundle.MANIFEST, HERE / "project_servers.py", elastic_pg.TEMPLATE / elastic_pg.SCRIPTS[0]):
+    for source in (dest / bundle.MANIFEST, HERE / "project_servers.py", *elastic_pg.supabase_sql.sources()):
         subprocess.run(["runuser", "-u", "sbi-project-join", "--", "test", "-r", str(source)], check=True)
     return dest
 

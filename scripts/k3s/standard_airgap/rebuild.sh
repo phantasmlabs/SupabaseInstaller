@@ -5,6 +5,7 @@ root="$(cd "$dir/../../.." && pwd)"
 node="$root/scripts/install-supabase-node.sh"
 export PYTHONPATH="$root/scripts/k3s"
 cd "$root"
+python3 -B scripts/k3s/supabase_sql.py
 mkdir -p "$root/output/dist"
 stage=$(mktemp -d "$root/output/dist/build.XXXXXXXX")
 echo "Building in $stage/bundle"

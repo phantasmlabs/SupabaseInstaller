@@ -16,7 +16,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "ha-lab"))
-from fixture import AUTH, AUTH_ID, DB, ENVOY, REST, Docker, Failure, seed_files
+from fixture import AUTH, AUTH_ID, DB, ENVOY, REST, Docker, Failure, seed_files, official_assets
 
 STORAGE = "supabase/storage-api:v1.98.7"
 EDGE = "supabase/edge-runtime:v1.79.2"
@@ -372,7 +372,9 @@ def exercise_sessions(d, failover_cache=None, existing_tenant=False, auto_realti
                   DB_NAME="postgres", DB_AFTER_CONNECT_QUERY="SET search_path TO _realtime",
                   DB_ENC_KEY=secrets.token_hex(8), SECRET_KEY_BASE=secrets.token_hex(40), DNS_NODES="''",
                   APP_NAME="realtime", SEED_SELF_HOST="true", RUN_JANITOR="true", DISABLE_HEALTHCHECK_LOGGING="true")
-    pooler = HERE.parent / "internal/templates/self-hosted-v0.8.0/volumes/pooler/pooler.exs"
+    pooler = official_assets()["pooler"]
+    if not pooler:
+        raise Failure("selected release is missing pooler.exs")
 
     def probe(*args):
         raw = d.run("client", "node", "/tmp/session.cjs", *args, timeout=65)
@@ -412,7 +414,7 @@ def exercise_sessions(d, failover_cache=None, existing_tenant=False, auto_realti
 
     for member in ("pool-a", "pool-b"):
         # One-time migration and tenant initialization precede both listeners.
-        files = {"tmp/pooler.exs": pooler.read_bytes()}
+        files = {"tmp/pooler.exs": base64.b64decode(pooler, validate=True)}
         boot = ""
         if member == "pool-a":
             boot = "/app/bin/migrate; "

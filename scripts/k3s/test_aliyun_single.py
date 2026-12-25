@@ -2,6 +2,7 @@ import base64
 import tempfile
 import time
 import unittest
+from test_supabase_sql import use_sql_fixture
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -13,6 +14,7 @@ class SingleTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        use_sql_fixture(self, Path(temp.name))
         self.root = Path(temp.name).resolve()
         self.plan = dict(hourlyCents=57, expires=int(time.time()) + 120)
         self.client = Mock()

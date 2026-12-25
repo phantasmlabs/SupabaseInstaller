@@ -58,3 +58,67 @@ class Recovery(TestCase):
         (self.root/other).symlink_to(self.path)
         with self.assertRaises(ValueError):
             recovery.directory(self.root,other)
+
+
+class DatabaseIdentity(TestCase):
+    def setUp(self):
+        import base64
+        self.record=dict(identity=dict(cluster="kc",namespaceUID="ns"),operation="one",
+                         keysUID="keys",name="shop",namespace="lab",database=dict(failover=dict(primary="pg")))
+        self.secret=dict(metadata=dict(uid="keys",annotations={recovery.elastic_pg.OWNER:"one"}),
+                         immutable=True,data={k:base64.b64encode(v*64).decode()
+                                              for k,v in [("PGRST_JWT_SECRET",b"k"),("sodium",b"s")]})
+
+    def test_only_pinned_immutable_keys(self):
+        sql=recovery.identity_sql(self.record,self.secret,"123")
+        for value in ["k"*64,"s"*64,*self.secret["data"].values(),"ALTER DATABASE"]:
+            self.assertNotIn(value,sql)
+        for change in [dict(uid="other"),dict(deletionTimestamp="now"),dict(annotations={
+                recovery.elastic_pg.OWNER:"other"})]:
+            with self.assertRaises(ValueError):
+                recovery.identity_sql(self.record,dict(self.secret,metadata=dict(self.secret["metadata"],**change)),"123")
+        with self.assertRaises(ValueError):
+            recovery.identity_sql(self.record,dict(self.secret,immutable=False),"123")
+
+    def test_readback_and_receipt_prevent_reenrollment(self):
+        with tempfile.TemporaryDirectory() as folder,patch.object(recovery.v3_evolve,"_get",return_value=self.secret), \
+                patch.object(recovery.core_pg,"sql",side_effect=["verified","t","f"]) as sql:
+            root=Path(folder)
+            recovery.verify_writer(None,self.record,root,"123",initialize=True)
+            self.assertIn("ALTER DATABASE",sql.call_args_list[0].args[-1])
+            with self.assertRaises(ValueError):
+                recovery.verify_writer(None,self.record,root,"123",initialize=True)
+            with self.assertRaises(ValueError):
+                recovery.verify_writer(None,self.record,root,"456",initialize=True)
+            self.assertEqual(sql.call_count,3)
+            for query in sql.call_args_list[1:]:
+                self.assertNotIn("ALTER DATABASE",query.args[-1])
+
+    def test_receipt_lost_after_publication(self):
+        with tempfile.TemporaryDirectory() as folder,patch.object(recovery.core_pg,"sql") as sql:
+            root=Path(folder)
+            ref="set-"+16*"a"
+            (root/ref).mkdir(mode=0o700)
+            recovery.save(root/ref,dict(ref=ref,identity=recovery.bind(self.record),meta=dict(jwtBinding=1)))
+            with self.assertRaises(ValueError):
+                recovery.verify_writer(None,self.record,root,"123",initialize=True)
+            sql.assert_not_called()
+
+    def test_api_conflict_stops_before_sql(self):
+        api=dict(immutable=True,data=dict(PGRST_JWT_SECRET="different"))
+        with tempfile.TemporaryDirectory() as folder,patch.object(recovery.v3_evolve,"_get",side_effect=[self.secret,api]), \
+                patch.object(recovery.core_pg,"sql") as sql:
+            with self.assertRaisesRegex(ValueError,"disagree"):
+                recovery.verify_writer(None,self.record,Path(folder),"123",initialize=True)
+            sql.assert_not_called()
+
+    def test_restore_never_registers_or_accepts_missing_evidence(self):
+        modern=recovery.identity_sql(self.record,self.secret,"123",restoring=True)
+        old=recovery.identity_sql(self.record,self.secret,"123",restoring=True,legacy=True)
+        for query in (old,modern):
+            self.assertNotIn("ALTER DATABASE",query)
+            self.assertIn("pg_is_wal_replay_paused()",query)
+        self.assertIn("marker IS NULL THEN old IS NOT NULL",old)
+        self.assertIn("marker IS NULL THEN false",modern)
+        with self.assertRaises(ValueError):
+            recovery.identity_sql(self.record,self.secret,"123",restoring=True,enroll=True)

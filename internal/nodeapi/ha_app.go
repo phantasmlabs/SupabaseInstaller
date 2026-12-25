@@ -13,6 +13,7 @@ import (
 	"supabase-manager/internal/haagentfs"
 	"supabase-manager/internal/haapps"
 	"supabase-manager/internal/hadcs"
+	"supabase-manager/internal/hapgprimary"
 	"supabase-manager/internal/hatruststore"
 	"supabase-manager/internal/haworkspace"
 )
@@ -54,8 +55,23 @@ type appRuntime interface {
 	Logs(context.Context, contracts.HAAppRequest) (contracts.HAAppLogs, error)
 }
 
+type checkedApps struct{ haapps.Runner }
+
+func (a checkedApps) Apply(ctx context.Context, q contracts.HAAppRequest) error {
+	if q.Action == "start" {
+		image := os.Getenv("NODE_HA_STANDBY_IMAGE")
+		if q.DCS.Workspace.Seat == "A" {
+			image = os.Getenv("NODE_HA_PRIMARY_IMAGE")
+		}
+		if err := (hapgprimary.Runner{Root: a.Root, Image: image}).VerifySigningIdentity(ctx, q); err != nil {
+			return err
+		}
+	}
+	return a.Runner.Apply(ctx, q)
+}
+
 func dockerAppRuntime(root string) appRuntime {
-	return haapps.Runner{Root: root, ReadReplicas: readReplicasEnabled(), LocalLogs: os.Getenv("NODE_HA_APP_LOGS") == "1"}
+	return checkedApps{haapps.Runner{Root: root, ReadReplicas: readReplicasEnabled(), LocalLogs: os.Getenv("NODE_HA_APP_LOGS") == "1"}}
 }
 
 func appEndpoint(ctx context.Context, w http.ResponseWriter, body []byte, root, id string, generation int64, challenge string, capabilities []string, logs, events bool, newRuntime func(string) appRuntime) {

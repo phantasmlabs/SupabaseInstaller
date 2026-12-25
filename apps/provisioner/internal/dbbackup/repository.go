@@ -224,7 +224,14 @@ func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupReq
 	dest := filepath.Join(r.root, req.BackupID)
 	if _, err = os.Lstat(dest); err == nil {
 		b, err := r.load(dest, req.BackupID)
-		if err != nil || b.Validate(req) != nil || r.verify(ctx, dest, b, false) != nil {
+		if err != nil || b.Validate(req) != nil {
+			return empty, ErrVerification
+		}
+		if b.Scope == contracts.BackupScopeLocal {
+			if stats, err := r.verifyPoint(ctx, dest, b, &pointIdentity{}); err != nil || stats != b.Assets {
+				return empty, ErrVerification
+			}
+		} else if r.verify(ctx, dest, b, false) != nil {
 			return empty, ErrVerification
 		}
 		return b, nil
@@ -276,7 +283,7 @@ func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupReq
 	}
 	// The source is writable again before booting the isolated verifier.
 	if req.Scope == contracts.BackupScopeLocal {
-		b.Assets, err = r.verifyPoint(ctx, stage, b, nil)
+		b.Assets, err = r.verifyPoint(ctx, stage, b, &pointIdentity{})
 		if err != nil {
 			return empty, err
 		}

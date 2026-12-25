@@ -107,6 +107,16 @@ func checkLiveStandbys(t *testing.T, c *nodeHTTPClient, reopen func() http.Handl
 		digest = string(out)
 	}
 	t.Log("Both TLS streams replayed the committed marker and share the seed root")
+	if os.Getenv("HA_SIGNING_ONLY") == "1" {
+		checkLiveSigningUpgrade(t, p)
+		if os.Getenv("HA_APP_TEST") == "1" {
+			defer stopLiveWriters(t, c, heartbeat, p)
+			writers := startLiveWriters(t, c, reopen, heartbeat, p, rows)
+			defer stopLiveApps(t, c, heartbeat, p)
+			startLiveApps(t, c, reopen, heartbeat, p, writers, "C")
+		}
+		return
+	}
 	for _, v := range rows {
 		if v.Seat != "C" {
 			continue

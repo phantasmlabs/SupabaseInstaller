@@ -28,7 +28,7 @@ export function OverviewPage() {
   if (project.error) return <main className="page"><Alert variant="destructive">{project.error.message}</Alert></main>
   if (!project.data) return null
   const data = project.data
-  if (syncOperation) return <main className="page narrow-page"><div className="page-heading"><p className="eyebrow">Official runtime update</p><h1>Synchronizing {data.name}</h1><p className="muted">Using the official Docker template bundled with this Manager release. Existing database and Storage volumes are retained.</p></div><OperationPanel operationId={syncOperation.operationId} projectId={syncOperation.projectId} projectName={data.name} onSucceeded={async () => { await queryClient.invalidateQueries({ queryKey: ['project', projectId] }); await queryClient.invalidateQueries({ queryKey: ['projects'] }); setSyncOperation(undefined) }} /></main>
+  if (syncOperation) return <main className="page narrow-page"><div className="page-heading"><p className="eyebrow">Official runtime update</p><h1>Synchronizing {data.name}</h1><p className="muted">Applying saved settings to the official Supabase template. Database and Storage volumes are retained. Deployed Edge Functions are preserved.</p></div><OperationPanel operationId={syncOperation.operationId} projectId={syncOperation.projectId} projectName={data.name} onSucceeded={async () => { await queryClient.invalidateQueries({ queryKey: ['project', projectId] }); await queryClient.invalidateQueries({ queryKey: ['projects'] }); setSyncOperation(undefined) }} /></main>
   // Studio is served from the project's public Domain. Keep the Site URL
   // fallback for legacy records that do not have a Domain yet.
   const studioURL = data.domain ? `https://${data.domain}` : data.siteUrl
@@ -65,9 +65,9 @@ export function OverviewPage() {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Sync the official Supabase runtime?</AlertDialogTitle>
-          <AlertDialogDescription>Manager will re-render this server with the official Docker template bundled with this Manager release, pull its pinned images, recreate the complete runtime, and verify its health.</AlertDialogDescription>
+          <AlertDialogDescription>Manager will fetch the latest stable Supabase template, apply saved settings, pull images, restart services and check their health. If the download fails, Manager can reuse the verified current release.</AlertDialogDescription>
         </AlertDialogHeader>
-        <p className="text-sm text-muted-foreground">Database and Storage volumes are retained. The server may be briefly unavailable while services restart.</p>
+        <p className="text-sm text-muted-foreground">Database and Storage volumes are retained. Deployed Edge Functions are preserved. The server may be briefly unavailable while services restart.</p>
         {sync.error && <Alert variant="destructive">{sync.error.message}</Alert>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={sync.isPending}>Cancel</AlertDialogCancel>

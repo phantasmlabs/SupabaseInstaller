@@ -7,19 +7,18 @@ package integration
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"supabase-manager/apps/provisioner/internal/dbbackup"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"supabase-manager/apps/provisioner/internal/compose"
+	"supabase-manager/apps/provisioner/internal/dbbackup"
 	"supabase-manager/apps/provisioner/internal/health"
 	"supabase-manager/apps/provisioner/internal/officialtemplate"
 	"supabase-manager/apps/provisioner/internal/projectfs"
@@ -44,26 +43,13 @@ func New(t *testing.T, node string, generation int64, managed bool) *Agent {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { fs.Close() })
-	files := map[string][]byte{}
-	template := filepath.Join("..", "..", "..", "..", "internal", "templates", "self-hosted-v0.8.0")
-	err = filepath.WalkDir(template, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(template, path)
-		files[filepath.ToSlash(rel)] = data
-		return err
-	})
+	snapshot, err := officialtemplate.ReadSnapshot("../../../../tests/testdata/runtime", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	backend := runtime.NewBackend(fs, a, a)
 	backend.SetProvisionerImageRef("test-provisioner:local")
-	backend.UseIntegrationTemplate(officialtemplate.Snapshot{Ref: "self-hosted/v0.8.0", SHA256: fmt.Sprintf("%x", sha256.Sum256(files["docker-compose.yml"])), Files: files})
+	backend.UseIntegrationTemplate(snapshot)
 	var repo *dbbackup.Repository
 	if managed {
 		dir, key := t.TempDir(), filepath.Join(t.TempDir(), "key")
@@ -172,4 +158,46 @@ func (backupEngine) Verify(_ context.Context, _ contracts.DatabaseBackup, r io.R
 		return dbbackup.ErrVerification
 	}
 	return nil
+}
+
+// SelectedSnapshot exposes the verified release to the external acceptance harness.
+func SelectedSnapshot() (officialtemplate.Snapshot, error) {
+	return officialtemplate.SelectedSnapshot()
+}
+
+func CheckSnapshot(path, digest string) (officialtemplate.Snapshot, error) {
+	snapshot, err := officialtemplate.ReadSnapshot(path, "")
+	if err == nil && snapshot.SHA256 != digest {
+		return officialtemplate.Snapshot{}, errors.New("unexpected acceptance template digest")
+	}
+	return snapshot, err
+}
+
+func (*Agent) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, string, string) (string, error) {
+	return "123", nil
+}
+
+// LocalDockerHandler runs the production standalone HTTP and Docker paths.
+func LocalDockerHandler(t *testing.T, base, token string) http.Handler {
+	t.Helper()
+	fs, err := projectfs.New(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fs.Close() })
+	backend := runtime.NewBackend(fs, compose.NewRunner(compose.OSExecutor{}), nil)
+	return server.New(server.Options{ProjectFS: fs, Backend: backend, ManagerToken: token})
+}
+
+// RemoteDockerHandler exercises the real claim and Docker paths behind mTLS.
+func RemoteDockerHandler(t *testing.T, base, node string) http.Handler {
+	t.Helper()
+	fs, err := projectfs.New(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fs.Close() })
+	backend := runtime.NewBackend(fs, compose.NewRunner(compose.OSExecutor{}), nil)
+	project := server.NewNodeRuntime(server.Options{ProjectFS: fs, Backend: backend}, node, false)
+	return nodeapi.NewAgentHandler(node, 1, &Agent{Root: base}, base, project, false)
 }

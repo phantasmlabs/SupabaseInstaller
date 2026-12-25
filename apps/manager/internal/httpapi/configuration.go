@@ -55,9 +55,9 @@ func RegisterConfigurationRoutes(mux *http.ServeMux, options ConfigurationOption
 type configurationHandlers struct{ options ConfigurationOptions }
 
 // syncOfficialRuntime reapplies the project's persisted configuration through
-// the currently bundled official Supabase Docker template. It is intentionally
+// the latest stable official Supabase Docker template. It is intentionally
 // separate from ordinary settings changes so an administrator explicitly
-// chooses when a deployed host is recreated after a Manager template update.
+// chooses when a deployed host is recreated for an upstream release.
 func (h configurationHandlers) syncOfficialRuntime(w http.ResponseWriter, r *http.Request) {
 	h.queueOfficialRuntimeSync(w, r)
 }

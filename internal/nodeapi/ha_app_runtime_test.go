@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"supabase-manager/internal/contracts"
-	"supabase-manager/internal/haapps"
 )
 
 type stopAppRuntime struct {
@@ -107,7 +106,7 @@ func TestDockerAppRuntimeDefaults(t *testing.T) {
 	for _, flag := range []string{"0", "1"} {
 		t.Setenv("NODE_HA_READ_REPLICAS", flag)
 		t.Setenv("NODE_HA_APP_LOGS", flag)
-		r, ok := dockerAppRuntime("/agent").(haapps.Runner)
+		r, ok := dockerAppRuntime("/agent").(checkedApps)
 		if !ok || r.Root != "/agent" || r.ReadReplicas != (flag == "1") || r.LocalLogs != (flag == "1") {
 			t.Fatal("unexpected default runtime or feature flags")
 		}

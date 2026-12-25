@@ -38,3 +38,19 @@ func (b *Backend) DatabaseBackup(ctx context.Context, repo *dbbackup.Repository,
 	}
 	return repo.Create(ctx, req, ref.ProjectDir, meta.TemplateSHA256, false)
 }
+
+func (b *Backend) MigrateBackupIdentity(ctx context.Context, req contracts.BackupIdentityMigration) error {
+	runner, ok := b.runner.(dbbackup.IdentityRunner)
+	if !ok || !req.Valid() {
+		return dbbackup.ErrVerification
+	}
+	lock, err := b.workspaceLock(req.Slug)
+	if err != nil {
+		return dbbackup.ErrVerification
+	}
+	if !lock.TryLock() {
+		return dbbackup.ErrBusy
+	}
+	defer lock.Unlock()
+	return dbbackup.MigrateLiveIdentity(ctx, b.projectFS, runner, req)
+}

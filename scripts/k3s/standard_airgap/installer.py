@@ -32,13 +32,22 @@ def sources():
     return sources
 
 
+def release_files():
+    sql = aliyun_boot.supabase_sql
+    sql.read()
+    payload = set(sql.sources())
+    return {(f"scripts/k3s/supabase-init/{path.name}" if path in payload
+             else path.relative_to(ROOT).as_posix()): path for path in sources()}
+
+
 def package(output):
+    files = release_files()
     with output.open("xb") as target, gzip.GzipFile(filename="", fileobj=target, mode="wb", mtime=0) as stream:
         with tarfile.open(mode="w|", fileobj=stream) as archive:
-            for path in sorted(sources()):
+            for name, path in sorted(files.items()):
                 if path.resolve(strict=True) != path or not path.is_file():
                     raise ValueError("expected regular release inputs")
-                info = tarfile.TarInfo(str(path.relative_to(ROOT)))
+                info = tarfile.TarInfo(name)
                 info.size = path.stat().st_size
                 info.mode = 0o755 if path.suffix == ".sh" else 0o644
                 with path.open("rb") as source:

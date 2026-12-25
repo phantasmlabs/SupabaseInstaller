@@ -59,7 +59,9 @@ func (c nodeHTTPClient) request(t *testing.T, method, path string, body any, sta
 	c.handler.ServeHTTP(w, r)
 	// Never log response bodies here. They may contain credentials.
 	if w.Code != status {
-		t.Fatalf("%s %s returned %d, want %d", method, path, w.Code, status)
+		var result struct{ Error struct{ Code string } }
+		_ = json.Unmarshal(w.Body.Bytes(), &result)
+		t.Fatalf("%s %s returned %d (%s), want %d", method, path, w.Code, result.Error.Code, status)
 	}
 	if code != "" {
 		var result struct{ Error struct{ Code string } }

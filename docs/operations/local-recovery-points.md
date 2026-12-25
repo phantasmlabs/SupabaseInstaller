@@ -57,15 +57,29 @@ BACKUP_ID='替换为本机恢复点ID'
 
 ### 核对 JWT 身份
 
+**升级 Installer 后，Manager 会在启动时自动检查已有的本机或远程独立部署，无需重新应用配置。** 新项目仍在安装时登记。远程节点须先升级 Agent，校验绑定的节点凭证、安装记录和物理目录。HA 与 K3s 的触发条件见[数据库身份迁移与恢复边界](../audits/database-identity-upgrade.md)。它不会主动启动停机项目，不重建容器，也不递增配置版本。
+
+Manager 使用加密存储里的项目密钥生成校验值。Provisioner 核对当前运行配置中的数据库密码、JWT 密钥、角色令牌和已有的非对称密钥组，再确认容器、数据目录、配置卷归属、数据库系统编号及旧版身份设置。全部匹配后，首次登记才会将绑定项目 ID、部署 slug 和 PostgreSQL 系统编号的 HMAC-SHA256 写入数据库设置 `sbi.jwt_binding_v1`。项目元数据记录 `backupSystemId`。若数据库写入后进程中断，下次启动会核对已有值，完全匹配时补齐元数据。
+
+在 Manager 日志中按 `project_id` 查看结果。
+
+- `database backup identity verified` 表示验证通过。可创建新恢复点并执行离线演练。
+- `backup identity migration deferred` 表示项目繁忙或数据库暂不可用。待处理项目每分钟复查一次。停机项目等到正常启动后再检查。
+- `backup identity migration stopped` 表示该项目无法通过核验。本次启动期间不再自动尝试该项目。先核对 Manager 密钥、运行配置、容器挂载和数据库来源，解决冲突后重启 Manager 复核。不要手工填写绑定、删除登记记录或补写 JWT 明文。
+
+创建或重试本机恢复点时，必须在隔离的物理副本上通过身份核验。旧备份可使用原有的 `app.settings.jwt_secret`。新库使用数据库绑定值。两者同时存在时必须全部匹配，已登记的项目也不能退回只检查旧设置。已登记的数据库实例变化、绑定缺失或冲突都会阻止重新应用配置，请先核实项目、原始卷和 Manager 密钥。
+
+如果历史归档两项证据都没有，不能仅凭归档中的环境文件证明数据库身份。`restore-point` 和 `--check-identity` 会拒绝该归档。请保留原件，从可信源库重新登记并备份，或使用另一份有数据库证据的恢复点。普通数据库备份和 PITR 的范围不变。
+
 在未设置 `PROJECT_ROOT` 和 `PROVISIONER_MODE` 的独立演练环境，可增加一次身份核验。此操作只接受本机恢复点，必须配合 `--drill`，不能与 WAL 回放目标混用。
 
 ```sh
 ./provisioner verify-backup --id "$BACKUP_ID" --drill --check-identity
 ```
 
-成功时 `identity.legacyRolesVerified` 和 `identity.databaseJwtMatched` 都为 `true`。工具核对已保存的 `anon`、`service_role` 两个 HS256 令牌的签名、角色和有效期，再以本次演练生成的随机值核对运行环境与恢复库 `app.settings.jwt_secret`。存在非对称密钥组时还会核对其完整性、公私钥配对及 ES256 角色令牌签名。`identity.asymmetricBundle` 的值为 `verified` 或 `absent`，后者表示归档内没有该组非对称材料。若项目原本使用非对称密钥，必须确认结果为 `verified`。
+成功时 `identity.legacyRolesVerified` 和 `identity.databaseJwtMatched` 都为 `true`。工具核对已保存的 `anon`、`service_role` 两个 HS256 令牌的签名、角色和有效期，再用本次演练生成的随机值核对运行环境与恢复库中的身份凭据。存在非对称密钥组时还会核对其完整性、公私钥配对及 ES256 角色令牌签名。`identity.asymmetricBundle` 的值为 `verified` 或 `absent`，后者表示归档内没有该组非对称材料。若项目原本使用非对称密钥，必须确认结果为 `verified`。
 
-结果不返回密钥、令牌或核对所用摘要。该检查无法证明所有历史用户会话、外部 OAuth、TLS、Manager 中未下发的密钥或网关路由都可恢复。普通 **Verified** 记录不表示已通过可选的身份核验。
+结果不返回密钥、令牌或核对所用摘要。该检查无法证明所有历史用户会话、外部 OAuth、TLS、Manager 中未下发的密钥或网关路由都可恢复。历史 **Verified** 记录和普通文件核验结果不能替代本次身份核验。
 
 ### 提取项目资产
 

@@ -22,6 +22,7 @@ import (
 // catalog rows. This test does not depend on a running Manager or HTTP stack.
 func exerciseLocalPoint(t *testing.T, ctx context.Context, r *Repository, req contracts.DatabaseBackupRequest, signingKeys contracts.ProjectSecrets, dir, id, key string, destroy func()) {
 	t.Helper()
+	seedLegacyPointIdentity(t, ctx, id)
 	req.Scope = contracts.BackupScopeLocal
 	req.BackupID = "local-sample"
 	template := fixtureAssets(t, dir, req)
@@ -46,22 +47,19 @@ func exerciseLocalPoint(t *testing.T, ctx context.Context, r *Repository, req co
 	// was used by the source database's actual bootstrap SQL.
 	_, _, other := renderedFixture(t, req, fixtureSigningKeys(t, false))
 	fixtureWrite(t, env, other.Env)
-	if saved, err := r.Create(ctx, manual, dir, template, false); err != nil || saved.StorageLockMS != 0 {
-		t.Fatalf("manual point regression: %v", err)
+	if _, err := r.Create(ctx, manual, dir, template, false); !errors.Is(err, ErrVerification) {
+		t.Fatalf("accepted mismatched credentials: %v", err)
 	}
-	privateParent, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	rejected := filepath.Join(privateParent, "wrong-identity")
-	if _, _, err = r.VerifyPointIdentity(ctx, manual.BackupID, rejected); !errors.Is(err, ErrVerification) {
-		t.Fatalf("accepted a mismatched runtime: %v", err)
-	}
-	if _, err = os.Lstat(rejected); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("published assets for a different JWT secret")
+	if _, err := os.Stat(filepath.Join(r.root, manual.BackupID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("published mismatched point")
 	}
 	_, _, matching := renderedFixture(t, req, signingKeys)
 	fixtureWrite(t, env, matching.Env)
+	if saved, err := r.Create(ctx, manual, dir, template, false); err != nil || saved.StorageLockMS != 0 {
+		t.Fatalf("manual point: %v", err)
+	}
+	// Upgrade the legacy project without losing its original database proof.
+	exerciseLiveMigration(t, ctx, req, signingKeys, dir, id, true)
 	req.CoordinateStorage = true
 	exerciseStorageCoordination(t, ctx, r, req, dir, id, template)
 	b, err := r.Create(ctx, req, dir, template, false)

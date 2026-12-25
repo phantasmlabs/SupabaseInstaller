@@ -1,5 +1,5 @@
 // ha-app-check runs from a trusted repository checkout. By default it never starts
-// containers and accepts neither credentials nor user-provided templates.
+// containers. The selected official snapshot must match a trusted digest.
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 
 	"supabase-manager/apps/provisioner/internal/compose"
 	"supabase-manager/apps/provisioner/internal/haapp"
+	"supabase-manager/apps/provisioner/internal/officialtemplate"
 	"supabase-manager/apps/provisioner/internal/projectfs"
 	"supabase-manager/apps/provisioner/internal/render"
 	"supabase-manager/apps/provisioner/internal/secrets"
@@ -54,7 +55,12 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	if err := runCheck(ctx, args[0], args[1], "internal/templates/self-hosted-v0.8.0", compose.OSExecutor{}, os.Stdout, live, gateway); err != nil {
+	snapshot, err := officialtemplate.SelectedSnapshot()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := runCheck(ctx, args[0], args[1], snapshot, compose.OSExecutor{}, os.Stdout, live, gateway); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -78,16 +84,16 @@ func readRecord(path string, v any) bool {
 	return err == nil && a.Canonicalize() == nil && b.Canonicalize() == nil && bytes.Equal(a, b)
 }
 
-func check(ctx context.Context, allocation, server, dir string, executor compose.Executor, out io.Writer) error {
-	return runCheck(ctx, allocation, server, dir, executor, out, false, false)
+func check(ctx context.Context, allocation, server string, snapshot officialtemplate.Snapshot, executor compose.Executor, out io.Writer) error {
+	return runCheck(ctx, allocation, server, snapshot, executor, out, false, false)
 }
-func runCheck(ctx context.Context, allocation, server, dir string, executor compose.Executor, out io.Writer, live, gateway bool) (result error) {
+func runCheck(ctx context.Context, allocation, server string, snapshot officialtemplate.Snapshot, executor compose.Executor, out io.Writer, live, gateway bool) (result error) {
 	var a contracts.HAAllocation
 	var s contracts.HAServer
 	if !readRecord(allocation, &a) || !readRecord(server, &s) || s.State != "prepared" || habootstrap.ValidateServer(s, a) != nil {
 		return errors.New("expected a matching prepared manifest and active allocation")
 	}
-	in, err := sampleInput(a, s, dir)
+	in, err := sampleInput(a, s, snapshot)
 	if err != nil {
 		return err
 	}
@@ -140,12 +146,12 @@ func runCheck(ctx context.Context, allocation, server, dir string, executor comp
 	}
 	return json.NewEncoder(out).Encode(reportData)
 }
-func sampleInput(a contracts.HAAllocation, s contracts.HAServer, dir string) (render.Input, error) {
+func sampleInput(a contracts.HAAllocation, s contracts.HAServer, snapshot officialtemplate.Snapshot) (render.Input, error) {
 	files := map[string][]byte{}
 	for _, name := range []string{"docker-compose.yml", "docker-compose.pg17.yml", ".env.example", "volumes/db/_supabase.sql", "volumes/pooler/pooler.exs"} {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return render.Input{}, err
+		data := snapshot.Files[name]
+		if len(data) == 0 {
+			return render.Input{}, fmt.Errorf("missing official asset %s", name)
 		}
 		files[name] = data
 	}
@@ -155,7 +161,7 @@ func sampleInput(a contracts.HAAllocation, s contracts.HAServer, dir string) (re
 	}
 	i, b := a.Plan.Ingress, a.Plan.Budget
 	cfg := contracts.ProjectConfiguration{
-		Revision: 1, General: contracts.GeneralConfig{Domain: i.HTTPHost, SiteURL: "https://" + i.HTTPHost, SupabaseVersion: "self-hosted/v0.8.0"},
+		Revision: 1, General: contracts.GeneralConfig{Domain: i.HTTPHost, SiteURL: "https://" + i.HTTPHost, SupabaseVersion: snapshot.Ref},
 		Services: contracts.Services{Database: true, Gateway: true, Auth: true, REST: true, Functions: true, Storage: true, Supavisor: true},
 		Database: contracts.DatabaseConfig{Version: "17"},
 		Auth:     contracts.AuthConfig{Enabled: true, JWTExpiry: 3600, Email: contracts.EmailAuthConfig{Enabled: true, AllowSignup: true}},

@@ -16,15 +16,16 @@ import (
 )
 
 const (
-	IDHeader          = "X-Node-Id"
-	GenerationHeader  = "X-Node-Generation"
-	ProjectHeader     = "X-Project-Id"
-	SlugHeader        = "X-Project-Slug"
-	TopologyHeader    = "X-Deployment-Generation"
-	InstallHeader     = "X-Project-Install"
-	UninstalledHeader = "X-Project-Uninstalled"
-	AuthPrefix        = "/internal/v1/auth"
-	StagePath         = "/internal/v1/nginx/certificates/stage"
+	MigrateIdentityPath = "/internal/v1/backups/migrate-identity"
+	IDHeader            = "X-Node-Id"
+	GenerationHeader    = "X-Node-Generation"
+	ProjectHeader       = "X-Project-Id"
+	SlugHeader          = "X-Project-Slug"
+	TopologyHeader      = "X-Deployment-Generation"
+	InstallHeader       = "X-Project-Install"
+	UninstalledHeader   = "X-Project-Uninstalled"
+	AuthPrefix          = "/internal/v1/auth"
+	StagePath           = "/internal/v1/nginx/certificates/stage"
 )
 
 type Host interface {
@@ -46,7 +47,7 @@ func BackupRoute(r *http.Request, projectID string) bool {
 	case http.MethodGet:
 		return r.URL.Path == base || r.URL.Path == base+"/wal/"+projectID
 	case http.MethodPost:
-		return r.URL.Path == base || r.URL.Path == base+"/check"
+		return r.URL.Path == base || r.URL.Path == base+"/check" || r.URL.Path == MigrateIdentityPath
 	}
 	return false
 }

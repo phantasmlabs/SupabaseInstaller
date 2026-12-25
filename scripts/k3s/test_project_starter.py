@@ -2,6 +2,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from test_supabase_sql import use_sql_fixture
 from unittest.mock import Mock, patch
 
 import project_servers as ps
@@ -13,6 +14,7 @@ class Integration(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        use_sql_fixture(self, Path(tmp.name))
         self.args=SimpleNamespace(project="shop", cluster="cluster",namespace="lab",namespace_uid="ns",
                                   operation="a"*32,digest="b"*64,server="10.0.0.1",state=Path(tmp.name),
                                   guard_socket="guard",excluded=set())

@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 
 import checkpoint
+import supabase_sql
+from test_supabase_sql import sql_fixture
 import elastic_pg
 import standard_binding
 import standard_install as install
@@ -110,7 +112,7 @@ class Anchor(unittest.TestCase):
                 install.preflight(self.args)
             import v3_metrics
             images.return_value = install.required_images({}) | {v3_metrics.PROMETHEUS}
-            with patch.object(elastic_pg, "TEMPLATE", self.state), self.assertRaisesRegex(ValueError, "initialization"):
+            with patch.object(supabase_sql, "DIRECTORY", self.state), self.assertRaisesRegex(ValueError, "initialization"):
                 install.preflight(self.args)
 
     def test_installer_archive_runs_without_repository_or_operator_files(self):
@@ -119,7 +121,8 @@ class Anchor(unittest.TestCase):
         import tarfile
         from standard_airgap import installer
         target = self.state.parent / "installer.tar.gz"
-        installer.package(target)
+        with sql_fixture(self.state.parent):
+            installer.package(target)
         with tarfile.open(target) as archive:
             for item in archive:
                 self.assertTrue(item.isfile() and not Path(item.name).is_absolute()
@@ -134,7 +137,7 @@ class Anchor(unittest.TestCase):
         subprocess.run([sys.executable, "-IB", "-c",
                         "import sys;sys.path.insert(0,'scripts/k3s');import project_node_guard,"
                         "standard_binding,project_starter,elastic_pg,v3_manager_settings,v3_manager_backup,v3_auth_keys,v3_rotation;"
-                        "assert all((elastic_pg.TEMPLATE/p).exists() for p in elastic_pg.SCRIPTS)"],
+                        "assert len(elastic_pg.supabase_sql.read()) == 8"],
                        cwd=self.state.parent, check=True)
 
     def test_project_service_binding_and_foreign_environment(self):

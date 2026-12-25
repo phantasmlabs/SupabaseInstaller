@@ -72,6 +72,16 @@ func PoolMetadataPassword(databasePassword, manifest string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// SigningProof binds the immutable seed and manifest across all physical replicas.
+// Verification-only RPCs never receive or regenerate this value.
+func SigningProof(q contracts.HASeedRequest) string {
+	w := q.DCS.Workspace
+	label := strings.Join([]string{w.Scope, w.ManifestSHA256, q.ID}, "\x00")
+	mac := hmac.New(sha256.New, []byte(q.JWTSecret))
+	mac.Write([]byte("sbi/ha-seed-jwt/v1\x00" + label))
+	return fmt.Sprintf("%x", mac.Sum(nil))
+}
+
 func binding(q contracts.HASeedRequest, image string) string {
 	w := q.DCS.Workspace
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{"seed-v1", image, q.ID, w.ID, w.SHA256, w.Scope, w.NodeID, w.ManifestSHA256}, "\x00"))))
@@ -162,7 +172,9 @@ func (r Runner) execute(ctx context.Context, q contracts.HASeedRequest, run comm
 			"--mount", "type=bind,src="+tlsDir+",dst=/seed-certs,readonly",
 			"--tmpfs", "/seed-tls:rw,noexec,nosuid,nodev,mode=0700,size=1m")
 		replication := ReplicationPassword(q.Password, w.ManifestSHA256)
-		input = make([]byte, 0, len(q.Password)+len(q.JWTSecret)+2*len(replication)+4)
+		input = make([]byte, 0, len(q.Password)+len(q.JWTSecret)+2*len(replication)+4+65)
+		input = append(input, SigningProof(q)...)
+		input = append(input, '\n')
 		input = append(input, q.Password...)
 		input = append(input, '\n')
 		input = append(input, q.JWTSecret...)

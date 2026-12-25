@@ -132,3 +132,34 @@ func registerBackups(mux *http.ServeMux, options Options) {
 	mux.HandleFunc("POST /internal/v1/backups", run(false))
 	mux.HandleFunc("POST /internal/v1/backups/check", run(true))
 }
+
+// Node requests arrive only after the installed owner is locked and verified.
+func migrateBackupIdentity(options Options) http.HandlerFunc {
+	backend, ok := options.Backend.(interface {
+		MigrateBackupIdentity(context.Context, contracts.BackupIdentityMigration) error
+	})
+	return func(w http.ResponseWriter, r *http.Request) {
+		var input contracts.BackupIdentityMigration
+		if !ok || decodeJSONLimit(w, r, &input, 2048) != nil || !input.Valid() {
+			writeError(w, 400, "INVALID_REQUEST", "Invalid identity migration")
+			return
+		}
+		logical := input.Slug
+		if c := claimFrom(r); c != nil {
+			if c.install || input.ProjectID != c.owner.Project || input.Slug != c.owner.Slug || input.Revision != c.metadata.Revision {
+				denyProject(w)
+				return
+			}
+			input.Slug = c.physical
+		}
+		err := backend.MigrateBackupIdentity(r.Context(), input)
+		switch {
+		case errors.Is(err, dbbackup.ErrBusy), errors.Is(err, dbbackup.ErrSource):
+			writeError(w, 503, "BACKUP_BUSY", "Live database unavailable")
+		case err != nil:
+			writeError(w, 409, "BACKUP_IDENTITY_CONFLICT", "Database identity could not be verified")
+		default:
+			writeJSON(w, 200, map[string]any{"projectId": input.ProjectID, "slug": logical, "revision": input.Revision, "verified": true})
+		}
+	}
+}

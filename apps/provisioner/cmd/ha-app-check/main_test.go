@@ -13,11 +13,20 @@ import (
 
 	"supabase-manager/apps/provisioner/internal/haapp"
 	"supabase-manager/apps/provisioner/internal/hapooler"
+	"supabase-manager/apps/provisioner/internal/officialtemplate"
 	"supabase-manager/apps/provisioner/internal/projectfs"
 	"supabase-manager/internal/contracts"
 )
 
-const templateDir = "../../../../internal/templates/self-hosted-v0.8.0"
+func testSnapshot(t *testing.T) officialtemplate.Snapshot {
+	t.Helper()
+	snapshot, err := officialtemplate.ReadSnapshot("../../../../tests/testdata/runtime", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
 const allocationFile = "testdata/allocation.json"
 const serverFile = "testdata/server.json"
 
@@ -66,7 +75,7 @@ func TestCheckThreeGenerations(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		ex := &inspect{t: t, fail: fail}
 		var out bytes.Buffer
-		err := check(t.Context(), allocationFile, serverFile, templateDir, ex, &out)
+		err := check(t.Context(), allocationFile, serverFile, testSnapshot(t), ex, &out)
 		if fail {
 			if err == nil || strings.Contains(err.Error(), "password-in-output") || out.Len() != 0 || len(ex.dirs) != 1 {
 				t.Fatal("failure was not isolated")
@@ -87,7 +96,7 @@ func TestRejectChangedManifestAndPlacement(t *testing.T) {
 	if !readRecord(allocationFile, &a) || !readRecord(serverFile, &s) {
 		t.Fatal("fixture")
 	}
-	in, err := sampleInput(a, s, templateDir)
+	in, err := sampleInput(a, s, testSnapshot(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +124,7 @@ func TestRejectChangedManifestAndPlacement(t *testing.T) {
 			t.Fatal(err)
 		}
 		ex := &inspect{t: t}
-		if err := check(t.Context(), allocationFile, path, templateDir, ex, io.Discard); err == nil || len(ex.dirs) != 0 {
+		if err := check(t.Context(), allocationFile, path, testSnapshot(t), ex, io.Discard); err == nil || len(ex.dirs) != 0 {
 			t.Fatal("processed invalid manifest")
 		}
 	}

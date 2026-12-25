@@ -214,7 +214,7 @@ def database(call,args,journal,record):
         if layout.get("readers") or layout.get("single"):
             import v3_reads
             v3_reads.bootstrap(data)
-    pod=pg.database_pod(node,owner,path,keys,True)
+    pod=pg.database_pod(node,owner,path,keys,True,data)
     db=pod["containers"][0]
     hba=client_rules(layout)+layout.get("replicationHBA",[])+read_rules(layout)
     db["env"].append(dict(name="V3_HBA",value="\n".join(hba)))

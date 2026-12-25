@@ -14,14 +14,7 @@ import (
 
 func TestSeatSnapshotEncryptedIsolatedRestore(t *testing.T) {
 	_, _, key, _ := repositoryFixture(t)
-	server := strings.Repeat("b", 32)
-	w := contracts.HAWorkspaceRequest{ID: strings.Repeat("a", 32), ServerID: server, Scope: "sbi-ha-" + server, Seat: "B", NodeID: "b", Generation: 9, ManifestSHA256: strings.Repeat("c", 64), Replication: "strict_sync", MaxConnections: 64, Action: "check", Placements: [3]haconfig.Placement{{NodeID: "a", WriterPort: 5432}, {NodeID: "b", WriterPort: 5432}, {NodeID: "c"}}}
-	files, e := w.Files()
-	if e != nil {
-		t.Fatal(e)
-	}
-	w.SHA256 = contracts.HAWorkspaceDigest(files)
-	q := contracts.HAPurgeRequest{Workspace: w, Action: "probe", RunID: strings.Repeat("1", 32), HoldID: strings.Repeat("2", 32), SeedID: strings.Repeat("3", 32), SystemID: "234"}
+	q := seatFixtureRequest(t)
 	root, e := filepath.EvalSymlinks(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
@@ -81,4 +74,16 @@ func TestSeatSnapshotEncryptedIsolatedRestore(t *testing.T) {
 	if _, e := restoreSeat(t.Context(), q, key, archive, got.SHA256, target, check); e == nil {
 		t.Fatal("replaced existing directory")
 	}
+}
+
+func seatFixtureRequest(t *testing.T) contracts.HAPurgeRequest {
+	t.Helper()
+	server := strings.Repeat("b", 32)
+	w := contracts.HAWorkspaceRequest{ID: strings.Repeat("a", 32), ServerID: server, Scope: "sbi-ha-" + server, Seat: "B", NodeID: "b", Generation: 9, ManifestSHA256: strings.Repeat("c", 64), Replication: "strict_sync", MaxConnections: 64, Action: "check", Placements: [3]haconfig.Placement{{NodeID: "a", WriterPort: 5432}, {NodeID: "b", WriterPort: 5432}, {NodeID: "c"}}}
+	files, e := w.Files()
+	if e != nil {
+		t.Fatal(e)
+	}
+	w.SHA256 = contracts.HAWorkspaceDigest(files)
+	return contracts.HAPurgeRequest{Workspace: w, Action: "probe", RunID: strings.Repeat("1", 32), HoldID: strings.Repeat("2", 32), SeedID: strings.Repeat("3", 32), SystemID: "234"}
 }

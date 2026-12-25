@@ -128,7 +128,7 @@ func (r *Repository) readPoint(ctx context.Context, dir string, b contracts.Data
 		}
 		catalog, err = check.validate(b, index)
 		if err == nil && identity != nil {
-			err = identity.prepare(check.private[runtimePrefix+index.Generation+"/.env"])
+			err = identity.prepare(check.private[runtimePrefix+index.Generation+"/.env"], b, check.meta.BackupSystemID)
 			catalog.identity = identity
 		}
 		return err
@@ -159,7 +159,7 @@ func (r *Repository) verifyPointObjects(ctx context.Context, dir string, b contr
 	}
 	catalog.objects = objects
 	err = r.consumeBase(dir, b, func(src io.Reader) error { return verifier.verifyCatalog(ctx, b, src, catalog) })
-	if identity != nil && !identity.matched {
+	if identity != nil && !identity.matched && !errors.Is(err, ErrPointCatalog) {
 		return empty, ErrVerification
 	}
 	if err != nil || len(catalog.remaining) != 0 {

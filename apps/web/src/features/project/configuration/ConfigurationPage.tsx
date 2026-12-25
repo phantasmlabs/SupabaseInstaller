@@ -417,6 +417,7 @@ export function ConfigurationPage() {
             )}
             {section === "functions" && (
               <FunctionsSection
+                cluster={cluster}
                 revision={configuration.data.revision}
                 initial={config.functions as FunctionsConfig}
                 enabled={config.services.functions}

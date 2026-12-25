@@ -22,6 +22,8 @@ TARGET="/srv/drills/$BACKUP_ID"
 ./provisioner restore-point --id "$BACKUP_ID" --target "$TARGET"
 ```
 
+`restore-point` 在发布项目文件和创建持久恢复卷前，核验角色令牌、已有的非对称密钥组及恢复库中的 JWT 身份。新旧项目的登记和缺失证据处理见[核对 JWT 身份](local-recovery-points.md#核对-jwt-身份)。
+
 成功输出 JSON，检查 `state=stopped`、`backup` 清单中的项目、修订、对象数与镜像 ID，以及 `identity` 中的 JWT 核对结果。保存 `recoveryId`、`container` 和 `volume`。目录中 `recovery.json` 由独立密钥认证，绑定原路径和新卷。`project/` 含可读的项目配置、对象和函数版本，按生产密钥保护。不要复制、改名或编辑回执。
 
 ## 持久恢复数据库及 WAL

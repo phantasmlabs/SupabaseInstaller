@@ -78,3 +78,14 @@ it.each(['SERVER_TOKEN', 'PRIVATE_VALUE', 'FEATURE_FLAG'])('makes remove and und
   ])
   expect(initial).toEqual(original)
 })
+
+it('updates worker limits and clears an override without dropping variables', async () => {
+  const user = userEvent.setup()
+  const onSave = vi.fn()
+  render(<FunctionsSection initial={{ ...configured(), workerTimeoutMs: 60000 }} revision={1} enabled onSave={onSave} />)
+  await user.clear(screen.getByLabelText('Worker lifetime (ms)'))
+  await user.type(screen.getByLabelText('Memory per worker (MB)'), '512')
+  await user.click(screen.getByRole('button', { name: 'Save Functions' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce())
+  expect(onSave.mock.calls[0][0].value).toEqual({ ...configured(), memoryLimitMb: 512 })
+})

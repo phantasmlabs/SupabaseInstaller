@@ -154,7 +154,7 @@ func TestOfficialRuntimeSyncPullsImagesAndRecreatesEveryEnabledService(t *testin
 		t.Fatalf("result recreated = %#v, want every enabled service %#v", result.RecreatedServices, result.EnabledServices)
 	}
 	metadata, err := root.Metadata("bee")
-	if err != nil || metadata.TemplateRef != "self-hosted/v0.8.0" || len(metadata.TemplateSHA256) != 64 {
+	if err != nil || metadata.TemplateRef != "self-hosted/v0.0.0" || len(metadata.TemplateSHA256) != 64 {
 		t.Fatalf("applied template metadata = %#v, %v", metadata, err)
 	}
 }
@@ -183,7 +183,7 @@ func TestOfficialRuntimeSyncFallsBackToCurrentVerifiedTemplate(t *testing.T) {
 	want := []struct {
 		ref     string
 		refresh bool
-	}{{"self-hosted/latest", true}, {"self-hosted/v0.8.0", false}}
+	}{{"self-hosted/latest", true}, {"self-hosted/v0.0.0", false}}
 	if !reflect.DeepEqual(source.calls, want) {
 		t.Fatalf("template resolves = %#v, want %#v", source.calls, want)
 	}
@@ -1026,7 +1026,9 @@ func TestReconcileProductionRunnerUsesCandidateThenCurrentAndDbFirst(t *testing.
 	}
 	executor := &captureComposeExecutor{}
 	backend := NewBackend(root, compose.NewRunner(executor), &sequenceInspector{})
-	if _, err := backend.Reconcile(context.Background(), reconcileRequest(baseConfig(), 0, 1)); err != nil {
+	req := reconcileRequest(baseConfig(), 0, 1)
+	req.Secrets.JWTSecret = strings.Repeat("jwt-secret", 4)
+	if _, err := backend.Reconcile(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
 	if len(executor.calls) < 3 {
@@ -1426,10 +1428,16 @@ func (e *captureComposeExecutor) Run(_ context.Context, _ string, args, _ []stri
 				}
 			}
 		case "inspect":
+			if args[3] == "{{json .Labels}}" {
+				return []byte(`{"com.docker.compose.project":"supabase-manager-bee","com.docker.compose.volume":"db-config","io.supabase-manager.project-id":"project-1"}`), nil
+			}
 			return []byte(e.volumeOwner), nil
 		}
 	}
 	if strings.Contains(strings.Join(args, " "), "exec -T db psql") {
+		if strings.Contains(args[len(args)-1], "pg_control_system") {
+			return []byte("123"), nil
+		}
 		return []byte("schema:auth:supabase_admin\nschema:graphql_public:supabase_admin\nfunction:auth.email:supabase_auth_admin\nfunction:auth.role:supabase_auth_admin\nfunction:auth.uid:supabase_auth_admin\n"), nil
 	}
 	return nil, nil
@@ -1437,6 +1445,9 @@ func (e *captureComposeExecutor) Run(_ context.Context, _ string, args, _ []stri
 
 func (e *captureComposeExecutor) RunInput(_ context.Context, _ string, args, _ []string, _ []byte) ([]byte, error) {
 	e.calls = append(e.calls, append([]string(nil), args...))
+	if args[len(args)-1] == "-" {
+		return []byte("SBI_BOUND"), nil
+	}
 	return nil, nil
 }
 
@@ -1625,4 +1636,111 @@ func TestR2RegionCorrectionDoesNotChangeStorageLocation(t *testing.T) {
 			t.Errorf("%s region change must retain migration protection", backend)
 		}
 	}
+}
+
+func TestOfficialUpgradeWithWorkerLimitsAndRollback(t *testing.T) {
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	inspector := &sequenceInspector{}
+	runner := &fakeReconcileRunner{}
+	backend := NewBackend(root, runner, inspector)
+	cfg := baseConfig()
+	apply := func(n int64, sync bool) error {
+		req := reconcileRequest(cfg, n-1, n)
+		req.ForceRecreate = sync
+		_, err := backend.Reconcile(context.Background(), req)
+		return err
+	}
+	if err := apply(1, false); err != nil {
+		t.Fatal(err)
+	}
+	project, _ := root.ProjectPath("bee")
+	const main = "volumes/functions/main/index.ts"
+	const api = "volumes/api/envoy/envoy.yaml"
+	const user = "volumes/functions/hello/index.ts"
+	const db = "volumes/db/_supabase.sql"
+	const added = "volumes/api/added.sh"
+	const removed = "volumes/logs/vector.yml"
+	read := func(name string) string { return string(mustReadRuntime(t, filepath.Join(project, name))) }
+	write := func(name, value string) {
+		path := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original, oldAPI, oldDB, oldVector := read(main), read(api), read(db), read(removed)
+	write(user, "user function")
+	write("volumes/pooler/pooler.exs", "local override")
+	timeout, memory := 120000, 512
+	cfg.Functions.WorkerTimeoutMs = &timeout
+	cfg.Functions.MemoryLimitMb = &memory
+	if err := apply(2, false); err != nil {
+		t.Fatal(err)
+	}
+	configured := read(main)
+	if !strings.Contains(configured, "const workerTimeoutMs = 120000") || !strings.Contains(configured, "const memoryLimitMb = 512") || !strings.Contains(configured, "isValidHybridJWT") {
+		t.Fatal("worker overrides or upstream JWT logic missing")
+	}
+	if read(".manager-template/files/"+main) != original {
+		t.Fatal("worker override contaminated snapshot")
+	}
+	snapshot, err := fixtureTemplateSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Ref = "self-hosted/v9.0.0"
+	snapshot.Files[main] = []byte("// new release\n" + original)
+	snapshot.Files[api] = []byte("new gateway")
+	snapshot.Files[user] = []byte("vendor demo")
+	snapshot.Files[db] = []byte("new bootstrap")
+	snapshot.Files["volumes/pooler/pooler.exs"] = []byte("new pooler")
+	snapshot.Files[added] = []byte("#!/bin/sh")
+	delete(snapshot.Files, removed)
+	backend.templates = fixtureTemplateSource{snapshot}
+	inspector.reports = []health.Report{{Health: contracts.HealthUnhealthy}, {Health: contracts.HealthHealthy}}
+	var failure *contracts.ReconcileFailure
+	if err := apply(3, true); !errors.As(err, &failure) || !failure.RollbackSucceeded {
+		t.Fatalf("rollback: %v", err)
+	}
+	if read(main) != configured || read(api) != oldAPI || read(db) != oldDB || read(user) != "user function" || read(removed) != oldVector || read(".manager-template/files/"+main) != original {
+		t.Fatal("rollback did not restore files")
+	}
+	if _, err := os.Stat(filepath.Join(project, added)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("new file survived rollback")
+	}
+	if err := apply(4, true); err != nil {
+		t.Fatal(err)
+	}
+	if read(main) != "// new release\n"+configured || read(api) != "new gateway" || read(db) != oldDB || read(user) != "user function" || read("volumes/pooler/pooler.exs") != "local override" {
+		t.Fatal("upgrade lost settings or user data")
+	}
+	cached, err := root.OfficialTemplateFiles("bee")
+	if err != nil || !reflect.DeepEqual(cached, snapshot.Files) {
+		t.Fatalf("wrong project snapshot: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, removed)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("obsolete managed file retained")
+	}
+	cfg.Functions = contracts.FunctionsConfig{}
+	if err := apply(5, false); err != nil {
+		t.Fatal(err)
+	}
+	if read(main) != string(snapshot.Files[main]) {
+		t.Fatal("failed to restore official defaults")
+	}
+	write(main, "operator code")
+	cfg.Functions.MemoryLimitMb = &memory
+	if err := apply(6, false); err == nil || read(main) != "operator code" {
+		t.Fatal("custom main overwritten or ignored")
+	}
+}
+
+func (*fakeReconcileRunner) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, string, string) (string, error) {
+	return "123", nil
 }

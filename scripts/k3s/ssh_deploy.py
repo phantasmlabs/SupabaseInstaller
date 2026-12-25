@@ -260,6 +260,7 @@ def package(args):
         require(images == worker_bundle.select(getattr(args,"role","worker"), images), "Unexpected worker images")
     else:
         require(expected<={tag.removeprefix('docker.io/') for tag in images},'Incomplete offline V3 images')
+    aliyun_boot.supabase_sql.read()
     archive=args.state/'payload.tmp'
     with tarfile.open(archive,'w') as tar:
         for path in aliyun_boot.sources():

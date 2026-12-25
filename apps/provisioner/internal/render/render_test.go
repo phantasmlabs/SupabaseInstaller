@@ -192,7 +192,7 @@ services:
 func init() {
 	testTemplateCompose = []byte(testCompose)
 	testTemplateFiles = map[string][]byte{}
-	root := filepath.Join("..", "..", "..", "..", "internal", "templates", "self-hosted-v0.8.0")
+	root := filepath.Join("..", "..", "..", "..", "tests", "testdata", "runtime", "files")
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err

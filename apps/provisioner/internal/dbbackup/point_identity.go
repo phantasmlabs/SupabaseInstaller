@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"supabase-manager/apps/provisioner/internal/dbidentity"
 	"supabase-manager/apps/provisioner/internal/secrets"
 	"supabase-manager/internal/authkeys"
 	"supabase-manager/internal/contracts"
@@ -25,10 +26,11 @@ type IdentityEvidence struct {
 }
 
 type pointIdentity struct {
-	nonce      string
-	expected   [sha256.Size]byte
-	asymmetric bool
-	matched    bool
+	nonce             string
+	expected, binding [sha256.Size]byte
+	requireBinding    bool
+	asymmetric        bool
+	matched           bool
 }
 
 // VerifyPointIdentity can be used without extracting anything. When requested,
@@ -46,47 +48,20 @@ func (r *Repository) VerifyPointIdentity(ctx context.Context, id, target string)
 	return b, evidence, nil
 }
 
-func (p *pointIdentity) prepare(raw []byte) error {
-	var secret, anon, service string
-	var bundle authkeys.Bundle
-	keys := map[string]*string{
-		"JWT_SECRET": &secret, "ANON_KEY": &anon, "SERVICE_ROLE_KEY": &service,
-		"SUPABASE_PUBLISHABLE_KEY": &bundle.SupabasePublishableKey, "SUPABASE_SECRET_KEY": &bundle.SupabaseSecretKey,
-		"ANON_KEY_ASYMMETRIC": &bundle.AnonKeyAsymmetric, "SERVICE_ROLE_KEY_ASYMMETRIC": &bundle.ServiceRoleKeyAsymmetric,
-		"JWT_KEYS": &bundle.JWTKeys, "JWT_JWKS": &bundle.JWTJWKS,
+func (p *pointIdentity) prepare(raw []byte, b contracts.DatabaseBackup, enrolled string) error {
+	keys, err := verifiedRuntimeKeys(raw, false)
+	if err != nil {
+		return err
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		name, value, ok := strings.Cut(line, "=")
-		ptr, selected := keys[strings.TrimSpace(name)]
-		if !selected {
-			continue
-		}
-		if !ok || ptr == nil || len(value) > 64<<10 {
-			return ErrVerification
-		}
-		// Reverse render.escapeDotEnv for the selected keys only. Never
-		// evaluate the archived file as a shell script or expand references.
-		value = strings.TrimSpace(value)
-		if strings.HasPrefix(value, `"`) {
-			text, err := strconv.Unquote(value)
-			if err != nil {
-				return ErrVerification
-			}
-			value = strings.ReplaceAll(text, "$$", "$")
-		}
-		*ptr = value
-		keys[strings.TrimSpace(name)] = nil
-	}
-	if len(secret) < 32 || !validLegacyRole(anon, secret, "anon") || !validLegacyRole(service, secret, "service_role") {
+	secret := keys.JWTSecret
+	p.asymmetric = keys.JWTKeys != ""
+	binding := dbidentity.Binding(secret, b.ProjectID, b.Slug, b.SystemID)
+	if binding == "" || enrolled != "" && enrolled != b.SystemID {
 		return ErrVerification
 	}
-	if bundle != (authkeys.Bundle{}) {
-		if bundle.Validate(secret) != nil {
-			return ErrVerification
-		}
-		p.asymmetric = true
-	}
+	p.requireBinding = enrolled != ""
 	p.nonce = randomSuffix()
+	p.binding = sha256.Sum256([]byte(p.nonce + ":" + binding))
 	p.expected = sha256.Sum256([]byte(p.nonce + ":" + secret))
 	return nil
 }
@@ -102,10 +77,69 @@ func validLegacyRole(token, secret, role string) bool {
 }
 
 func (p *pointIdentity) match(response string) bool {
-	actual, err := hex.DecodeString(response)
-	if err != nil || p.nonce == "" || p.matched || !hmac.Equal(actual, p.expected[:]) {
+	legacy, binding, ok := strings.Cut(response, "|")
+	// Only SQL NULL denotes absence. Every present value must match.
+	if !ok || p.nonce == "" || p.matched || binding == "-" && (p.requireBinding || legacy == "-") {
+		return false
+	}
+	matches := func(value string, want [sha256.Size]byte) bool {
+		if value == "-" {
+			return true
+		}
+		actual, err := hex.DecodeString(value)
+		return err == nil && hmac.Equal(actual, want[:])
+	}
+	if !matches(legacy, p.expected) || !matches(binding, p.binding) {
 		return false
 	}
 	p.matched = true
 	return true
+}
+
+func verifiedRuntimeKeys(raw []byte, live bool) (contracts.ProjectSecrets, error) {
+	var out contracts.ProjectSecrets
+	var bundle authkeys.Bundle
+	keys := map[string]*string{
+		"JWT_SECRET": &out.JWTSecret, "ANON_KEY": &out.AnonKey, "SERVICE_ROLE_KEY": &out.ServiceRoleKey,
+		"SUPABASE_PUBLISHABLE_KEY": &bundle.SupabasePublishableKey, "SUPABASE_SECRET_KEY": &bundle.SupabaseSecretKey,
+		"ANON_KEY_ASYMMETRIC": &bundle.AnonKeyAsymmetric, "SERVICE_ROLE_KEY_ASYMMETRIC": &bundle.ServiceRoleKeyAsymmetric,
+		"JWT_KEYS": &bundle.JWTKeys, "JWT_JWKS": &bundle.JWTJWKS,
+	}
+	if live {
+		keys["POSTGRES_PASSWORD"] = &out.DatabasePassword
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		name, value, ok := strings.Cut(line, "=")
+		ptr, selected := keys[strings.TrimSpace(name)]
+		if !selected {
+			continue
+		}
+		if !ok || ptr == nil || len(value) > 64<<10 {
+			return contracts.ProjectSecrets{}, ErrVerification
+		}
+		// Reverse render.escapeDotEnv for the selected keys only. Never
+		// evaluate the archived file as a shell script or expand references.
+		value = strings.TrimSpace(value)
+		if strings.HasPrefix(value, `"`) {
+			text, err := strconv.Unquote(value)
+			if err != nil {
+				return contracts.ProjectSecrets{}, ErrVerification
+			}
+			value = strings.ReplaceAll(text, "$$", "$")
+		}
+		*ptr = value
+		keys[strings.TrimSpace(name)] = nil
+	}
+	if len(out.JWTSecret) < 32 || !validLegacyRole(out.AnonKey, out.JWTSecret, "anon") || !validLegacyRole(out.ServiceRoleKey, out.JWTSecret, "service_role") {
+		return contracts.ProjectSecrets{}, ErrVerification
+	}
+	if bundle != (authkeys.Bundle{}) {
+		if bundle.Validate(out.JWTSecret) != nil {
+			return contracts.ProjectSecrets{}, ErrVerification
+		}
+		out.SupabasePublishableKey, out.SupabaseSecretKey = bundle.SupabasePublishableKey, bundle.SupabaseSecretKey
+		out.AnonKeyAsymmetric, out.ServiceRoleKeyAsymmetric = bundle.AnonKeyAsymmetric, bundle.ServiceRoleKeyAsymmetric
+		out.JWTKeys, out.JWTJWKS = bundle.JWTKeys, bundle.JWTJWKS
+	}
+	return out, nil
 }

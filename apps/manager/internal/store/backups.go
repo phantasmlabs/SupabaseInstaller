@@ -322,3 +322,22 @@ func (s *Store) backupHistory(ctx context.Context, id string, timing bool) ([]Ba
 	}
 	return items, rows.Err()
 }
+
+func (s *Store) BackupIdentityReady(ctx context.Context, p contracts.Project) (bool, error) {
+	if p.Deployment.Mode != contracts.DeploymentModeStandalone || p.Deployment.Generation != 1 {
+		return false, contracts.ErrDeploymentUnavailable
+	}
+	if _, deleting := s.deleting.Load(p.ID); deleting {
+		return false, nil
+	}
+	var ready bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p
+ WHERE p.id=? AND p.slug=? AND p.config_revision=? AND p.last_good_revision=p.config_revision
+ AND p.status IN ('RUNNING','DEGRADED') AND json_extract(p.services_json,'$.database')=1
+ AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.project_id=p.id AND o.status IN ('RUNNING','QUEUED')))`, p.ID, p.Slug, p.ConfigurationRevision).Scan(&ready)
+	if err != nil || !ready {
+		return false, err
+	}
+	current, err := s.ResolveTarget(ctx, p.ID, "")
+	return current.Slug == p.Slug && current.Deployment == p.Deployment && authorizedBackupTarget(ctx, current), err
+}

@@ -209,7 +209,7 @@ func createCustomSMTPFunctionsProject(t *testing.T, client *http.Client, baseURL
 	t.Helper()
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	cfg := contracts.ProjectConfiguration{
-		General:   contracts.GeneralConfig{SupabaseVersion: "self-hosted/v0.8.0"},
+		General:   contracts.GeneralConfig{SupabaseVersion: "self-hosted/latest"},
 		Services:  contracts.Services{Database: true, Gateway: true, Auth: true, REST: true, Studio: true, PostgresMeta: true, Realtime: true, Storage: true, Functions: true, Supavisor: true},
 		Auth:      contracts.AuthConfig{Enabled: true, JWTExpiry: 3600, Email: contracts.EmailAuthConfig{Enabled: true, AllowSignup: true}, SMTP: contracts.SMTPConfig{Port: 587}, Mailer: acceptanceMailerConfig(), RateLimits: contracts.RateLimitConfig{EmailSent: 30, SMSSent: 30, TokenRefresh: 150, TokenVerification: 30, AnonymousUsers: 30, SignupsAndSignins: 30}, MFA: contracts.MFAConfig{TOTPEnrollEnabled: true, TOTPVerifyEnabled: true, MaxEnrolledFactors: 10, PhoneOTPLength: 6}},
 		Storage:   contracts.StorageConfig{Backend: contracts.StorageBackendLocal},

@@ -238,8 +238,26 @@ def upload(call,pod,path,dest):
             else:
                 raise ValueError("short or damaged restore chunk")
             copy='cat "$1"' if zipped else 'gzip -dc "$1"'
-            call("exec","pod/"+pod,"--","sh","-ec",
-                 "umask 077; "+copy+(' > "$2"' if not offset else ' >> "$2"')+'; rm -f "$1"',
-                 "publish",chunk,dest,timeout=300)
+            # An exec disconnect can occur before or after the write. Under
+            # the destination lock, accept only a whole block or the exact
+            # original boundary. A partial write stops recovery. The full
+            # SHA-256 check below remains mandatory.
+            publish = """umask 077
+exec 9>>"$2"
+flock -n 9
+size=$(wc -c < "$2")
+if test "$size" -eq "$3"; then
+    """+copy+""" >&9
+fi
+test "$(wc -c < "$2")" -eq "$4"
+rm -f "$1" """
+            for attempt in range(3):
+                try:
+                    call("exec","pod/"+pod,"--","sh","-ec",publish,
+                         "publish",chunk,dest,str(offset*CHUNK),str(offset*CHUNK+len(block)),timeout=300)
+                    break
+                except (RuntimeError,TimeoutError):
+                    if attempt==2:
+                        raise
     result=call("exec","pod/"+pod,"--","sha256sum",dest,timeout=300)
     require(result.decode().split()[0]==h.hexdigest(),"restore upload checksum mismatch")

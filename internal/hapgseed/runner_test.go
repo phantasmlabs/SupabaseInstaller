@@ -146,7 +146,7 @@ func TestOfflineSeedLifecycle(t *testing.T) {
 						if !slices.Contains(args, "type=bind,src="+tlsDir+",dst=/seed-certs,readonly") || strings.Count(joined, "type=bind") != 1 || !slices.Contains(args, "/seed-tls:rw,noexec,nosuid,nodev,mode=0700,size=1m") {
 							t.Fatal("TLS material must be mounted separately, read-only, and copied only into memory")
 						}
-						if string(b) != q.Password+"\n"+q.JWTSecret+"\n"+ReplicationPassword(q.Password, q.DCS.Workspace.ManifestSHA256)+"\n"+PoolMetadataPassword(q.Password, q.DCS.Workspace.ManifestSHA256)+"\n" {
+						if string(b) != SigningProof(q)+"\n"+q.Password+"\n"+q.JWTSecret+"\n"+ReplicationPassword(q.Password, q.DCS.Workspace.ManifestSHA256)+"\n"+PoolMetadataPassword(q.Password, q.DCS.Workspace.ManifestSHA256)+"\n" {
 							t.Fatal("wrong bootstrap inputs")
 						}
 						input = b
@@ -209,5 +209,29 @@ func TestSeedRejectsDowngradedTransport(t *testing.T) {
 	q.Action = "check"
 	if !q.ValidAt(time.Now()) {
 		t.Fatal("blocked read-only legacy verification")
+	}
+}
+
+func TestSigningProofFollowsClusterNotSeat(t *testing.T) {
+	q := sample(t)
+	original := SigningProof(q)
+	other := q
+	other.DCS.Workspace.Seat = "B"
+	other.DCS.Workspace.NodeID = "b"
+	other.DCS.Workspace.SHA256 = strings.Repeat("a", 64)
+	if SigningProof(other) != original {
+		t.Fatal("physical replica lost cluster identity")
+	}
+	for _, change := range []func(*contracts.HASeedRequest){
+		func(r *contracts.HASeedRequest) { r.JWTSecret = sample(t).JWTSecret },
+		func(r *contracts.HASeedRequest) { r.ID = sample(t).ID },
+		func(r *contracts.HASeedRequest) { r.DCS.Workspace.Scope = sample(t).DCS.Workspace.Scope },
+		func(r *contracts.HASeedRequest) { r.DCS.Workspace.ManifestSHA256 = strings.Repeat("d", 64) },
+	} {
+		other = q
+		change(&other)
+		if SigningProof(other) == original {
+			t.Fatal("foreign proof accepted")
+		}
 	}
 }

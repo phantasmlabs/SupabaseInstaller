@@ -284,6 +284,9 @@ func (w *pointLines) accept(p []byte) bool {
 }
 
 func (w *pointLines) verified(err error) error {
+	if w.bad && w.done && w.catalog.identity != nil {
+		return ErrVerification
+	}
 	if w.bad || err == nil && (!w.done || len(w.line) > 0) {
 		return ErrPointCatalog
 	}

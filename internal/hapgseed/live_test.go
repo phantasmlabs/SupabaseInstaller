@@ -56,6 +56,11 @@ func TestLive(t *testing.T) {
 	if replay, err := r.Apply(t.Context(), q); err != nil || replay != id {
 		t.Fatal("replay failed")
 	}
+	wrong := q
+	wrong.JWTSecret = sample(t).JWTSecret
+	if _, err := r.Apply(t.Context(), wrong); err == nil {
+		t.Fatal("accepted a different signing identity on retry")
+	}
 	probe.Action = "check"
 	if result, err := r.Apply(t.Context(), probe); err != nil || result != id {
 		t.Fatal("offline check failed")

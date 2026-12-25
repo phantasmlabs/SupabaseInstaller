@@ -202,3 +202,32 @@ func newOfficialGitServer(t *testing.T, files map[string][]byte, latestRefs []st
 	}))
 	return server, calls
 }
+
+func TestSelectedSnapshotRequiresTrustedDigest(t *testing.T) {
+	root := t.TempDir()
+	source, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"docker-compose.yml": []byte("services: {}"), ".env.example": []byte("A=B"), "volumes/db/_supabase.sql": []byte("SELECT 1;")}
+	snapshot := Snapshot{Ref: "self-hosted/v1.2.3", Files: files, SHA256: filesDigest(files)}
+	if err := source.store(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	dir := source.path(snapshot.Ref)
+	t.Setenv("SBI_TEMPLATE_SNAPSHOT", dir)
+	t.Setenv("SBI_TEMPLATE_SHA256", strings.Repeat("0", 64))
+	if _, err := SelectedSnapshot(); err == nil {
+		t.Fatal("wrong external digest accepted")
+	}
+	t.Setenv("SBI_TEMPLATE_SHA256", snapshot.SHA256)
+	if _, err := SelectedSnapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "files", ".env.example"), []byte("A=C"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SelectedSnapshot(); err == nil {
+		t.Fatal("modified cache accepted")
+	}
+}

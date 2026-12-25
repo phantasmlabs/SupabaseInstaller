@@ -2,10 +2,8 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,8 +38,7 @@ var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // choosing the same public slug cannot accidentally reuse each other's
 // containers, networks or volumes. Certificate rotation keeps this name.
 func physicalSlug(node, id, slug string) string {
-	sum := sha256.Sum256([]byte("supabase-manager/v1\x00" + node + "\x00" + id + "\x00" + slug))
-	return fmt.Sprintf("remote-%x", sum[:16])
+	return contracts.RemoteProjectSlug(node, id, slug)
 }
 
 // NewNodeRuntime is mounted only behind nodeapi's pinned mTLS listener.
@@ -49,6 +46,7 @@ func physicalSlug(node, id, slug string) string {
 func NewNodeRuntime(options Options, node string, managedTLS bool) http.Handler {
 	_, routes := projectRoutes(options)
 	registerBackups(routes, options)
+	routes.HandleFunc("POST "+nodeapi.MigrateIdentityPath, migrateBackupIdentity(options))
 	root := options.ProjectFS
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || !nodeidentity.ValidName(node) || node == "local" || r.Header.Get(nodeapi.IDHeader) != node || r.Header.Get(nodeapi.TopologyHeader) != "1" || r.URL.RawPath != "" {
@@ -80,6 +78,10 @@ func NewNodeRuntime(options Options, node string, managedTLS bool) http.Handler 
 		}
 		c, unlock, err := lockClaim(root, node, id, slug)
 		if err != nil {
+			if errors.Is(err, syscall.EWOULDBLOCK) && r.Method == http.MethodPost && r.URL.Path == nodeapi.MigrateIdentityPath {
+				writeError(w, 503, "BACKUP_BUSY", "Project lock is held")
+				return
+			}
 			denyProject(w)
 			return
 		}

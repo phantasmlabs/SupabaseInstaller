@@ -207,6 +207,8 @@ type FunctionVariable struct {
 }
 
 type FunctionsConfig struct {
+	WorkerTimeoutMs        *int               `json:"workerTimeoutMs,omitempty"`
+	MemoryLimitMb          *int               `json:"memoryLimitMb,omitempty"`
 	DefaultJWTVerification bool               `json:"defaultJwtVerification"`
 	Variables              []FunctionVariable `json:"variables,omitempty"`
 }
@@ -259,4 +261,15 @@ var OAuthProviderNames = []string{
 	"github", "gitlab", "google", "kakao", "keycloak", "linkedin_oidc",
 	"notion", "slack_oidc", "snapchat", "spotify", "twitch", "twitter",
 	"workos", "zoom",
+}
+
+// Nil uses the official main worker's defaults, including on legacy projects.
+func (f FunctionsConfig) WorkerLimitsError() (string, string) {
+	if v := f.WorkerTimeoutMs; v != nil && (*v < 1000 || *v > 3600000) {
+		return "functions.workerTimeoutMs", "Worker lifetime must be between 1000 and 3600000 ms"
+	}
+	if v := f.MemoryLimitMb; v != nil && (*v < 16 || *v > 4096) {
+		return "functions.memoryLimitMb", "Worker memory must be between 16 and 4096 MB"
+	}
+	return "", ""
 }

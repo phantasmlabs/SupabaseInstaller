@@ -38,7 +38,7 @@ bootstrap 使用离线包摘要，先检查输入和镜像再调用已有 Manage
 
 ## 初始化私有 Supabase 服务
 
-新主机可以将 `--db-files /secure/db` 换成 `--init-supabase --project-origin https://api.example.com`。使用实际 HTTPS 源地址，不带路径。该选项与轻量库、外部数据库互斥。安装前在上面的镜像保存命令中追加以下四个镜像，重新打包并更新摘要。保留仓库里的 `internal/templates/self-hosted-v0.8.0/volumes/db` 初始化脚本。
+新主机可以将 `--db-files /secure/db` 换成 `--init-supabase --project-origin https://api.example.com`。使用实际 HTTPS 源地址，不带路径。该选项与轻量库、外部数据库互斥。安装前在上面的镜像保存命令中追加以下四个镜像，重新打包并更新摘要。按[官方模板与离线构建](official-template.md)准备并携带初始化 SQL 和清单。
 
 ```text
 public.ecr.aws/supabase/postgres:17.6.1.156

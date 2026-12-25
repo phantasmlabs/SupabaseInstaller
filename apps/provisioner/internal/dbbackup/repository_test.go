@@ -18,6 +18,7 @@ import (
 )
 
 type testEngine struct {
+	jwt                             string
 	data                            []byte
 	captures, verifications, drills int
 	captureError, verifyError       error

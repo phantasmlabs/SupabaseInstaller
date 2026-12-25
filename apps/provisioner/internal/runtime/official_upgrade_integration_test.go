@@ -1,0 +1,61 @@
+//go:build integration
+
+package runtime
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"supabase-manager/apps/provisioner/internal/officialtemplate"
+	"supabase-manager/apps/provisioner/internal/projectfs"
+)
+
+// Exercise the actual downloaded files and publication path without starting
+// containers. The first generation is deliberately the offline legacy fixture.
+func TestSelectedReleaseUpgrade(t *testing.T) {
+	if os.Getenv("SBI_TEMPLATE_SNAPSHOT") == "" {
+		t.Skip("select a verified release")
+	}
+	snapshot, err := officialtemplate.SelectedSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := projectfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	backend := NewBackend(root, &fakeReconcileRunner{}, &sequenceInspector{})
+	cfg := baseConfig()
+	if _, err := backend.Reconcile(t.Context(), reconcileRequest(cfg, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := root.ProjectPath("bee")
+	user := filepath.Join(dir, "volumes/functions/hello/index.ts")
+	if err := os.MkdirAll(filepath.Dir(user), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(user, []byte("user code"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend.UseIntegrationTemplate(snapshot)
+	timeout, memory := 123000, 321
+	cfg.Functions.WorkerTimeoutMs = &timeout
+	cfg.Functions.MemoryLimitMb = &memory
+	req := reconcileRequest(cfg, 1, 2)
+	req.ForceRecreate = true
+	if _, err := backend.Reconcile(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"volumes/realtime/docker-entrypoint.sh", "volumes/db/roles.sql", "volumes/db/privileges.sql", "volumes/functions/main/events/index.ts", "volumes/functions/deno.jsonc"} {
+		if data, ok := snapshot.Files[name]; ok && string(mustReadRuntime(t, filepath.Join(dir, name))) != string(data) {
+			t.Errorf("missing managed update %s", name)
+		}
+	}
+	worker := string(mustReadRuntime(t, filepath.Join(dir, "volumes/functions/main/index.ts")))
+	if !strings.Contains(worker, "123000") || !strings.Contains(worker, "321") || string(mustReadRuntime(t, user)) != "user code" {
+		t.Fatal("worker limits or user function lost")
+	}
+}

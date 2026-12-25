@@ -26,7 +26,7 @@ func TestStageSeatReplicas(t *testing.T) {
 	if !readRecord(allocationFile, &a) || !readRecord(serverFile, &s) {
 		t.Fatal("bad fixture")
 	}
-	in, err := sampleInput(a, s, templateDir)
+	in, err := sampleInput(a, s, testSnapshot(t))
 	if err != nil {
 		t.Fatal(err)
 	}

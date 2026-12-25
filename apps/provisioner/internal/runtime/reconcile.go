@@ -199,6 +199,8 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		candidateRef, restore, commit, err := backend.projectFS.StageRuntimeFilesWithRef(request.Slug, projectfs.RuntimeFiles{
 			Compose: []byte(rendered.Compose), Env: []byte(rendered.Env), FunctionsEnv: []byte(rendered.FunctionsEnv), MailerTemplates: rendered.MailerTemplates,
 			TemplateRef: snapshot.Ref, TemplateSHA256: snapshot.SHA256, TemplateFiles: snapshot.Files,
+			PreviousFunctions: previousConfig.Functions, Functions: request.Configuration.Functions,
+			OnlyWorker: !initial && !request.ForceRecreate,
 		})
 		if err != nil {
 			return fail(reconcileFailure(err, false))
@@ -271,6 +273,7 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 			}
 			var recoveryErr error
 			if request.ForceRecreate && len(previousServices) > 0 {
+				rollbackServices = previousServices
 				if err := action(func(actionCtx context.Context) error {
 					return backend.runner.RecreateRuntime(actionCtx, previousProject)
 				}); err != nil {
@@ -402,6 +405,13 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "wait_healthy", "services", newServices)
 		if err := backend.waitHealthy(ctx, request.Slug, newServices); err != nil {
 			return fail(rollback(err))
+		}
+		if request.Configuration.Services.Database {
+			system, err := backend.runner.EnsureBackupIdentity(ctx, currentProject, request.ProjectID, request.Secrets.JWTSecret, metadata.BackupSystemID)
+			if err != nil {
+				return fail(rollback(err))
+			}
+			metadata.BackupSystemID = system
 		}
 		if currentProxyRoute, managed := routeForProxy(request.Slug, request.Configuration, request.Secrets); managed {
 			if err := backend.proxy.Apply(ctx, currentProxyRoute); err != nil {

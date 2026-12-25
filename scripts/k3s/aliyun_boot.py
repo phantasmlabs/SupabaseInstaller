@@ -14,6 +14,7 @@ import tempfile
 import aliyun_delivery
 import aliyun_host
 import bundle
+import supabase_sql
 import ecs
 import ess
 import ess_identity
@@ -29,11 +30,10 @@ OAEP = "-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256"
 
 
 def sources():
-    import elastic_pg
     # Never include operator files, local tests, unrelated scripts or private keys in OSS.
     modules = """
         aliyun_host aliyun_runtime aliyun_preflight autoscale bundle capacity checkpoint compute compute_control compute_nodes
-        core_failover core_fence core_pg db_promote ecs elastic elastic_host elastic_pg
+        core_failover core_fence core_pg db_promote ecs elastic elastic_host elastic_pg supabase_sql
         elastic_services ess ess_budget project_ess_cloud ess_cycle ess_peak v3_ess_cycle ess_firewall ess_identity ess_identity_worker ess_stage keda
         metrics project_worker release scaling scaling_group topology v3 v3_apps v3_dual mixed_capacity v3_archive v3_audit
         v3_backup v3_evolve v3_expand v3_metrics v3_move v3_pool v3_profile v3_reads
@@ -43,10 +43,11 @@ def sources():
              "sbi-v3-backup@.service", "sbi-starter-peer@.service", "aliyun-instance-identity.pem")
     return [HERE.parent / "install-supabase-node.sh", *(HERE / (m + ".py") for m in modules),
             *(HERE / name for name in other),
-            *(elastic_pg.TEMPLATE / name for name in elastic_pg.SCRIPTS)]
+            *supabase_sql.sources()]
 
 
 def release_digest():
+    supabase_sql.read()
     paths = sources() + [HERE / name for name in ("aliyun_auto.py", "aliyun_boot.py",
                          "aliyun_ess_stack.py", "aliyun_stack.py", "aliyun_inventory.py", "aliyun_delivery.py")]
     return hashlib.sha256("".join(bundle.transfer(path) for path in paths).encode()).hexdigest()
@@ -84,6 +85,7 @@ def verify_payload(directory, digest):
 
 
 def package(root, directory, digest, *, controller=False):
+    supabase_sql.read()
     verify_payload(directory, digest)
     archive = root / "payload.tar"
     marker = root / "payload.sha256"

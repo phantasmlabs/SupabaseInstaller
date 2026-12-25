@@ -1,8 +1,11 @@
 """Private V3 backup sets. Archive to a separate management volume, recover only in isolation."""
 import argparse
+import base64
 from contextlib import contextmanager
 import datetime as dt
 import fcntl
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -14,6 +17,7 @@ import time
 
 import checkpoint
 import core_pg
+import elastic_pg
 import release
 import v3_backup
 import v3_evolve
@@ -95,6 +99,9 @@ def directory(root,ref):
 def catalog(root,r,ref):
     item=checkpoint.snapshot(directory(root,ref)/"catalog")
     require(item and item["identity"]==bind(r) and item["ref"]==ref,"backup identity changed")
+    version=item["meta"].get("jwtBinding")
+    require("jwtBinding" not in item["meta"] or (type(version) is int and version==1),
+            "unknown database binding version")
     return item
 
 
@@ -103,13 +110,99 @@ def save(path,item):
         journal.write(item)
 
 
+def identity_sql(r,secret,system,*,enroll=False,restoring=False,legacy=False):
+    """Only the pinned project Secret may authorize a live writer enrollment."""
+    require(re.fullmatch(r"[1-9][0-9]{0,19}",system) and secret["immutable"] is True
+            and secret["metadata"]["uid"]==r["keysUID"]
+            and secret["metadata"]["annotations"][elastic_pg.OWNER]==r["operation"]
+            and not secret["metadata"].get("deletionTimestamp"),"database identity changed")
+    key=base64.b64decode(secret["data"]["PGRST_JWT_SECRET"],validate=True)
+    sodium=base64.b64decode(secret["data"]["sodium"],validate=True)
+    require(len(key)>=32 and len(sodium)>=32,"missing database credentials")
+    scope=json.dumps([bind(r),system,hashlib.sha256(sodium).hexdigest()],sort_keys=True).encode()
+    expected=hmac.digest(key,b"sbi/v3-backup/v1\0"+scope,"sha256").hex()
+    nonce=secrets.token_hex(16)
+    digest=hashlib.sha256(nonce.encode()+b":"+key).hexdigest()
+    # SQL is sent on stdin. Do not include raw JWT or sodium keys.
+    missing="true" if enroll else ("old IS NOT NULL" if legacy else "false")
+    guard=f"""
+SET search_path=pg_catalog;
+SELECT system_identifier::text='{system}'
+ AND encode(sha256(pg_read_binary_file('/etc/postgresql-custom/pgsodium_root.key')),'hex')='{hashlib.sha256(sodium).hexdigest()}'
+ AND (old IS NULL OR encode(sha256(convert_to('{nonce}:'||old,'UTF8')),'hex')='{digest}')
+ AND (CASE WHEN marker IS NULL THEN {missing} ELSE marker='{expected}' END)
+ AND marker IS NOT DISTINCT FROM
+   (SELECT substr(v,length('sbi.v3_jwt_v1=')+1) FROM pg_db_role_setting s,unnest(s.setconfig) v
+    WHERE setdatabase=(SELECT oid FROM pg_database WHERE datname='postgres')
+      AND setrole=0 AND starts_with(v,'sbi.v3_jwt_v1='))
+ AND NOT EXISTS (SELECT FROM pg_db_role_setting s,unnest(s.setconfig) v
+    WHERE setdatabase=(SELECT oid FROM pg_database WHERE datname='postgres')
+      AND setrole=0 AND starts_with(v,'app.settings.jwt_secret=')
+      AND substr(v,length('app.settings.jwt_secret=')+1) IS DISTINCT FROM old) AS accepted
+ FROM pg_control_system(), (SELECT current_setting('app.settings.jwt_secret',true) AS old,
+    current_setting('sbi.v3_jwt_v1',true) AS marker) evidence"""
+    if restoring:
+        require(not enroll,"cannot register a recovery copy")
+        return guard+" WHERE pg_is_in_recovery() AND pg_is_wal_replay_paused() AND current_setting('transaction_read_only')='on';"
+    if not enroll:
+        return guard+" WHERE NOT pg_is_in_recovery();"
+    # Lock only the transaction performing the first registration. A concurrent
+    # setting change invalidates the catalog comparison, never an overwrite.
+    return f"""BEGIN;
+SET LOCAL lock_timeout='5s';
+SET LOCAL search_path=pg_catalog;
+LOCK TABLE pg_db_role_setting IN SHARE ROW EXCLUSIVE MODE;
+{guard} WHERE NOT pg_is_in_recovery()
+\\gset
+\\if :accepted
+SELECT 'ALTER DATABASE postgres SET sbi.v3_jwt_v1 TO ''{expected}'''
+ WHERE current_setting('sbi.v3_jwt_v1',true) IS NULL
+\\gexec
+\\else
+SELECT 1/0;
+\\endif
+COMMIT;
+SELECT 'verified';"""
+
+
+def verify_writer(call,r,root,system,*,initialize=False):
+    name=r["database"]["failover"]["primary"]
+    proof=dict(identity=bind(r),system=system,version=1)
+    with checkpoint.locked(root/"database-identity") as journal:
+        previous=journal.read()
+        require(previous==proof or (initialize and previous is None),"database identity receipt conflict")
+        if previous is None:
+            for path in root.glob("set-*"):
+                if (path/"catalog"/"checkpoint.json").exists():
+                    require("jwtBinding" not in catalog(root,r,path.name)["meta"],
+                            "database identity receipt missing")
+        secret=v3_evolve._get(call,r,"secret/"+r["name"]+"-pg-keys")
+        api=v3_evolve._get(call,r,"secret/"+r["name"]+"-api")
+        require(api["immutable"] is True and hmac.compare_digest(
+            api["data"]["PGRST_JWT_SECRET"],secret["data"]["PGRST_JWT_SECRET"]),
+            "database and API signing credentials disagree")
+        def query(enroll):
+            try:
+                statement=identity_sql(r,secret,system,enroll=enroll)
+                return core_pg.sql(call,name,"supabase_admin",statement)
+            except RuntimeError:
+                raise ValueError("database identity verification failed") from None
+        if previous is None:
+            require(query(True)=="verified","database identity registration failed")
+        require(query(False)=="t","database signing identity conflict")
+        if previous is None:
+            journal.write(proof)
+
+
 def create(call,r,root):
     import v3_archive
     r=source(call,r)
     ref="set-"+secrets.token_hex(8)
     path=root/ref
+    meta=v3_backup.backup(call,r,ref,before_capture=lambda system:
+                          verify_writer(call,r,root,system,initialize=True))
     path.mkdir(mode=0o700)
-    meta=v3_backup.backup(call,r,ref)
+    meta["jwtBinding"]=1
     name=r["database"]["failover"]["primary"]
     start=core_pg.sql(call,name,"supabase_admin",CLOCK)
     utc(start)
@@ -128,6 +221,8 @@ def seal(call,r,root,ref):
     name=state["primary"]
     require(state["generation"]==meta["generation"] and name==item["writer"]
             and r["database"]["replication"]["identity"]["system"]==meta["system"],"take a new base after promotion")
+    require(meta.get("jwtBinding")==1,"create a new verified base before extending this archive")
+    verify_writer(call,r,root,meta["system"])
     # A later committed XID allows recovery_target_time to stop before it,
     # including on quiet clusters. Never advertise wall time after the switch.
     sql=lambda q:core_pg.sql(call,name,"supabase_admin",q)
@@ -159,7 +254,7 @@ def cycle(call,r,root,age):
     for path in root.glob("set-*"):
         if (path/"catalog"/"checkpoint.json").exists():
             item=catalog(root,r,path.name)
-            if item["writer"]==name:
+            if item["writer"]==name and item["meta"].get("jwtBinding")==1:
                 candidates.append(item)
     if candidates:
         latest=max(candidates,key=lambda i:i["start"])

@@ -1532,10 +1532,7 @@ func (o *Orchestrator) rotationRequestForRecovery(ctx context.Context, currentPr
 // generated internal credentials are included for optional services so a
 // manager restart can reconcile an existing project without regenerating them.
 func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contracts.ProjectConfiguration) (contracts.ProjectSecrets, map[string]string, error) {
-	if o.cipher == nil {
-		return contracts.ProjectSecrets{}, nil, errors.New("secret cipher is unavailable")
-	}
-	baseKinds := []string{"database-password", "jwt-secret", "anon-key", "service-role-key", "dashboard-password", "secret-key-base", "vault-encryption-key", "publishable-api-key", "secret-api-key", "anon-key-asymmetric", "service-role-key-asymmetric", "jwt-keys", "jwt-jwks"}
+	baseKinds := append(identitySecretKinds(), "dashboard-password", "secret-key-base", "vault-encryption-key")
 	if cfg.General.StudioPasswordSet {
 		baseKinds = append(baseKinds, "studio.password")
 	}
@@ -1569,6 +1566,17 @@ func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contra
 		if cfg.Services.Functions && variable.ValueSet {
 			baseKinds = append(baseKinds, "functions."+variable.Name)
 		}
+	}
+	return o.hydrateKinds(ctx, projectID, baseKinds)
+}
+
+func identitySecretKinds() []string {
+	return []string{"database-password", "jwt-secret", "anon-key", "service-role-key", "publishable-api-key", "secret-api-key", "anon-key-asymmetric", "service-role-key-asymmetric", "jwt-keys", "jwt-jwks"}
+}
+
+func (o *Orchestrator) hydrateKinds(ctx context.Context, projectID string, baseKinds []string) (contracts.ProjectSecrets, map[string]string, error) {
+	if o.cipher == nil {
+		return contracts.ProjectSecrets{}, nil, errors.New("secret cipher is unavailable")
 	}
 	var out contracts.ProjectSecrets
 	runtime := make(map[string]string)

@@ -107,6 +107,7 @@ func projectRoutes(options Options) (*server, *http.ServeMux) {
 func New(options Options) http.Handler {
 	service, private := projectRoutes(options)
 	registerBackups(private, options)
+	private.HandleFunc("POST /internal/v1/backups/migrate-identity", migrateBackupIdentity(options))
 	private.HandleFunc("GET /internal/v1/host/resources", service.hostResources)
 	private.HandleFunc("GET /internal/v1/host/ports/{port}", service.hostPortAvailable)
 	root := http.NewServeMux()

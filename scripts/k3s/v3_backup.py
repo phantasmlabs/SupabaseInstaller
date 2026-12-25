@@ -63,7 +63,7 @@ def lsn(value):
     return int(high,16)<<32 | int(low,16)
 
 
-def backup(call,record,ref):
+def backup(call,record,ref,*,before_capture=None):
     import core_pg
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",ref),"invalid migration identifier")
     state=record["database"]["failover"]
@@ -86,6 +86,8 @@ def backup(call,record,ref):
         return int(row[1],16),lsn(row[2])
 
     timeline,_=inspect()
+    if before_capture:
+        before_capture(system)
     dest=f"g{generation}-{ref}"
     output=call("exec","deployment/"+writer,"-c","postgres","--","sh","-ec",SNAPSHOT,
                 "backup",record["operation"],dest,system,timeout=3600)

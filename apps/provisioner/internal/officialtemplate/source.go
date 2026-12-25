@@ -399,15 +399,33 @@ func (s *Source) store(snapshot Snapshot) error {
 func (s *Source) load(ref string) (Snapshot, error) {
 	s.cacheMu.RLock()
 	defer s.cacheMu.RUnlock()
-	manifest, err := os.ReadFile(filepath.Join(s.path(ref), "manifest.json"))
+	return ReadSnapshot(s.path(ref), ref)
+}
+
+// ReadSnapshot verifies a local release without resolving a tag or using the network.
+// expectedRef may be empty when the caller selects an explicit snapshot directory.
+func ReadSnapshot(dir, expectedRef string) (Snapshot, error) {
+	if dir == "" {
+		return Snapshot{}, errors.New("missing Supabase snapshot directory")
+	}
+	for _, p := range []string{dir, filepath.Join(dir, "manifest.json"), filepath.Join(dir, "files")} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (p == filepath.Join(dir, "manifest.json") && (!info.Mode().IsRegular() || info.Size() > 1<<20)) {
+			return Snapshot{}, errors.New("unsafe Supabase snapshot")
+		}
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return Snapshot{}, err
 	}
 	var snapshot Snapshot
-	if err := json.Unmarshal(manifest, &snapshot); err != nil || snapshot.Ref != ref || len(snapshot.SHA256) != 64 {
+	if err := json.Unmarshal(manifest, &snapshot); err != nil || !tagPattern.MatchString(snapshot.Ref) || (expectedRef != "" && snapshot.Ref != expectedRef) || len(snapshot.SHA256) != 64 {
 		return Snapshot{}, errors.New("official template cache manifest is invalid")
 	}
-	root := filepath.Join(s.path(ref), "files")
+	root := filepath.Join(dir, "files")
 	files := map[string][]byte{}
 	var total int64
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -462,4 +480,16 @@ func (s Snapshot) SortedNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// SelectedSnapshot requires a separately supplied digest for operator-selected files.
+func SelectedSnapshot() (Snapshot, error) {
+	snapshot, err := ReadSnapshot(os.Getenv("SBI_TEMPLATE_SNAPSHOT"), "")
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if snapshot.SHA256 != os.Getenv("SBI_TEMPLATE_SHA256") {
+		return Snapshot{}, errors.New("SBI_TEMPLATE_SHA256 does not match the selected snapshot")
+	}
+	return snapshot, nil
 }

@@ -25,3 +25,6 @@ pnpm-lock.yaml
 /output/playwright/**/*.png
 /.playwright-cli/console-*.log
 /.playwright-cli/page-*.yml
+
+# Verified release inputs generated on the builder
+/scripts/k3s/supabase-init/

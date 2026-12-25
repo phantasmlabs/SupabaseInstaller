@@ -147,7 +147,7 @@ def package(source, output, vip=None):
     with tempfile.TemporaryDirectory(dir=output) as tmp:
         work = Path(tmp)
         files = offline(source, work, vip)
-        files.update({path.relative_to(ROOT).as_posix():path for path in installer.sources()})
+        files.update(installer.release_files())
         files['install.sh'] = HERE/'install.sh'
         files['bin/manager'] = build_manager(work)
         files['README.md'] = HERE/'README.md'

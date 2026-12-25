@@ -26,8 +26,8 @@ function VariableValueInput({ label, configured, disabled, error, onChange }: {
   </div>{error && <FieldError className="mt-1">{error}</FieldError>}</div>
 }
 
-export function FunctionsSection({ initial, revision, enabled, onSave }: {
-  initial: FunctionsConfig; revision: number; enabled: boolean; onSave: SectionSave<FunctionsConfig>
+export function FunctionsSection({ cluster, initial, revision, enabled, onSave }: {
+  cluster?: boolean; initial: FunctionsConfig; revision: number; enabled: boolean; onSave: SectionSave<FunctionsConfig>
 }) {
   const form = useForm<FunctionsConfig>({ resolver: zodResolver(functionsSchema) as Resolver<FunctionsConfig>, defaultValues: initial })
   useResetOnServerRevision(form, initial, revision)
@@ -45,6 +45,25 @@ export function FunctionsSection({ initial, revision, enabled, onSave }: {
     <SectionCard title="Functions" description="Environment values are encrypted and rendered into the Functions runtime. Deleting a configured variable explicitly removes its secret.">
       <p className="text-sm text-muted-foreground">Functions service is currently <strong>{enabled ? 'enabled' : 'disabled'}</strong>; enablement is owned by Services.</p>
       <Toggle id="functions-jwt" label="Default JWT verification" checked={functions.defaultJwtVerification} onChange={(value) => form.setValue('defaultJwtVerification', value, { shouldDirty: true, shouldValidate: true })} />
+      {!cluster && <fieldset className="space-y-3">
+        <legend className="text-sm font-semibold">Worker limits</legend>
+        <p className="text-xs text-muted-foreground">Limits apply to each Edge Function worker. Clear a field to use the official template default. Saving restarts enabled Functions.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {([
+            ['workerTimeoutMs', 'Worker lifetime (ms)', 1000, 3600000],
+            ['memoryLimitMb', 'Memory per worker (MB)', 16, 4096],
+          ] as const).map(([key, label, min, max]) => (
+            <div key={key} className="space-y-1">
+              <label className="text-sm" htmlFor={key}>{label}</label>
+              <Input id={key} type="number" min={min} max={max} step={1} placeholder="Official default"
+                value={functions[key] ?? ''} aria-invalid={!!form.formState.errors[key]}
+                onChange={event => form.setValue(key, event.target.value === '' ? undefined : event.target.valueAsNumber, { shouldDirty: true, shouldValidate: true })} />
+              <p className="text-xs text-muted-foreground">{min} – {max}</p>
+              <FieldError>{form.formState.errors[key]?.message}</FieldError>
+            </div>
+          ))}
+        </div>
+      </fieldset>}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Environment variables</h3><p className="text-xs text-muted-foreground">Values are write-only. Enter a value only when adding or replacing a variable.</p></div>
           <Button type="button" variant="outline" onClick={() => updateVariables([...variables, { name: '', valueSet: false, value: { action: '' } }])}>Add variable</Button></div>

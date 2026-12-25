@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from test_supabase_sql import use_sql_fixture
 from unittest.mock import patch
 
 import aliyun_auto as auto
@@ -15,6 +16,7 @@ class Flow(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        use_sql_fixture(self, Path(tmp.name))
         self.root = Path(tmp.name).resolve()
         self.inv = fixtures.DiscoveryTest()
         self.inv.setUp()

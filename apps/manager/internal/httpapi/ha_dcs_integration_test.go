@@ -84,7 +84,14 @@ func checkLiveDCS(t *testing.T, c *nodeHTTPClient, reopen func() http.Handler, h
 	t.Setenv("NODE_HA_STANDBY_IMAGE", standby)
 	t.Setenv("NODE_HA_WRITER_IMAGE", os.Getenv("HA_WRITER_IMAGE"))
 	t.Setenv("NODE_HA_APPS", os.Getenv("HA_APP_TEST"))
-	for round := range 2 {
+	rounds := 2
+	if os.Getenv("HA_SIGNING_ONLY") == "1" {
+		if standby == "" {
+			t.Fatal("signing fixture requires both standbys")
+		}
+		rounds = 1
+	}
+	for round := range rounds {
 		if round == 1 && os.Getenv("HA_PG_SWITCH_TEST") != "1" {
 			t.Setenv("NODE_HA_WRITER_IMAGE", "")
 		}
@@ -108,7 +115,7 @@ func checkLiveDCS(t *testing.T, c *nodeHTTPClient, reopen func() http.Handler, h
 			}
 			heartbeat()
 		}
-		if round == 0 {
+		if round == 0 && rounds > 1 {
 			faults.blockCleanup.Store(true)
 			c.request(t, "DELETE", path, nil, 503, "HA_DCS_CLEANUP_PENDING")
 			faults.blockCleanup.Store(false)

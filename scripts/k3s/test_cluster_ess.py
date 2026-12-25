@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from test_supabase_sql import use_sql_fixture
 from unittest.mock import MagicMock, Mock, patch
 
 import cluster_ess as cloud
@@ -15,6 +16,7 @@ class WorkerTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        use_sql_fixture(self, Path(tmp.name))
         self.root = Path(tmp.name).resolve()
         self.binding = dict(project='shop', cluster='uid', namespace='sbi-shop')
         self.client = Mock(cfg={})

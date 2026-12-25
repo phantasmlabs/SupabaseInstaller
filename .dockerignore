@@ -17,3 +17,6 @@ coverage
 .env
 .env.*
 !.env.example
+
+tests/testdata/runtime
+scripts/k3s/supabase-init

@@ -18,6 +18,18 @@ def verify(call,args,journal,join):
     with tempfile.TemporaryDirectory() as folder,rec.lock(Path(folder)):
         root=Path(folder)
         sql("CREATE TABLE p5_single(id int primary key); INSERT INTO p5_single VALUES(1)")
+        def reject(value):
+            try:
+                rec.cycle(call,r,root,86400)
+            except (ValueError,RuntimeError):
+                require(sql("SELECT coalesce(current_setting('sbi.v3_jwt_v1',true),'absent')")==value,
+                        "conflicting identity was overwritten")
+                return
+            raise ValueError("unexpected backup success")
+        sql("ALTER DATABASE postgres SET sbi.v3_jwt_v1 TO 'conflict'")
+        reject("conflict")
+        require(not list(root.glob("set-*")),"conflict published a backup")
+        sql("ALTER DATABASE postgres RESET sbi.v3_jwt_v1")
         first=rec.cycle(call,r,root,86400)
         sql("INSERT INTO p5_single VALUES(2)")
         point=sql(rec.CLOCK)
@@ -31,7 +43,9 @@ def verify(call,args,journal,join):
                   "-c","SELECT count(*) FROM p5_single WHERE pg_is_in_recovery()")
         require(rows.strip()==b"2" and sql("SELECT count(*) FROM p5_single")=="0","unexpected restored rows")
         v3_restore.cleanup(call,r,pod)
-        print("standalone PITR passed, idle boundary and archive extension verified",flush=True)
+        sql("ALTER DATABASE postgres RESET sbi.v3_jwt_v1")
+        reject("absent")
+        print("standalone PITR passed, archive extension, conflict and marker loss verified",flush=True)
 
 
 if __name__=="__main__":

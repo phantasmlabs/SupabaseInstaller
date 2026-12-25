@@ -603,7 +603,7 @@ func TestReconcileEndpointInvokesProductionBackend(t *testing.T) {
 			Database: contracts.DatabaseConfig{Version: "17", MaxConnections: 100},
 			Network:  contracts.NetworkConfig{Gateway: contracts.GatewayEnvoy, HTTPSMode: contracts.HTTPSModeExternal, APIPort: 18001},
 		},
-		Secrets: contracts.ProjectSecrets{DatabasePassword: "database-secret", JWTSecret: "jwt-secret", AnonKey: "anon-key", ServiceRoleKey: "service-key", DashboardPassword: "dashboard-secret", SecretKeyBase: "secret-key-base", VaultEncryptionKey: "vault-key"},
+		Secrets: contracts.ProjectSecrets{DatabasePassword: "database-secret", JWTSecret: strings.Repeat("jwt-secret", 4), AnonKey: "anon-key", ServiceRoleKey: "service-key", DashboardPassword: "dashboard-secret", SecretKeyBase: "secret-key-base", VaultEncryptionKey: "vault-key"},
 	}
 	response := authenticatedJSON(t, handler, "/internal/v1/projects/reconcile", request)
 	if response.Code != http.StatusOK {
@@ -641,7 +641,7 @@ func TestReconcileReplayDoesNotLogCachedConfigurationSecret(t *testing.T) {
 	request := contracts.ReconcileProjectRequest{
 		OperationID: "op-initial", IdempotencyKey: "key-initial", ProjectID: "project-1", ProjectName: "Bee", Slug: "bee", ExpectedRevision: 0, NextRevision: 1, APIPort: 18001,
 		Configuration: contracts.ProjectConfiguration{Revision: 1, General: contracts.GeneralConfig{Domain: "bee.example.com", SiteURL: "https://bee.example.com", SupabaseVersion: "self-hosted/v0.8.0"}, Services: contracts.Services{Database: true, Gateway: true, Auth: true, REST: true, Studio: true, PostgresMeta: true}, Auth: contracts.AuthConfig{Enabled: true, Email: contracts.EmailAuthConfig{Enabled: true, AllowSignup: true}}, Database: contracts.DatabaseConfig{Version: "17", MaxConnections: 100}, Network: contracts.NetworkConfig{Gateway: contracts.GatewayEnvoy, HTTPSMode: contracts.HTTPSModeExternal, APIPort: 18001}},
-		Secrets:       contracts.ProjectSecrets{DatabasePassword: "database-secret", JWTSecret: "jwt-secret", AnonKey: "anon-key", ServiceRoleKey: "service-key", DashboardPassword: "dashboard-secret", SecretKeyBase: "secret-key-base", VaultEncryptionKey: "vault-key"},
+		Secrets:       contracts.ProjectSecrets{DatabasePassword: "database-secret", JWTSecret: strings.Repeat("jwt-secret", 4), AnonKey: "anon-key", ServiceRoleKey: "service-key", DashboardPassword: "dashboard-secret", SecretKeyBase: "secret-key-base", VaultEncryptionKey: "vault-key"},
 	}
 	if response := authenticatedJSON(t, handler, "/internal/v1/projects/reconcile", request); response.Code != http.StatusOK {
 		t.Fatalf("initial response = %d %s", response.Code, response.Body.String())
@@ -846,6 +846,9 @@ func (e *serverCaptureExecutor) Run(_ context.Context, _ string, args, _ []strin
 	e.calls = append(e.calls, append([]string(nil), args...))
 	if len(args) >= 2 && args[0] == "volume" {
 		if args[1] == "inspect" {
+			if args[3] == "{{json .Labels}}" {
+				return []byte(`{"com.docker.compose.project":"supabase-manager-bee","com.docker.compose.volume":"db-config","io.supabase-manager.project-id":"project-1"}`), nil
+			}
 			return []byte(e.bootstrapOwner), nil
 		}
 		if args[1] == "create" {
@@ -860,6 +863,9 @@ func (e *serverCaptureExecutor) Run(_ context.Context, _ string, args, _ []strin
 		return nil, e.configErr
 	}
 	if strings.Contains(strings.Join(args, " "), "exec -T db psql") {
+		if strings.Contains(args[len(args)-1], "pg_control_system") {
+			return []byte("123"), nil
+		}
 		return []byte("schema:auth:supabase_admin\nschema:graphql_public:supabase_admin\nfunction:auth.email:supabase_auth_admin\nfunction:auth.role:supabase_auth_admin\nfunction:auth.uid:supabase_auth_admin\n"), nil
 	}
 	return nil, nil
@@ -867,22 +873,21 @@ func (e *serverCaptureExecutor) Run(_ context.Context, _ string, args, _ []strin
 
 func (e *serverCaptureExecutor) RunInput(_ context.Context, _ string, args, _ []string, _ []byte) ([]byte, error) {
 	e.calls = append(e.calls, append([]string(nil), args...))
+	if args[len(args)-1] == "-" {
+		return []byte("SBI_BOUND"), nil
+	}
 	return nil, nil
 }
 
 func seedReconcileTemplate(t *testing.T, root *projectfs.Root, slug string) {
 	t.Helper()
-	fixture := os.DirFS(filepath.Join("..", "..", "..", "..", "internal", "templates", "self-hosted-v0.8.0"))
-	cache := filepath.Join(root.BasePath(), ".manager-template-cache", "self-hosted_v0.8.0")
-	if err := os.CopyFS(filepath.Join(cache, "files"), fixture); err != nil {
-		t.Fatal(err)
-	}
-	const manifest = `{"ref":"self-hosted/v0.8.0","sha256":"352fe4fcb2ee055dc5cbbc41fe2ff19087546006b7684626c26a93d2e3100037"}`
-	if err := os.WriteFile(filepath.Join(cache, "manifest.json"), []byte(manifest), 0o600); err != nil {
+	fixture := os.DirFS(filepath.Join("..", "..", "..", "..", "tests", "testdata", "runtime"))
+	cache := filepath.Join(root.BasePath(), ".manager-template-cache", "self-hosted_v0.0.0")
+	if err := os.CopyFS(cache, fixture); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.UpdateMetadata(slug, func(metadata *projectfs.Metadata) error {
-		metadata.TemplateRef = "self-hosted/v0.8.0"
+		metadata.TemplateRef = "self-hosted/v0.0.0"
 		return nil
 	}); err != nil {
 		t.Fatal(err)

@@ -76,6 +76,8 @@
 
 ### 本地检查应用配置
 
+先按[官方模板与离线构建](official-template.md)设置快照目录和摘要，构建数据库镜像时还需提取 SQL。
+
 在 **Persistent allocations** 选择 **Download configuration** 和 **Download manifest**，保存同一 Server 的两个文件。在可信的源码仓库根目录执行以下命令，将路径替换为下载文件。需要 Go 和 Docker Compose。
 
 ```bash
@@ -208,7 +210,7 @@ psql -X -w -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -f internal/hapgseed
 1. 仅在 A 席配置初始化镜像。保留原来的状态目录、私有根目录和自定义参数。在可信仓库根目录构建，预先缓存 `public.ecr.aws/supabase/postgres:17.6.1.156`。下例沿用上一节的 etcd 镜像 ID。
 
 ```bash
-seed_image=$(docker build --pull=false --network=none -q -f deploy/Dockerfile.ha-seed internal/templates/self-hosted-v0.8.0/volumes/db)
+seed_image=$(docker build --pull=false --network=none -q -f deploy/Dockerfile.ha-seed scripts/k3s/supabase-init)
 sudo ./scripts/install-supabase-node.sh start --runtime --ha-etcd-image "$image" --ha-seed-image "$seed_image"
 ```
 

@@ -523,6 +523,8 @@ const reserved = new Set([
 const functions = z
   .object({
     defaultJwtVerification: z.boolean(),
+    workerTimeoutMs: z.number().int().min(1000).max(3600000).optional(),
+    memoryLimitMb: z.number().int().min(16).max(4096).optional(),
     variables: z.array(
       z.object({ name: z.string(), valueSet: z.boolean(), value: secret }),
     ),

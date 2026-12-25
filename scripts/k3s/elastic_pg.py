@@ -9,6 +9,7 @@ import tempfile
 
 import compute
 import elastic_services
+import supabase_sql
 
 IMAGE = "public.ecr.aws/supabase/postgres:17.6.1.156"
 OWNER = "supabase-manager.io/elastic-install"
@@ -35,8 +36,6 @@ exec postgres -D data -k /tmp -c listen_addresses='*' -c ssl=on -c ssl_cert_file
 """
 
 
-TEMPLATE = Path(__file__).resolve().parents[2]/"internal/templates/self-hosted-v0.8.0/volumes/db"
-SCRIPTS = ("webhooks.sql", "jwt.sql", "_supabase.sql", "logs.sql", "pooler.sql", "realtime.sql")
 SUPABASE_BOOT = r"""
 umask 077
 cd /store
@@ -61,6 +60,10 @@ if [ ! -d data ]; then
   JWT_SECRET="$(cat /keys/PGRST_JWT_SECRET)"
   export POSTGRES_PASSWORD JWT_SECRET
   cp -R /docker-entrypoint-initdb.d /tmp/setup
+  if [ -f /keys/upstream-roles.sql ]; then
+    cp /keys/upstream-roles.sql /tmp/setup/init-scripts/99-roles.sql
+    cp /keys/privileges.sql /tmp/setup/migrations/99-privileges.sql
+  fi
   cp /keys/webhooks.sql /tmp/setup/init-scripts/98-webhooks.sql
   cp /keys/jwt.sql /tmp/setup/init-scripts/99-jwt.sql
   cp /keys/_supabase.sql /tmp/setup/migrations/97-_supabase.sql
@@ -101,7 +104,9 @@ def inputs(host, supabase=False):
                + password + "'; GRANT anon, authenticated TO authenticator; REVOKE CREATE ON SCHEMA public FROM PUBLIC;")
         extra = {}
         if supabase:
-            extra = {name: (TEMPLATE/name).read_bytes() for name in SCRIPTS}
+            extra = supabase_sql.read()
+            # Keep the Installer's post-migration role credentials separate.
+            extra["upstream-roles.sql"] = extra.pop("roles.sql")
             extra.update(admin=secrets.token_hex(32).encode(), sodium=secrets.token_hex(32).encode())
             sql = "SET password_encryption='scram-sha-256'; ALTER ROLE authenticator PASSWORD '" + password + "';"
         result = {**extra, "server.crt": crt.read_bytes(), "server.key": key.read_bytes(), "roles.sql": sql.encode(),
@@ -164,7 +169,7 @@ def install(call, args, record, journal, anchor, create, prepare_store=prepare):
     create(call, "Secret", args.secret, owner, immutable=True, data=client)
     labels = {"sbi-elastic-pg": owner}
     create(call, "Service", name, owner, spec=dict(selector=labels, ports=[dict(port=5432, targetPort=5432)]))
-    pod = database_pod(anchor["name"],owner,path,keys,supabase)
+    pod = database_pod(anchor["name"],owner,path,keys,supabase,data)
     if supabase:
         elastic_services.attach(pod, keys, args.name, args.project_origin, config)
         for role, port in elastic_services.PORTS.items():
@@ -175,10 +180,14 @@ def install(call, args, record, journal, anchor, create, prepare_store=prepare):
     call("rollout", "status", "deployment/"+name, "--timeout=180s")
 
 
-def database_pod(node,owner,path,keys,supabase):
+def database_pod(node,owner,path,keys,supabase,secret_data):
     mounts = ["server.key","server.crt","roles.sql"]
     if supabase:
-        mounts.extend(["admin","sodium","PGRST_JWT_SECRET",*SCRIPTS])
+        mounts.extend(["admin","sodium","PGRST_JWT_SECRET"])
+        mounts.extend(k for k in supabase_sql.SCRIPTS if k not in ("roles.sql", "privileges.sql"))
+        # Existing immutable Secrets predate these two upstream files.
+        if "upstream-roles.sql" in secret_data or "privileges.sql" in secret_data:
+            mounts.extend(["upstream-roles.sql", "privileges.sql"])
     container = dict(name="postgres", image=IMAGE, imagePullPolicy="Never", command=["/bin/sh", "-ec", SUPABASE_BOOT if supabase else BOOT],
         env=[dict(name="OWNER", value=owner)],
         securityContext=dict(runAsUser=100, runAsGroup=101, allowPrivilegeEscalation=False,

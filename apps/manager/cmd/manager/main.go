@@ -225,6 +225,12 @@ func main() {
 	if err := configurationManager.Resume(context.Background(), projects.Get); err != nil {
 		slog.Error("resume configuration operations failed", "error", err)
 	}
+	{
+		ctx, cancel := context.WithCancel(context.Background())
+		var upgrade sync.WaitGroup
+		upgrade.Go(func() { configurationManager.RunBackupIdentityUpgrade(ctx, provisionerClient) })
+		defer func() { cancel(); upgrade.Wait() }()
+	}
 	// Resume is durable: a worker whose lease expired while the process was
 	// unavailable is retried by this scheduler once the lease can be acquired.
 	go func() {

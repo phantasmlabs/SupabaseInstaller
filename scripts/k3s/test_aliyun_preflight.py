@@ -9,15 +9,16 @@ from unittest.mock import patch, Mock
 
 import aliyun_boot
 import aliyun_preflight as checks
-import elastic_pg
+import supabase_sql
+from test_supabase_sql import sql_fixture
 
 
 class Adoption(unittest.TestCase):
     def test_sql_payload(self):
-        paths = set(aliyun_boot.sources())
-        sql = {elastic_pg.TEMPLATE / name for name in elastic_pg.SCRIPTS}
-        self.assertEqual({p for p in paths if p.suffix == ".sql"}, sql)
-        self.assertTrue(all(p.is_file() and not p.is_symlink() for p in paths))
+        with tempfile.TemporaryDirectory() as tmp, sql_fixture(Path(tmp)):
+            paths = set(aliyun_boot.sources())
+            self.assertTrue(set(supabase_sql.sources()) <= paths)
+            self.assertTrue(all(p.is_file() and not p.is_symlink() for p in paths))
 
     def test_isolated_ess_payload_imports(self):
         # Import only from the deployed payload, not the surrounding checkout.

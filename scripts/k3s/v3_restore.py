@@ -109,7 +109,7 @@ def _manifest(record,meta,target,node,ref):
 
 
 def restore(call,record,repo,meta,target,node,ref):
-    import v3_archive
+    import v3_archive,v3_recovery
     manifest=_manifest(record,meta,target,node,ref)
     _cluster(call,record)
     require(any(n["name"]==node and n["ready"] and n["schedulable"] for n in compute.nodes.discover(call)),
@@ -118,6 +118,8 @@ def restore(call,record,repo,meta,target,node,ref):
     require(secret["metadata"]["uid"]==record["keysUID"] and secret["immutable"]
             and secret["metadata"]["annotations"][pg.OWNER]==record["operation"] and "sodium" in secret["data"],
             "original project secret required")
+    require("jwtBinding" not in meta or (type(meta["jwtBinding"]) is int and meta["jwtBinding"]==1),"unknown database binding version")
+    v3_recovery.identity_sql(record,secret,meta["system"],restoring=True)
     pod=manifest["metadata"]["name"]
     evidence=v3_archive.verify(repo,meta)
     files=[(repo/"base.tar.gz","/work/base.tar.gz")]
@@ -146,8 +148,20 @@ def restore(call,record,repo,meta,target,node,ref):
             result=call("exec",pod,"--","psql","-XAtq","-h","/tmp","-U","supabase_admin","-d","postgres",
                         "-v","ON_ERROR_STOP=1","-c","SET sbi.expected='"+meta["system"]+"'; "+CHECK,timeout=10)
             if result.strip()==b"t":
-                return pod
+                break
         except (ValueError,RuntimeError,TimeoutError):
             pass
         time.sleep(1)
-    raise ValueError("timed out awaiting paused read-only recovery")
+    else:
+        raise ValueError("timed out awaiting paused read-only recovery")
+    guard()
+    _cluster(call,record)
+    current=json.loads(call("get","secret/"+record["name"]+"-pg-keys","-o","json"))
+    proof=v3_recovery.identity_sql(record,current,meta["system"],restoring=True,legacy="jwtBinding" not in meta)
+    require(current["data"]==secret["data"],
+            "project credentials changed during recovery")
+    match=call("exec","-i",pod,"--","psql","-XAtq","-h","/tmp","-U","supabase_admin",
+               "-d","postgres","-v","ON_ERROR_STOP=1",body=proof.encode(),timeout=10)
+    require(match.strip()==b"t","restored database signing identity mismatch")
+    guard()
+    return pod
