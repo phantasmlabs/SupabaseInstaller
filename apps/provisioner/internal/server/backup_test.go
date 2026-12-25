@@ -199,7 +199,7 @@ func TestMigrationRequiresStableLiveProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	attempt(503)
+	attempt(409) // An unresolved journal without an active owner is a conflict.
 	_, err = root.UpdateMetadata(req.Slug, func(m *projectfs.Metadata) error { m.Rotation = nil; return nil })
 	if err != nil {
 		t.Fatal(err)

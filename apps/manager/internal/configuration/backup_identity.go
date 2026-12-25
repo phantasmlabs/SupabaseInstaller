@@ -8,7 +8,9 @@ import (
 
 	"supabase-manager/apps/manager/internal/deployment"
 	"supabase-manager/apps/manager/internal/provisioner"
+	"supabase-manager/apps/manager/internal/store"
 	"supabase-manager/internal/contracts"
+	"supabase-manager/internal/dotenv"
 )
 
 type identityMigrator interface {
@@ -114,5 +116,48 @@ func (o *Orchestrator) migrateBackupIdentity(ctx context.Context, client identit
 	if err != nil || !ready {
 		return errMigrationPending
 	}
-	return client.MigrateBackupIdentity(ctx, req)
+	err = client.MigrateBackupIdentity(ctx, req)
+	var failure *provisioner.ClientError
+	if !errors.As(err, &failure) || failure.Status != 412 || failure.Code != "IDENTITY_HISTORY_REQUIRED" {
+		return err
+	}
+	if p.Deployment.ValidateLocal() != nil {
+		return contracts.ErrBackupInvalid
+	}
+	return o.store.WithIdentityHistory(ctx, p, func(h contracts.IdentityHistory, cfg contracts.ProjectConfiguration, lookup store.SecretLookup) error {
+		kinds := identitySecretKinds()
+		for _, v := range cfg.Functions.Variables {
+			if v.ValueSet {
+				kinds = append(kinds, "functions."+v.Name)
+			}
+		}
+		current, vars, e := o.hydrateFrom(ctx, p.ID, kinds, lookup)
+		if e != nil || contracts.NewBackupIdentityMigration(p.ID, physical, req.Revision, current) != req {
+			return contracts.ErrBackupInvalid
+		}
+		values := map[string]string{}
+		for _, v := range cfg.Functions.Variables {
+			if !v.ValueSet {
+				continue
+			}
+			value, ok := vars["functions."+v.Name]
+			if _, dup := values[v.Name]; !ok || dup {
+				return contracts.ErrBackupInvalid
+			}
+			values[v.Name] = value
+		}
+		h.Proof = h.Sign(req, cfg, []byte(dotenv.Render("", values)), current.JWTSecret)
+		if h.Proof == "" {
+			return contracts.ErrBackupInvalid
+		}
+		req.History = &h
+		err := client.MigrateBackupIdentity(ctx, req)
+		if errors.As(err, &failure) && failure.Status == 412 {
+			return contracts.ErrBackupInvalid
+		}
+		if err == nil {
+			slog.Info("verified historical runtime metadata repaired", "project_id", p.ID, "revision", req.Revision, "operation_id", h.Applied)
+		}
+		return err
+	})
 }

@@ -87,10 +87,13 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		// Keep a monotonic diagnostic value in metadata for operators, but never
 		// reject a complete canonical apply because an old client supplied a stale
 		// number. This is what makes Retry deterministic after a Manager restart.
-		applyRevision := metadata.Revision + 1
-		if request.NextRevision > applyRevision {
-			applyRevision = request.NextRevision
+		// The wire protocol carries the canonical revision in Configuration.
+		// A rolled-back admission can leave gaps in the local apply count.
+		applyRevision := max(request.NextRevision, request.Configuration.Revision)
+		if applyRevision <= 0 {
+			applyRevision = metadata.Revision + 1
 		}
+		applyRevision = max(applyRevision, metadata.Revision)
 		// Claim the highest fence durably before rendering or touching Docker.
 		// The projectfs file lock serializes this claim across Provisioner
 		// processes; every later metadata publication carries the same token.

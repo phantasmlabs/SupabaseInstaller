@@ -61,7 +61,13 @@ BACKUP_ID='替换为本机恢复点ID'
 
 Manager 使用加密存储里的项目密钥生成校验值。Provisioner 核对当前运行配置中的数据库密码、JWT 密钥、角色令牌和已有的非对称密钥组，再确认容器、数据目录、配置卷归属、数据库系统编号及旧版身份设置。全部匹配后，首次登记才会将绑定项目 ID、部署 slug 和 PostgreSQL 系统编号的 HMAC-SHA256 写入数据库设置 `sbi.jwt_binding_v1`。项目元数据记录 `backupSystemId`。若数据库写入后进程中断，下次启动会核对已有值，完全匹配时补齐元数据。
 
+对于已登记的本机独立部署，启动扫描还会检查历史轮换记录和落后的运行时修订号。只有 Manager 当前已应用配置、部署目标、成功操作与 Provisioner 回执一致，且函数变量、数据库密码登录和已有身份绑定全部通过时，才允许对齐运行时修订号。清除旧的 `db-rotated` 记录还要求两端都能证明该次轮换已回滚，之后成功部署的运行代次与轮换涉及的两代均不同。扫描不会重置密码或创建新的配置修订。
+
+修复前会在项目的 `.manager-runtime/pre-identity-*.json` 保存原始元数据副本。副本仅用于核对和受控恢复，不能代替数据库备份。远程节点、HA 和 K3s 保留各自的校验流程，不自动改写这些历史记录。若清理工作区返回 `WORKSPACE_ROTATION`，请核查轮换状态与下列日志，勿直接删除轮换记录。`WORKSPACE_BUSY` 表示有操作正在占用工作区。
+
 在 Manager 日志中按 `project_id` 查看结果。
+
+- `verified historical runtime metadata repaired` 表示已保存原始副本并修复本机运行时元数据。
 
 - `database backup identity verified` 表示验证通过。可创建新恢复点并执行离线演练。
 - `backup identity migration deferred` 表示项目繁忙或数据库暂不可用。待处理项目每分钟复查一次。停机项目等到正常启动后再检查。

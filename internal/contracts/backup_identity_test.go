@@ -38,3 +38,32 @@ func TestBackupIdentityMigrationProof(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityHistoryBindsConfigurationAndReceipts(t *testing.T) {
+	keys := ProjectSecrets{JWTSecret: strings.Repeat("a", 32), DatabasePassword: "private", AnonKey: "anon", ServiceRoleKey: "service"}
+	req := NewBackupIdentityMigration("project", "bee", 45, keys)
+	cfg := ProjectConfiguration{Revision: 45, Services: Services{Database: true}}
+	h := IdentityHistory{Applied: "current", Rotation: "old", RotationRevision: 7}
+	proof := h.Sign(req, cfg, nil, keys.JWTSecret)
+	cfg.Revision = 43
+	cfg.General.StudioPassword.Action = "retain"
+	if proof == "" || proof != h.Sign(req, cfg, nil, keys.JWTSecret) {
+		t.Fatal("legacy markers or counters not normalized")
+	}
+	if proof == h.Sign(req, cfg, []byte("X=1"), keys.JWTSecret) {
+		t.Fatal("function variables not bound")
+	}
+	changed := h
+	changed.Rotation = "foreign"
+	if proof == changed.Sign(req, cfg, nil, keys.JWTSecret) {
+		t.Fatal("rotation not bound")
+	}
+	cfg.General.Domain = "other.example.org"
+	if proof == h.Sign(req, cfg, nil, keys.JWTSecret) {
+		t.Fatal("configuration mismatch ignored")
+	}
+	cfg.General.StudioPassword.Action = "remove"
+	if h.Sign(req, cfg, nil, keys.JWTSecret) != "" {
+		t.Fatal("destructive marker normalized")
+	}
+}

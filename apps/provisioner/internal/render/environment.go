@@ -3,13 +3,13 @@ package render
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"supabase-manager/internal/authkeys"
 	"supabase-manager/internal/contracts"
+	"supabase-manager/internal/dotenv"
 )
 
 const (
@@ -248,7 +248,7 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 		return "", "", err
 	}
 
-	env := renderDotEnv(string(input.TemplateEnv), values)
+	env := dotenv.Render(string(input.TemplateEnv), values)
 	functionValues := map[string]string{}
 	for _, variable := range cfg.Functions.Variables {
 		if !validEnvName(variable.Name) || isReservedRuntimeKey(variable.Name) {
@@ -261,7 +261,7 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 	if err := validateFunctionDotEnvValues(functionValues); err != nil {
 		return "", "", err
 	}
-	return env, renderDotEnv("", functionValues), nil
+	return env, dotenv.Render("", functionValues), nil
 }
 
 func oauthBooleanField(field string) bool {
@@ -453,53 +453,6 @@ func validEnvName(value string) bool {
 		}
 	}
 	return true
-}
-
-func escapeDotEnv(value string) string {
-	needsQuote := value == "" || strings.TrimSpace(value) != value
-	for _, r := range value {
-		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) || strings.ContainsRune("\\\"#$'", r) {
-			needsQuote = true
-			break
-		}
-	}
-	if !needsQuote {
-		return value
-	}
-	return strconv.Quote(strings.ReplaceAll(value, "$", "$$"))
-}
-
-func renderDotEnv(template string, overrides map[string]string) string {
-	if template == "" && len(overrides) == 0 {
-		return ""
-	}
-	seen := make(map[string]bool, len(overrides))
-	var b strings.Builder
-	for _, line := range strings.Split(template, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-			if key, _, ok := strings.Cut(line, "="); ok {
-				key = strings.TrimSpace(key)
-				if value, replace := overrides[key]; replace {
-					line = key + "=" + escapeDotEnv(value)
-					seen[key] = true
-				}
-			}
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	}
-	missing := make([]string, 0)
-	for key := range overrides {
-		if !seen[key] {
-			missing = append(missing, key)
-		}
-	}
-	sort.Strings(missing)
-	for _, key := range missing {
-		b.WriteString(key + "=" + escapeDotEnv(overrides[key]) + "\n")
-	}
-	return b.String()
 }
 
 func injectAuthEnvironment(raw any, input Input) error {

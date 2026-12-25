@@ -120,6 +120,9 @@ func TestRotateDatabasePasswordHealthFailureRestoresOldRoleAndReportsRollback(t 
 	if failure.Cause == nil || !strings.Contains(failure.Cause.Error(), "runtime health is UNHEALTHY") {
 		t.Fatalf("rotation failure cause = %#v, want original health diagnostic", failure)
 	}
+	if meta, e := root.Metadata("bee"); e != nil || meta.Rotation != nil || len(meta.Idempotency[request.IdempotencyKey]) == 0 {
+		t.Fatal("completed rollback left cleanup blocked or lost its receipt")
+	}
 	if len(runner.rotations) != 2 || runner.rotations[1] != [2]string{"new-db-password", "db-password"} {
 		t.Fatalf("role recovery calls = %#v", runner.rotations)
 	}
@@ -141,6 +144,7 @@ func TestRotateDatabasePasswordRetriesTransientDockerHealthProbeWithoutRollback(
 	if _, err := backend.RotateDatabasePassword(context.Background(), request); err != nil {
 		t.Fatalf("rotation returned a transient Docker probe error: %v", err)
 	}
+
 	if len(runner.rotations) != 1 || runner.rotations[0] != [2]string{"db-password", "new-db-password"} {
 		t.Fatalf("rotation calls = %#v, want no password compensation", runner.rotations)
 	}
@@ -167,6 +171,9 @@ func TestRotateDatabasePasswordDoesNotCompensateWhenDockerControlPlaneIsUnavaila
 	_, err = backend.RotateDatabasePassword(ctx, request)
 	var failure *contracts.ReconcileFailure
 	var unavailable *dockerControlPlaneUnavailableError
+	if meta, e := root.Metadata("bee"); e != nil || meta.Rotation == nil {
+		t.Fatal("unknown outcome lost its journal")
+	}
 	if err == nil || !errors.As(err, &failure) || failure.RollbackSucceeded || !failure.RuntimeOutcomeUnknown || !errors.As(failure.Cause, &unavailable) {
 		t.Fatalf("rotation failure = %#v, want unrecovered Docker control-plane outcome", failure)
 	}

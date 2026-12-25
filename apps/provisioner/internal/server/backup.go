@@ -154,6 +154,8 @@ func migrateBackupIdentity(options Options) http.HandlerFunc {
 		}
 		err := backend.MigrateBackupIdentity(r.Context(), input)
 		switch {
+		case errors.Is(err, dbbackup.ErrHistoryRequired):
+			writeError(w, 412, "IDENTITY_HISTORY_REQUIRED", "Verified deployment history required")
 		case errors.Is(err, dbbackup.ErrBusy), errors.Is(err, dbbackup.ErrSource):
 			writeError(w, 503, "BACKUP_BUSY", "Live database unavailable")
 		case err != nil:

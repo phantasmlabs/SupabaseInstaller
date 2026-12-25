@@ -179,6 +179,10 @@ func (s *server) cleanWorkspace(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	result, err := backend.CleanWorkspace(request.Context(), slug, *options)
+	if errors.Is(err, contracts.ErrWorkspaceRotation) {
+		writeError(response, http.StatusConflict, "WORKSPACE_ROTATION", "Database password rotation is unresolved. Check the rotation and database identity before cleaning.")
+		return
+	}
 	if errors.Is(err, contracts.ErrWorkspaceBusy) {
 		writeError(response, http.StatusConflict, "WORKSPACE_BUSY", "Another operation is modifying this project. Try again when it finishes.")
 		return

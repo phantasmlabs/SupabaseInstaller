@@ -559,6 +559,12 @@ func canonicalProvisionerError(path, code string) (canonical string, acceptsDiag
 		return "Provisioner request is invalid", false
 	}
 	switch {
+	case strings.HasSuffix(path, "/workspace/cleanup") && code == "WORKSPACE_BUSY":
+		return "Project maintenance is in progress", false
+	case strings.HasSuffix(path, "/workspace/cleanup") && code == "WORKSPACE_ROTATION":
+		return "Database password rotation is unresolved. Check the rotation and database identity before cleaning.", false
+	case path == "/internal/v1/backups/migrate-identity" && code == "IDENTITY_HISTORY_REQUIRED":
+		return "Verified deployment history required", false
 	case path == "/internal/v1/backups" || path == "/internal/v1/backups/check":
 		switch code {
 		case "BACKUP_DISABLED":

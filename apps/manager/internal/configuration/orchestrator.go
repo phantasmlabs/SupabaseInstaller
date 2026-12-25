@@ -1575,6 +1575,10 @@ func identitySecretKinds() []string {
 }
 
 func (o *Orchestrator) hydrateKinds(ctx context.Context, projectID string, baseKinds []string) (contracts.ProjectSecrets, map[string]string, error) {
+	return o.hydrateFrom(ctx, projectID, baseKinds, o.store.GetSecret)
+}
+
+func (o *Orchestrator) hydrateFrom(ctx context.Context, projectID string, baseKinds []string, lookup store.SecretLookup) (contracts.ProjectSecrets, map[string]string, error) {
 	if o.cipher == nil {
 		return contracts.ProjectSecrets{}, nil, errors.New("secret cipher is unavailable")
 	}
@@ -1586,7 +1590,7 @@ func (o *Orchestrator) hydrateKinds(ctx context.Context, projectID string, baseK
 			continue
 		}
 		seen[kind] = struct{}{}
-		envelope, err := o.store.GetSecret(ctx, projectID, kind)
+		envelope, err := lookup(ctx, projectID, kind)
 		if errors.Is(err, store.ErrNotFound) {
 			if kind == "studio.password" && out.DashboardPassword == "" {
 				return contracts.ProjectSecrets{}, nil, errors.New("configured Studio password is unavailable")

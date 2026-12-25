@@ -153,3 +153,14 @@ func TestClearFunctionLogsUsesSelectedProject(t *testing.T) {
 		t.Fatalf("response = %d %s, slug = %q", response.Code, response.Body.String(), fake.slug)
 	}
 }
+
+func TestWorkspaceCleanupConflictMessages(t *testing.T) {
+	for code, want := range map[string]string{"WORKSPACE_BUSY": "WORKSPACE_BUSY", "WORKSPACE_ROTATION": "WORKSPACE_ROTATION", "TARGET_MISMATCH": "WORKSPACE_CONFLICT"} {
+		handler := logsHandler(t, &logsProvisionerFake{err: &provisioner.ClientError{Status: 409, Code: code, Message: "unsafe-private-detail"}})
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/projects/p-1/workspace/cleanup", strings.NewReader("{}")))
+		if w.Code != 409 || !strings.Contains(w.Body.String(), want) || strings.Contains(w.Body.String(), "unsafe-private-detail") {
+			t.Fatalf("%s: %d %s", code, w.Code, w.Body.String())
+		}
+	}
+}

@@ -1159,6 +1159,8 @@ func TestReconcileAllowsRuntimeToCatchUpWhenManagerRevisionIsAhead(t *testing.T)
 	// runtime was unavailable. A full candidate configuration is self-contained,
 	// so a runtime behind the expected revision can safely catch up in one pass.
 	request := reconcileRequest(baseConfig(), 11, 12)
+	// ExpectedRevision and NextRevision are absent from the HTTP wire.
+	request.ExpectedRevision, request.NextRevision = 0, 0
 	request.IdempotencyKey = "catch-up"
 	if _, err := backend.Reconcile(context.Background(), request); err != nil {
 		t.Fatalf("runtime catch-up was rejected: %v", err)

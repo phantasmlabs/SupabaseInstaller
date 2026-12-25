@@ -4,6 +4,8 @@ import "errors"
 
 var ErrWorkspaceBusy = errors.New("another operation is modifying the project workspace")
 
+var ErrWorkspaceRotation = errors.New("database password rotation requires verification")
+
 type WorkspaceCleanupOptions struct {
 	ClearDenoCache     bool `json:"clearDenoCache"`
 	ClearContainerLogs bool `json:"clearContainerLogs"`

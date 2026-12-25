@@ -78,6 +78,10 @@ func NewNodeRuntime(options Options, node string, managedTLS bool) http.Handler 
 		}
 		c, unlock, err := lockClaim(root, node, id, slug)
 		if err != nil {
+			if errors.Is(err, syscall.EWOULDBLOCK) && r.Method == http.MethodPost && r.URL.Path == "/internal/v1/projects/"+slug+"/workspace/cleanup" {
+				writeError(w, 409, "WORKSPACE_BUSY", "Project lock is held")
+				return
+			}
 			if errors.Is(err, syscall.EWOULDBLOCK) && r.Method == http.MethodPost && r.URL.Path == nodeapi.MigrateIdentityPath {
 				writeError(w, 503, "BACKUP_BUSY", "Project lock is held")
 				return

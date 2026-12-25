@@ -117,7 +117,7 @@ func verifiedRuntimeKeys(raw []byte, live bool) (contracts.ProjectSecrets, error
 		if !ok || ptr == nil || len(value) > 64<<10 {
 			return contracts.ProjectSecrets{}, ErrVerification
 		}
-		// Reverse render.escapeDotEnv for the selected keys only. Never
+		// Reverse dotenv.Render for the selected keys only. Never
 		// evaluate the archived file as a shell script or expand references.
 		value = strings.TrimSpace(value)
 		if strings.HasPrefix(value, `"`) {

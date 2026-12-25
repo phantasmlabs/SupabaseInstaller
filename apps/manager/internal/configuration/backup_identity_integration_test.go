@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -176,6 +177,9 @@ volumes:
 		t.Fatal("did not finish interrupted enrollment")
 	}
 	scan()
+	if node == "local" {
+		exerciseHistoryRepair(t, o, p, client, meta.BackupSystemID, dir, scan, sql)
+	}
 	sql("ALTER DATABASE postgres SET sbi.jwt_binding_v1='conflict'")
 	scan()
 	if sql("SELECT current_setting('sbi.jwt_binding_v1')") != "conflict" {
@@ -235,4 +239,120 @@ func remoteIdentityNode(t *testing.T, o *Orchestrator, base, node, id string) {
 		t.Fatal(err)
 	}
 	o.Nodes = registry
+}
+
+func exerciseHistoryRepair(t *testing.T, o *Orchestrator, p contracts.Project, client *provisioner.Client, system, dir string, scan func(), sql func(string) string) {
+	t.Helper()
+	ctx := t.Context()
+	execSQL := func(query string, args ...any) {
+		t.Helper()
+		if _, err := o.store.DB().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := contracts.ProjectConfiguration{Revision: 45, Services: p.Services}
+	cfg.Functions.Variables = []contracts.FunctionVariable{{Name: "APP_SETTING", ValueSet: true}}
+	enc, err := o.cipher.Encrypt(p.ID, "functions.APP_SETTING", []byte("value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(`INSERT INTO project_secrets(project_id,kind,envelope_version,nonce,ciphertext,updated_at) VALUES(?,'functions.APP_SETTING',?,?,?,CURRENT_TIMESTAMP)`, p.ID, enc.Version, enc.Nonce, enc.Ciphertext)
+	canonical, _ := json.Marshal(cfg)
+	execSQL("UPDATE projects SET config_revision=45,last_good_revision=45 WHERE id=?", p.ID)
+	execSQL("UPDATE project_configuration SET config_json=? WHERE project_id=?", string(canonical), p.ID)
+	execSQL(`INSERT INTO operations(id,project_id,type,status,created_at,finished_at) VALUES
+    ('rotation',?,'UPDATE_CONFIG','ROLLED_BACK','2026-09-01','2026-09-02'),
+    ('sync',?,'UPDATE_CONFIG','SUCCEEDED','2026-12-24','2026-12-25')`, p.ID, p.ID)
+	execSQL(`INSERT INTO operation_configurations(operation_id,project_id,revision,config_json,operation_kind,created_at) VALUES
+    ('rotation',?,7,'{"revision":7}','ROTATE_DATABASE_PASSWORD','2026-09-01'),
+    ('sync',?,45,?,'SYNC_OFFICIAL_RUNTIME','2026-12-24')`, p.ID, p.ID, string(canonical))
+	cfg.Revision = 43
+	cfg.Functions.Variables[0].Value.Action = "retain"
+	services := []string{"db"}
+	rotation := map[string]any{"operationId": "rotation", "phase": "db-rotated", "expectedRevision": 6, "nextRevision": 7, "oldGeneration": "generation-2", "newGeneration": "generation-3"}
+	receipts := map[string]any{
+		"sync":            contracts.ReconcileProjectResponse{OperationID: "sync", ProjectID: p.ID, Revision: 43, EnabledServices: services},
+		"rotation:rotate": contracts.RotateDatabasePasswordResponse{OperationID: "rotation", ProjectID: p.ID, Revision: 6, RolledBack: true, RuntimeChanged: true, Error: &contracts.APIError{Code: "ROTATE_DATABASE_PASSWORD_FAILED"}},
+	}
+	legacy := map[string]any{"projectId": p.ID, "slug": p.Slug, "projectName": p.Name, "revision": 43, "configuration": cfg, "backupSystemId": system, "enabledServices": services, "rotation": rotation, "idempotency": receipts}
+	path := filepath.Join(dir, "project.json")
+	variables := filepath.Join(dir, ".manager-runtime/current/.env.functions")
+	write := func(path, value string) {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	old, _ := json.Marshal(legacy)
+	write(path, string(old))
+	candidate := filepath.Join(dir, ".manager-runtime/.candidate-123")
+	if err := os.Mkdir(candidate, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var conflict *provisioner.ClientError
+	if _, err := client.CleanWorkspace(ctx, p.Slug, contracts.WorkspaceCleanupOptions{}); !errors.As(err, &conflict) || conflict.Code != "WORKSPACE_ROTATION" {
+		t.Fatal("cleanup bypassed journal")
+	}
+	blocked := func(reason string) {
+		t.Helper()
+		scan()
+		if read() != string(old) {
+			t.Fatalf("changed metadata on %s conflict", reason)
+		}
+		if _, err := os.Stat(candidate); err != nil {
+			t.Fatal("cleanup modified blocked workspace")
+		}
+	}
+	write(variables, "\nAPP_SETTING=other\n")
+	blocked("function environment")
+	write(variables, "\nAPP_SETTING=value\n")
+	execSQL("UPDATE operations SET status='FAILED' WHERE id='rotation'")
+	blocked("unconfirmed rollback")
+	execSQL("UPDATE operations SET status='ROLLED_BACK' WHERE id='rotation'")
+	execSQL("UPDATE operation_targets SET generation=2 WHERE operation_id='rotation'")
+	blocked("operation target")
+	execSQL("UPDATE operation_targets SET generation=1 WHERE operation_id='rotation'")
+	if copies, _ := filepath.Glob(filepath.Join(dir, ".manager-runtime/pre-identity-*.json")); len(copies) != 0 {
+		t.Fatal("conflict wrote recovery files")
+	}
+	sql("ALTER DATABASE postgres SET app.settings.jwt_secret='different'")
+	blocked("legacy JWT")
+	sql("ALTER DATABASE postgres RESET app.settings.jwt_secret")
+	scan()
+	var repaired struct {
+		Revision       int64
+		Configuration  contracts.ProjectConfiguration
+		Rotation       json.RawMessage
+		BackupSystemID string
+		Idempotency    map[string]json.RawMessage
+	}
+	final := read()
+	if json.Unmarshal([]byte(final), &repaired) != nil || repaired.Revision != 45 || repaired.Configuration.Revision != 45 || repaired.Rotation != nil || repaired.BackupSystemID != system || len(repaired.Idempotency) != 2 {
+		t.Fatal("did not repair verified historical drift")
+	}
+	scan()
+	if read() != final {
+		t.Fatal("repeat scan changed metadata")
+	}
+	copies, _ := filepath.Glob(filepath.Join(dir, ".manager-runtime/pre-identity-*.json"))
+	if len(copies) != 1 {
+		t.Fatal("expected one original metadata copy")
+	}
+	saved, e := os.ReadFile(copies[0])
+	if e != nil || string(saved) != string(old) {
+		t.Fatal("metadata recovery copy differs")
+	}
+	result, err := client.CleanWorkspace(ctx, p.Slug, contracts.WorkspaceCleanupOptions{})
+	if err != nil || result.TemporaryDirectories != 1 || len(result.Warnings) != 0 {
+		t.Fatalf("cleanup after repair: %+v %v", result, err)
+	}
+	if _, err := os.Stat(candidate); !os.IsNotExist(err) {
+		t.Fatal("abandoned candidate remains")
+	}
 }
