@@ -16,6 +16,28 @@ def module(name):
 m = module("ha-rebuild")
 
 
+class ControlLimits(unittest.TestCase):
+    def test_pg17_labels_and_missing_or_ambiguous_values(self):
+        control = """max_connections setting: 64
+max_worker_processes setting: 8
+max_wal_senders setting: 10
+max_prepared_xacts setting: 0
+max_locks_per_xact setting: 96"""
+        for script in (m.BOOT, module("ha-region-archive").REPLAY):
+            loop = script[script.index("for k in max_connections"):]
+            loop = loop[:loop.index("\ndone")+5]
+            loop = loop.replace('echo "$k=$n" >>trial.conf', 'limits+=(-c "$k=$n")')
+            def run(data):
+                return subprocess.run(["bash","-euc", 'pg_controldata() { echo "$CONTROL"; }\n'
+                    + loop + '\necho "${limits[*]}"'], env={"CONTROL":data,"PATH":"/usr/bin:/bin"},
+                    stdout=subprocess.PIPE, text=True)
+            result = run(control)
+            self.assertEqual(result.returncode,0)
+            self.assertIn("max_prepared_transactions=0 -c max_locks_per_transaction=96",result.stdout)
+            for bad in [control.splitlines()[0], control.replace("96","x"), control+"\n"+control]:
+                self.assertNotEqual(run(bad).returncode,0)
+
+
 class Rebuild(unittest.TestCase):
     def setUp(self):
         fixture = module("test-ha-region-cluster")

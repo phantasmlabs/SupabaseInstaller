@@ -1,3 +1,4 @@
+import { Capabilities } from "./Capabilities"
 import { ComputePanel } from '@/features/ha/ComputePanel'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cloud, ChevronDown, Terminal, ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
@@ -128,6 +129,7 @@ function ProjectsTable({ projects, mixed }: { projects: ProjectRow[]; mixed: boo
                   <span className="block truncate text-xs text-muted-foreground">{mixed && <span className="deployment-mobile">{project.cluster ? 'Cluster' : 'Single server'} · </span>}{project.detail}</span>
                 </span>
               </Link>
+              {project.observation && <Capabilities {...project.observation} />}
             </TableCell>
             {mixed && <TableCell className="deployment-column text-muted-foreground">{project.cluster ? 'Cluster' : 'Single server'}</TableCell>}
             <TableCell><div className="project-health flex items-center gap-2"><span className={`size-1.5 rounded-full ${healthDotClass(project.status.toUpperCase())}`} aria-hidden="true" /><Badge variant={healthBadgeVariant(project.status.toUpperCase())}>{labelHealth(project.status.toUpperCase())}</Badge></div></TableCell>

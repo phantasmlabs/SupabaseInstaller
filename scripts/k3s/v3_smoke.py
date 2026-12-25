@@ -33,7 +33,7 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
     if worker_memory:
         assert evolving and not starter and not recovery and not readers
     if starter:
-        assert evolving and not readers and not recovery
+        assert evolving and not readers
         peers=[prefix+"-b",prefix+"-w"]
     extra=[prefix+"-r"+str(i+1) for i in range(readers)]
     if recovery:
@@ -48,14 +48,15 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         stack.enter_context(checks.minio(certs,prefix))
         guard=secrets.token_hex(16)
         def launch(node,images):
+            voter = starter and node not in extra
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
             script='ip route add default via "$1"; shift; '
             if starter and node==server:
                 opts.append("--cluster-init")
             if node!=server:
                 addr=lab.docker("inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",server)
-                opts=(opts if starter else ["agent"])+["--server","https://"+addr+":6443","--token-file","/run/token"]
-                if starter or worker_memory:
+                opts=(opts if voter else ["agent"])+["--server","https://"+addr+":6443","--token-file","/run/token"]
+                if voter or worker_memory:
                     opts+=["--node-taint","supabase-manager.io/join="+guard+":NoSchedule"]
                 if mixed_mib and node==peers[0]:
                     opts+=["--node-label","supabase-manager.io/compact-mixed=true",
@@ -82,7 +83,7 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
                 "--entrypoint","sh","rancher/k3s:"+version,"-ec",script+'exec k3s "$@"',"boot",gateway,*opts,"--node-name",node)
             stack.callback(lab.docker,"rm","-fv",cid)
             if node!=server:
-                token=lab.docker("exec",server,"cat","/var/lib/rancher/k3s/server/"+("token" if starter else "agent-token"))
+                token=lab.docker("exec",server,"cat","/var/lib/rancher/k3s/server/"+("token" if voter else "agent-token"))
                 p8_upgrade.docker("exec","-i",node,"sh","-ec","umask 077; cat >/run/key; mv /run/key /run/token",data=token.encode())
             lab.wait(lambda:lab.runtime_ready(cid))
             if mixed_mib and node==peers[0]:
@@ -157,6 +158,10 @@ done
                     print("single node ready",flush=True)
                     def join(only=None):
                         if starter or worker_memory:
+                            if starter and recovery and only == "restore":
+                                launch(args.restore_node,database)
+                                call("wait","node/"+args.restore_node,"--for=condition=Ready","--timeout=90s")
+                                return
                             roles=[(app,"worker")] if worker_memory else [(peers[1],"witness"),(peers[0],"mixed")]
                             for n,role in roles:
                                 if only and role != only:

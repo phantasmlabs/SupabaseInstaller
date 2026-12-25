@@ -122,3 +122,111 @@ class DatabaseIdentity(TestCase):
         self.assertIn("marker IS NULL THEN false",modern)
         with self.assertRaises(ValueError):
             recovery.identity_sql(self.record,self.secret,"123",restoring=True,enroll=True)
+
+
+class ReceiverBinding(TestCase):
+    def record(self,count):
+        nodes = [dict(name=n,uid=n,ip="10.1.0."+str(i)) for i,n in enumerate("abc"[:count+1],1)]
+        layout = dict(db=nodes[0],replicas=nodes[1:])
+        pin = dict(cores=nodes[1:],system="123")
+        if count == 1:
+            layout.update(starterRole="mixed",witness=None)
+            pin.update(starter=True)
+        state = dict(anchor=nodes[0],followers=nodes[1:],receiverNames=list("bc"[:count]),generation=0)
+        return dict(name="shop",operation="op",identity=layout,database=dict(replication=dict(identity=pin,synchronous=True),failover=state))
+
+    def test_exact_set_and_promoted_writer(self):
+        for n in (1,2):
+            r = self.record(n)
+            recovery.registered_receivers(r)
+            s = r["database"]["failover"]
+            s["anchor"],s["followers"][0] = s["followers"][0],s["anchor"]
+            s["generation"] = 1
+            recovery.registered_receivers(r)
+
+    def test_missing_and_foreign_followers(self):
+        for edit in (dict(followers=[dict(name="b",uid="b",ip="10.1.0.2")],receiverNames=["b"]),
+                     dict(receiverNames=["b","b"]),dict(receiverNames=["b"]),
+                     dict(anchor=dict(name="a",uid="replaced",ip="10.1.0.1"))):
+            r = self.record(2)
+            r["database"]["failover"].update(edit)
+            with self.assertRaises(ValueError):
+                recovery.registered_receivers(r)
+
+    def test_exact_tls_streams(self):
+        import json
+        def call(*args):
+            b = args[3]=="sbi-standby=b"
+            return json.dumps(dict(items=[dict(metadata={},spec=dict(nodeName="b" if b else "c"),
+                status=dict(podIP="10.0.0.1" if b else "10.0.0.2",conditions=[dict(type="Ready",status="True")]))]))
+        one = "sbi_b|10.0.0.1|sbi_stream|t|streaming|quorum"
+        both = one+"\nsbi_c|10.0.0.2|sbi_stream|t|streaming|quorum"
+        for n,rows in [(1,one),(2,both)]:
+            s = self.record(n)["database"]["failover"]
+            def valid(output):
+                return recovery.core_pg.verify_receivers(call,lambda _:output,"pg",s["followers"],True,
+                                                         receivers=s["receiverNames"])
+            self.assertTrue(valid(rows))
+            for invalid in (one if n==2 else both,rows.replace("|t|","|f|"),rows.replace("quorum","async"),
+                            rows.replace("10.0.0.1","10.0.0.9"),rows.replace("sbi_stream","unknown")):
+                self.assertFalse(valid(invalid))
+
+    def test_unregistered_witness_cannot_be_ignored_as_pair(self):
+        import starter_evolve
+        r = self.record(1)
+        nodes = [(dict(name=k),dict(metadata=dict(labels={starter_evolve.ETCD:"true"}))) for k in "abw"]
+        sql = Mock()
+        with patch("compute_nodes._inventory",return_value=nodes),self.assertRaisesRegex(ValueError,"etcd"):
+            recovery.check_streams(None,r,sql)
+        sql.assert_not_called()
+
+    def test_witness_conflict_stops_before_sql(self):
+        r = self.record(1)
+        r["identity"]["witness"] = dict(name="w",uid="original",ip="10.1.0.3")
+        for failing in ("guard","live_witness"):
+            with self.subTest(failing=failing),patch("starter_evolve.checked_voters") as guard, \
+                    patch("starter_evolve.live_witness") as lease:
+                sql = Mock()
+                (guard if failing=="guard" else lease).side_effect = ValueError("witness conflict")
+                with self.assertRaisesRegex(ValueError,"witness conflict"):
+                    recovery.check_streams(None,r,sql)
+                guard.assert_called_once_with(None,r["identity"],"op",allow_pair=False)
+                sql.assert_not_called()
+
+    def test_db_node_replacement_and_replay_failure_stop_capture(self):
+        r = self.record(1)
+        s = r["database"]["failover"]
+        s.update(primary="shop-pg",uid="writer")
+        nodes = [(dict(n,ready=True),{}) for n in (s["anchor"],*s["followers"])]
+        def resource(call,record,ref):
+            return dict(metadata=dict(uid="writer"),spec=dict(
+                selector=dict(matchLabels={"sbi-standby":"b"}),
+                template=dict(spec=dict(nodeName="b" if ref=="deployment/b" else "a"))))
+        with patch("starter_evolve.checked_voters",return_value={n["name"]:(n,obj) for n,obj in nodes}), \
+             patch.object(recovery.v3_evolve,"_get",side_effect=resource), \
+             patch.object(recovery.core_pg,"verify_receivers",return_value=True), \
+             patch.object(recovery.core_pg,"sql",return_value="f") as replay:
+            sql = Mock(side_effect=["0/123",recovery.core_pg.SYNC])
+            with self.assertRaisesRegex(ValueError,"replay position"):
+                recovery.check_streams(None,r,sql)
+            query = replay.call_args.args[-1]
+            for key in ("system_identifier=123","pg_last_wal_replay_lsn()>='0/123'","pg_is_in_recovery()",
+                        "NOT pg_is_wal_replay_paused()"):
+                self.assertIn(key,query)
+            nodes[1][0]["uid"] = "foreign"
+            with self.assertRaisesRegex(ValueError,"replaced"):
+                recovery.check_streams(None,r,sql)
+            self.assertEqual(sql.call_count,2)
+
+    def test_never_enroll_or_start_backup_on_truncated_topology(self):
+        r = self.record(2)
+        s = r["database"]["failover"]
+        s.update(primary="shop-pg",serviceUID="svc",selector={"owner":"x"},phase="watch",
+                 receiverNames=["b"],followers=s["followers"][:1])
+        svc = dict(metadata=dict(uid="svc"),spec=dict(selector=s["selector"]))
+        with patch.object(recovery,"check"),patch.object(recovery.v3_evolve,"_get",return_value=svc), \
+             patch.object(recovery.v3_backup,"backup") as capture,patch.object(recovery,"verify_writer") as enroll:
+            with self.assertRaisesRegex(ValueError,"receiver set"):
+                recovery.create(None,r,Path("/unused"))
+            capture.assert_not_called()
+            enroll.assert_not_called()

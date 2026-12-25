@@ -256,8 +256,10 @@ recovery_target_action='pause'
 recovery_target_inclusive=on
 EOF
 for k in max_connections max_prepared_transactions max_locks_per_transaction max_wal_senders max_worker_processes; do
-    n=$(pg_controldata data | awk -F ': *' -v key="$k setting" 'tolower($1)==key {print $2}')
-    [[ "$n" =~ ^[0-9]+$ ]]
+    # PG17 pg_controldata uses xact(s) for two GUC labels.
+    field=${k/transaction/xact}
+    n=$(pg_controldata data | awk -F ': *' -v key="$field setting" 'tolower($1)==key {print $2}')
+    [[ "$n" =~ ^[0-9]+$ ]] || exit 1
     echo "$k=$n" >>trial.conf
 done
 touch data/recovery.signal

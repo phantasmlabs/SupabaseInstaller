@@ -1,3 +1,4 @@
+import { Capabilities } from '../projects/Capabilities'
 import { ElasticHASetup, setupRoles } from './ElasticHASetup'
 import { StandardEntry } from './StandardEntry'
 import { memberLabel, StarterStatus } from './StarterRoles'
@@ -229,6 +230,8 @@ export function CapacityProject() {
         {bound && live && (setupRoles(live).length > 0
           ? <ElasticHASetup key={bound.id} projectId={bound.id} state={servers} cloud={session.aliyun}/>
           : live.starter?.entry && <StandardEntry key={bound.id} projectId={bound.id} data={live} refresh={() => servers.refetch()} />)}
+        <Capabilities mode="K" snapshot={saved} live={live} sampled={servers.dataUpdatedAt}
+          disabled={!!bound && !serverAccess} stale={!!stale} error={(serverAccess && servers.error) || (session.elastic && snapshot.error)} />
         {topology}{s ? <ClusterOverview snapshot={s} historical={!!stale} /> : c && <Facts title="Scaling policy" rows={[
         ['Automatic scaling', c.paused ? 'Paused' : 'On'], ['Node range', c.minNodes + ' – ' + c.maxNodes],
         ['Managed workers', c.workers], ['Live metrics', 'No snapshot connected'],

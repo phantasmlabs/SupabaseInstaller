@@ -55,6 +55,68 @@ def check(call,r):
     require(secret["metadata"]["uid"]==r["keysUID"] and secret["immutable"],"database keys replaced")
 
 
+def registered_receivers(r):
+    layout = r["identity"]
+    db = r["database"]
+    state = db["failover"]
+    replication = db["replication"]
+    pin = replication["identity"]
+    starter = layout.get("starterRole") in ("standby","mixed")
+    count = 1 if starter else 2
+    peers = layout["replicas"]
+    names = state["receiverNames"]
+    require(replication["synchronous"] is True and pin.get("starter",False) is starter
+            and len(peers)==len(state["followers"])==len(names)==len(set(names))==count
+            and peers==pin["cores"] and all(names), "incomplete registered receiver set")
+    registered = [layout["db"],*peers]
+    current = [state["anchor"],*state["followers"]]
+    require(all(len({node[k] for node in registered})==count+1 for k in ("name","uid","ip"))
+            and all(current.count(node)==1 for node in registered)
+            and (state["generation"]>0 or registered==current), "database membership changed")
+
+
+def check_streams(call,r,sql):
+    import compute_nodes
+    s = r["database"]["failover"]
+    registered_receivers(r)
+    layout = r["identity"]
+    if layout.get("starterRole") in ("standby","mixed"):
+        import starter_evolve
+        require("witness" in layout, "missing voter registration")
+        pair = layout["witness"] is None
+        inventory = starter_evolve.checked_voters(call,layout,r["operation"],allow_pair=pair)
+        if not pair:
+            starter_evolve.live_witness(call,layout)
+        nodes = {name:member for name,(member,_) in inventory.items()}
+    else:
+        require(layout.get("witness") is None, "unexpected witness")
+        nodes = {n["name"]:n for n,_ in compute_nodes._inventory(call)}
+    for member in [s["anchor"],*s["followers"]]:
+        live = nodes.get(member["name"])
+        require(live and live["ready"] and all(live[k]==member[k] for k in ("uid","ip")),
+                "registered database node unavailable or replaced")
+    writer = v3_evolve._get(call,r,"deployment/"+s["primary"])
+    require(writer["metadata"]["uid"]==s["uid"] and
+            writer["spec"]["template"]["spec"]["nodeName"]==s["anchor"]["name"], "writer replaced")
+    system = r["database"]["replication"]["identity"]["system"]
+    require(re.fullmatch(r"[1-9][0-9]{0,19}",system), "invalid database system identifier")
+    floor = sql("SELECT pg_current_wal_flush_lsn() FROM pg_control_system() "
+                f"WHERE NOT pg_is_in_recovery() AND system_identifier={system}")
+    v3_backup.lsn(floor)
+    require(sql("SHOW synchronous_standby_names")==core_pg.SYNC and
+            core_pg.verify_receivers(call,sql,s["primary"],s["followers"],True,receivers=s["receiverNames"]),
+            "all registered TLS synchronous receivers required")
+    for ref,node in zip(s["receiverNames"],s["followers"]):
+        obj = v3_evolve._get(call,r,"deployment/"+ref)
+        require(obj["spec"]["template"]["spec"]["nodeName"]==node["name"] and
+                obj["spec"]["selector"]["matchLabels"].get("sbi-standby")==ref,
+                "receiver deployment changed")
+        require(core_pg.sql(call,ref,"supabase_admin",f"""SELECT pg_is_in_recovery()
+            AND current_setting('fsync')='on' AND NOT pg_is_wal_replay_paused()
+            AND system_identifier={system} AND pg_last_wal_replay_lsn()>='{floor}'
+            FROM pg_control_system()""")=="t","receiver system or replay position mismatch")
+
+
 def source(call,r):
     check(call,r)
     if r["identity"].get("single"):
@@ -67,9 +129,7 @@ def source(call,r):
     require(svc["metadata"]["uid"]==s["serviceUID"] and svc["spec"]["selector"]==s["selector"],
             "writer service changed")
     sql=lambda q:core_pg.sql(call,s["primary"],"supabase_admin",q)
-    require(sql("SHOW synchronous_standby_names")==core_pg.SYNC and
-            core_pg.verify_receivers(call,sql,s["primary"],s["followers"],True,receivers=s["receiverNames"]),
-            "two healthy TLS synchronous replicas required")
+    check_streams(call,r,sql)
     return r
 
 

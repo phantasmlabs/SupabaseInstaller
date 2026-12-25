@@ -15,6 +15,7 @@ export type ProjectRow = {
   cluster: boolean
   status: string
   single?: Project
+  observation?: {mode: "H" | "S"; project?: Project; sampled: number; error?: unknown}
 }
 
 export function useProjectInventory(enabled: boolean, elastic: boolean, compute: boolean, list = true) {
@@ -44,6 +45,7 @@ export function useProjectInventory(enabled: boolean, elastic: boolean, compute:
     rows.push({
       name: p.name, detail: p.domain ? 'https://' + p.domain : p.slug, cluster,
       href: '/projects/' + encodeURIComponent(p.id) + '/overview',
+      observation: {mode:cluster ? "H" : "S", project:p, sampled:projects.dataUpdatedAt, error:projects.error},
       status: p.health, single: cluster ? undefined : p,
     })
   }
@@ -54,7 +56,7 @@ export function useProjectInventory(enabled: boolean, elastic: boolean, compute:
       const valid = server && matchesAllocation(server, a)
       const status = !servers.isSuccess ? 'Unknown' : !server ? 'Allocated' : !valid ? 'Mismatch'
         : inventory?.pending[a.id] ? 'Updating' : inventory?.holds?.[a.id] ? 'Maintenance' : server.state
-      rows.push({ name: valid ? server.slug : a.scope, detail: a.plan.ingress.httpHost,
+      rows.push({ observation:{mode:"H", sampled:servers.dataUpdatedAt,error:servers.error}, name: valid ? server.slug : a.scope, detail: a.plan.ingress.httpHost,
         cluster: true, href: '/projects/ha.' + a.id + '/overview', status })
     }
     for (const r of reports) {
