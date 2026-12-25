@@ -30,6 +30,7 @@ var unavailable = errors.New("incomplete or conflicting sample")
 
 type object = map[string]any
 type resource struct {
+	Spec     struct{ NodeName string }
 	Metadata struct {
 		Name, UID, DeletionTimestamp string
 		Labels                       map[string]string
@@ -70,10 +71,10 @@ type snapshot struct {
 }
 type sampler struct {
 	sync.RWMutex
-	current snapshot
-	prev    map[string]int64
-	since   time.Time
-	client  *http.Client
+	current       snapshot
+	prev          map[string]int64
+	since         time.Time
+	client, peers *http.Client
 }
 
 func read(path string) []byte {
@@ -125,15 +126,6 @@ func (s *sampler) sample() error {
 	if e := s.get(fmt.Sprintf("/api/v1/namespaces"+sel, "pods"), &pods); e != nil {
 		return e
 	}
-	var report struct {
-		Clusters []struct {
-			Name  string
-			Hosts []upstream `json:"host_statuses"`
-		} `json:"cluster_statuses"`
-	}
-	if e := s.get("http://127.0.0.1:9901/clusters?format=json", &report); e != nil {
-		return e
-	}
 	now := time.Now().UTC()
 	elapsed := now.Sub(s.since).Seconds()
 	deps := map[string]string{}
@@ -142,36 +134,13 @@ func (s *sampler) sample() error {
 			deps[rs.Metadata.UID] = rs.owner("Deployment")
 		}
 	}
+	reports, err := s.reports(pods.Items, deps)
+	if err != nil {
+		return err
+	}
 	next := snapshot{now, map[string][]object{}}
 	counts := map[string]int64{}
 	for metric, role := range roles {
-		hosts := map[string]map[string]int64{}
-		for _, c := range report.Clusters {
-			if c.Name != role {
-				continue
-			}
-			for _, h := range c.Hosts {
-				ip := h.Address.Socket.IP
-				if hosts[ip] != nil || net.ParseIP(ip) == nil {
-					return unavailable
-				}
-				hosts[ip] = map[string]int64{}
-				for _, v := range h.Stats {
-					if v.Name == "rq_total" || v.Name == "rq_active" {
-						// Envoy protobuf JSON omits a zero scalar, but the
-						// named stat itself must still be present.
-						if v.Value == "" {
-							v.Value = "0"
-						}
-						n, e := v.Value.Int64()
-						if e != nil || n < 0 {
-							return unavailable
-						}
-						hosts[ip][v.Name] = n
-					}
-				}
-			}
-		}
 		pin := os.Getenv(strings.ToUpper(role) + "_UID")
 		var rows []object
 		expected := 0
@@ -183,35 +152,23 @@ func (s *sampler) sample() error {
 			if pin == "" || deps[p.owner("ReplicaSet")] != pin || m.UID == "" {
 				return unavailable
 			}
-			ready := false
-			for _, c := range p.Status.Conditions {
-				if c.Type == "Ready" && c.Status == "True" {
-					ready = true
-				}
-			}
-			if !ready || m.DeletionTimestamp != "" {
+			if !p.ready() {
 				continue
 			}
 			expected++
-			stats := hosts[p.Status.PodIP]
-			delete(hosts, p.Status.PodIP)
-			active, ok := stats["rq_active"]
-			total, found := stats["rq_total"]
-			if !ok || !found {
+			value, ok := s.combine(reports, role, m.UID, p.Status.PodIP, elapsed, counts)
+			if !ok {
 				continue
-			}
-			value := strconv.FormatInt(active, 10)
-			if role == "rest" {
-				counts[m.UID] = total
-				before, has := s.prev[m.UID]
-				if !has || elapsed < 1 || elapsed > 15 || before > total {
-					continue
-				}
-				value = fmt.Sprintf("%.0fm", math.Ceil(float64(total-before)*1000/elapsed))
 			}
 			rows = append(rows, object{"describedObject": object{"apiVersion": "v1", "kind": "Pod", "namespace": ns, "name": m.Name, "uid": m.UID}, "metricName": metric, "timestamp": now.Format(time.RFC3339Nano), "value": value})
 		}
-		if len(hosts) == 0 && len(rows) > 0 && len(rows) == expected {
+		complete := true
+		for _, report := range reports {
+			if len(report.Hosts[role]) != expected {
+				complete = false
+			}
+		}
+		if complete && len(rows) > 0 && len(rows) == expected {
 			next.Rows[metric] = rows
 		}
 	}
@@ -264,8 +221,60 @@ func (s *sampler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewEncoder(w).Encode(object{"kind": "MetricValueList", "apiVersion": group, "metadata": object{}, "items": snap.Rows[metric]})
 }
+func (s *sampler) combine(reports []report, role, uid, ip string, elapsed float64, counts map[string]int64) (string, bool) {
+	var value int64
+	valid := true
+	for _, r := range reports {
+		item, ok := r.Hosts[role][ip]
+		if !ok || item.Total < 0 || item.Active < 0 {
+			return "", false
+		}
+		if role == "functions" {
+			if item.Active > math.MaxInt64-value {
+				return "", false
+			}
+			value += item.Active
+			continue
+		}
+		// Never subtract one proxy's counter from a different incarnation.
+		key := r.UID + "/" + uid
+		counts[key] = item.Total
+		before, found := s.prev[key]
+		if !found || elapsed < 1 || elapsed > 15 || before > item.Total {
+			valid = false
+			continue
+		}
+		if item.Total-before > math.MaxInt64-value {
+			return "", false
+		}
+		value += item.Total - before
+	}
+	if !valid || len(reports) == 0 || value < 0 {
+		return "", false
+	}
+	if role == "rest" {
+		return fmt.Sprintf("%.0fm", math.Ceil(float64(value)*1000/elapsed)), true
+	}
+	return strconv.FormatInt(value, 10), true
+}
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "probe" {
+		if probe() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	s := &sampler{client: &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool(creds + "ca.crt"), MinVersion: tls.VersionTLS12}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	peers := s.peerServer()
+	peerSocket, err := net.Listen("tcp", peers.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	apiSocket, err := net.Listen("tcp", ":8443")
+	if err != nil {
+		log.Fatal(err)
+	}
+	go func() { log.Fatal(peers.ServeTLS(peerSocket, "", "")) }()
 	go func() {
 		for {
 			if err := s.sample(); err != nil {
@@ -283,5 +292,5 @@ func main() {
 		}
 		return nil
 	}}}
-	log.Fatal(server.ListenAndServeTLS("/cert/tls.crt", "/cert/tls.key"))
+	log.Fatal(server.ServeTLS(apiSocket, "/cert/tls.crt", "/cert/tls.key"))
 }

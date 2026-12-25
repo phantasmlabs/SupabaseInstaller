@@ -263,6 +263,56 @@ class ScalingTest(unittest.TestCase):
         self.apply(change)
         self.assertEqual(self.hpas["shop-rest"]["spec"]["maxReplicas"],4)
 
+    def test_status_refresh_pins_both_verbs_and_dry_runs(self):
+        self.apply(self.plan())
+        live = self.hpas["shop-rest"]
+        before = deepcopy(live)
+        live["status"] = {"currentReplicas": 2}
+        live["metadata"]["resourceVersion"] = "9"
+        writes = []
+        def record(action, ref, *args, body=None):
+            if action == "get":
+                return self.call(action, ref, *args)
+            payload = json.loads(body)
+            if action == "patch":
+                self.assertEqual([op["value"] for op in payload[:2]], ["hpa-shop-rest", "9"])
+                writes.append((action, "--dry-run=server" in args))
+            else:
+                self.assertEqual(payload["preconditions"], dict(uid="hpa-shop-rest", resourceVersion="9"))
+                writes.append((action, "dryRun" in payload))
+        for enabled in (True, False):
+            for dry in (True, False):
+                scaling._write(record, before, before, enabled, dry)
+        self.assertEqual(writes, [("patch", True), ("patch", False), ("delete", True), ("delete", False)])
+        self.assertEqual(before["metadata"]["resourceVersion"], "2")
+
+    def test_refresh_stops_on_real_drift(self):
+        self.apply(self.plan())
+        before = self.hpas["shop-rest"]
+        self.operations.clear()
+        for field, value in (("uid","replacement"), ("generation",3), ("labels",{"x":"y"}),
+                             ("deletionTimestamp","now"), ("annotations",{}), ("spec",{}), ("version",None)):
+            with self.subTest(field=field):
+                live = deepcopy(before)
+                live["metadata"]["resourceVersion"] = "10"
+                if field != "version":
+                    live["status"] = {"currentReplicas": 2}
+                    if field == "spec":
+                        live["spec"]["maxReplicas"] += 1
+                    else:
+                        live["metadata"][field] = value
+                self.hpas["shop-rest"] = live
+                with self.assertRaisesRegex(ValueError, "Autoscaler identity"):
+                    scaling._write(self.call, before, before, False, False)
+        self.assertFalse(self.operations)
+
+    def test_preview_pins_metadata_and_generation(self):
+        self.apply(self.plan())
+        plan = self.plan(enabled=False)
+        self.hpas["shop-rest"]["metadata"]["generation"] = 3
+        with self.assertRaisesRegex(ValueError, "Workload changed"):
+            self.apply(plan)
+
     def test_roll_back_first_controller_on_partial_pair_failure(self):
         original = self.call
         def failing(action,ref,*args,body=None):

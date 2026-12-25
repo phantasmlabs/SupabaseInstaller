@@ -223,6 +223,31 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
     return result
 
 
+def _policy_snapshot(obj):
+    # Preserve generation, ownership, labels, annotations and all spec fields.
+    snapshot = dict(obj, metadata=dict(obj["metadata"]))
+    snapshot.pop("status", None)
+    snapshot["metadata"].pop("resourceVersion", None)
+    return snapshot
+
+
+def _refresh(call, current):
+    # Re-read immediately before each dry run, write and rollback. A second
+    # race is rejected by the atomic UID/version tests, never blindly replayed.
+    meta = current["metadata"]
+    name = meta["name"]
+    matches = [h for h in topology._items(call, "horizontalpodautoscalers.autoscaling")
+               if h["metadata"]["name"] == name or h["spec"]["scaleTargetRef"]["name"] == name]
+    require(len(matches) == 1 and meta.get("uid") and meta.get("resourceVersion"),
+            "Missing or competing autoscaler")
+    live = matches[0]
+    version = live["metadata"].get("resourceVersion")
+    require(version and _policy_snapshot(live) == _policy_snapshot(current)
+            and (version == meta["resourceVersion"] or live.get("status") != current.get("status")),
+            "Autoscaler identity, configuration or unexplained version change")
+    return live
+
+
 def _write(call, desired, current, enable, dry):
     name = desired["metadata"]["name"]
     extra = ["--dry-run=server"] if dry else []
@@ -232,7 +257,7 @@ def _write(call, desired, current, enable, dry):
             if not dry:
                 return json.loads(reply)["metadata"]["uid"]
         return
-    meta = current["metadata"]
+    meta = _refresh(call, current)["metadata"]
     pins = {k:meta[k] for k in ("uid", "resourceVersion")}
     if not enable:
         path = "/apis/autoscaling/v2/namespaces/"+meta["namespace"]+"/horizontalpodautoscalers/"+name
@@ -305,7 +330,7 @@ def guard(args, call, nodes, identity, req, *, writer=None):
     apps = {}
     objects = _bound(args, call, nodes, policy, changes, apps)
     proof = auto.digest([identity, writer, policy, [
-        [desired, template, current and [current["metadata"]["uid"],current["metadata"]["annotations"].get(FLOOR),current["spec"]]]
+        [desired, template, current and _policy_snapshot(current)]
         for desired, current, template in objects.values()]])
     require(not deploy or proof == req["proof"], "Workload changed since preview")
     if policy["enabled"]:

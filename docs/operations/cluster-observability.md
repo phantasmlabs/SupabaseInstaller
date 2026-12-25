@@ -29,14 +29,19 @@
 
 ## 安装内置计量适配器
 
-这是一个按需安装的单项目计量入口。它沿用 Envoy 对 REST 和 Functions 的转发规则，适配器仅在 Pod 内通过回环地址读取各后端的请求计数和活跃数。每 4 秒核对 Deployment UID、ReplicaSet、就绪 Pod UID 和地址，超过 12 秒不给出旧读数。只有经过该入口的流量会计入。延迟、队列、Realtime 连接和网关错误率仍需其他兼容数据源。
+每个项目使用两个分布在不同节点的 Envoy 副本和一个内部 Service。它沿用 Envoy 对 REST 和 Functions 的转发规则，适配器仅在 Pod 内通过回环地址读取各后端的请求计数和活跃数。每 4 秒核对 Deployment UID、ReplicaSet、就绪 Pod UID 和地址，超过 12 秒不给出旧读数。两个适配器通过双向 TLS 在 Pod 间的 9443 端口交换计数，校验对端证书和 Pod UID。只汇总通过计量入口转发的请求。延迟、队列、Realtime 连接和网关错误率仍需其他兼容数据源。
 
-1. 构建与目标节点架构匹配的 Linux 二进制。将其命名为 adapter 并与 apps/metrics-adapter/Dockerfile 放在同一个空构建目录。构建镜像，按摘要预装到可调度节点，同时预装 envoyproxy/envoy:v1.39.6。需要 CoreDNS、metrics-server 和 K3s 聚合层。生产入口只接受固定 SHA-256 镜像引用。
-2. 在受信管理主机核对 /etc/sbi/manager/join.env 中的项目、操作 ID 和命名空间 UID。使用与 project_node_guard 相同的 SBI_JOIN_* 环境，在 scripts/k3s 下运行 `python3 -B demand_adapter.py --image "$PINNED_IMAGE" --confirm-operation "$REVIEWED_OPERATION"`。该程序只创建新对象。已有 custom.metrics.k8s.io、同名对象、现有网络隔离策略或外部副本控制器时停止。保留隔离策略，不应为安装而删除它们。中途失败时先核对已创建资源的 UID 和归属，禁止覆盖重试。
-3. 安装不修改当前 Service、应用或网关。先通过内网的 <项目>-demand 服务验证 REST 3000 和 Functions 9000。保留现有鉴权和入口路由，只将审核过的内部上游接到计量端口。单副本计量入口本身没有高可用承诺，不能直接替代生产高可用网关。完成流量覆盖及故障回退核验后才启用对应业务目标。若已有兼容的高可用适配器，直接使用原有提供方。聚合服务使用独立证书和请求头代理客户端证书校验，服务证书有效期 365 天，须在到期前计划轮换。
+1. 在仓库根目录运行 `CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" go build -o "$BUILD_DIR/adapter" ./apps/metrics-adapter`，选择与节点匹配的架构。将其命名为 adapter 并与 apps/metrics-adapter/Dockerfile 放在同一个空构建目录。构建镜像，按摘要预装到可调度节点，同时预装 envoyproxy/envoy:v1.39.6。需要 CoreDNS、metrics-server 和 K3s 聚合层。生产入口只接受固定 SHA-256 镜像引用。
+2. 选择两个不同主机名的就绪节点。仅允许已登记的应用节点或归属本项目的 Worker，排除数据库、读副本和见证节点。节点不足时保留现有策略。在受信管理主机核对 /etc/sbi/manager/join.env 中的项目、操作 ID 和命名空间 UID。使用与 project_node_guard 相同的 SBI_JOIN_* 环境，在 scripts/k3s 下运行 `python3 -B demand_adapter.py --image "$PINNED_IMAGE" --confirm-operation "$REVIEWED_OPERATION" --meter-node "$NODE_A=$UID_A" --meter-node "$NODE_B=$UID_B"`。该程序先做服务端预检，只操作新建资源。旧单副本安装不会被自动覆盖。已有 custom.metrics.k8s.io、同名对象、现有网络隔离策略或外部副本控制器时停止。保留隔离策略，不应为安装而删除它们。中途失败时先核对已创建资源的 UID 和归属，禁止覆盖重试。
+3. 安装不修改当前 Service、应用或网关。先通过内网的 <项目>-demand 服务验证 REST 3000 和 Functions 9000。保留现有鉴权和入口路由，只将审核过的内部上游接到计量端口。确认两个就绪 EndpointSlice 端点分属两台主机，核实 APIService Available 和两项指标后再接入。完成流量覆盖及故障回退核验后才启用对应业务目标。若已有兼容的高可用适配器，直接使用原有提供方。聚合服务使用独立证书和请求头代理客户端证书校验，服务证书有效期 365 天，须在到期前计划轮换。
 4. 退出时先恢复 CPU 策略，再恢复原上游，核实无使用者后按部署记录撤下专属 APIService 和新增资源。不要删除原有项目服务、凭据或卷。
 
-本机复现使用相同镜像构建为 sbi-demand:lab8b，运行 `python3 -B scripts/k3s/demand_smoke.py`。该脚本只在临时隔离网络内发出 180 次低频请求，等待原有 300 秒缩容窗口，验证 1 → 2 → 1 和数据库身份。无需修改生产指标或 HPA 参数。
+### 故障处理和本机验收
+
+- 强制跨主机反亲和，滚动替换每次最多允许一个副本不可用。PodDisruptionBudget 对自愿驱逐要求至少保留一个副本。计划内终止给 Envoy 预留 12 秒，便于就绪端点撤流。突然掉电或长请求仍可能中断，入口不会自动重放写请求。
+- 一个副本退出就绪集合后，原 Service 将新连接分配给存活端点。只要两个副本仍为就绪状态，任一副本不可达或返回身份不一致的数据，就停止发布不完整的合计值。REST 速率按计量 Pod 和后端 Pod 的 UID 分别计算增量，任一计数器重置或出现新副本时等待新基线。Functions 指标直接汇总每个后端的在途请求数。
+- 恢复时核对原 Service UID、两个独立主机的就绪端点、Pod 所属 ReplicaSet 及 Deployment UID、指标时间戳和真实鉴权请求。一个节点长期离线时维持单端点，不能将两个副本挤到同一主机。该机制不触发数据库选举、购机或 DNS 切换。
+- 在隔离的本机 Docker 环境构建 sbi-demand:lab9-final，运行 `python3 -B scripts/k3s/demand_smoke.py`。脚本使用临时订单函数，两路并发各 7 次，检查未授权请求被拒、授权订单金额正确、活跃请求总数为 2 和 Kubernetes 扩容事件。随后暂停专用 Worker 的调度并按 UID 驱逐一个计量 Pod，验证单端点接管和双端点恢复，等待 300 秒稳定窗口完成 1 → 2 → 1，最后比对函数模板、源文件、项目记录和同步副本。附加 `--rest` 可单独运行 REST 验收。
 
 ## 无人值守告警
 

@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -36,6 +36,9 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         assert evolving and not readers
         peers=[prefix+"-b",prefix+"-w"]
     extra=[prefix+"-r"+str(i+1) for i in range(readers)]
+    if meter_worker:
+        assert ha_verify and not evolving and not starter and not recovery
+        extra.append(prefix+"-meter")
     if recovery:
         extra.append(prefix+"-restore")
     with ExitStack() as stack:
@@ -145,7 +148,7 @@ done
             tasks=[workers.submit(launch,server,applications if server==app else database)]
             lab.wait(registered)
             if not evolving:
-                tasks.extend(workers.submit(launch,node,applications if node==app else database)
+                tasks.extend(workers.submit(launch,node,applications if node==app or (meter_worker and node==extra[-1]) else database)
                          for node in [app,db,*peers,*extra] if node!=server)
             for task in tasks:
                 task.result()
@@ -159,6 +162,8 @@ done
         args=argparse.Namespace(name="shop",namespace="lab",authorize_cluster=uid,database_node=db,application_node=app,
             s3_files=certs/"inputs",init_supabase=True,functions_dir=functions_dir,project_origin="https://app.example.test",
             social_site_origin="https://site.example.test",manual_linking=True,allow_signup=False)
+        if meter_worker:
+            args.meter_node=extra[-1]
         args.replica_node=peers
         if recovery:
             args.restore_node=extra[-1]
