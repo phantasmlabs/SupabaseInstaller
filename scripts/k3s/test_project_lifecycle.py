@@ -1,0 +1,102 @@
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import project_lifecycle as lifecycle
+import project_node_guard
+
+
+class Lifecycle(unittest.TestCase):
+    def setUp(self):
+        self.args = SimpleNamespace(namespace="prod", namespace_uid="ns", project="shop",
+                                    operation="a"*32, cluster="east")
+        self.identity = ("ns", "database", self.args.operation, "host")
+        self.apps = {}
+        self.items = {"hpa": [], "replicasets": [], "pods": [], "nodes": []}
+        self.writes = []
+        for role in lifecycle.ROLES:
+            name = "shop-"+role
+            meta = dict(namespace="prod", name=name, uid=name+"-uid", resourceVersion="1",
+                        generation=1, annotations={lifecycle.cluster_join.OWNER:self.args.operation})
+            pod = dict(containers=[dict(name=role, image="fixture", env=[dict(name="CUSTOM",value="keep")])])
+            spec = dict(replicas=2, template=dict(metadata={},spec=pod))
+            status = dict(observedGeneration=1, updatedReplicas=2, replicas=2, availableReplicas=2, readyReplicas=2)
+            self.apps["deployment/"+name] = dict(metadata=meta, spec=spec, status=status)
+
+    def call(self, verb, ref, *args, body=None):
+        if verb == "get":
+            return json.dumps(self.apps[ref] if ref in self.apps else dict(items=self.items[ref]))
+        if verb == "patch" and "--dry-run=server" in args:
+            return json.dumps(self.apps[ref])
+        self.writes.append((verb, ref, args, json.loads(body)))
+
+    def plan(self, op):
+        return lifecycle.guard(self.args, self.call, self.identity, dict(action="lifecycleCheck", operation=op))
+
+    def apply(self, plan):
+        lifecycle.guard(self.args, self.call, self.identity,
+                        dict(action="lifecycleDeploy", operation=plan["operation"], proof=plan["proof"]))
+
+    def test_ownership_scaling_and_preview_drift(self):
+        plan = self.plan("stop")
+        self.assertEqual(plan["count"],5)
+        self.apps["deployment/shop-rest"]["spec"]["template"]["spec"]["containers"][0]["env"].clear()
+        with self.assertRaises(ValueError):
+            self.apply(plan)
+        self.items["hpa"] = [dict(spec=dict(scaleTargetRef=dict(name="shop-functions")))]
+        with self.assertRaises(ValueError):
+            self.plan("delete")
+        self.apps["deployment/shop-rest"]["metadata"]["annotations"][lifecycle.cluster_join.OWNER] = "other"
+        with self.assertRaises(ValueError):
+            self.plan("clean")
+        self.assertFalse(self.writes)
+
+    def test_scoped_cleanup(self):
+        def child(name, kind, parent, uid, phase="Failed"):
+            owner = dict(controller=True, kind=kind, name=parent, uid=uid)
+            return dict(metadata=dict(namespace="prod",name=name,uid=name,resourceVersion="9",
+                                      ownerReferences=[owner]),status=dict(phase=phase))
+        self.items["replicasets"] = [child("rs","Deployment","shop-rest","shop-rest-uid")]
+        self.items["pods"] = [child("old","ReplicaSet","rs","rs"),child("foreign","ReplicaSet","rs","other"),
+                              child("active","ReplicaSet","rs","rs","Running")]
+        plan = self.plan("clean")
+        self.assertEqual(plan["count"],1)
+        self.assertFalse(self.writes)
+        self.apply(plan)
+        (verb, _, args, opts), = self.writes
+        self.assertEqual((verb,args[0]),("delete","/api/v1/namespaces/prod/pods/old"))
+        self.assertEqual(opts["preconditions"],dict(uid="old",resourceVersion="9"))
+
+    def test_approved_images_only(self):
+        rest = self.apps["deployment/shop-rest"]["spec"]["template"]["spec"]["containers"][0]
+        rest["image"] = "postgrest/postgrest:v14.1"
+        fn = self.apps["deployment/shop-functions"]["spec"]["template"]["spec"]["containers"][0]
+        fn["image"] = lifecycle.workloads.FUNCTIONS_IMAGE
+        with self.assertRaises(ValueError):
+            self.plan("update")
+        self.items["nodes"] = [dict(spec={},status=dict(images=[dict(names=[lifecycle.workloads.REST_IMAGE])]))]
+        self.assertEqual(self.plan("update")["updates"], dict(rest=lifecycle.workloads.REST_IMAGE))
+        for image in ("postgrest/postgrest:v999.1", "custom/rest:v14.1"):
+            rest["image"] = image
+            with self.assertRaises(ValueError):
+                self.plan("update")
+        self.assertFalse(self.writes)
+
+    def test_witness_requires_live_services(self):
+        with patch.object(lifecycle.cluster_join, "_cluster", return_value=(self.call,[dict(role="witness")],self.identity)):
+            with self.assertRaises(ValueError):
+                project_node_guard.handle(self.args, dict(action="lifecycleCheck", operation="stop"))
+
+    def test_one_use_preview(self):
+        console = SimpleNamespace(args=self.args)
+        with patch.object(lifecycle.cluster_join, "_guard", side_effect=[dict(proof="proof"),dict(count=5)]) as guard:
+            plan = lifecycle.request(console,dict(action="lifecyclePlan",operation="delete"))
+            req = dict(action="lifecycleApply",operation="delete",approval=plan["approval"],confirmation="other")
+            with self.assertRaises(ValueError):
+                lifecycle.request(console,req)
+            req["confirmation"] = "shop"
+            self.assertEqual(lifecycle.request(console,req),dict(count=5))
+            with self.assertRaises(ValueError):
+                lifecycle.request(console,req)
+            self.assertEqual(guard.call_count,2)

@@ -61,18 +61,20 @@ func validHATargets(targets []haTarget) bool {
 }
 
 type joinRequest struct {
-	Targets     []haCredential `json:"targets,omitempty"`
-	Role        string         `json:"role,omitempty"`
-	Template    string         `json:"template,omitempty"`
-	UpWindows   *uint          `json:"upWindows,omitempty"`
-	DownWindows *uint          `json:"downWindows,omitempty"`
-	Cooldown    *uint          `json:"cooldown,omitempty"`
-	Enabled     *bool          `json:"enabled,omitempty"`
-	MinReplicas *uint          `json:"minReplicas,omitempty"`
-	MaxReplicas *uint          `json:"maxReplicas,omitempty"`
-	CpuPercent  *uint          `json:"cpuPercent,omitempty"`
-	MaxWorkers  *uint          `json:"maxWorkers,omitempty"`
-	BudgetCents *uint          `json:"budgetCents,omitempty"`
+	Operation    string         `json:"operation,omitempty"`
+	Confirmation string         `json:"confirmation,omitempty"`
+	Targets      []haCredential `json:"targets,omitempty"`
+	Role         string         `json:"role,omitempty"`
+	Template     string         `json:"template,omitempty"`
+	UpWindows    *uint          `json:"upWindows,omitempty"`
+	DownWindows  *uint          `json:"downWindows,omitempty"`
+	Cooldown     *uint          `json:"cooldown,omitempty"`
+	Enabled      *bool          `json:"enabled,omitempty"`
+	MinReplicas  *uint          `json:"minReplicas,omitempty"`
+	MaxReplicas  *uint          `json:"maxReplicas,omitempty"`
+	CpuPercent   *uint          `json:"cpuPercent,omitempty"`
+	MaxWorkers   *uint          `json:"maxWorkers,omitempty"`
+	BudgetCents  *uint          `json:"budgetCents,omitempty"`
 
 	Node        string `json:"node,omitempty"`
 	UID         string `json:"uid,omitempty"`
@@ -158,24 +160,32 @@ type starterStatus struct {
 	Available    bool         `json:"available"`
 	Message      string       `json:"message,omitempty"`
 }
+type lifecycleResult struct {
+	Operation string            `json:"operation"`
+	Approval  string            `json:"approval,omitempty"`
+	Count     uint              `json:"count"`
+	Updates   map[string]string `json:"updates,omitempty"`
+}
 type joinState struct {
-	HAPlan      *haPlan        `json:"haPlan,omitempty"`
-	HAStage     string         `json:"haStage,omitempty"`
-	Starter     *starterStatus `json:"starter,omitempty"`
-	ESS         *essState      `json:"ess,omitempty"`
-	Policy      *scalingPolicy `json:"policy,omitempty"`
-	Preview     *scalingPolicy `json:"preview,omitempty"`
-	Cluster     string         `json:"cluster"`
-	Busy        bool           `json:"busy"`
-	SSH         bool           `json:"ssh"`
-	Aliyun      bool           `json:"aliyun"`
-	ResumeUID   string         `json:"resumeUID,omitempty"`
-	Progress    string         `json:"progress,omitempty"`
-	Phase       string         `json:"phase"`
-	Error       string         `json:"error,omitempty"`
-	Fingerprint string         `json:"fingerprint,omitempty"`
-	Plan        *joinPlan      `json:"plan,omitempty"`
-	Nodes       []struct {
+	RuntimeState string           `json:"runtimeState,omitempty"`
+	Lifecycle    *lifecycleResult `json:"lifecycle,omitempty"`
+	HAPlan       *haPlan          `json:"haPlan,omitempty"`
+	HAStage      string           `json:"haStage,omitempty"`
+	Starter      *starterStatus   `json:"starter,omitempty"`
+	ESS          *essState        `json:"ess,omitempty"`
+	Policy       *scalingPolicy   `json:"policy,omitempty"`
+	Preview      *scalingPolicy   `json:"preview,omitempty"`
+	Cluster      string           `json:"cluster"`
+	Busy         bool             `json:"busy"`
+	SSH          bool             `json:"ssh"`
+	Aliyun       bool             `json:"aliyun"`
+	ResumeUID    string           `json:"resumeUID,omitempty"`
+	Progress     string           `json:"progress,omitempty"`
+	Phase        string           `json:"phase"`
+	Error        string           `json:"error,omitempty"`
+	Fingerprint  string           `json:"fingerprint,omitempty"`
+	Plan         *joinPlan        `json:"plan,omitempty"`
+	Nodes        []struct {
 		Role        string `json:"role,omitempty"`
 		UID         string `json:"uid,omitempty"`
 		Drainable   bool   `json:"drainable,omitempty"`
@@ -214,7 +224,7 @@ func decodeJoinFields(r io.Reader, fields map[string]any) bool {
 
 func readJoinRequest(r io.Reader, c *joinRequest) bool {
 	fields := map[string]any{
-		"targets": &c.Targets, "role": &c.Role,
+		"operation": &c.Operation, "confirmation": &c.Confirmation, "targets": &c.Targets, "role": &c.Role,
 		"template": &c.Template, "upWindows": &c.UpWindows, "downWindows": &c.DownWindows, "cooldown": &c.Cooldown,
 		"node": &c.Node, "uid": &c.UID, "enabled": &c.Enabled, "minReplicas": &c.MinReplicas, "maxReplicas": &c.MaxReplicas, "cpuPercent": &c.CpuPercent, "maxWorkers": &c.MaxWorkers, "budgetCents": &c.BudgetCents, "action": &c.Action, "provider": &c.Provider, "host": &c.Host, "port": &c.Port, "user": &c.User, "fingerprint": &c.Fingerprint, "approval": &c.Approval, "privateKey": &c.PrivateKey}
 	total := len(fields)
@@ -254,6 +264,22 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 		return used == 8 && c.Enabled != nil && (c.Template == "default" || aliyunType.MatchString(c.Template)) && c.MaxWorkers != nil && *c.MaxWorkers >= 1 && *c.MaxWorkers <= 99 &&
 			c.BudgetCents != nil && *c.BudgetCents <= 9007199254740991 && c.UpWindows != nil && *c.UpWindows >= 1 && *c.UpWindows <= 60 &&
 			c.DownWindows != nil && *c.DownWindows >= 1 && *c.DownWindows <= 120 && c.Cooldown != nil && *c.Cooldown <= 3600
+	case "lifecyclePlan", "lifecycleApply":
+		switch c.Operation {
+		case "start", "stop", "restart", "update", "clean", "delete", "restore":
+		default:
+			return false
+		}
+		if c.Action == "lifecyclePlan" {
+			return used == 2
+		}
+		if !aliyunApproval.MatchString(c.Approval) {
+			return false
+		}
+		if c.Operation == "delete" {
+			return used == 4 && c.Confirmation != ""
+		}
+		return used == 3
 	case "scalingStatus", "essStatus":
 		return used == 1
 	case "scalingApply", "essApply":
@@ -284,7 +310,7 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		}
 		var req joinRequest
 		if r.Method == http.MethodPost {
-			if !readJoinRequest(http.MaxBytesReader(w, r.Body, 96<<10), &req) {
+			if !readJoinRequest(http.MaxBytesReader(w, r.Body, 96<<10), &req) || (req.Operation == "delete" && req.Action == "lifecycleApply" && req.Confirmation != b["name"]) {
 				writeError(w, 400, "INVALID_JOIN", "Check the private address, credentials and approval.")
 				return
 			}
@@ -307,7 +333,9 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		defer conn.Close()
 		msg := map[string]any{"cluster": b["cluster"], "namespace": b["namespace"], "project": b["name"], "id": b["id"], "request": req}
 		timeout := 90 * time.Second
-		if req.Action == "haPlan" {
+		if req.Action == "lifecycleApply" {
+			timeout = 11 * time.Minute
+		} else if req.Action == "haPlan" {
 			timeout = 10 * time.Minute
 		} else if req.Action == "entryDeploy" || req.Action == "essApply" || (req.Action == "plan" && req.Role != "" && req.Role != "worker") {
 			timeout = 5 * time.Minute
@@ -320,6 +348,14 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		if json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&s) != nil || s.Cluster != b["cluster"] || !safeAliyunMessage(s.Error) || !safeAliyunMessage(s.Progress) {
 			fail()
 			return
+		}
+		if req.Action == "lifecyclePlan" || req.Action == "lifecycleApply" {
+			if s.Lifecycle == nil || s.Lifecycle.Operation != req.Operation || s.Nodes == nil ||
+				(req.Action == "lifecyclePlan" && !aliyunApproval.MatchString(s.Lifecycle.Approval)) ||
+				(req.Action == "lifecycleApply" && s.Lifecycle.Approval != "") {
+				writeError(w, 409, "LIFECYCLE_BLOCKED", "Operation not confirmed. Refresh and check ownership, workload health, autoscaling, local images and preview expiry.")
+				return
+			}
 		}
 		if s.Starter != nil && s.Starter.Entry != nil && (!safeAliyunMessage(s.Starter.Entry.Message) || !safeAliyunMessage(s.Starter.Entry.Address)) {
 			fail()

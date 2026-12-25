@@ -17,6 +17,7 @@ type Plan = {
   host?: string; port?: number; user?: string; fingerprint?: string
 }
 export type ProjectServersState = {
+  runtimeState?: 'running' | 'stopped' | 'deleted'
   busy: boolean; ssh: boolean; cluster: string
   starter?: Starter
   nodes: (Member & { uid?:string; drainable?:boolean; removable?:boolean; ip: string; ready: boolean; schedulable?: boolean; workloads?: Snapshot['nodes'][number]['workloads'] })[]
@@ -41,12 +42,12 @@ export function useProjectServers(projectId?: string, cluster?: string) {
 type Candidate = {id:string; name:string; ip:string}
 type Props = { candidate?:Candidate; projectId: string; name: string; state: ReturnType<typeof useProjectServers> }
 
-export function AddServer({ projectId, name, state, candidate, cloud }: Props & { cloud?:boolean }) {
-  const [open, setOpen] = useState(false)
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <Button variant={candidate?'outline':'default'} size={candidate?'sm':'default'} disabled={state.data?.busy || !!state.data?.resumeUID} onClick={() => setOpen(true)}>
+export function AddServer({ projectId, name, state, candidate, cloud, onClose }: Props & { cloud?:boolean; onClose?:()=>void }) {
+  const [open, setOpen] = useState(!!onClose)
+  return <Dialog open={open} onOpenChange={onClose ?? setOpen}>
+    {!onClose && <Button variant={candidate?'outline':'default'} size={candidate?'sm':'default'} disabled={state.data?.busy || !!state.data?.resumeUID} onClick={() => setOpen(true)}>
       <Plus />{candidate?'Join project':'Add Server'}
-    </Button>
+    </Button>}
     <DialogContent className="cc-modal">
       <DialogHeader>
         <span className="cc-icon"><Server /></span>
@@ -54,8 +55,8 @@ export function AddServer({ projectId, name, state, candidate, cloud }: Props & 
         <DialogDescription>Connect an existing server to <strong>{name}</strong> via SSH.</DialogDescription>
       </DialogHeader>
       {open && (cloud && !candidate
-        ? <ServerPicker close={()=>setOpen(false)} projectId={projectId} state={state}/>
-        : <JoinForm close={()=>setOpen(false)} candidate={candidate} projectId={projectId} state={state} />)}
+        ? <ServerPicker close={onClose ?? (()=>setOpen(false))} projectId={projectId} state={state}/>
+        : <JoinForm close={onClose ?? (()=>setOpen(false))} candidate={candidate} projectId={projectId} state={state} />)}
     </DialogContent>
   </Dialog>
 }

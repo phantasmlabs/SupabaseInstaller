@@ -74,6 +74,7 @@ class ScalingTest(unittest.TestCase):
                         annotations[scaling.FLOOR]=op["value"]
         else:
             self.assertEqual((action,ref),("delete","--raw"))
+            self.assertEqual(obj.get("dryRun"), ["All"] if dry else None)
             name=args[0].split("?")[0].split("/")[-1]
             self.assertIn("/horizontalpodautoscalers/",args[0])
             self.assertEqual(obj["preconditions"],dict(uid="hpa-"+name,resourceVersion="2"))

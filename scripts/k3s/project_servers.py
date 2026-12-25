@@ -19,6 +19,7 @@ import aliyun_auto as auto
 import aliyun_boot
 from aliyun_console import private, read
 import project_scaling
+import project_lifecycle
 import project_departure
 import project_network
 import project_ha
@@ -280,14 +281,28 @@ class Console:
         nodes = cluster_join.status(args)
         action = req["action"]
         with self.lock:
+            if self.record["phase"] == "planned":
+                preview = self.record.get("plan") or self.record.get("haPlan")
+                if preview and preview.get("expires", float("inf")) <= time.time():
+                    self.save(dict(phase="idle"))
             if (self.record["phase"]=="failed" and self.record.get("stopped")
                     and not any(n["uid"]==self.record["node"]["uid"] for n in nodes)):
                 self.save(dict(phase="drained",node=self.record["node"],progress="Worker removed."))
             if req == {"action":"status"}:
-                return self.status(nodes)
+                result = self.status(nodes)
+                if getattr(args, "guard_socket", None) and not result["busy"]:
+                    try:
+                        result["runtimeState"] = cluster_join._guard(args, "lifecycleStatus")
+                    except (ValueError, OSError):
+                        pass  # A legacy guard cannot authorize lifecycle changes.
+                return result
             require(self.record["phase"] not in ("joining","draining"))
             if self.record.get("stopped"):
                 require(action in ("drainFinish","scalingStatus"))
+            if action in ("lifecyclePlan", "lifecycleApply"):
+                require(self.record["phase"] in ("idle","joined","drained") and not self.record.get("stopped"))
+                return dict(cluster=args.cluster, nodes=nodes, phase=self.record["phase"],
+                            lifecycle=project_lifecycle.request(self, req))
             if action in ("drain","drainFingerprint","drainFinish"):
                 return project_departure.start(self,nodes,req)
             if action=="forgetReleased":

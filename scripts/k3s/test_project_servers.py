@@ -23,6 +23,18 @@ class ProjectServers(unittest.TestCase):
     def request(self,**req):
         return self.service.request(dict(self.service.binding,request=req))
 
+    def test_lifecycle_excludes_active_membership_changes(self):
+        for phase in ("joining", "draining", "planned", "failed"):
+            self.service.record = dict(phase=phase)
+            with self.assertRaises(ValueError):
+                self.request(action="lifecyclePlan", operation="stop")
+        ps.cluster_join._guard.assert_not_called()
+        self.service.record = dict(phase="planned", plan=dict(expires=1))
+        ps.cluster_join._guard.return_value = dict(proof="proof", operation="stop", count=5)
+        result = self.request(action="lifecyclePlan", operation="stop")
+        self.assertEqual(result["phase"], "idle")
+        self.assertEqual(len(result["lifecycle"]["approval"]), 64)
+
     def test_reject_wrong_project_and_self(self):
         with self.assertRaises(ValueError):
             self.service.request(dict(self.service.binding,project="other",request={"action":"status"}))

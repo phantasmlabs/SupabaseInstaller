@@ -23,7 +23,7 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None):
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -117,7 +117,7 @@ done
         with ThreadPoolExecutor(4+len(peers)+len(extra)) as workers:
             database=workers.submit(save_images,"data",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,*([workloads.REST_IMAGE] if readers else []))
             applications=workers.submit(save_images,"apps",elastic_services.SOCIAL_AUTH,elastic_services.IMAGES["storage"],
-                elastic_services.IMAGES["realtime"],workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE,v3_metrics.PROMETHEUS)
+                elastic_services.IMAGES["realtime"],workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE,v3_metrics.PROMETHEUS,*extra_images)
             if mixed_mib:
                 mixed_images=workers.submit(save_images,"mixed",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,
                                             elastic_services.SOCIAL_AUTH,elastic_services.IMAGES["realtime"],
@@ -137,7 +137,7 @@ done
         call("wait",*("node/"+n for n in ([db] if evolving else [db,app,*peers,*extra])),"--for=condition=Ready","--timeout=60s")
         uid=json.loads(call("get","namespace/kube-system","-o","json"))["metadata"]["uid"]
         args=argparse.Namespace(name="shop",namespace="lab",authorize_cluster=uid,database_node=db,application_node=app,
-            s3_files=certs/"inputs",init_supabase=True,functions_dir=None,project_origin="https://app.example.test",
+            s3_files=certs/"inputs",init_supabase=True,functions_dir=functions_dir,project_origin="https://app.example.test",
             social_site_origin="https://site.example.test",manual_linking=True,allow_signup=False)
         args.replica_node=peers
         if recovery:
@@ -186,7 +186,7 @@ done
                     return ha_verify(call,args,journal,join)
                 v3.install(call,args,journal,lab_aliases=True)
                 print("all deployments ready",flush=True)
-                (ha_verify or verify)(call,args,journal)
+                (ha_verify or app_verify or verify)(call,args,journal)
             except Exception:
                 if ssh_hosts is not None:
                     for node in [server, *peers]:

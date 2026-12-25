@@ -11,6 +11,10 @@ const ssh = { host:'10.0.0.12', user:'root', port:22, fingerprint }
 const aliyun = { region:'cn-hangzhou', zone:'cn-hangzhou-h', instanceType:'ecs.demo', diskGiB:100, hourlyCents:57 }
 const user = userEvent.setup()
 const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
+const menu = async (name:string) => {
+  await click('Actions')
+  await user.click(await screen.findByRole('menuitem',{name}))
+}
 const upload = () => user.upload(screen.getByLabelText(/SSH private key/),new File(['key'],'test.pem'))
 
 function mount(enabled = true, cloud = false, starter?:object, mixed = false) {
@@ -19,7 +23,7 @@ function mount(enabled = true, cloud = false, starter?:object, mixed = false) {
   const commands: object[] = []
   const policy = {enabled:false,minReplicas:1,maxReplicas:3,cpuPercent:70,maxWorkers:0,budgetCents:0}
   let preview = {...policy, approval, expires:Math.floor(Date.now()/1000)+120}
-  const base = { starter, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
+  const base = { runtimeState:'running', starter, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
   vi.stubGlobal('fetch', vi.fn(async (url:string, init:RequestInit) => {
     if (cloud && url === '/api/host/aliyun') return Response.json({
       connected:true,region:'cn-hangzhou',inventory:['primary','spare','paused'].map((name,i)=>({
@@ -31,6 +35,8 @@ function mount(enabled = true, cloud = false, starter?:object, mixed = false) {
     if (init.method !== 'POST') return Response.json(base)
     const req = JSON.parse(String(init.body))
     commands.push(req)
+    if (req.action === 'lifecyclePlan' || req.action === 'lifecycleApply')
+      return Response.json({lifecycle:{operation:req.operation, count:5, approval:req.action === 'lifecyclePlan' ? approval : undefined}})
     if (req.action === 'scalingStatus') return Response.json({policy})
     if (req.action === 'scalingPlan') {
       preview = {...preview,...req}
@@ -69,14 +75,14 @@ it('shows newly joined workers on overview and only offers SSH', async () => {
   client.setQueryData(key, { cluster:'east', ssh:true, phase:'joined', nodes:[{name:'worker-b',ip:'10.0.0.12',ready:true}] })
   expect(await screen.findByText('worker-b')).toBeVisible()
   expect(screen.queryByText(/10.0.0.11/)).toBeNull()
-  await click('Add Server')
+  await menu('Add Server')
   expect(screen.queryByText('Alibaba Cloud')).toBeNull()
   expect(screen.getByLabelText('Server IPv4')).toBeVisible()
   expect(commands).toEqual([])
 })
 it('binds SSH verification to a host and never caches private key material', async () => {
   const { commands,client } = mount()
-  await click('Add Server')
+  await menu('Add Server')
   const host = await screen.findByLabelText('Server IPv4')
   fireEvent.change(host,{target:{value:'10.0.0.15'}})
   await click('Check fingerprint')
@@ -97,7 +103,7 @@ it('binds SSH verification to a host and never caches private key material', asy
 })
 it('requires a new matching preview after edits and only redeploys on existing workers', async () => {
   const { commands } = mount()
-  await click('Autoscaling')
+  await menu('Autoscaling')
   await user.click(await screen.findByLabelText('Enable autoscaling'))
   await click('Preview changes')
   await screen.findByText('Save and redeploy')
@@ -156,7 +162,7 @@ it('pins and confirms an online worker, showing progress without retaining SSH c
 
 it('selects an existing server without contacting it and invalidates stale targets',async () => {
   const {client,commands}=mount(true,true)
-  await click('Add Server')
+  await menu('Add Server')
   expect(await screen.findByRole('button',{name:/primary.*Already joined/})).toBeDisabled()
   expect(screen.getByRole('button',{name:/paused.*Not running/})).toBeDisabled()
   await user.type(screen.getByLabelText('Search servers'),'i-test-1')
@@ -178,7 +184,7 @@ it('selects an existing server without contacting it and invalidates stale targe
 
 it('keeps invalid public keys out of the SSH request and explains why the selection cleared', async () => {
   const { commands } = mount()
-  await click('Add Server')
+  await menu('Add Server')
   fireEvent.change(await screen.findByLabelText('Server IPv4'), {target:{value:ssh.host}})
   await click('Check fingerprint')
   await user.click(await screen.findByLabelText(/verified this Ed25519/))
@@ -193,7 +199,7 @@ it('keeps invalid public keys out of the SSH request and explains why the select
 
 it('keeps SSH workers available without an active starter controller', async () => {
   mount(true,false,{available:false,phase:'unavailable'})
-  await click('Add Server')
+  await menu('Add Server')
   expect(await screen.findByRole('radio',{name:'App worker'})).toBeChecked()
   expect(screen.getByRole('radio',{name:'Witness'})).toBeDisabled()
   expect(screen.getByText(/failover controller is unavailable/)).toBeVisible()
@@ -207,7 +213,7 @@ it.each([
   ['witness', {phase:'awaiting-witness',standby:'data-b',synchronous:true}, /quorum and replication checks/],
 ] as const)('binds the %s role to its SSH plan in %o', async (role,starter,notice) => {
   const { commands } = mount(true,false,{available:true,...starter})
-  await click('Add Server')
+  await menu('Add Server')
   const witness = await screen.findByRole('radio',{name:'Witness'})
   const standby = screen.getByRole('radio',{name:'DB standby'})
   expect(witness).toHaveProperty('disabled', role !== 'witness')
@@ -240,7 +246,7 @@ it('shows verified replication and keeps protected members out of worker drain',
 
 it('keeps the witness locked without confirmed synchronization', async () => {
   mount(true,false,{phase:'awaiting-witness',available:true,standby:'b',synchronous:false,automatic:true})
-  await click('Add Server')
+  await menu('Add Server')
   expect(await screen.findByRole('radio',{name:'Witness'})).toBeDisabled()
   expect(screen.getByRole('radio',{name:'DB standby'})).toBeDisabled()
   expect(screen.getByRole('radio',{name:'Mixed node'})).toBeDisabled()
@@ -283,5 +289,48 @@ it('keeps manual joins available when HA entry prerequisites are missing', async
   mount(true,false,{phase:'single',available:true,entry:{phase:'blocked',message:'Configure HTTPS first.'}})
   expect(await screen.findByText('Configure HTTPS first.')).toBeVisible()
   expect(screen.getByRole('button',{name:'Set up Elastic HA'})).toBeDisabled()
-  expect(screen.getByRole('button',{name:'Add Server'})).toBeEnabled()
+  await click('Actions')
+  expect(await screen.findByRole('menuitem',{name:'Add Server'})).toBeEnabled()
+})
+
+it('groups bound cluster actions and requires a preview and exact name before soft deletion',async()=>{
+  const {commands} = mount()
+  await screen.findByText(/10.0.0.11/)
+  await click('Actions')
+  expect((await screen.findAllByRole('menuitem')).map(item=>item.textContent?.trim())).toEqual([
+    'Refresh','Autoscaling','Add Server','Stop Project','Restart Project','Update Supabase runtime',
+    'Clean project workspace','Delete Project',
+  ])
+  await user.click(screen.getByRole('menuitem',{name:'Delete Project'}))
+  expect(commands).toEqual([])
+  await click('Preview changes')
+  const input = await screen.findByLabelText('Type shop to confirm')
+  await user.type(input,'other')
+  expect(screen.getByRole('button',{name:'Delete Project'})).toBeDisabled()
+  await user.clear(input)
+  await user.type(input,'shop')
+  await click('Delete Project')
+  expect(commands).toEqual([{action:'lifecyclePlan',operation:'delete'},
+    {action:'lifecycleApply',operation:'delete',confirmation:'shop',approval}])
+})
+
+it.each([['stopped','Start Project','start'],['deleted','Restore Project','restore']])(
+  'offers recovery for a %s cluster without changing membership',async(runtimeState,label,operation)=>{
+    const {client,commands} = mount()
+    await screen.findByText(/10.0.0.11/)
+    client.setQueryData(['project-servers',project],{runtimeState,cluster:'east',nodes:[],busy:false})
+    await screen.findByText(runtimeState === 'stopped' ? 'Stopped' : 'Soft-deleted')
+    await menu(label)
+    await click('Preview changes')
+    await click(label)
+    expect(commands).toEqual([{action:'lifecyclePlan',operation},{action:'lifecycleApply',operation,approval}])
+  })
+
+it('keeps failover prerequisites online on a witnessed cluster',async()=>{
+  mount(true,false,{phase:'protected',witness:'vote-a',automatic:true})
+  await screen.findByText(/10.0.0.11/)
+  await click('Actions')
+  for (const name of ['Stop Project','Delete Project']) {
+    expect(await screen.findByRole('menuitem',{name})).toHaveAttribute('aria-disabled','true')
+  }
 })

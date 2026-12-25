@@ -2,12 +2,12 @@ import { ElasticHASetup, setupRoles } from './ElasticHASetup'
 import { StandardEntry } from './StandardEntry'
 import { memberLabel, StarterStatus } from './StarterRoles'
 import './ClusterControls.css'
-import { ProjectScaling } from './ProjectScaling'
-import { AddServer, ServerProgress, WorkerActions, useProjectServers } from './AddServer'
+import { ClusterActions } from './ClusterActions'
+import { ServerProgress, WorkerActions, useProjectServers } from './AddServer'
 import { NodeTopology, SnapshotTopology } from './NodeTopology'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw } from 'lucide-react'
-import { Navigate, Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, Link, useParams, useSearchParams } from 'react-router-dom'
 import { apiFetch } from '@/api/client'
 import { sessionQueryOptions, useHAPreflight } from '@/api/session'
 import { NotFoundPage } from '@/app/router'
@@ -149,7 +149,6 @@ function ClusterSummary({ allocation, servers, inventory }: { allocation: HAAllo
 export function CapacityProject() {
   const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
   const [params] = useSearchParams()
-  const { pathname } = useLocation()
   const { projectId } = useParams()
   const login = session?.k3sSocial
   const bound = login && login.id === projectId ? login : undefined
@@ -210,14 +209,11 @@ export function CapacityProject() {
       {s && <time dateTime={new Date(s.at * 1000).toISOString()}>Updated {new Date(s.at * 1000).toLocaleTimeString()}</time>}
     </span>}
     actions={<div className="cluster-refresh">
-      <Button className="cc-refresh" variant="outline" aria-label="Refresh" title="Refresh" disabled={snapshot.isFetching || policy.isFetching || servers.isFetching} onClick={refresh}>
-        <RefreshCw className={snapshot.isFetching || policy.isFetching || servers.isFetching ? 'animate-spin' : ''} />
-      </Button>
-      {bound && serverAccess && /\/overview\/?$/.test(pathname) &&
-        <>
-          <ProjectScaling key={'scale-'+bound.id} projectId={bound.id} name={bound.name} refresh={refresh} />
-          <AddServer cloud={session.aliyun} key={bound.id} projectId={bound.id} name={bound.name} state={servers} />
-        </>}
+      {bound && serverAccess
+        ? <ClusterActions key={bound.id} projectId={bound.id} name={bound.name} cloud={session.aliyun}
+            state={servers} refresh={refresh} refreshing={snapshot.isFetching || policy.isFetching || servers.isFetching} />
+        : <Button className="cc-refresh" variant="outline" aria-label="Refresh" title="Refresh"
+            disabled={snapshot.isFetching || policy.isFetching} onClick={refresh}><RefreshCw /></Button>}
     </div>}
     notice={<>
       {bound && live?.nodes.map(node => <WorkerActions key={[node.uid,node.name,node.ip].join("/")} projectId={bound.id} node={node} state={servers} />)}

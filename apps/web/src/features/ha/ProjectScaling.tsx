@@ -19,10 +19,10 @@ const fields = ['enabled','minReplicas','maxReplicas','cpuPercent','maxWorkers',
 const matches = (a:Policy, b:Policy) => fields.every(k => a[k] === b[k])
 const summary = (p:Policy) => p.enabled ? p.minReplicas+'–'+p.maxReplicas+' replicas · '+p.cpuPercent+'% CPU target' : 'Autoscaling off'
 
-export function ProjectScaling({ projectId, name, refresh }: Props) {
-  const [open,setOpen] = useState(false)
-  return <Dialog open={open} onOpenChange={setOpen}>
-    <Button variant="outline" onClick={() => setOpen(true)}><SlidersHorizontal />Autoscaling</Button>
+export function ProjectScaling({ projectId, name, refresh, onClose }: Props & {onClose?:()=>void}) {
+  const [open,setOpen] = useState(!!onClose)
+  return <Dialog open={open} onOpenChange={onClose ?? setOpen}>
+    {!onClose && <Button variant="outline" onClick={() => setOpen(true)}><SlidersHorizontal />Autoscaling</Button>}
     <DialogContent className="cc-modal">
       <DialogHeader>
         <span className="cc-icon"><SlidersHorizontal/></span>
@@ -35,10 +35,10 @@ export function ProjectScaling({ projectId, name, refresh }: Props) {
           <TabsTrigger value="servers"><Server/>Servers</TabsTrigger>
         </TabsList>
         <TabsContent value="app" keepMounted>
-          <ScalingForm close={()=>setOpen(false)} projectId={projectId} refresh={refresh} />
+          <ScalingForm close={onClose ?? (()=>setOpen(false))} projectId={projectId} refresh={refresh} />
         </TabsContent>
         <TabsContent value="servers">
-          <ServerScaling close={()=>setOpen(false)} projectId={projectId} refresh={refresh} />
+          <ServerScaling close={onClose ?? (()=>setOpen(false))} projectId={projectId} refresh={refresh} />
         </TabsContent>
       </Tabs>}
     </DialogContent>

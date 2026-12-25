@@ -222,6 +222,9 @@ def _write(call, desired, current, enable, dry):
     if not enable:
         path = "/apis/autoscaling/v2/namespaces/"+meta["namespace"]+"/horizontalpodautoscalers/"+name
         options = dict(apiVersion="v1", kind="DeleteOptions", preconditions=pins)
+        # With an explicit DeleteOptions body the API can ignore query-only dryRun.
+        if dry:
+            options["dryRun"] = ["All"]
         call("delete", "--raw", path+("?dryRun=All" if dry else ""), "-f", "-", body=json.dumps(options).encode())
         return
     ops = [dict(op="test", path="/metadata/"+k, value=v) for k,v in pins.items()]

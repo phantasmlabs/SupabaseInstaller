@@ -14,6 +14,16 @@ import project_scaling
 
 def handle(args, req):
     call, nodes, identity = join._cluster(args)
+    if req.get("action") in ("lifecycleStatus", "lifecycleCheck", "lifecycleDeploy"):
+        import project_lifecycle
+        # A fenced mixed pair needs a live Realtime singleton during election
+        # (v3_relocate.realtime). Do not disable its failover prerequisites.
+        if req.get("operation") in ("stop", "delete") and any(n.get("role") == "witness" for n in nodes):
+            raise ValueError("Automatic failover requires active applications")
+        # A change of member or role invalidates the reviewed scope even when
+        # the database UID and the Deployment revisions have not changed.
+        members = sorted((n["name"], n["uid"], n.get("role",""), n["ready"]) for n in nodes)
+        return project_lifecycle.guard(args, call, (*identity, members), req)
     if req == {"action":"starterStatus"} or req.get("action")=="starterStart":
         import project_starter
         if req["action"]=="starterStatus":
