@@ -189,7 +189,7 @@ class Legacy(unittest.TestCase):
     @patch.object(compose,"docker")
     def test_preservation_seals_offline_assets_but_never_admits_a_database(self,docker):
         req,items=project()
-        req.update(id="pid",revision=7,status="STOPPED",health="STOPPED")
+        req.update(id="pid",revision=7,status="STOPPED",health="STOPPED",preservedCatalog="a"*64)
         root=self.root/"shop"
         for sub in ("volumes/db/data",".manager-runtime/generations/generation-3",".manager-template/files","volumes/functions"):
             (root/sub).mkdir(parents=True)
@@ -204,6 +204,16 @@ class Legacy(unittest.TestCase):
         volume=dict(Driver="local",Name="supabase-manager-shop_db-config",Mountpoint="/vol",Labels={source.LABEL+"project":"supabase-manager-shop"})
         docker.return_value=host.encode([volume])
         seal=preserve.seal(self.root,req,items)
+        self.assertNotEqual(seal,preserve.seal(self.root,dict(req,preservedCatalog="b"*64),items))
+        with self.assertRaises(host.Stop):
+            preserve.seal(self.root,dict(req,proof="c"*64),items)
+        saved='{"revision":7,"services":{"database":true,"storage":true}}'
+        deployed='{"database":true,"storage":false}'
+        marker,delta=preserve.catalog(deployed,saved,7)
+        self.assertEqual(delta,["storage"])
+        self.assertNotEqual(marker,preserve.catalog(deployed.replace("false","true"),saved,7)[0])
+        with self.assertRaises(host.Stop):
+            preserve.catalog(deployed,saved.replace("storage","functions"),7)
         reordered=copy.deepcopy(items)
         reordered["db"]["Mounts"].reverse()
         self.assertEqual(seal,preserve.seal(self.root,req,reordered))

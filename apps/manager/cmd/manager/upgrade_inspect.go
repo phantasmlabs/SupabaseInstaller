@@ -21,14 +21,15 @@ import (
 )
 
 type upgradeProject struct {
-	UpdatedAt time.Time               `json:"updatedAt"`
-	ID        string                  `json:"id"`
-	Slug      string                  `json:"slug"`
-	Revision  int64                   `json:"revision"`
-	Proof     string                  `json:"proof"`
-	Status    contracts.ProjectStatus `json:"status"`
-	Health    contracts.HealthStatus  `json:"health"`
-	Services  contracts.Services      `json:"services"`
+	UpdatedAt        time.Time               `json:"updatedAt"`
+	ID               string                  `json:"id"`
+	Slug             string                  `json:"slug"`
+	Revision         int64                   `json:"revision"`
+	Proof            string                  `json:"proof,omitempty"`
+	PreservedCatalog string                  `json:"preservedCatalog,omitempty"`
+	Status           contracts.ProjectStatus `json:"status"`
+	Health           contracts.HealthStatus  `json:"health"`
+	Services         contracts.Services      `json:"services"`
 }
 
 type inspection struct {
@@ -194,15 +195,35 @@ func inspectUpgrade(cfg config.Config, key io.Reader, out io.Writer) error {
 			return errCatalog
 		}
 		o := configuration.NewOrchestrator(s, nil, box)
+		held, e := preservedProjects(db, cfg)
+		if e != nil {
+			return errCatalog
+		}
+		running := false
 		for _, p := range projects {
-			proof, e := o.InstallerProof(ctx, p)
-			if e != nil {
-				return errCatalog
-			}
-			report.Projects = append(report.Projects, upgradeProject{
-				ID: p.ID, Slug: p.Slug, Revision: p.ConfigurationRevision, Proof: proof,
+			item := upgradeProject{
+				ID: p.ID, Slug: p.Slug, Revision: p.ConfigurationRevision,
 				Status: p.Status, Health: p.Health, Services: p.Services, UpdatedAt: p.UpdatedAt,
-			})
+			}
+			if held[p.ID] {
+				var deployed, desired string
+				if o.VerifyPreservedCredentials(ctx, p) != nil || db.QueryRow(`SELECT p.services_json,c.config_json
+					FROM projects p JOIN project_configuration c ON c.project_id=p.id WHERE p.id=?`, p.ID).Scan(&deployed, &desired) != nil {
+					return errCatalog
+				}
+				sum := sha256.Sum256([]byte(deployed + "\x00" + desired))
+				item.PreservedCatalog = hex.EncodeToString(sum[:])
+			} else {
+				item.Proof, e = o.InstallerProof(ctx, p)
+				if e != nil || item.Proof == "" {
+					return errCatalog
+				}
+				running = running || p.Status == contracts.ProjectStatusRunning
+			}
+			report.Projects = append(report.Projects, item)
+		}
+		if len(held) > 0 && !running {
+			return errCatalog
 		}
 	}
 	return json.NewEncoder(out).Encode(report)

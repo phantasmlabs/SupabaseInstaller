@@ -82,6 +82,21 @@ var errMigrationPending = errors.New("project is not ready for identity migratio
 // InstallerProof is never a migration authorization. A stopped project must
 // still pass the independent cold database check before a switch.
 func (o *Orchestrator) InstallerProof(ctx context.Context, p contracts.Project) (string, error) {
+	return o.inspectInstallerCredentials(ctx, p, false)
+}
+
+// VerifyPreservedCredentials can only return an error or success. It never
+// grants a runtime proof. Both original service ledgers must be sealed by
+// the caller, including a legacy Storage flag that was never reconciled.
+func (o *Orchestrator) VerifyPreservedCredentials(ctx context.Context, p contracts.Project) error {
+	if p.Status != contracts.ProjectStatusStopped || p.Health != contracts.HealthStopped {
+		return contracts.ErrBackupInvalid
+	}
+	_, err := o.inspectInstallerCredentials(ctx, p, true)
+	return err
+}
+
+func (o *Orchestrator) inspectInstallerCredentials(ctx context.Context, p contracts.Project, preserved bool) (string, error) {
 	if p.Deployment.ValidateLocal() != nil || !p.Services.Database {
 		return "", errMigrationPending
 	}
@@ -90,8 +105,16 @@ func (o *Orchestrator) InstallerProof(ctx context.Context, p contracts.Project) 
 		return "", errMigrationPending
 	}
 	s, err := o.store.GetConfiguration(ctx, p.ID)
-	if err != nil || s.Revision != p.ConfigurationRevision || s.LastGoodRevision != s.Revision ||
-		s.Configuration.Services != p.Services {
+	if err != nil || s.Revision != p.ConfigurationRevision || s.LastGoodRevision != s.Revision {
+		return "", contracts.ErrBackupInvalid
+	}
+	deployed := p.Services
+	if preserved {
+		// Compare all other flags. Do not edit either ledger or send a
+		// substitute configuration to a worker.
+		deployed.Storage = s.Configuration.Services.Storage
+	}
+	if s.Configuration.Services != deployed {
 		return "", contracts.ErrBackupInvalid
 	}
 	kinds := identitySecretKinds()
@@ -117,6 +140,11 @@ func (o *Orchestrator) InstallerProof(ctx context.Context, p contracts.Project) 
 	proof := contracts.InstallerProof(p.ID, p.Slug, s.Revision, keys, s.Configuration, []byte(dotenv.Render("", values)))
 	if proof == "" {
 		return "", contracts.ErrBackupInvalid
+	}
+	if preserved {
+		// Run the same credential and secret-marker checks. Discard the
+		// result so there is no value a Provisioner could accept.
+		return "", nil
 	}
 	return proof, nil
 }

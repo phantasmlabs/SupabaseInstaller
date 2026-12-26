@@ -104,11 +104,30 @@ def inventory(base):
     return digest(result)
 
 
+def catalog(services,configuration,revision):
+    # SQLite can return the original UTF-8 as either BLOB or TEXT. Pin
+    # the same original bytes as the Go scan, without reserializing them.
+    services=services.decode() if isinstance(services,bytes) else services
+    configuration=configuration.decode() if isinstance(configuration,bytes) else configuration
+    deployed=decode(services)
+    desired=decode(configuration)
+    need(desired["revision"]==revision and type(desired["revision"]) is int and
+         deployed["database"] is True and desired["services"]["database"] is True,
+         "wrong stopped configuration identity")
+    flags=desired["services"]
+    need(all(type(value) is bool for value in (*deployed.values(),*flags.values())),
+         "invalid stopped service setting")
+    delta=sorted(k for k in set(deployed)|set(flags) if deployed.get(k,False)!=flags.get(k,False))
+    need(not delta or delta==["storage"], "unexpected stopped project service difference")
+    return sha((services+"\x00"+configuration).encode()),delta
+
+
 def seal(root,req,services):
     from installer_compose import mount, ordered_mounts
     slug=req["slug"]
     need(req["status"]==req["health"]=="STOPPED" and req["services"]["database"] is True and
-         "db" in services and type(req["revision"]) is int and req["revision"]>0,
+         "db" in services and type(req["revision"]) is int and req["revision"]>0 and "proof" not in req and
+         re.fullmatch("[a-f0-9]{64}",req.get("preservedCatalog","")),
          "only a fully stopped local project can be preserved")
     base=isolated_mounts(root,slug,services)
     meta=base/"project.json"
@@ -134,4 +153,5 @@ def seal(root,req,services):
                         st["FinishedAt"],st["ExitCode"],c["Config"]["Labels"][LABEL+"config-hash"]]
     files=inventory(base)
     need(meta.read_bytes()==raw,"preserved metadata changed")
-    return digest(["preserve-stopped-v1",slug,req["id"],req["revision"],req["services"],sha(raw),files,recorded])
+    enabled=sorted(k for k,v in req["services"].items() if v)
+    return digest(["preserve-stopped-v2",slug,req["id"],req["revision"],req["preservedCatalog"],enabled,sha(raw),files,recorded])

@@ -316,7 +316,8 @@ class Compose:
                 isolated[slug]=dict(seal=anchor["seal"],state="STOPPED",databaseVerified=False)
                 continue
             anchor = expected[slug]
-            need(set(anchor) == {"id","system"} and req["id"] == anchor["id"], "local project ID changed")
+            need(set(anchor) == {"id","system"} and req["id"] == anchor["id"] and "preservedCatalog" not in req and
+                 re.fullmatch("[0-9a-f]{64}",req.get("proof","")), "local project ID or deployment proof changed")
             need(re.fullmatch("[a-z0-9][a-z0-9-]{0,62}",slug) and
                  re.fullmatch("[1-9][0-9]{0,19}",anchor["system"]), "invalid project identity")
             project="supabase-manager-"+slug
@@ -469,6 +470,8 @@ def audit_compose(kit, target):
             p.config_revision,p.last_good_revision,d.mode,d.node_id,d.generation,
             (SELECT count(*) FROM database_backups WHERE project_id=p.id AND scope='local')
             FROM projects p LEFT JOIN project_deployments d ON d.project_id=p.id ORDER BY p.slug""").fetchall()
+        saved={pid:db.execute("SELECT config_json FROM project_configuration WHERE project_id=?",(pid,)).fetchone()[0]
+               for slug,pid,*_ in rows if slug in held}
     need(rows and len(rows)==len({row[0] for row in rows}),"empty or duplicate project registration")
     if held:
         need(set(held)<{row[0] for row in rows} and any(row[2]=="RUNNING" for row in rows),
@@ -483,6 +486,8 @@ def audit_compose(kit, target):
             req=dict(slug=slug,id=pid,revision=rev,status=status,health=health,updatedAt=updated,services=decode(services))
             current=containers("supabase-manager-"+slug)
             if slug in held:
+                req["preservedCatalog"],delta=preserve.catalog(services,saved[pid],rev)
+                item["serviceDifferences"]=delta
                 item.update(preserved=True,databaseVerified=False,seal=preserve.seal(svc.root,req,current))
                 continue
             if held:

@@ -120,6 +120,85 @@ func TestInspectStagedLocalProject(t *testing.T) {
 	if err := run(); err == nil {
 		t.Fatal("accepted drift")
 	}
+	t.Run("preserved ledger cannot issue a runtime proof", func(t *testing.T) {
+		db := s.DB()
+		if _, err := db.Exec("UPDATE projects SET config_revision=1"); err != nil {
+			t.Fatal(err)
+		}
+		old := p
+		old.ID, old.Slug, old.Name = "offline-id", "offline", "Retired"
+		old.Status, old.Health = contracts.ProjectStatusStopped, contracts.HealthStopped
+		saved := configuration
+		saved.General.Domain, saved.General.SiteURL = "old.example.com", "https://old.example.com"
+		saved.Services.Storage = true
+		var encrypted []store.SecretMutation
+		for _, m := range mutations {
+			env, e := box.Encrypt(old.ID, m.Kind, []byte(strings.Repeat("v", 40)))
+			if e != nil {
+				t.Fatal(e)
+			}
+			encrypted = append(encrypted, store.SecretMutation{Kind: m.Kind, Envelope: env})
+		}
+		if err := s.CreateProjectWithSecrets(t.Context(), old, saved, encrypted); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE projects SET services_json=json_set(services_json,'$.storage',json('false')) WHERE id='offline-id'`); err != nil {
+			t.Fatal(err)
+		}
+		inspect := func() (inspection, error) {
+			var report inspection
+			var buf bytes.Buffer
+			if err := inspectUpgrade(cfg, bytes.NewBufferString(base64.StdEncoding.EncodeToString(cfg.MasterEncryptionKey)), &buf); err != nil {
+				return report, err
+			}
+			err := json.Unmarshal(buf.Bytes(), &report)
+			return report, err
+		}
+		if _, err := inspect(); err == nil {
+			t.Fatal("accepted a service discrepancy without explicit preservation")
+		}
+		t.Setenv("SBI_PRESERVED_STOPPED", "offline:offline-id:1:"+strings.Repeat("d", 64))
+		tag, err := stageTag(db, cfg, "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("UPDATE manager_upgrade_identity SET proof=?", tag); err != nil {
+			t.Fatal(err)
+		}
+		report, err := inspect()
+		if err != nil || len(report.Projects) != 2 {
+			t.Fatal("preservation inspection", err)
+		}
+		for _, row := range report.Projects {
+			if row.ID == old.ID && (len(row.PreservedCatalog) != 64 || row.Proof != "") ||
+				row.ID == p.ID && (len(row.Proof) != 64 || row.PreservedCatalog != "") {
+				t.Fatal("wrong runtime proof scope")
+			}
+		}
+		for _, change := range [][2]string{
+			{`UPDATE projects SET services_json=json_set(services_json,'$.storage',json('true')) WHERE id='test-project'`,
+				`UPDATE projects SET services_json=json_set(services_json,'$.storage',json('false')) WHERE id='test-project'`},
+			{`UPDATE projects SET services_json=json_set(services_json,'$.auth',json('true')) WHERE id='offline-id'`,
+				`UPDATE projects SET services_json=json_set(services_json,'$.auth',json('false')) WHERE id='offline-id'`},
+			{`UPDATE projects SET status='RUNNING' WHERE id='offline-id'`, `UPDATE projects SET status='STOPPED' WHERE id='offline-id'`},
+			{`DELETE FROM project_secrets WHERE project_id='offline-id' AND kind='jwt-secret'`, ""},
+		} {
+			if _, err = inspect(); err != nil {
+				t.Fatal("invalid fixture", err)
+			}
+			if _, err = db.Exec(change[0]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = inspect(); err == nil {
+				t.Fatal("failed to reject", change[0])
+			}
+			if change[1] != "" {
+				if _, err = db.Exec(change[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	})
 }
 
 func TestStageOfflineCatalog(t *testing.T) {
