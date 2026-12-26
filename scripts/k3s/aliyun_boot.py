@@ -38,7 +38,7 @@ def sources():
         metrics project_worker release scaling scaling_group topology v3 v3_apps v3_dual mixed_capacity v3_archive v3_audit
         v3_backup v3_evolve v3_expand v3_metrics v3_move v3_pool v3_profile v3_reads
         v3_control v3_joint_drill v3_joint v3_joint_cut v3_joint_assets v3_joint_objects storage_export v3_dispatcher v3_worker_limits v3_function_logs
-        business_signals realtime_events realtime_pair
+        business_signals realtime_events realtime_pair standard_credentials
         v3_recovery v3_relocate v3_resize v3_restore v3_route v3_sync workloads worker_bundle worker_space starter_evolve starter_controller
     """.split()
     other = ("sbi-drill@.service", "sbi-drill@.timer", "sbi-control@.service", "sbi-control@.timer", "v3_joint_storage.cjs", "bootstrap.sh", "ess-worker-hostname.sh", "sbi-v3-ha@.service",

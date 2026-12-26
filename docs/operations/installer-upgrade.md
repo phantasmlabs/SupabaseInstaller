@@ -225,6 +225,8 @@ installer_upgrade capture-point --approve "$REVIEWED_POINT_APPROVAL"
 
 #### 标准 K3s
 
+使用 systemd `LoadCredential` 时，原始凭据仍须为 root 私有文件。部分主机会给只读凭据目录和文件显示 `0550` 和 `0440`。只有确认挂载为只读 tmpfs，且完整 ACL 仅允许 root 和实际 Manager UID 读取、所属组及其他用户均无权限时，Installer 才接受这种投射。初检会比对原始凭据和运行中进程看到的内容。联合备份还会核对宿主可见的投射，暂存和回退会核验同一服务收到的独立密钥。普通组可读、额外授权、挂载异常或内容不一致时停止，不要用 chmod 或重写凭据解决。
+
 标准 K3s 使用现有联合恢复演练的原始报告及加密包。示例中的 receipt 应位于已登记仓库的 drills 目录，sha256 为原报告摘要，verifiedAt 取原报告 verifiedAt 的 Unix 秒。检查实际身份、联合封存记录、对象数、函数摘要、恢复目标达成结果和加密文件。不会在生产命名空间直接执行演练。
 
 ```json

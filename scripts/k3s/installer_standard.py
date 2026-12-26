@@ -22,6 +22,7 @@ import project_health
 import project_starter
 import project_worker
 import standard_config
+import standard_credentials
 import standard_gateway
 import standard_manager_install as manager
 import v3_joint_assets
@@ -290,9 +291,8 @@ class Standard:
             units.idle_guard(self.layout)
         for name in ("binding","token"):
             # The projection may live only in the DynamicUser mount namespace.
-            f=proc/"root"/units.CREDENTIALS.relative_to("/")/name
-            need(not f.is_symlink() and f.is_file() and not f.stat().st_mode & 0o077 and
-                 hmac.compare_digest(f.read_bytes(),(manager.ROOT/name).read_bytes()), "credential projection conflict")
+            expected=trusted(manager.ROOT/name,private=True).read_bytes()
+            need(standard_credentials.matches(name,expected,proc=proc), "credential projection conflict")
         self.status(candidate)
         if not held:
             wait_for(lambda:manager.healthy(self.port),"Manager did not become ready")

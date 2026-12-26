@@ -14,6 +14,7 @@ import tempfile
 
 from compute import require, unique
 import elastic_pg
+import standard_credentials
 import v3_archive
 import v3_relocate
 import workloads
@@ -52,15 +53,20 @@ def binding(cfg,r,token,binding_path=None):
     token_path = Path(cfg["tokenFile"])
     # Standard Manager reads a transient systemd projection. An offline
     # operator can verify the original private file from the same binding.
-    if token_path==Path("/run/credentials/sbi-standard-manager.service/token") and binding_path:
+    if token_path==standard_credentials.DIRECTORY/"token" and binding_path:
         require(binding_path.name=="binding","expected standard Manager binding")
         try:
             st = token_path.lstat()
         except FileNotFoundError:
             pass
         else:
-            require(stat.S_ISREG(st.st_mode) and not st.st_mode & 0o077 and token_path.resolve()==token_path
-                    and hmac.compare_digest(token_path.read_bytes(),token),"systemd credential conflict")
+            require(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and token_path.resolve()==token_path,
+                    "invalid systemd projection")
+            if st.st_mode & 0o077:
+                require(binding_path==Path("/etc/sbi-standard-manager/binding") and
+                        standard_credentials.matches("token",token),"systemd credential conflict")
+            else:
+                require(hmac.compare_digest(token_path.read_bytes(),token),"systemd credential conflict")
         token_path = binding_path.with_name("token")
     require(all(cfg[k]==v for k,v in expected.items()) and token==private(token_path).read_bytes(),
             "Manager project or token mismatch")

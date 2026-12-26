@@ -54,12 +54,7 @@ func stagingInput(cfg config.Config) (*os.File, error) {
 			os.Getenv("CLUSTER_PROJECT_BINDING_FILE") != credentials+"/binding" {
 			return nil, errStaging
 		}
-		path := credentials + "/upgrade-key"
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 128 {
-			return nil, errStaging
-		}
-		return os.Open(path)
+		return openStagingCredential(credentials)
 	default:
 		return nil, errStaging
 	}
