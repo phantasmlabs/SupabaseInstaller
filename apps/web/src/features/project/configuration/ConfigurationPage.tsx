@@ -60,6 +60,7 @@ import {
 import { useConfigurationMutation } from "./useConfigurationMutation";
 
 type Snapshot = {
+  readOnlyValues?: Record<string, string>;
   workerLimitsEnabled?: boolean;
   projectId: string;
   revision: number;
@@ -348,7 +349,8 @@ export function ConfigurationPage() {
               <p className="eyebrow">Installed project</p>
               <h1>{SECTION_LABELS[section]}</h1>
               <p className="muted">
-                {cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
+                {configuration.data.readOnlyValues ? "Read-only · This project has no authorized configuration writer." :
+                  cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
               </p>
             </div>
             <Badge variant="outline">
@@ -384,7 +386,9 @@ export function ConfigurationPage() {
               </ul>
             </Alert>
           )}
-          <div key={`${section}-${reloadNonce}`}>
+          {configuration.data.readOnlyValues ? (
+            <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
+          ) : <div key={`${section}-${reloadNonce}`}>
             {section === "general" && (
               <GeneralSection cluster={cluster}
                 revision={configuration.data.revision}
@@ -468,7 +472,7 @@ export function ConfigurationPage() {
                 anonKey={configuration.data.anonKey ?? ""}
               />
             )}
-          </div>
+          </div>}
           <AlertDialog
             open={Boolean(pending)}
             onOpenChange={(open) => !open && setPending(undefined)}
@@ -585,4 +589,43 @@ function serviceImpact(
   if (changed.some((key) => baseline[key] && !current[key])) return "stop";
   if (changed.some((key) => !baseline[key] && current[key])) return "start";
   return "recreate";
+}
+
+// Keep read-only installations out of the editable forms. In particular,
+// never present a form default as a value read from a live cluster.
+function ClusterSettingsView({ section, values }: { section: ConfigurationSection; values: Record<string, string> }) {
+  const labels: Record<string, string> = {
+    apiOrigin: "API URL", site: "Site URL", redirect: "Redirect URLs",
+    fileLimit: "Maximum upload size (MiB)", verifyJWT: "Verify JWT",
+    workerTimeoutMs: "Worker lifetime (ms)", memoryLimitMb: "Worker memory (MB)",
+    "network.apiPort": "HTTPS port", "network.poolerPort": "Pooler port",
+    "database.maxConnections": "Maximum connections", "database.sharedBuffers": "Shared buffers",
+    "realtime.maxConnections": "Maximum connections", "realtime.databasePoolSize": "Database pool size",
+    "realtime.logLevel": "Log level", "pooler.kind": "Connection pooler",
+    "pooler.transactionPort": "Transaction port", "pooler.sessionPort": "Session port",
+  };
+  const fields: Record<ConfigurationSection, string[]> = {
+    general: ["apiOrigin", "site", "redirect"],
+    services: ["gateway", "database", "auth", "rest", "storage", "functions", "realtime"].map(k => "services." + k),
+    storage: ["fileLimit"], functions: ["verifyJWT", "workerTimeoutMs", "memoryLimitMb"],
+    realtime: ["realtime.maxConnections", "realtime.databasePoolSize", "realtime.logLevel"],
+    network: ["apiOrigin", "network.apiPort", "network.poolerPort"],
+    database: ["database.maxConnections", "database.sharedBuffers"],
+    pooler: ["pooler.kind", "pooler.transactionPort", "pooler.sessionPort"],
+    secrets: [],
+  };
+  const keys = fields[section].filter(k => values[k] !== undefined && values[k] !== "");
+  if (!keys.length) return <Alert>These settings are unavailable through the read-only connection.</Alert>;
+  return (
+    <dl className="divide-y rounded-lg border px-5">
+      {keys.map(key => (
+        <div key={key} className="flex flex-wrap justify-between gap-3 py-4 text-sm">
+          <dt className="font-medium capitalize">{labels[key] ?? key.slice("services.".length)}</dt>
+          <dd className="break-all text-muted-foreground">
+            {values[key] === "true" ? "Enabled" : values[key] === "false" ? "Disabled" : values[key]}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }

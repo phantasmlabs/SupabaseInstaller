@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -51,6 +52,37 @@ func parseMigrationNames(names []string) ([]migrationSpec, error) {
 }
 
 func Open(path string) (*Store, error) { return openCatalog(path, false) }
+
+// OpenInspection never creates, adopts or migrates a catalog. Keep a single
+// read transaction so all upgrade checks observe the same committed WAL view.
+func OpenInspection(path string) (*Store, error) {
+	if !filepath.IsAbs(path) {
+		return nil, os.ErrInvalid
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec("PRAGMA query_only=ON; BEGIN"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+// PrepareAuditCarry creates only the additive, version-065 audit tables in
+// a private rollback copy. Migration 065 uses IF NOT EXISTS. Do not advance
+// schema_migrations or introduce 066 access columns into a 064 catalog.
+func PrepareAuditCarry(db *sql.DB) error {
+	script, err := migrationFiles.ReadFile("migrations/065_cluster_audit.sql")
+	if err != nil || VerifyMigrationHistory(db, 64) != nil {
+		return fmt.Errorf("expected original Manager schema")
+	}
+	_, err = db.Exec(string(script))
+	return err
+}
 
 // OpenRelocatable requires the caller to authenticate the volume first.
 func OpenRelocatable(path string) (*Store, error) { return openCatalog(path, true) }

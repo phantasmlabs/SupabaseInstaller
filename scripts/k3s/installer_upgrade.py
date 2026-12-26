@@ -1,0 +1,374 @@
+"""Offline Installer management-plane switch. Run from the verified kit with python3 -IB."""
+import argparse
+import contextlib
+import ctypes
+import fcntl
+import hmac
+import os
+import platform
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+from installer_host import (Host, Stop, absent, command, digest, encode, file_sha, need, publish,
+                            manager_environment, serialized, sync_dir, trusted, verify_kit, wait_for)
+
+
+def safe_db(path):
+    info = path.lstat()
+    need(path.is_absolute() and path.resolve(strict=True)==path and stat.S_ISREG(info.st_mode)
+         and info.st_nlink==1 and info.st_size>0 and not info.st_mode & 0o022, "unsafe Manager database")
+    return info
+
+
+@contextlib.contextmanager
+def stopped(path):
+    safe_db(path)
+    lock = Path(str(path)+".worker.lock")
+    fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink==1, "invalid Manager lock")
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+        need(os.path.samestat(info,lock.lstat()),"Manager lock replaced")
+    finally:
+        os.close(fd)
+
+
+def closed(path):
+    # Only swap self-contained files. Never discard or checkpoint a live WAL.
+    need(absent(Path(str(path)+"-journal")), "rollback journal remains on closed catalog")
+    for suffix in ("-wal","-shm"):
+        side = Path(str(path)+suffix)
+        if absent(side):
+            continue
+        st=side.lstat()
+        need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and (suffix=="-shm" or not st.st_size),
+             "catalog has a pending WAL or unexpected sidecar")
+
+
+def atomic_swap(left, right):
+    # Some Linux libcs don't export renameat2. Use the same kernel syscall
+    # for the two architectures shipped in the kit. Never fall back to a
+    # multi-rename sequence that could leave manager.db absent.
+    libc=ctypes.CDLL(None,use_errno=True)
+    number={"x86_64":316,"aarch64":276}.get(platform.machine())
+    need(sys.platform=="linux" and number is not None,"Linux atomic exchange unavailable")
+    args=(-100,os.fsencode(left),-100,os.fsencode(right),2)
+    if hasattr(libc,"renameat2"):
+        result=libc.renameat2(*args)
+    else:
+        result=libc.syscall(number,*args)
+    need(result==0,"filesystem refused atomic database exchange")
+
+
+def check_exchange(directory):
+    with tempfile.TemporaryDirectory(prefix=".sbi-check-",dir=directory) as tmp:
+        a,b=Path(tmp)/"a",Path(tmp)/"b"
+        a.write_bytes(b"1")
+        b.write_bytes(b"2")
+        atomic_swap(a,b)
+        need(a.read_bytes()==b"2" and b.read_bytes()==b"1","atomic exchange not supported")
+        sync_dir(directory)
+
+
+def exchange(active, staged, before, after):
+    """Both paths are on the same volume. Keep the original at staged, even across power loss."""
+    with stopped(active):
+        old,new = safe_db(active),safe_db(staged)
+        need((old.st_dev,old.st_uid)==(new.st_dev,new.st_uid) and
+             file_sha(active)==before and file_sha(staged)==after,
+             "catalog bytes or ownership changed before switch")
+        for path in (active,staged):
+            closed(path)
+            with path.open("rb") as f:
+                os.fsync(f.fileno())
+            # Read-only SQLite may create an empty WAL/index. Retain them
+            # outside both DB names. A nonempty WAL always blocks the switch.
+            for suffix in ("-shm","-wal"):
+                side=Path(str(path)+suffix)
+                if not absent(side):
+                    dst=staged.parent/("old" if path==active else "new")
+                    dst=Path(str(dst)+suffix)
+                    need(absent(dst),"sidecar already reserved")
+                    os.link(side,dst)
+                    os.unlink(side)
+            sync_dir(path.parent)
+        need(os.path.samestat(old,active.lstat()) and os.path.samestat(new,staged.lstat()),
+             "catalog path changed")
+        atomic_swap(active,staged)
+        sync_dir(active.parent)
+        sync_dir(staged.parent)
+        need(file_sha(active)==after and file_sha(staged)==before, "catalog exchange not confirmed")
+
+
+def token(scope, now, approval=None):
+    issued=now
+    if approval is not None:
+        need(re.fullmatch(r"[0-9]{10}\.[a-f0-9]{64}",approval), "missing or invalid approval")
+        issued=int(approval[:10])
+    result=str(issued)+"."+digest([issued,scope])
+    need(0<=now-issued<=600 and (approval is None or hmac.compare_digest(result,approval)),
+         "expired plan or deployment, binding, credentials or revision changed")
+    return result
+
+
+def stage_path(service, pin, reverse):
+    return service.db.parent/("sbi-"+pin+("-rollback" if reverse else "-candidate"))/"manager.db"
+
+
+def gate(service, pin, suffix):
+    return service.db.parent/("upgrade-"+pin+"."+suffix)
+
+
+def equivalent(report):
+    # Schema number is intentionally different, all the original protected
+    # fields and all runtime bindings must be identical in either direction.
+    return {key:value for key,value in report.items() if key!="schema"}
+
+
+@contextlib.contextmanager
+def cold_copy(path):
+    # Host root must never create SQLite sidecars in a service-owned volume.
+    safe_db(path)
+    closed(path)
+    before=file_sha(path)
+    with tempfile.TemporaryDirectory() as tmp:
+        copy=Path(tmp)/"manager.db"
+        shutil.copyfile(path,copy)
+        need(file_sha(copy)==before,"offline copy changed")
+        yield copy
+        closed(path)
+        need(file_sha(path)==before,"closed database changed")
+
+
+def observe(host,service,db,schema):
+    safe_db(db)
+    report=host.inspect(db,service.env,schema)
+    runtime=service.runtime(report)
+    return digest([equivalent(report),runtime]),runtime
+
+
+def plan(host,service,reverse,approval=None):
+    record=host.journal
+    candidate=reverse
+    if reverse:
+        need(record.get("phase") in ("ready","released","held"), "not at a confirmed service boundary")
+        pin=record["pin"]
+        release=gate(service,pin,"release")
+        if record["phase"]=="held":
+            need(absent(release),"launch boundary changed, inspect service and journal")
+        else:
+            need(not release.is_symlink() and release.is_file() and release.read_bytes()==pin.encode()
+                 and stat.S_IMODE(release.lstat().st_mode)==0o444, "approval record changed")
+        prior=stage_path(service,pin,False)
+        safe_db(prior)
+        need(file_sha(prior)==record["old"] and
+             file_sha(trusted(host.state/"manager-64.enc", private=True))==record["backup64"],
+             "original catalog or recovery archive changed")
+    else:
+        need(absent(host.state),"operation already exists, inspect status")
+    # An unavailable Manager HTTP endpoint can itself be the reason to
+    # roll back. Still check process/lease, services and the entire data plane.
+    service.check(candidate,held=reverse)
+    schema=68 if candidate else 64
+    host.capacity(service.db)
+    evidence,display=observe(host,service,service.db,schema)
+    if reverse:
+        need(evidence==record["identity"],"rollback target or original project state changed")
+        with cold_copy(prior) as old:
+            command([host.kit/"bin/manager","inspect-rollback",old],"rollback compatibility",
+                    env=manager_environment(service.env,service.db),data=host.master,timeout=180)
+    now=int(time.time())
+    host.check_recovery(now,not reverse)
+    desc=service.describe()
+    if reverse:
+        need(desc==record.get("active",record["candidate"]), "service replaced after upgrade")
+    scope=dict(binding=host.binding,action="rollback" if reverse else "apply",services=desc,
+               operation=record.get("pin"),identity=evidence,version=host.release["commit"])
+    approved=token(scope,now,approval)
+    return dict(action=scope["action"],approval=approved,expires=int(approved[:10])+600,
+                identity=evidence,release=scope["version"],fromSchema=schema,toSchema=64 if reverse else 68,
+                services=service.names,servicesSHA256=digest(desc),deployment=host.kind,runtime=display)
+
+
+def run_switch(host,service,reverse,approval):
+    review=plan(host,service,reverse,approval)
+    pin=host.journal["pin"] if reverse else digest([host.binding,approval])
+    target=stage_path(service,pin,reverse)
+    original=stage_path(service,pin,False) if reverse else None
+    need(absent(target.parent),"migration target already exists")
+    if not reverse:
+        need(all(absent(gate(service,pin,f)) for f in ("waiting","release")),"stale launch files")
+    source,dest=review["fromSchema"],review["toSchema"]
+    prefix="rollback-" if reverse else ""
+    identity=review["identity"]
+    db=service.db
+    check_exchange(db.parent)
+    host.check_inputs()
+    need(digest(service.describe())==review["servicesSHA256"], "service changed before stop")
+    host.save(prefix+"stopping",pin=pin,identity=identity,review=review,
+              **({} if reverse else {"original":service.original()}))
+    service.stop(reverse)
+    with stopped(db):
+        closed(db)
+        before=file_sha(db)
+        host.save(prefix+"stopped",sourceHash=before)
+        with cold_copy(db) as copy:
+            need(observe(host,service,copy,source)[0]==identity,"project changed during stop")
+            backup=host.backup(copy,source)
+        need(file_sha(db)==before,"source catalog changed during archive")
+    host.save(prefix+"backed-up",**{"backup"+str(source):backup})
+    service.stage(target.parent,original)
+    safe_db(target)
+    with cold_copy(target) as copy:
+        need(observe(host,service,copy,dest)[0]==identity, "migrated configuration or runtime changed")
+    after=file_sha(target)
+    host.save(prefix+"prepared",**{"live68" if reverse else "old":before,
+                                   "prepared64" if reverse else "prepared68":after})
+    verify_kit(host.kit,host.manifest)
+    host.check_inputs()
+    service.frozen(reverse)
+    exchange(db,target,before,after)
+    host.save(prefix+"switched")
+    service.activate(not reverse,pin)
+    if not reverse:
+        waiting=gate(service,pin,"waiting")
+        wait_for(lambda: not absent(waiting) and waiting.lstat().st_size==64,
+                 "new Manager did not enter maintenance")
+        need(waiting.is_file() and not waiting.is_symlink() and waiting.read_bytes()==pin.encode()
+             and absent(gate(service,pin,"release")), "wrong maintenance receipt")
+        host.save("held",candidate=service.describe())
+        service.check(True,held=True)
+        need(observe(host,service,db,68)[0]==identity, "identity conflict, Manager remains closed")
+        need(service.describe()==host.journal["candidate"],"service changed during verification")
+        verify_kit(host.kit,host.manifest)
+        host.check_inputs()
+        publish(gate(service,pin,"release"),pin.encode(),0o444)
+        host.save("released")
+    service.check(not reverse,held=False)
+    need(observe(host,service,db,dest)[0]==identity, "post-switch database or workload mismatch")
+    host.save("rolled-back" if reverse else "ready",active=service.describe())
+    return dict(phase=host.journal["phase"],schema=dest,identity=identity,services=service.names)
+
+
+def recover(host,service,approval=None):
+    """Abort only a provably unopened launch. Never discard a possible 068 write."""
+    record=host.journal
+    need(record.get("phase") in ("stopped","backed-up","prepared","switched"),
+         "unsafe recovery boundary, use normal rollback after a launch")
+    pin=record["pin"]
+    db=service.db
+    staging=stage_path(service,pin,False)
+    need(all(absent(gate(service,pin,f)) for f in ("waiting","release")),
+         "Manager entered maintenance or was released, use rollback-plan")
+    services=service.interrupted()
+    with stopped(db):
+        closed(db)
+        active=file_sha(db)
+        switched=active!=record["sourceHash"]
+        if switched:
+            need(record["phase"] in ("prepared","switched") and active==record["prepared68"]
+                 and file_sha(trusted(host.state/"manager-64.enc",private=True))==record["backup64"],
+                 "candidate was opened or recovery evidence changed")
+            safe_db(staging)
+            closed(staging)
+            need(file_sha(staging)==record["old"]==record["sourceHash"],"rollback bytes changed")
+        else:
+            need(record["phase"]!="switched","unexplained catalog exchange")
+        old=staging if switched else db
+        with cold_copy(old) as copy:
+            need(observe(host,service,copy,64)[0]==record["identity"],"original project or runtime changed")
+    now=int(time.time())
+    host.check_recovery(now,False)
+    scope=dict(action="recover",receipt=digest(record),services=services,catalog=active)
+    approved=token(scope,now,approval)
+    if approval is None:
+        return dict(action="recover",approval=approved,expires=now+600,identity=record["identity"],
+                    services=service.names,exchange=switched)
+    verify_kit(host.kit,host.manifest)
+    host.check_inputs()
+    need(service.interrupted()==services and host.read()==record,"service changed before recovery")
+    service.suspend(services)
+    host.save("recovering")
+    if switched:
+        exchange(db,staging,active,record["old"])
+    with stopped(db):
+        need(file_sha(db)==record["sourceHash"],"original changed before restart")
+        closed(db)
+    service.restore(pin)
+    service.check(False,held=False)
+    need(observe(host,service,db,64)[0]==record["identity"],"recovered identity changed")
+    host.save("rolled-back",active=service.describe())
+    return dict(phase="rolled-back",schema=64,services=service.names)
+
+
+def execute(host,action,approval):
+    if not absent(host.state):
+        host.journal=host.read()
+    if action=="scope":
+        return dict(targetSHA256=digest(host.target),deployment=host.kind)
+    if action=="status":
+        value=host.journal
+        return dict(phase=value.get("phase","new"),updated=value.get("at"),release=host.release["commit"],
+                    identity=value.get("identity"),deployment=host.kind)
+    if host.kind=="compose":
+        from installer_compose import Compose as Backend
+    else:
+        from installer_standard import Standard as Backend
+    service=Backend(host)
+    if action in ("recover-plan","recover"):
+        return recover(host,service,approval)
+    if action in ("plan","rollback-plan"):
+        return plan(host,service,action=="rollback-plan")
+    if action=="verify":
+        need(host.journal.get("phase") in ("ready","released","rolled-back"),"no completed launch")
+        candidate=host.journal["phase"]!="rolled-back"
+        schema=68 if candidate else 64
+        service.check(candidate,held=False)
+        evidence,runtime=observe(host,service,service.db,schema)
+        need(evidence==host.journal["identity"] and
+             service.describe()==(host.journal.get("active") or host.journal["candidate"]),
+             "service or project changed since activation")
+        return dict(verified=True,schema=schema,runtime=runtime,identity=evidence)
+    return run_switch(host,service,action=="rollback",approval)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("action",choices=("scope","plan","apply","status","verify","rollback-plan","rollback",
+                                         "recover-plan","recover"))
+    parser.add_argument("--profile",type=Path,required=True)
+    parser.add_argument("--manifest",required=True,help="Trusted SHA256 of SHA256SUMS")
+    parser.add_argument("--approve")
+    args=parser.parse_args()
+    applying=args.action in ("apply","rollback","recover")
+    need(sys.flags.isolated and sys.dont_write_bytecode and os.geteuid()==0 and sys.platform=="linux",
+         "run on the local Linux host as root with python3 -IB")
+    need(applying==(args.approve is not None),"review the plan and provide its approval for a change")
+    os.umask(0o077)
+    os.environ.clear()
+    os.environ.update(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",HOME="/root",LC_ALL="C")
+    with serialized() if applying else contextlib.nullcontext():
+        host=Host(HERE.parents[1],args.manifest,args.profile)
+        print(encode(execute(host,args.action,args.approve)).decode())
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Stop as err:
+        print("STOP:",err,file=sys.stderr)
+        sys.exit(1)
+    except Exception as err:
+        # No exception text: subprocess arguments, K8s objects and environment
+        # contents may include credentials. Do not retry an ambiguous write.
+        print("STOP: incomplete or conflicting evidence ("+type(err).__name__+"). Check status.",file=sys.stderr)
+        sys.exit(1)

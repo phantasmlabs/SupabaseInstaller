@@ -85,6 +85,10 @@ func plainDirectory(root *os.Root, name string) error {
 }
 
 func pointPaths(root *os.Root) (pointIndex, error) {
+	return managedPaths(root, true)
+}
+
+func managedPaths(root *os.Root, includeStorage bool) (pointIndex, error) {
 	var index pointIndex
 	if plainDirectory(root, ".manager-runtime") != nil {
 		return index, ErrPointChanged
@@ -97,7 +101,11 @@ func pointPaths(root *os.Root) (pointIndex, error) {
 	index.Format = pointFormat
 	index.Files = []pointFile{{Path: "project.json"}}
 	pathBytes := 0
-	for _, prefix := range []string{runtimePrefix + index.Generation + "/", templatePrefix, functionPrefix, storagePrefix} {
+	prefixes := []string{runtimePrefix + index.Generation + "/", templatePrefix, functionPrefix}
+	if includeStorage {
+		prefixes = append(prefixes, storagePrefix)
+	}
+	for _, prefix := range prefixes {
 		dir := strings.TrimSuffix(prefix, "/")
 		if err := plainDirectory(root, dir); err != nil {
 			if (prefix == storagePrefix || prefix == functionPrefix) && errors.Is(err, fs.ErrNotExist) && plainDirectory(root, "volumes") == nil {

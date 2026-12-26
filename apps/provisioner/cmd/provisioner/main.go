@@ -22,6 +22,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "inspect-upgrade" {
+		if inspectInstaller() != nil {
+			slog.Error("existing runtime, function or PostgreSQL identity check failed")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "backup-ha-seat" || os.Args[1] == "restore-ha-seat") {
 		if seatSnapshot(os.Args[1:], os.Stdin, os.Stdout) != nil {
 			slog.Error("HA seat snapshot unavailable or invalid")
@@ -155,7 +162,16 @@ func main() {
 		slog.Error("invalid provisioner configuration", "error", err)
 		os.Exit(1)
 	}
-	root, err := projectfs.New(cfg.ProjectRoot)
+	openRoot := projectfs.New
+	switch os.Getenv("SBI_PRESERVE_PROJECTS") {
+	case "1":
+		openRoot = projectfs.OpenExisting
+	case "", "0":
+	default:
+		slog.Error("invalid SBI_PRESERVE_PROJECTS")
+		os.Exit(1)
+	}
+	root, err := openRoot(cfg.ProjectRoot)
 	if err != nil {
 		slog.Error("initialize project root", "error", err)
 		os.Exit(1)

@@ -303,6 +303,11 @@ class Console:
                         pass  # Legacy guards have no independent observations.
                 return result
             require(self.record["phase"] not in ("joining","draining"))
+            if req == {"action":"configurationView"}:
+                require(args.guard_socket and self.record["phase"] in ("idle","joined","drained")
+                        and not self.record.get("stopped"))
+                return dict(cluster=args.cluster,project=self.binding["id"],
+                            settings=cluster_join._guard(args,"configurationView"))
             if self.record.get("stopped"):
                 require(action in ("drainFinish","scalingStatus"))
             if action in ("lifecyclePlan", "lifecycleApply"):

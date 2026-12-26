@@ -79,6 +79,47 @@ func (o *Orchestrator) RunBackupIdentityUpgrade(ctx context.Context, client iden
 
 var errMigrationPending = errors.New("project is not ready for identity migration")
 
+// InstallerProof has no migration fallback. All projects on this upgrade path
+// must already be running, local, idle and bound to their last good revision.
+func (o *Orchestrator) InstallerProof(ctx context.Context, p contracts.Project) (string, error) {
+	if p.Deployment.ValidateLocal() != nil || !p.Services.Database || p.Status != contracts.ProjectStatusRunning {
+		return "", errMigrationPending
+	}
+	ready, err := o.store.BackupIdentityReady(ctx, p)
+	if err != nil || !ready {
+		return "", errMigrationPending
+	}
+	s, err := o.store.GetConfiguration(ctx, p.ID)
+	if err != nil || s.Revision != p.ConfigurationRevision || s.LastGoodRevision != s.Revision {
+		return "", contracts.ErrBackupInvalid
+	}
+	kinds := identitySecretKinds()
+	for _, v := range s.Configuration.Functions.Variables {
+		if v.ValueSet {
+			kinds = append(kinds, "functions."+v.Name)
+		}
+	}
+	keys, vars, err := o.hydrateKinds(ctx, p.ID, kinds)
+	if err != nil {
+		return "", contracts.ErrBackupInvalid
+	}
+	values := map[string]string{}
+	for _, v := range s.Configuration.Functions.Variables {
+		if v.ValueSet {
+			value, ok := vars["functions."+v.Name]
+			if _, dup := values[v.Name]; !ok || dup {
+				return "", contracts.ErrBackupInvalid
+			}
+			values[v.Name] = value
+		}
+	}
+	proof := contracts.InstallerProof(p.ID, p.Slug, s.Revision, keys, s.Configuration, []byte(dotenv.Render("", values)))
+	if proof == "" {
+		return "", contracts.ErrBackupInvalid
+	}
+	return proof, nil
+}
+
 func (o *Orchestrator) migrateBackupIdentity(ctx context.Context, client identityMigrator, p contracts.Project) error {
 	physical := p.Slug
 	if p.Deployment.ValidateLocal() != nil {

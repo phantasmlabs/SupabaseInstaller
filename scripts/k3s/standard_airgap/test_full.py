@@ -50,5 +50,5 @@ class Distribution(unittest.TestCase):
         for src in ('install.sh', 'rebuild.sh'):
             subprocess.run(['bash','-n',str(full.HERE/src)],check=True)
         required = {'standard_manager_install.py','standard_host.py','sbi-standard-manager.service',
-                    'standard_install.py','project_ha.py','project_servers.py'}
+                    'standard_install.py','project_ha.py','project_servers.py','standard_config.py'}
         self.assertTrue(required <= {src.name for src in full.installer.sources()})

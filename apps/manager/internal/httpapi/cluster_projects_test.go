@@ -78,6 +78,60 @@ func TestProjectSocketIsolation(t *testing.T) {
 	}
 }
 
+func TestStandardSettingsSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "manager-view-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "control.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	cmd := clusterCommand{Action: "settings", Cluster: "cluster-a", Namespace: "shop", Application: "store", Project: "ha.k3s-" + strings.Repeat("b", 32)}
+	for _, kind := range []string{"bound", "foreign", "private", "writable", "pending"} {
+		go func() {
+			c, e := l.Accept()
+			if e != nil {
+				return
+			}
+			defer c.Close()
+			var request map[string]any
+			if json.NewDecoder(c).Decode(&request) != nil || len(request) != 5 || request["cluster"] != cmd.Cluster ||
+				request["namespace"] != cmd.Namespace || request["project"] != cmd.Application || request["id"] != cmd.Project {
+				return
+			}
+			raw, _ := json.Marshal(request["request"])
+			if string(raw) != `{"action":"configurationView"}` {
+				return
+			}
+			s := clusterSettings{Revision: 3, Applied: 3, Secrets: []string{}, Values: map[string]string{"workerLimitsEnabled": "false", "configurationReadOnly": "true"}}
+			cluster := cmd.Cluster
+			switch kind {
+			case "foreign":
+				cluster = "other"
+			case "private":
+				s.Secrets = []string{"private"}
+			case "writable":
+				s.Values["configurationReadOnly"] = "false"
+			case "pending":
+				s.Applied--
+			}
+			json.NewEncoder(c).Encode(map[string]any{"project": cmd.Project, "cluster": cluster, "settings": s})
+		}()
+		_, err = standardSettings(t.Context(), path, cmd)
+		if (err == nil) != (kind == "bound") {
+			t.Fatal(kind, err)
+		}
+	}
+	cmd.Change = &clusterChange{Key: "signup", Value: "true", Revision: 3}
+	if _, err := standardSettings(t.Context(), path, cmd); err == nil {
+		t.Fatal("allowed a write on the view socket")
+	}
+}
+
 type projectFunctionFixture struct {
 	hapreflight.ReservationStore
 	rows      []contracts.HAFunctionVersion

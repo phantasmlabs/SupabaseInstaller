@@ -110,6 +110,43 @@ func runClusterCommand(ctx context.Context, dir string, req clusterCommand) (clu
 	return result, nil
 }
 
+// A standard host without a project Worker can opt into the fixed, redacted
+// view on its existing socket. Don't downgrade to this on a Worker failure.
+func standardSettings(ctx context.Context, path string, cmd clusterCommand) (*clusterSettings, error) {
+	invalid := errors.New("standard project view unavailable")
+	if !filepath.IsAbs(path) || !clusterID.MatchString(cmd.Project) || cmd.Action != "settings" ||
+		cmd.Change != nil || cmd.Cluster == "" || cmd.Application == "" || cmd.Namespace == "" {
+		return nil, invalid
+	}
+	d := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, invalid
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	request := map[string]any{"id": cmd.Project, "cluster": cmd.Cluster, "namespace": cmd.Namespace,
+		"project": cmd.Application, "request": map[string]string{"action": "configurationView"}}
+	var reply struct {
+		Project  string           `json:"project"`
+		Cluster  string           `json:"cluster"`
+		Settings *clusterSettings `json:"settings"`
+	}
+	dec := json.NewDecoder(io.LimitReader(conn, 256<<10))
+	dec.DisallowUnknownFields()
+	if conn.SetDeadline(time.Now().Add(45*time.Second)) != nil || json.NewEncoder(conn).Encode(request) != nil ||
+		dec.Decode(&reply) != nil || reply.Project != cmd.Project || reply.Cluster != cmd.Cluster {
+		return nil, invalid
+	}
+	s := reply.Settings
+	if s == nil || s.Revision < 1 || s.Revision != s.Applied || s.Values["configurationReadOnly"] != "true" ||
+		s.Values["workerLimitsEnabled"] != "false" || s.Secrets == nil || len(s.Secrets) > 0 {
+		return nil, invalid
+	}
+	return s, nil
+}
+
 func packProjectFunction(files map[string]string) ([]byte, error) {
 	if len(files) == 1 && contracts.ValidHAFunctionSource([]byte(files["index.ts"])) {
 		return []byte(files["index.ts"]), nil
@@ -305,6 +342,19 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 		}
 		if k3s && path == "runtime-settings" && (r.Method == "GET" || r.Method == "PUT") {
 			cmd.Action = "settings"
+			if o.ClusterSocketDir == "" && o.ProjectServersSocket != "" {
+				if r.Method != http.MethodGet {
+					writeError(w, 409, "READ_ONLY", "This installation has no authorized settings writer.")
+					return
+				}
+				settings, e := standardSettings(ctx, o.ProjectServersSocket, cmd)
+				if e != nil || settings.Values["apiOrigin"] != o.Projects.AuthAdmin.K3sProject()["api"] {
+					fail()
+					return
+				}
+				writeJSON(w, 200, settings)
+				return
+			}
 			if r.Method == "PUT" {
 				var change clusterChange
 				r.Body = http.MaxBytesReader(w, r.Body, 65536)

@@ -66,6 +66,9 @@ import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)
+    for module in ("host", "upgrade", "units", "compose", "standard"):
+        name = "scripts/k3s/installer_"+module+".py"
+        files[name] = source/name
     return files, digest, sql["ref"]
 
 
@@ -133,12 +136,13 @@ def verify_kit(archive, directory):
 import sys
 sys.path.insert(0, "scripts/k3s")
 import project_worker, project_servers, project_services, project_health, project_node_guard
+import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
 import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=directory, check=True)
-    for script in ("demand_adapter", "demand_upgrade", "realtime_pair", "realtime_events",
+    for script in ("installer_upgrade", "demand_adapter", "demand_upgrade", "realtime_pair", "realtime_events",
                    "manager_watch", "mixed_capacity", "v3_isolation", "standard_envoy"):
         subprocess.run([sys.executable, "-IB", f"scripts/k3s/{script}.py", "--help"],
                        cwd=directory, check=True, stdout=subprocess.DEVNULL)

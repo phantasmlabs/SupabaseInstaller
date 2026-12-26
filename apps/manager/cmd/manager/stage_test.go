@@ -4,15 +4,78 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"supabase-manager/apps/manager/internal/config"
 	"supabase-manager/apps/manager/internal/secrets"
+	"supabase-manager/apps/manager/internal/store"
+	"supabase-manager/internal/contracts"
 )
+
+func TestInspectStagedLocalProject(t *testing.T) {
+	for _, k := range []string{"MANAGER_RELOCATABLE", "MANAGER_VOLUME_ID", "CLUSTER_PROJECT_BINDING_FILE", "K3S_SOCIAL_BINDING_FILE", "MANAGER_PROJECT_ONLY", "HA_SOCIAL_SERVER_ID"} {
+		t.Setenv(k, "")
+	}
+	cfg := config.Config{DatabasePath: filepath.Join(t.TempDir(), "manager.db"), Mode: "standalone", MasterEncryptionKey: bytes.Repeat([]byte{7}, 32)}
+	s, err := store.Open(cfg.DatabasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.DB().Exec("INSERT INTO admins(id,username,password_hash,must_change_password,created_at,updated_at) VALUES('owner','operator','not-printed',0,'then','then')"); err != nil {
+		t.Fatal(err)
+	}
+	if !sealStage(s.DB(), cfg) {
+		t.Fatal("seal")
+	}
+	keys, err := (secrets.CryptoGenerator{}).Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := contracts.Project{ID: "test-project", Name: "Store", Slug: "store", CreatedAt: time.Now(), UpdatedAt: time.Now(), Health: contracts.HealthHealthy,
+		Status: contracts.ProjectStatusRunning, Preset: contracts.PresetLightweight, Deployment: contracts.LocalDeployment()}
+	configuration := contracts.ProjectConfiguration{Revision: 1, Services: contracts.Services{Database: true},
+		General: contracts.GeneralConfig{Domain: "store.example.com", SiteURL: "https://store.example.com", SupabaseVersion: "self-hosted/v0.8.7"}}
+	box, _ := secrets.NewCipher(cfg.MasterEncryptionKey)
+	var mutations []store.SecretMutation
+	for k, v := range map[string]string{"database-password": keys.DatabasePassword, "jwt-secret": keys.JWTSecret, "service-role-key": keys.ServiceRoleKey, "anon-key": keys.AnonKey} {
+		e, err := box.Encrypt(p.ID, k, []byte(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutations = append(mutations, store.SecretMutation{Kind: k, Envelope: e})
+	}
+	if err := s.CreateProjectWithSecrets(t.Context(), p, configuration, mutations); err != nil {
+		t.Fatal(err)
+	}
+	run := func() error {
+		var out bytes.Buffer
+		if err := inspectUpgrade(cfg, bytes.NewBufferString(base64.StdEncoding.EncodeToString(cfg.MasterEncryptionKey)), &out); err != nil {
+			return err
+		}
+		var report inspection
+		if json.Unmarshal(out.Bytes(), &report) != nil || len(report.Projects) != 1 || report.Projects[0].ID != p.ID ||
+			len(report.Projects[0].Proof) != 64 || bytes.Contains(out.Bytes(), []byte(keys.DatabasePassword)) || bytes.Contains(out.Bytes(), []byte("not-printed")) {
+			t.Fatal("invalid or sensitive inspection output")
+		}
+		return nil
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec("UPDATE projects SET config_revision=2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil {
+		t.Fatal("accepted drift")
+	}
+}
 
 func TestStageOfflineCatalog(t *testing.T) {
 	for _, k := range []string{"MANAGER_RELOCATABLE", "MANAGER_VOLUME_ID", "CLUSTER_PROJECT_BINDING_FILE", "K3S_SOCIAL_BINDING_FILE", "MANAGER_PROJECT_ONLY", "HA_SOCIAL_SERVER_ID"} {

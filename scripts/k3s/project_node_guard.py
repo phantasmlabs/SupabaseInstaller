@@ -56,6 +56,9 @@ def handle(args, req):
                     # No operation or approval field. Older Managers also reject this reply.
                     return dict(compensation=error.compensation)
         return project_lifecycle.guard(args, call, (*identity, members), req)
+    if req == {"action":"configurationView"} and os.environ.get("SBI_STANDARD_VIEW"):
+        import standard_config
+        return standard_config.view(args,call,os.environ["SBI_STANDARD_VIEW"])
     if req == {"action":"healthStatus"}:
         import project_health
         return project_health.observe(args,call)

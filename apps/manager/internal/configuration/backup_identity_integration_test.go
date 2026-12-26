@@ -5,6 +5,7 @@ package configuration
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -64,7 +65,18 @@ func startupIdentityDocker(t *testing.T, node string) {
 	}
 	write(filepath.Join(generation, ".env"), "POSTGRES_PASSWORD="+keys.DatabasePassword+"\nJWT_SECRET="+keys.JWTSecret+"\nANON_KEY="+keys.AnonKey+"\nSERVICE_ROLE_KEY="+keys.ServiceRoleKey+"\n")
 	metaPath := filepath.Join(dir, "project.json")
-	raw, _ := json.Marshal(map[string]any{"projectId": p.ID, "slug": physical, "projectName": p.Name, "revision": 1, "configuration": contracts.ProjectConfiguration{Revision: 1, Services: p.Services}})
+	snapshot, err := o.store.GetConfiguration(t.Context(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := filepath.Join(dir, ".manager-template", "files")
+	if err := os.MkdirAll(template, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(template, "example"), "official")
+	write(filepath.Join(generation, ".env.functions"), "")
+	hash := sha256.Sum256([]byte("example\x00official\x00"))
+	raw, _ := json.Marshal(map[string]any{"projectId": p.ID, "slug": physical, "projectName": p.Name, "revision": 1, "configuration": snapshot.Configuration, "templateSha256": hex.EncodeToString(hash[:])})
 	write(metaPath, string(raw))
 	write(filepath.Join(dir, "docker-compose.yml"), `services:
   db:
@@ -178,6 +190,22 @@ volumes:
 	}
 	scan()
 	if node == "local" {
+		proof, e := o.InstallerProof(ctx, p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		before := sql("SELECT current_setting('sbi.jwt_binding_v1')")
+		if system, e := integration.InspectInstaller(t, base, p, proof); e != nil || system != meta.BackupSystemID {
+			t.Fatal("read-only identity check failed", e)
+		}
+		sql("ALTER DATABASE postgres SET app.settings.jwt_secret='wrong'")
+		if _, e := integration.InspectInstaller(t, base, p, proof); e == nil || sql("SELECT current_setting('app.settings.jwt_secret')") != "wrong" || before != sql("SELECT current_setting('sbi.jwt_binding_v1')") {
+			t.Fatal("inspection ignored or altered conflicting evidence")
+		}
+		sql("ALTER DATABASE postgres RESET app.settings.jwt_secret")
+		if raw, e := os.ReadFile(metaPath); e != nil || string(raw) != string(data) {
+			t.Fatal("inspection changed metadata")
+		}
 		exerciseHistoryRepair(t, o, p, client, meta.BackupSystemID, dir, scan, sql)
 	}
 	sql("ALTER DATABASE postgres SET sbi.jwt_binding_v1='conflict'")

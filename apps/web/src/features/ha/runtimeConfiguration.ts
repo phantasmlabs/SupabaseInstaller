@@ -63,7 +63,8 @@ export async function readConfiguration(id:string): Promise<ConfigurationSnapsho
   if (v.storage) Object.assign(config.storage, JSON.parse(v.storage))
   config.storage.localPath = '/var/lib/storage'
   config.functions.variables = runtime.secrets.map(name=>({name,valueSet:true,value:{action:''}}))
-  return {projectId:id, workerLimitsEnabled:v.workerLimitsEnabled==='true', projectUrl:v.apiOrigin || v.site, revision:runtime.revision,lastGoodRevision:runtime.applied,configuration:config as ConfigurationSnapshot['configuration']}
+  return {projectId:id, readOnlyValues:v.configurationReadOnly === 'true' ? v : undefined,
+    workerLimitsEnabled:v.workerLimitsEnabled==='true', projectUrl:v.apiOrigin || v.site, revision:runtime.revision,lastGoodRevision:runtime.applied,configuration:config as ConfigurationSnapshot['configuration']}
 }
 
 export async function saveRuntime(id:string,revision:number,pending:PendingConfigurationSave) {

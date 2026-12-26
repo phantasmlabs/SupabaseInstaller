@@ -5,6 +5,7 @@ export const CONFIGURATION_SECTIONS = ['general', 'services', 'storage', 'realti
 export type ConfigurationSection = typeof CONFIGURATION_SECTIONS[number]
 
 export type ConfigurationSnapshot = {
+  readOnlyValues?: Record<string, string>
   workerLimitsEnabled?: boolean
   projectId: string
   revision: number

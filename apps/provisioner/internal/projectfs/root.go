@@ -1082,11 +1082,10 @@ func New(base string) (*Root, error) {
 	if err := os.MkdirAll(absolute, 0o700); err != nil {
 		return nil, fmt.Errorf("create project root: %w", err)
 	}
-	baseFD, err := unix.Open(absolute, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	root, err := OpenExisting(absolute)
 	if err != nil {
-		return nil, fmt.Errorf("pin project root: %w", err)
+		return nil, err
 	}
-	root := &Root{base: filepath.Clean(absolute), baseDir: os.NewFile(uintptr(baseFD), absolute)}
 	if err := root.cleanupAbandonedRuntimeCandidatesAtStartup(); err != nil {
 		_ = root.Close()
 		return nil, fmt.Errorf("clean abandoned runtime candidates: %w", err)
@@ -1095,6 +1094,20 @@ func New(base string) (*Root, error) {
 		_ = root.Close()
 		return nil, fmt.Errorf("repair legacy function directories: %w", err)
 	}
+	return root, nil
+}
+
+// OpenExisting is for Installer-only service changes. Never bootstrap an
+// empty mount or run workspace cleanup/legacy function repair on this path.
+func OpenExisting(absolute string) (*Root, error) {
+	if !filepath.IsAbs(absolute) || filepath.Clean(absolute) != absolute {
+		return nil, os.ErrInvalid
+	}
+	baseFD, err := unix.Open(absolute, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("pin project root: %w", err)
+	}
+	root := &Root{base: filepath.Clean(absolute), baseDir: os.NewFile(uintptr(baseFD), absolute)}
 	return root, nil
 }
 

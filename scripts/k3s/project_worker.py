@@ -73,6 +73,20 @@ def enable_dispatcher(items):
                     vol["configMap"]["name"] = current
 
 
+def upgrade_config(raw, overlay):
+    """A unit override may add an operator-reviewed budget, never a permission."""
+    cfg = json.loads(raw)
+    if not overlay:
+        return cfg
+    checksum, parallelism, total, idle = overlay.split(":")
+    require(checksum == hashlib.sha256(raw).hexdigest() and "workerBudget" not in cfg
+            and all(cfg.get(k) is True for k in ("v3View","readOnly","independentApps","functionWrite","runtimeWrite"))
+            and "functions" in cfg.get("runtimeRoles",["functions"]))
+    require(all(re.fullmatch("[1-9][0-9]{0,8}",s) for s in (parallelism,total,idle)))
+    cfg["workerBudget"] = dict(parallelism=int(parallelism),totalMs=int(total),idleMs=int(idle))
+    return cfg
+
+
 class Project:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -399,7 +413,7 @@ if __name__ == "__main__":
     parser.add_argument("socket_directory", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    project = Project(json.loads(args.config.read_text()))
+    project = Project(upgrade_config(args.config.read_bytes(),os.environ.get("SBI_WORKER_BUDGET")))
     address = args.socket_directory / (project.id + ".sock")
     lock = address.with_suffix(".lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

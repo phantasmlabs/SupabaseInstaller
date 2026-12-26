@@ -99,6 +99,7 @@ export function FunctionSecretsPage() {
   }
 
   if (configuration.isLoading) return <main className="page">Loading function secrets…</main>
+  if (configuration.data?.readOnlyValues) return <main className="page"><Alert>This project has no authorized secrets worker. Existing variables are unchanged.</Alert></main>
   if (configuration.error || !configuration.data || !config) return <main className="page"><Alert variant="destructive">Unable to load function secrets.</Alert></main>
 
   return <main className="page functions-secrets-page" data-density="dashboard">

@@ -94,8 +94,28 @@ func main() {
 		os.Exit(1)
 	}
 
-	if len(os.Args) > 1 && (os.Args[1] == "stage-upgrade" || os.Args[1] == "stage-rollback") {
-		if err := stageCatalog(cfg, os.Args[1:], os.Stdin); err != nil {
+	if len(os.Args) == 3 && os.Args[1] == "inspect-rollback" {
+		if !validUpgradeKey(cfg, os.Stdin) || !previewRollback(cfg, os.Args[2]) {
+			slog.Error("rollback refused, preserve both Manager volumes")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "inspect-upgrade" {
+		if inspectUpgrade(cfg, os.Stdin, os.Stdout) != nil {
+			slog.Error("Installer inspection stopped: check catalog, credentials, binding, revisions and pending work")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "stage-upgrade" || os.Args[1] == "stage-rollback" || os.Args[1] == "stage-rollback-monitor") {
+		input, e := stagingInput(cfg)
+		if e != nil {
+			slog.Error("staging requires its own verified credential input")
+			os.Exit(1)
+		}
+		defer input.Close()
+		if err := stageCatalog(cfg, os.Args[1:], input); err != nil {
 			slog.Error("offline Installer staging stopped", "reason", err)
 			os.Exit(1)
 		}
@@ -156,6 +176,22 @@ func main() {
 	if err != nil || (cfg.ExpectExisting || staged) && (!verifyStage(database.DB(), cfg) || !stageIdentity(database, cfg)) {
 		slog.Error("staged Manager credentials or project binding changed")
 		os.Exit(1)
+	}
+	if pin := os.Getenv("SBI_UPGRADE_GATE"); pin != "" {
+		if !cfg.ExpectExisting || !staged {
+			slog.Error("maintenance requires an existing staged catalog")
+			os.Exit(1)
+		}
+		wait, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := awaitUpgradeRelease(wait, cfg, pin)
+		stop()
+		if errors.Is(err, context.Canceled) {
+			return // close SQLite and release the lease on a rollback from maintenance
+		}
+		if err != nil {
+			slog.Error("Installer approval missing or changed, administration has not started")
+			os.Exit(1)
+		}
 	}
 	if len(os.Args) > 1 && os.Args[1] == "plan-ha-seat-backup" {
 		if len(os.Args) != 6 || cfg.Mode != "cluster" {

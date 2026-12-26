@@ -189,6 +189,10 @@ func safeCatalog(db *sql.DB, version int) bool {
 // Never provision a new binding to make a staged copy pass. Match the original
 // binding and token with the same parser and fingerprint used at startup.
 func stageIdentity(s *store.Store, cfg config.Config) bool {
+	return catalogIdentity(s, cfg, false)
+}
+
+func catalogIdentity(s *store.Store, cfg config.Config, inspectSource bool) bool {
 	db := s.DB()
 	box, err := secrets.NewCipher(cfg.MasterEncryptionKey)
 	if err != nil || checkJointFactors(db, box) != nil {
@@ -200,8 +204,16 @@ func stageIdentity(s *store.Store, cfg config.Config) bool {
 	}
 	path := os.Getenv("CLUSTER_PROJECT_BINDING_FILE")
 	if cfg.Mode == "cluster" {
-		if os.Getenv("MANAGER_PROJECT_ONLY") != "1" || bindings != 1 || projects != 0 ||
-			authadmin.New(s, box, nil, nil).VerifyK3sProject(context.Background(), path) != nil {
+		if os.Getenv("MANAGER_PROJECT_ONLY") != "1" || bindings != 1 || projects != 0 {
+			return false
+		}
+		service := authadmin.New(s, box, nil, nil)
+		if inspectSource && path == "/run/credentials/sbi-standard-manager.service/binding" {
+			err = service.VerifyStandardSource(context.Background())
+		} else {
+			err = service.VerifyK3sProject(context.Background(), path)
+		}
+		if err != nil {
 			return false
 		}
 	} else if cfg.Mode != "standalone" || bindings != 0 || path != "" || os.Getenv("MANAGER_PROJECT_ONLY") == "1" {
@@ -250,24 +262,28 @@ func finishStage(db *sql.DB) bool {
 // MANAGER_DATABASE_PATH always points to the currently deployed stopped DB.
 // Independently retained base64 master key on stdin also covers catalogs that
 // do not contain a single encrypted provider yet.
-func stageCatalog(cfg config.Config, args []string, in io.Reader) (err error) {
-	rollback := len(args) == 3 && args[0] == "stage-rollback"
-	if !rollback && (len(args) != 2 || args[0] != "stage-upgrade") {
-		return errStaging
-	}
+func validUpgradeKey(cfg config.Config, in io.Reader) bool {
 	for _, name := range []string{"MANAGER_RELOCATABLE", "MANAGER_VOLUME_ID", "K3S_SOCIAL_BINDING_FILE", "HA_SOCIAL_SERVER_ID"} {
 		if os.Getenv(name) != "" {
-			return errStaging
+			return false
 		}
 	}
-	target := args[len(args)-1]
 	raw, e := io.ReadAll(io.LimitReader(in, 128))
 	defer clear(raw)
 	expected := make([]byte, base64.StdEncoding.EncodedLen(len(cfg.MasterEncryptionKey)))
 	defer clear(expected)
 	base64.StdEncoding.Encode(expected, cfg.MasterEncryptionKey)
-	if !cleanStagePath(target) || e != nil || len(raw) >= 128 || len(cfg.MasterEncryptionKey) != 32 ||
-		subtle.ConstantTimeCompare(bytes.TrimSpace(raw), expected) != 1 {
+	return e == nil && len(raw) < 128 && len(cfg.MasterEncryptionKey) == 32 &&
+		subtle.ConstantTimeCompare(bytes.TrimSpace(raw), expected) == 1
+}
+
+func stageCatalog(cfg config.Config, args []string, in io.Reader) (err error) {
+	rollback := len(args) == 3 && (args[0] == "stage-rollback" || args[0] == "stage-rollback-monitor")
+	if !rollback && (len(args) != 2 || args[0] != "stage-upgrade") {
+		return errStaging
+	}
+	target := args[len(args)-1]
+	if !cleanStagePath(target) || !validUpgradeKey(cfg, in) {
 		return errStaging
 	}
 	oldPath := cfg.DatabasePath
@@ -316,7 +332,8 @@ func stageCatalog(cfg config.Config, args []string, in io.Reader) (err error) {
 		return errCatalog
 	}
 	if rollback {
-		if !sameCatalog(candidate.DB(), cfg.DatabasePath) {
+		changed := !sameCatalog(candidate.DB(), cfg.DatabasePath)
+		if changed && (args[0] != "stage-rollback-monitor" || cfg.Mode != "cluster") {
 			return errDrift
 		}
 		path = filepath.Join(temp, "rollback")
@@ -328,6 +345,9 @@ func stageCatalog(cfg config.Config, args []string, in io.Reader) (err error) {
 			return errStaging
 		}
 		defer clone.Close()
+		if changed && !carryMonitor(clone, cfg, filepath.Join(temp, "replay"), false) {
+			return errDrift
+		}
 		if _, e = clone.Exec("DELETE FROM sessions"); e != nil || !safeCatalog(clone, previousSchema) || !finishStage(clone) {
 			return errCatalog
 		}
@@ -345,6 +365,96 @@ func stageCatalog(cfg config.Config, args []string, in io.Reader) (err error) {
 		return errStaging
 	}
 	return nil
+}
+
+// An unattended health poll can legitimately occur before the UI is opened.
+// Carry only additive monitoring history, never an admin change or notification
+// delivery. Re-migrate the exact proposed rollback copy and demand the same
+// full comparison as strict rollback. Both inputs remain untouched.
+func carryMonitor(clone *sql.DB, cfg config.Config, replay string, preview bool) bool {
+	u := url.URL{Scheme: "file", Path: cfg.DatabasePath, RawQuery: "mode=ro"}
+	if store.PrepareAuditCarry(clone) != nil {
+		return false
+	}
+	if _, err := clone.Exec("ATTACH DATABASE ? AS observed", u.String()); err != nil {
+		return false
+	}
+	var ok bool
+	if clone.QueryRow(`SELECT NOT EXISTS (SELECT * FROM main.cluster_audit EXCEPT SELECT * FROM observed.cluster_audit)
+	AND NOT EXISTS (SELECT 1 FROM observed.cluster_audit a WHERE NOT EXISTS (SELECT 1 FROM main.cluster_audit m WHERE m.id=a.id)
+	  AND (a.actor!='monitor' OR a.project!=(SELECT id FROM main.k3s_social_bindings) OR a.finished IS NOT a.started
+	    OR a.outcome NOT IN ('alert','cleared') OR a.action NOT IN ('health','health.probe','recovery','recovery.probe',
+	        'business.latency','business.queue','business.realtime','business.jobs')))
+	AND NOT EXISTS (SELECT 1 FROM observed.cluster_alert_state WHERE notified!=0 OR project!=(SELECT id FROM main.k3s_social_bindings)
+	    OR source NOT IN ('health','health.probe','recovery','recovery.probe',
+	        'business.latency','business.queue','business.realtime','business.jobs'))
+	AND NOT EXISTS (SELECT 1 FROM main.cluster_alert_state m WHERE NOT EXISTS (SELECT 1 FROM observed.cluster_alert_state n
+	  WHERE m.project=n.project AND m.source=n.source AND (n.sampled>m.sampled OR (n.sampled=m.sampled AND n.alarms=m.alarms))))
+	AND NOT EXISTS (SELECT 1 FROM observed.alert_outbox)`).Scan(&ok) != nil || !ok {
+		return false
+	}
+	if _, err := clone.Exec(`INSERT INTO main.cluster_audit SELECT * FROM observed.cluster_audit a
+		WHERE NOT EXISTS (SELECT 1 FROM main.cluster_audit m WHERE m.id=a.id);
+		INSERT OR REPLACE INTO main.cluster_alert_state SELECT project,source,sampled,alarms FROM observed.cluster_alert_state;
+		DETACH DATABASE observed`); err != nil {
+		return false
+	}
+	if stageSnapshot(clone, replay) != nil {
+		return false
+	}
+	test, err := store.Open(replay)
+	if err != nil {
+		return false
+	}
+	defer test.Close()
+	return safeCatalog(test.DB(), stagedSchema) && catalogIdentity(test, cfg, preview) && sealStage(test.DB(), cfg) && sameCatalog(test.DB(), cfg.DatabasePath)
+}
+
+// Evaluate the real reverse migration on disposable copies *before* stopping
+// the service. Never publish a DB from this path. Staging repeats the checks
+// under both worker locks after the service has exited.
+func previewRollback(cfg config.Config, original string) bool {
+	if !existingCatalog(cfg) || !regularCatalog(original) {
+		return false
+	}
+	temp, e := os.MkdirTemp("", "sbi-rollback-check-")
+	if e != nil {
+		return false
+	}
+	defer os.RemoveAll(temp)
+	for _, entry := range []struct {
+		path, name string
+		version    int
+	}{{original, "old", previousSchema}, {cfg.DatabasePath, "live", stagedSchema}} {
+		db, err := catalog(entry.path, "ro")
+		if err != nil {
+			return false
+		}
+		ok := safeCatalog(db, entry.version) && stageSnapshot(db, filepath.Join(temp, entry.name)) == nil
+		db.Close()
+		if !ok {
+			return false
+		}
+	}
+	cfg.DatabasePath = filepath.Join(temp, "live")
+	clone, e := catalog(filepath.Join(temp, "old"), "rw")
+	if e != nil {
+		return false
+	}
+	defer clone.Close()
+	replay := filepath.Join(temp, "preview")
+	if stageSnapshot(clone, replay) != nil {
+		return false
+	}
+	s, e := store.Open(replay)
+	if e != nil {
+		return false
+	}
+	defer s.Close()
+	if !safeCatalog(s.DB(), stagedSchema) || !catalogIdentity(s, cfg, true) || !sealStage(s.DB(), cfg) {
+		return false
+	}
+	return sameCatalog(s.DB(), cfg.DatabasePath) || cfg.Mode == "cluster" && carryMonitor(clone, cfg, filepath.Join(temp, "monitor"), true)
 }
 
 // Compare a freshly migrated original against the stopped candidate in both

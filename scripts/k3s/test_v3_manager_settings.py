@@ -73,6 +73,32 @@ class Settings(unittest.TestCase):
             self.request(dict(signup="false"))
         self.assertEqual(len(self.calls),1)
 
+    def test_bound_view_for_legacy_standard_service(self):
+        import standard_config
+        import v3_recovery
+        record=dict(name="shop",namespace="prod",keysUID="keys",operation="a"*32,
+                    identity=dict(cluster="live",namespaceUID="ns"),
+                    database=dict(replication=dict(identity=dict(system="1234"))))
+        self.request({"secret:PRIVATE_NAME":"sensitive"})
+        def read(verb,ref,*args,**kwargs):
+            self.assertEqual(verb,"get")
+            self.assertFalse(ref.startswith("secret/"))
+            return json.dumps(self.resources[ref]).encode()
+        def policy(uid):
+            return standard_config.policy(v3_recovery.bind(record),"https://shop.test",uid,"1234")
+        rights=policy("functions")
+        state=standard_config.read(read,record,rights)
+        self.assertEqual((state["revision"],state["applied"],state["secrets"]),(2,2,[]))
+        self.assertEqual(state["values"]["configurationReadOnly"],"true")
+        self.assertEqual(state["values"]["fileLimit"],"1")
+        self.assertNotIn("private",json.dumps(state).lower())
+        self.assertNotIn("sensitive",json.dumps(state))
+        with self.assertRaises(ValueError):
+            standard_config.read(read,record,policy("foreign"))
+        record["keysUID"]="changed"
+        with self.assertRaises(ValueError):
+            standard_config.read(read,record,rights)
+
     def test_secrets(self):
         self.assertEqual(self.request({"secret:FOO":"sensitive"})["secrets"], ["FOO"])
         self.assertEqual(self.request({"secret:FOO":"new sensitive"},2)["secrets"], ["FOO"])

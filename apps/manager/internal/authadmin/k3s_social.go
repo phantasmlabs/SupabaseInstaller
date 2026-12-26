@@ -81,6 +81,17 @@ func (s *Service) VerifyK3sProject(ctx context.Context, path string) error {
 }
 
 func (s *Service) bindK3sProject(ctx context.Context, path string, social, verifyOnly bool) error {
+	return s.readK3sProject(ctx, path, social, verifyOnly, false)
+}
+
+// VerifyStandardSource is only for the read-only host inspector. The standard
+// Manager's LoadCredential mounts are private to its systemd namespace.
+// Staging and serving still require the real projected credentials.
+func (s *Service) VerifyStandardSource(ctx context.Context) error {
+	return s.readK3sProject(ctx, "/etc/sbi-standard-manager/binding", false, true, true)
+}
+
+func (s *Service) readK3sProject(ctx context.Context, path string, social, verifyOnly, source bool) error {
 	invalid := errors.New("invalid K3s Auth project binding")
 	if s.SocialHA != nil || s.k3s != nil || !filepath.IsAbs(path) {
 		return invalid
@@ -109,6 +120,12 @@ func (s *Service) bindK3sProject(ctx context.Context, path string, social, verif
 		(social && !contracts.SocialHTTPSOrigin(s.SocialOrigin)) || !contracts.SocialHTTPSOrigin(b.API) || !contracts.SocialHTTPSOrigin(b.Site) ||
 		b.API == s.SocialOrigin || b.Site == s.SocialOrigin || !filepath.IsAbs(b.TokenFile) {
 		return invalid
+	}
+	if source {
+		if !verifyOnly || b.TokenFile != "/run/credentials/sbi-standard-manager.service/token" {
+			return invalid
+		}
+		b.TokenFile = "/etc/sbi-standard-manager/token"
 	}
 	token, err := os.ReadFile(b.TokenFile)
 	if err != nil || len(token) > 8192 || !regexp.MustCompile("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$").Match(token) {

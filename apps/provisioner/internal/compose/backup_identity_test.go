@@ -44,6 +44,11 @@ func TestEnsureBackupIdentity(t *testing.T) {
 		t.Fatal("registration failed")
 	}
 	binding := dbidentity.Binding(secret, "p", "bee", id)
+	if runner.InspectBackupIdentity(t.Context(), "pinned", "bee", "p", secret, "") == nil ||
+		runner.InspectBackupIdentity(t.Context(), "pinned", "bee", "p", secret, id) != nil ||
+		!strings.Contains(exec.sql, "SET TRANSACTION READ ONLY") || strings.Contains(exec.sql, "ALTER DATABASE") || strings.Contains(exec.sql, "LOCK TABLE") {
+		t.Fatal("Installer inspection must be strictly read only and require prior enrollment")
+	}
 	commands := strings.Join(exec.commands, "\n")
 	if strings.Contains(commands, secret) || strings.Contains(commands, binding) || strings.Contains(exec.sql, secret) || !strings.Contains(exec.sql, binding) {
 		t.Fatal("unexpected credential transport")

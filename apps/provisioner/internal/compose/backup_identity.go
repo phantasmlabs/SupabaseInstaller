@@ -29,6 +29,21 @@ func (r *Runner) MigrateBackupIdentity(ctx context.Context, container, slug, pro
 }
 
 func (r *Runner) ensureBackupIdentity(ctx context.Context, project ProjectRef, projectID, secret, previous string, args []string) (string, error) {
+	return r.backupIdentity(ctx, project, projectID, secret, previous, args, true)
+}
+
+// InspectBackupIdentity can never register a replacement database. Authenticate
+// over TCP with the running container's own password, not local trust auth.
+func (r *Runner) InspectBackupIdentity(ctx context.Context, container, slug, projectID, secret, previous string) error {
+	if previous == "" {
+		return errLocalDatabase
+	}
+	args := []string{"exec", "-i", container, "/bin/sh", "-ec", `export PGPASSWORD="${POSTGRES_PASSWORD:?}" PGCONNECT_TIMEOUT=4; exec psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U supabase_admin -d postgres "$@"`, "inspect"}
+	_, err := r.backupIdentity(ctx, ProjectRef{Slug: slug}, projectID, secret, previous, args, false)
+	return err
+}
+
+func (r *Runner) backupIdentity(ctx context.Context, project ProjectRef, projectID, secret, previous string, args []string, enroll bool) (string, error) {
 	input, ok := r.executor.(InputExecutor)
 	if project.Writer != nil || !ok {
 		return "", errLocalDatabase
@@ -49,10 +64,17 @@ func (r *Runner) ensureBackupIdentity(ctx context.Context, project ProjectRef, p
 	rand.Read(salt[:])
 	nonce := fmt.Sprintf("%x", salt)
 	expected := sha256.Sum256([]byte(nonce + ":" + secret))
-	statement := fmt.Sprintf(`SET LOCAL search_path=pg_catalog;
+	begin, lock, change := "SET TRANSACTION READ ONLY;", "", ""
+	if enroll {
+		begin = ""
+		lock = "LOCK TABLE pg_db_role_setting IN SHARE ROW EXCLUSIVE MODE;"
+		change = fmt.Sprintf("IF existing IS NULL THEN ALTER DATABASE postgres SET sbi.jwt_binding_v1 TO '%s'; END IF;", binding)
+	}
+	statement := fmt.Sprintf(`%s
+SET LOCAL search_path=pg_catalog;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='15s';
-LOCK TABLE pg_db_role_setting IN SHARE ROW EXCLUSIVE MODE;
+%s
 DO $sbi$
 DECLARE
  legacy text := current_setting('app.settings.jwt_secret',true);
@@ -73,13 +95,11 @@ BEGIN
     OR (existing IS NULL AND %t) THEN
    RAISE EXCEPTION 'database identity conflict';
  END IF;
- IF existing IS NULL THEN
-   ALTER DATABASE postgres SET sbi.jwt_binding_v1 TO '%s';
- END IF;
+ %s
 END
 $sbi$;
 SELECT 'SBI_BOUND';
-`, system, nonce, expected, binding, previous != "", binding)
+`, begin, lock, system, nonce, expected, binding, previous != "" || !enroll, change)
 	out, err := input.RunInput(ctx, "docker", append(args, "-XqAtw", "-1", "-f", "-"), nil, []byte(statement))
 	if err != nil || strings.TrimSpace(string(out)) != "SBI_BOUND" {
 		return "", failure

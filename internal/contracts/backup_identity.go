@@ -21,6 +21,22 @@ func (m BackupIdentityMigration) Valid() bool {
 	return ValidBackupID(m.ProjectID) && ValidBackupSlug(m.Slug) && m.Revision > 0 && sha256Pattern.MatchString(m.Proof)
 }
 
+// InstallerProof is deliberately not a migration authorization. It binds the
+// live credential set, canonical configuration and user function environment
+// without returning a usable enrollment request or the credentials to a host log.
+func InstallerProof(id, slug string, revision int64, keys ProjectSecrets, cfg ProjectConfiguration, functions []byte) string {
+	req := NewBackupIdentityMigration(id, slug, revision, keys)
+	if !req.Valid() || cfg.Revision != revision || !cfg.Services.Database {
+		return ""
+	}
+	proof := (IdentityHistory{Applied: "installer-inspection"}).Sign(req, cfg, functions, keys.JWTSecret)
+	if proof == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("sbi/installer-check/v1\x00" + proof))
+	return hex.EncodeToString(sum[:])
+}
+
 func NewBackupIdentityMigration(id, slug string, revision int64, s ProjectSecrets) BackupIdentityMigration {
 	m := BackupIdentityMigration{ProjectID: id, Slug: slug, Revision: revision}
 	if len(s.JWTSecret) < 32 || s.DatabasePassword == "" || s.AnonKey == "" || s.ServiceRoleKey == "" {

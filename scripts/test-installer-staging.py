@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import runpy
 import secrets
+import socket
 import socketserver
 import sqlite3
 import subprocess
@@ -97,8 +98,8 @@ def exercise(mode, previous, current, root, env):
     rollback = root / "rollback"
     login = dict(username="operator", password=secrets.token_hex(20) + "Az!")
 
-    def stage(path, target, old=None, *, reject=False, key=None):
-        args = ["stage-upgrade"] if old is None else ["stage-rollback", old]
+    def stage(path, target, old=None, *, reject=False, key=None, monitor=False):
+        args = ["stage-upgrade"] if old is None else ["stage-rollback-monitor" if monitor else "stage-rollback", old]
         result = subprocess.run([current, *args, target], cwd=root,
             env=dict(env, MANAGER_DATABASE_PATH=str(path)), timeout=25,
             input=key or env["MASTER_ENCRYPTION_KEY"].encode(), capture_output=True)
@@ -106,6 +107,61 @@ def exercise(mode, previous, current, root, env):
             assert result.returncode != 0 and not target.exists()
         else:
             assert result.returncode == 0, result.stderr[-220:]
+
+    def preview(path):
+        proc=subprocess.run([current,"inspect-upgrade"],cwd=root,
+            env=dict(env,MANAGER_DATABASE_PATH=str(path)),input=env["MASTER_ENCRYPTION_KEY"].encode(),
+            capture_output=True,timeout=15)
+        if mode=="standalone":
+            assert proc.returncode!=0 and not proc.stdout # deliberately stopped project
+            return
+        assert proc.returncode==0 and b"password" not in proc.stdout,proc.stderr[-250:]
+        return json.loads(proc.stdout)
+
+    def preview_rollback(path, accepted):
+        proc = subprocess.run([current,"inspect-rollback",source], cwd=root,
+            env=dict(env,MANAGER_DATABASE_PATH=str(path)),input=env["MASTER_ENCRYPTION_KEY"].encode(),
+            capture_output=True,timeout=20)
+        assert (proc.returncode == 0) == accepted and not proc.stdout, proc.stderr[-210:]
+
+    def gated_boot(path):
+        pin = secrets.token_hex(32)
+        wait = path.parent/("upgrade-"+pin+".waiting")
+        allow = path.parent/("upgrade-"+pin+".release")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            address = sock.getsockname()
+        origin = "http://127.0.0.1:"+str(address[1])
+        opts = dict(env, MANAGER_DATABASE_PATH=str(path), MANAGER_LISTEN_ADDR=origin[7:],
+                    PUBLIC_ORIGIN=origin, SBI_UPGRADE_GATE=pin, SBI_EXPECT_EXISTING_MANAGER="1")
+        worker = subprocess.Popen([current], env=opts, cwd=root, stdout=subprocess.DEVNULL)
+        try:
+            for _ in range(120):
+                assert worker.poll() is None
+                if wait.exists() and wait.read_text()==pin:
+                    break
+                time.sleep(.05)
+            else:
+                raise AssertionError("missing maintenance receipt")
+            with socket.socket() as sock:
+                assert sock.connect_ex(address)!=0
+            stage(path,root/"busy",source,reject=True)
+            preview_rollback(path,True)
+            allow.write_text(pin)
+            allow.chmod(0o444)
+            for _ in range(120):
+                try:
+                    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                            origin+"/health/live",timeout=2) as response:
+                        assert response.status==204
+                        break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                raise AssertionError("gated service did not open")
+        finally:
+            worker.terminate()
+            worker.wait(timeout=15)
 
     def check_login(binary, path):
         settings_env = dict(env, SBI_EXPECT_EXISTING_MANAGER="1") if binary == current else env
@@ -123,6 +179,7 @@ def exercise(mode, previous, current, root, env):
     if mode == "standalone":
         seed_local(source)
     baseline = inspect(source, 64)
+    original_report=preview(source)
     stage(source, candidate, reject=True, key=base64.b64encode(secrets.token_bytes(32)))
     if mode == "cluster":
         token = root / "token"
@@ -145,6 +202,9 @@ def exercise(mode, previous, current, root, env):
     stage(source, candidate)
     trial = candidate / "manager.db"
     inspect(trial, 68, baseline)
+    report=preview(trial)
+    if mode=="cluster":
+        assert original_report["schema"]==64 and dict(original_report,schema=68)==report
     with closing(sqlite3.connect(trial)) as db, db:
         assert db.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
         original, = db.execute("SELECT proof FROM manager_upgrade_identity").fetchone()
@@ -171,6 +231,7 @@ def exercise(mode, previous, current, root, env):
                                   env=env,input=master,timeout=25,capture_output=True)
             assert (result.returncode==0)==valid
         stage(isolated/"manager.db", root/"unsafe-isolated",source,reject=True)
+    gated_boot(trial)
     check_login(current, trial)
     old = subprocess.run([previous], cwd=root, env=dict(env, MANAGER_DATABASE_PATH=str(trial),
                          MANAGER_LISTEN_ADDR="127.0.0.1:0"), timeout=10, capture_output=True)
@@ -183,9 +244,37 @@ def exercise(mode, previous, current, root, env):
     check_login(previous, restored)
     stage(restored, root / "again")
     check_login(current, root / "again/manager.db")
+    if mode=="cluster":
+        with closing(sqlite3.connect(trial)) as db, db:
+            db.execute("INSERT INTO cluster_alert_state VALUES(?, 'health',123,'lag',0)",(project,))
+            db.execute("INSERT INTO cluster_audit VALUES('event',?,'monitor','health',123,123,'alert','lag')",(project,))
+        stage(trial,root/"strict",source,reject=True)
+        with closing(sqlite3.connect(trial)) as db, db:
+            db.execute("INSERT INTO alert_outbox(event) VALUES('event')")
+        preview_rollback(trial,False)
+        with closing(sqlite3.connect(trial)) as db, db:
+            db.execute("DELETE FROM alert_outbox")
+            db.execute("UPDATE cluster_alert_state SET notified=1")
+        preview_rollback(trial,False)
+        with closing(sqlite3.connect(trial)) as db, db:
+            db.execute("UPDATE cluster_alert_state SET notified=0")
+        preview_rollback(trial,True)
+        carried=root/"carried"
+        stage(trial,carried,source,monitor=True)
+        check_login(previous,carried/"manager.db")
+        stage(carried/"manager.db",root/"migrated")
+        with closing(sqlite3.connect(root/"migrated/manager.db")) as db:
+            assert db.execute("SELECT project,details FROM cluster_audit").fetchall()==[(project,"lag")]
+            assert db.execute("SELECT project,alarms,notified FROM cluster_alert_state").fetchall()==[(project,"lag",0)]
+        with closing(sqlite3.connect(trial)) as db, db:
+            db.execute("UPDATE cluster_audit SET actor='operator'")
+        preview_rollback(trial,False)
+        stage(trial,root/"user-change",source,monitor=True,reject=True)
     with closing(sqlite3.connect(trial)) as db, db:
         db.execute("UPDATE admins SET role='disabled'")
+    preview_rollback(trial,False)
     stage(trial, root / "unsafe", source, reject=True)
+    stage(trial, root / "unsafe-monitor", source, monitor=True,reject=True)
     inspect(source, 64, baseline)
     print(mode, BASES[mode][:8], "064 -> 068 -> 064 -> 068, login, locks, identity and drift verified", flush=True)
 

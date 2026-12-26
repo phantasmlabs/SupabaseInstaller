@@ -177,6 +177,19 @@ func (*Agent) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, 
 	return "123", nil
 }
 
+// InspectInstaller uses the production read-only upgrade verifier.
+func InspectInstaller(t *testing.T, base string, p contracts.Project, proof string) (string, error) {
+	t.Helper()
+	fs, err := projectfs.OpenExisting(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	r, e := dbbackup.InspectInstaller(t.Context(), fs, compose.NewRunner(compose.OSExecutor{}),
+		dbbackup.InstallerRequest{ID: p.ID, Slug: p.Slug, Revision: p.ConfigurationRevision, Proof: proof})
+	return r.System, e
+}
+
 // LocalDockerHandler runs the production standalone HTTP and Docker paths.
 func LocalDockerHandler(t *testing.T, base, token string) http.Handler {
 	t.Helper()
