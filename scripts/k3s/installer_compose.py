@@ -41,6 +41,17 @@ def containers(project):
     return found
 
 
+def ordered_mounts(c):
+    """Docker may enumerate the same mount map in a different order on each inspect."""
+    mounts=c["Mounts"]
+    need(isinstance(mounts,list) and all(isinstance(m,dict) and isinstance(m.get("Destination"),str)
+         and m["Destination"].startswith("/") and ".." not in Path(m["Destination"]).parts
+         and str(Path(m["Destination"]))==m["Destination"] for m in mounts) and
+         len({m["Destination"] for m in mounts})==len(mounts), "ambiguous Docker mount destination")
+    # Preserve every field, including propagation, mode, RW and source.
+    return sorted(mounts,key=lambda m:m["Destination"])
+
+
 def mount(c, dest):
     items = [m for m in c["Mounts"] if m["Destination"] == dest]
     need(len(items) == 1, "missing or ambiguous mount")
@@ -107,7 +118,7 @@ def check_workloads(req, current, now):
                      (req["health"]=="HEALTHY" or last>timestamp(req["updatedAt"])),
                      "stale service health evidence: "+slug+"/"+name)
         observed[name]=[c["Id"],c["Image"],st["StartedAt"],st["FinishedAt"],st["ExitCode"],
-                        c["RestartCount"],c["Mounts"],c["Config"]["Labels"].get(LABEL+"config-hash")]
+                        c["RestartCount"],ordered_mounts(c),c["Config"]["Labels"].get(LABEL+"config-hash")]
     return digest(observed)
 
 
@@ -152,7 +163,7 @@ def fingerprint(c, name, kit, pin, policy=""):
     """The only permitted changes to an existing container are the kit binary and switches."""
     config = c["Config"]
     env = environment(c)
-    mounts = [m for m in c["Mounts"] if m["Destination"] != BIN+name]
+    mounts = [m for m in ordered_mounts(c) if m["Destination"] != BIN+name]
     expected = overlay(kit, pin, policy)["services"][name]["environment"]
     if pin:
         m = mount(c, BIN+name)
@@ -172,7 +183,7 @@ def fingerprint(c, name, kit, pin, policy=""):
     controls = {k:hc[k] for k in ("Privileged","ReadonlyRootfs","CapAdd","CapDrop","SecurityOpt",
                 "RestartPolicy","NetworkMode","ExtraHosts","PortBindings","Tmpfs")}
     return digest([env, config["User"], c["Image"], config["Healthcheck"], controls,
-                   sorted(mounts, key=lambda m:m["Destination"]), sorted(c["NetworkSettings"]["Networks"])])
+                   mounts, sorted(c["NetworkSettings"]["Networks"])])
 
 
 class Compose:

@@ -101,6 +101,21 @@ class Legacy(unittest.TestCase):
         with self.assertRaises(host.Stop):
             compose.check_workloads(req,containers,NOW)
 
+    def test_mount_order_does_not_mask_actual_changes(self):
+        req,items=project()
+        mounts=items["db"]["Mounts"]=[dict(Source="/db",Destination="/data",RW=True),
+                                       dict(Source="/config",Destination="/etc/config",RW=False)]
+        original=compose.check_workloads(req,items,NOW)
+        mounts.reverse()
+        self.assertEqual(compose.check_workloads(req,items,NOW),original)
+        for key,value in (("Source","/changed"),("RW",True),("Propagation","rshared"),("Destination","/etc/other")):
+            changed=copy.deepcopy(items)
+            changed["db"]["Mounts"][0][key]=value
+            self.assertNotEqual(compose.check_workloads(req,changed,NOW),original)
+        mounts.append(dict(mounts[0]))
+        with self.assertRaises(host.Stop):
+            compose.check_workloads(req,items,NOW)
+
     def test_recovery_scope_freshness_assets_and_ciphertext(self):
         repo=self.root/"repo"
         point=repo/"b1"
@@ -189,6 +204,14 @@ class Legacy(unittest.TestCase):
         volume=dict(Driver="local",Name="supabase-manager-shop_db-config",Mountpoint="/vol",Labels={source.LABEL+"project":"supabase-manager-shop"})
         docker.return_value=host.encode([volume])
         seal=preserve.seal(self.root,req,items)
+        reordered=copy.deepcopy(items)
+        reordered["db"]["Mounts"].reverse()
+        self.assertEqual(seal,preserve.seal(self.root,req,reordered))
+        reordered["db"]["Mounts"][1]["Mode"]="ro"
+        self.assertNotEqual(seal,preserve.seal(self.root,req,reordered))
+        reordered["db"]["Mounts"].append(dict(reordered["db"]["Mounts"][0]))
+        with self.assertRaises(host.Stop):
+            preserve.seal(self.root,req,reordered)
         docker.return_value=host.encode([dict(volume,Options={"device":"other"})])
         with self.assertRaises(host.Stop):
             preserve.seal(self.root,req,items)

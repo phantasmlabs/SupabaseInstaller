@@ -105,7 +105,7 @@ def inventory(base):
 
 
 def seal(root,req,services):
-    from installer_compose import mount
+    from installer_compose import mount, ordered_mounts
     slug=req["slug"]
     need(req["status"]==req["health"]=="STOPPED" and req["services"]["database"] is True and
          "db" in services and type(req["revision"]) is int and req["revision"]>0,
@@ -130,7 +130,7 @@ def seal(root,req,services):
         need(st["Status"]=="exited" and not st["Running"] and st["Pid"]==0 and
              not any(st.get(k) for k in ("Paused","Restarting","Dead","Error","OOMKilled")) and
              (name!="db" or st["ExitCode"]==0), "preserved service is not safely stopped")
-        recorded[name]=[c["Id"],c["Image"],c["Mounts"],c["RestartCount"],st["StartedAt"],
+        recorded[name]=[c["Id"],c["Image"],ordered_mounts(c),c["RestartCount"],st["StartedAt"],
                         st["FinishedAt"],st["ExitCode"],c["Config"]["Labels"][LABEL+"config-hash"]]
     files=inventory(base)
     need(meta.read_bytes()==raw,"preserved metadata changed")
