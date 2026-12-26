@@ -31,7 +31,9 @@ def linearizable():
 def probe(args, root, now, out=None):
     # Only consume a local, operator-provisioned monitor receipt. No URL from
     # a client or a cluster object is fetched by this privileged process.
-    path = cluster_join.STARTER_STATE/("probe-"+args.operation+".json")
+    # A dedicated guard sees its own bind mount. Host-side Installer checks
+    # must use that same directory, not a co-located project's probe state.
+    path = getattr(args,"starter_state",cluster_join.STARTER_STATE)/("probe-"+args.operation+".json")
     if not path.exists():
         return "unknown"
     value = cluster_join._root_json(path)

@@ -66,7 +66,7 @@ import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)
-    for module in ("host", "upgrade", "units", "compose", "source", "recovery", "history", "standard", "preserve"):
+    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
     return files, digest, sql["ref"]

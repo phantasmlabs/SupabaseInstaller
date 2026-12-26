@@ -1,4 +1,5 @@
 """Standard two-data-node installation. No topology, workload or controller changes."""
+from contextlib import contextmanager
 import hmac
 import os
 from pathlib import Path
@@ -6,12 +7,14 @@ import re
 import shlex
 import socket
 import stat
+import struct
 import time
 from types import SimpleNamespace
 
 from installer_host import (absent, bound_process, decode, digest, encode, file_sha, need, sha, trusted, wait_for)
 import installer_units as units
-from installer_units import (DATA, GUARD, MANAGER, SERVERS, SOCKET, process, proc_env, prop, system)
+from installer_units import DATA, MANAGER, process, proc_env, prop, system
+import installer_layout
 import checkpoint
 import cluster_join
 import manager_watch
@@ -25,12 +28,10 @@ import v3_joint_assets
 import v3_recovery
 import v3_worker_limits
 
-JOIN = Path("/etc/sbi/manager/join.env")
-LOCAL = Path("/var/lib/sbi-project-join")
 KUBE = Path("/etc/rancher/k3s/k3s.yaml")
 
 
-def rpc(address, request):
+def rpc(address, request, *, peer=None):
     path = Path(address)
     info = path.lstat()
     need(path.resolve(strict=True)==path and stat.S_ISSOCK(info.st_mode) and not info.st_mode & 0o007,
@@ -38,6 +39,11 @@ def rpc(address, request):
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(55)
         client.connect(str(path))
+        if peer is not None:
+            creds=client.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i"))
+            pid,uid,_=struct.unpack("3i",creds)
+            need(pid==int(peer.name) and uid==info.st_uid==peer.stat().st_uid and
+                 os.path.samestat(info,path.lstat()),"project socket not held by the registered service")
         client.sendall(encode(request)+b"\n")
         with client.makefile("rb") as stream:
             line = stream.readline(1<<20)
@@ -99,12 +105,14 @@ class Standard:
              and re.fullmatch(units.ABS,host.cfg["masterFile"]) and absent(units.STAGE),
              "invalid standard target or unfinished unit override")
         self.env = units.parse_env(manager.ROOT/"manager.env")
+        binding=decode(trusted(manager.ROOT/"binding",private=True).read_bytes())
+        self.layout = layout = installer_layout.resolve(self.env["PROJECT_SERVERS_SOCKET"],binding,t["identity"],t["api"])
         self.port = int(self.env["MANAGER_LISTEN_ADDR"].removeprefix("127.0.0.1:"))
         need(1024<=self.port<=65535 and self.env["MANAGER_LISTEN_ADDR"]=="127.0.0.1:"+str(self.port) and
              self.env["MANAGER_MODE"]=="cluster" and self.env["MANAGER_PROJECT_ONLY"]=="1" and
              self.env["MANAGER_DATABASE_PATH"]==str(DATA/"manager.db") and
              self.env["CLUSTER_PROJECT_BINDING_FILE"]==str(units.CREDENTIALS/"binding") and
-             self.env["PROJECT_SERVERS_SOCKET"]==manager.CONTROL and "SBI_UPGRADE_GATE" not in self.env and
+             "SBI_UPGRADE_GATE" not in self.env and
              "SBI_EXPECT_EXISTING_MANAGER" not in self.env and "SBI_STAGE_CREDENTIAL" not in self.env and
              not os.path.samefile(host.cfg["masterFile"],manager.ROOT/"master") and
              hmac.compare_digest(self.env["MASTER_ENCRYPTION_KEY"].encode(),host.master),
@@ -113,15 +121,16 @@ class Standard:
         need(directory in (DATA,Path("/var/lib/private")/DATA.name) and not directory.stat().st_mode & 0o077,
              "unknown Manager StateDirectory")
         self.db = directory/"manager.db"
-        env = units.parse_env(JOIN)
-        self.args = args = SimpleNamespace(kubeconfig=str(KUBE),**{
+        self.join_env = env = units.parse_env(layout.join)
+        layout.verify_join(env,t["identity"])
+        self.args = args = SimpleNamespace(kubeconfig=str(KUBE),starter_state=layout.starter,**{
             k:env["SBI_JOIN_"+k.upper()] for k in ("cluster","namespace","namespace_uid","project","operation","server")})
         self.gid = int(env["SBI_MANAGER_GID"])
         self.project = "ha.k3s-"+args.operation
         self.query = dict(cluster=args.cluster,namespace=args.namespace,project=args.project,id=self.project)
         self.worker_binding = dict(project=self.project,application=args.project,namespace=args.namespace,cluster=args.cluster)
-        self.services = {u:units.Unit(host,u,name) for u,name in (
-            (MANAGER,"manager"), (SERVERS,"project_servers"),(GUARD,"project_node_guard"))}
+        self.services = {u:units.Unit(host,u,name,layout) for u,name in (
+            (MANAGER,"manager"), (layout.servers,"project_servers"),(layout.guard,"project_node_guard"))}
         self.variables = {u:{} for u in self.services}
         self.worker = None
         self.view = None
@@ -132,6 +141,7 @@ class Standard:
                 key,value=item.split("=",1)
                 need(self.env.setdefault(key,value)==value, "conflicting project sockets")
         if self.env.get("CLUSTER_PROJECT_SOCKET_DIR"):
+            need(not layout.root, "independent service with an additional Worker requires review")
             policy = t["worker"]
             unit = policy["unit"]
             need(re.fullmatch("[a-zA-Z0-9_-]+(@[a-zA-Z0-9_-]+)?[.]service",unit)
@@ -149,7 +159,7 @@ class Standard:
         else:
             need("worker" not in t,"cannot grant a new Worker to this installation")
             self.view = standard_config.policy(t["identity"],t["api"],t["functionsUID"],t["system"])
-            self.variables[GUARD] = dict(SBI_STANDARD_VIEW=self.view)
+            self.variables[layout.guard] = dict(SBI_STANDARD_VIEW=self.view)
         self.names = list(self.services)
         need(str(host.kit).startswith("/opt/") and all(p.stat().st_mode & 0o001 for p in [host.kit,*host.kit.parents])
              and all((u.target.stat().st_mode & 0o004) and all(d.stat().st_mode & 0o001 for d in u.target.parents)
@@ -160,7 +170,19 @@ class Standard:
              "service files, cluster access or existing Worker settings changed")
 
     def original(self):
-        paths = [JOIN,KUBE,*(manager.ROOT/k for k in ("manager.env","binding","token","master","provisioner"))]
+        layout=self.layout
+        paths = [layout.join,KUBE,*(manager.ROOT/k for k in ("manager.env","binding","token","master","provisioner"))]
+        sockets=units.files(layout.socket)
+        if layout.root:
+            need(units.parse_env(layout.join)==self.join_env, "dedicated project registration changed")
+            layout.verify_join(self.join_env,self.target["identity"])
+            paths.append(layout.root/"binding.json")
+            layout.check_unit(layout.socket,sockets,[trusted(p).read_text() for p in sockets])
+            layout.check_guard_socket()
+            need(prop(layout.socket,"ActiveState")=="active" and prop(layout.socket,"NeedDaemonReload")=="no" and
+                 prop(layout.socket,"Listen")==str(layout.guard_path)+" (Stream)" and
+                 prop(MANAGER,"SupplementaryGroups").split()==[layout.group],
+                 "dedicated guard or Manager group changed")
         fingerprints = {str(p):file_sha(trusted(p,private=True)) for p in paths}
         for filename,key in (("master","MASTER_ENCRYPTION_KEY"),("provisioner","PROVISIONER_TOKEN")):
             need(hmac.compare_digest((manager.ROOT/filename).read_bytes(),self.env[key].encode()),
@@ -170,7 +192,7 @@ class Standard:
             policy=self.target["worker"]
             if "budget" in policy:
                 fingerprints["gateway"] = file_sha(trusted(policy["gatewayFile"]))
-        fingerprints["socket"] = digest({str(p):file_sha(trusted(p)) for p in units.files(SOCKET)})
+        fingerprints["socket"] = digest({str(p):file_sha(trusted(p)) for p in sockets})
         return dict(files=digest(fingerprints),units={k:u.original() for k,u in self.services.items()})
 
     def settings(self, unit, pin):
@@ -181,12 +203,15 @@ class Standard:
     def local_records(self):
         # A status RPC on old versions can expire a plan. Reject it before reading status.
         records = {}
-        for path in (LOCAL/"join.json",LOCAL/"scaling.json"):
+        local=self.layout.local
+        need(local.resolve(strict=True)==local and local.is_dir() and not local.stat().st_mode & 0o077,
+             "invalid project service state directory")
+        for path in (local/"join.json",local/"scaling.json"):
             if absent(path):
                 continue
             st=path.lstat()
             need(path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_nlink==1 and
-                 not st.st_mode & 0o077 and st.st_uid==LOCAL.stat().st_uid,"invalid local service state")
+                 not st.st_mode & 0o077 and st.st_uid==local.stat().st_uid,"invalid local service state")
             data=decode(path.read_bytes())
             if path.name=="join.json":
                 need(data["phase"] in ("idle","joined","drained") and not data.get("stopped"),
@@ -204,12 +229,14 @@ class Standard:
         return records
 
     def status(self, candidate):
-        path=Path(manager.CONTROL)
+        path=self.layout.control
+        server=process(self.layout.servers)
         st=path.lstat()
-        need(st.st_gid==self.gid and st.st_uid==process(SERVERS).stat().st_uid and
+        need(st.st_gid==self.gid and st.st_uid==server.stat().st_uid==self.layout.local.stat().st_uid and
              stat.S_IMODE(st.st_mode)==0o660,"wrong service socket credentials")
+        need(self.join_env.items() <= proc_env(server).items(),"running project service registration differs")
         self.local_records()
-        result=rpc(path,dict(self.query,request=dict(action="status")))
+        result=rpc(path,dict(self.query,request=dict(action="status")),peer=server)
         state=result["starter"]
         need(result["cluster"]==self.args.cluster and result["busy"] is False and
              result["phase"] in ("idle","joined","drained") and state["phase"]=="awaiting-witness" and
@@ -218,7 +245,7 @@ class Standard:
         if candidate:
             health_check(result["health"],state["primary"])
             if self.view:
-                result=rpc(path,dict(self.query,request=dict(action="configurationView")))
+                result=rpc(path,dict(self.query,request=dict(action="configurationView")),peer=server)
                 s=result["settings"]
                 need(result["project"]==self.project and result["cluster"]==self.args.cluster and
                      s["revision"]==s["applied"] and s["values"]["configurationReadOnly"]=="true"
@@ -257,6 +284,10 @@ class Standard:
         need(self.env.items() <= actual.items() and
              actual.get("CLUSTER_PROJECT_SOCKET_DIR","")==self.env.get("CLUSTER_PROJECT_SOCKET_DIR",""),
              "running Manager environment differs")
+        if self.layout.root:
+            groups,=re.findall(r"(?m)^Groups:(.*)$",(proc/"status").read_text())
+            need(str(self.gid) in groups.split(),"Manager cannot access its dedicated project group")
+            units.idle_guard(self.layout)
         for name in ("binding","token"):
             # The projection may live only in the DynamicUser mount namespace.
             f=proc/"root"/units.CREDENTIALS.relative_to("/")/name
@@ -267,18 +298,36 @@ class Standard:
             wait_for(lambda:manager.healthy(self.port),"Manager did not become ready")
         bound_process(self.db,int(proc.name))
 
-    def runtime(self,report):
-        need(report["binding"]==self.project and not report["projects"], "different Manager project")
-        t=self.target
+    @contextmanager
+    def topology(self,report):
+        need(report["binding"]==self.project and not report["projects"], "different Manager catalog binding")
         call,nodes,_=cluster_join._cluster(self.args)
         path=project_starter._state(self.args)
         with checkpoint.runtime_reader(path):
             root=checkpoint.snapshot(path)
             r=v3_recovery.snapshot(path)
-            member_check(root,r,t,nodes)
+            member_check(root,r,self.target,nodes)
             health=project_health.sample(self.args,call,root)
-            writer=r["database"]["failover"]["anchor"]["name"]
-            health_check(health,writer)
+            health_check(health,r["database"]["failover"]["anchor"]["name"])
+            yield call,root,r,health
+            need(root==checkpoint.snapshot(path),"project journal changed during inspection")
+
+    def audit(self):
+        """Service discovery only. No approval, registration, or recovery attestation."""
+        need(not self.host.journal and self.host.cfg["recovery"]=={}, "use a separate initial audit profile")
+        self.check(False,held=False)
+        before=self.describe()
+        report=self.host.inspect(self.db,self.env,64)
+        with self.topology(report) as (_,_,_,health):
+            result=dict(authorized=False,databaseVerified=False,recoveryVerified=False,services=self.names,
+                        servicesSHA256=digest(before),control=str(self.layout.control),project=self.args.project,
+                        quorum=health["quorum"],synchronous=health["sync"],automatic=False,schema=64)
+        need(before==self.describe(),"project service changed during audit")
+        return result
+
+    def runtime(self,report):
+        t=self.target
+        with self.topology(report) as (call,root,r,health):
             v3_recovery.verify_bound_writer(call,r)
             if "repository" in t:
                 receipt=checkpoint.snapshot(trusted(t["repository"],directory=True)/"database-identity")
@@ -304,8 +353,7 @@ class Standard:
                 if self.can_edit_limits():
                     c,_,_,_,values,_=v3_worker_limits.source(p,deps["functions"])
                     v3_worker_limits.arguments(c,self.worker,values or {"workerTimeoutMs":"60000"})
-            need(root==checkpoint.snapshot(path),"project journal changed during inspection")
-            return dict(project=self.project,system=t["system"],writer=writer,quorum=health["quorum"],
+            return dict(project=self.project,system=t["system"],writer=health["writer"],quorum=health["quorum"],
                         synchronous=1,automatic=False,api="ready",assets=digest(assets),
                         functionsSHA256=assets["functions"]["sha256"],
                         journal=digest(root),revision=revision,records=self.local_records(),
@@ -314,18 +362,20 @@ class Standard:
 
     def stop(self,reverse):
         self.snapshot(reverse,self.names)
-        units.idle_guard()
+        if self.layout.root:
+            self.status(reverse)
+        units.idle_guard(self.layout)
         system("stop",MANAGER)
         self.status(reverse)
         self.snapshot(reverse,self.names[1:])
 
     def interrupted(self):
         need(self.original()==self.base,"original services changed")
-        units.idle_guard()
+        units.idle_guard(self.layout)
         result={}
         for name,u in self.services.items():
             candidate=not absent(u.path)
-            running=name!=GUARD and prop(name,"ActiveState")=="active"
+            running=name!=self.layout.guard and prop(name,"ActiveState")=="active"
             need(not running or name!=MANAGER, "Manager already running")
             invocation=u.check(candidate,self.settings(name,self.host.journal["pin"]),running,failed_ok=True)
             result[name]=[candidate,invocation]
@@ -333,7 +383,7 @@ class Standard:
 
     def suspend(self,evidence):
         for name in self.names:
-            if name!=GUARD and (evidence[name][1] or prop(name,"ActiveState")=="failed"):
+            if name!=self.layout.guard and (evidence[name][1] or prop(name,"ActiveState")=="failed"):
                 system("stop",name)
         after=self.interrupted()
         need(all(after[k]==[v[0],None] for k,v in evidence.items()),"service changed during recovery")
@@ -351,13 +401,13 @@ class Standard:
         units.stage(self.host,target,original)
         self.snapshot(original is not None,self.names[1:])
         self.status(original is not None)
-        units.idle_guard()
+        units.idle_guard(self.layout)
         for name in self.names[1:]:
-            if name!=GUARD:
+            if name!=self.layout.guard:
                 system("stop",name)
 
     def frozen(self,reverse):
-        units.idle_guard()
+        units.idle_guard(self.layout)
         self.snapshot(reverse,[])
 
     def activate(self,candidate,pin):
@@ -374,9 +424,9 @@ class Standard:
     def start(self,candidate):
         self.snapshot(candidate,[])
         for name in self.names[1:]:
-            if name!=GUARD:
+            if name!=self.layout.guard:
                 system("start",name)
-        wait_for(lambda:Path(manager.CONTROL).is_socket() and
+        wait_for(lambda:self.layout.control.is_socket() and
                  (not self.worker or self.worker_socket.is_socket()),"project services unavailable")
         self.status(candidate)
         system("start",MANAGER)

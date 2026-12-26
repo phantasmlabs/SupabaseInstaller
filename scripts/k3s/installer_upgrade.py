@@ -327,6 +327,9 @@ def execute(host,action,approval):
     else:
         from installer_standard import Standard as Backend
     service=Backend(host)
+    if action=="audit-standard":
+        need(host.kind=="standard","service audit requires a K3s project Manager")
+        return service.audit()
     if action in ("point-plan","capture-point"):
         from installer_recovery import capture_r2
         return capture_r2(host,service,approval)
@@ -358,7 +361,7 @@ def execute(host,action,approval):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("audit-compose","audit-escrow-source","history-plan","repair-history","point-plan","capture-point","scope","plan","apply","status","verify","rollback-plan","rollback",
+    parser.add_argument("action",choices=("audit-compose","audit-standard","audit-escrow-source","history-plan","repair-history","point-plan","capture-point","scope","plan","apply","status","verify","rollback-plan","rollback",
                                          "recover-plan","recover"))
     parser.add_argument("--profile",type=Path,required=True)
     parser.add_argument("--manifest",required=True,help="Trusted SHA256 of SHA256SUMS")

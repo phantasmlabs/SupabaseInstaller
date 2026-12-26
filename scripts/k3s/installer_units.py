@@ -4,11 +4,10 @@ from pathlib import Path
 import re
 
 from installer_host import absent, command, digest, file_sha, need, publish, sync_dir, trusted, unique
+from installer_layout import DEFAULT
 
 MANAGER = "sbi-standard-manager.service"
-SERVERS = "sbi-project-servers.service"
-GUARD = "sbi-project-guard@.service"
-SOCKET = "sbi-project-guard.socket"
+SERVERS, GUARD, SOCKET = DEFAULT.servers, DEFAULT.guard, DEFAULT.socket
 CREDENTIALS = Path("/run/credentials")/MANAGER
 DATA = Path("/var/lib/sbi-standard-manager")
 STAGE = Path("/run/systemd/system")/(MANAGER+".d")/"zzzz-sbi-stage.conf"
@@ -55,21 +54,23 @@ def remove(path, content):
     sync_dir(path.parent)
 
 
-def idle_guard():
-    need(prop(SOCKET,"ActiveState")=="active" and not system("list-units","--plain","--no-legend",
-          "--state=active,activating,deactivating,failed","sbi-project-guard@*.service"),
+def idle_guard(layout=DEFAULT):
+    need(prop(layout.socket,"ActiveState")=="active" and not system("list-units","--plain","--no-legend",
+          "--state=active,activating,deactivating,failed",layout.guard.replace("@.","@*.")),
           "cluster guard unavailable or operation in progress")
 
 
-def replace_command(original, name, binary):
+def replace_command(original, name, binary, layout=DEFAULT):
     args = original.split()
     need(" ".join(args)==original and all(re.fullmatch(r"[-/a-zA-Z0-9_.$@{}]+",part) for part in args)
          and re.fullmatch(ABS,str(binary)), "unsupported Installer command syntax")
     if name=="manager":
-        need(args==["/opt/sbi/bin/manager"], "wrong existing Manager")
+        need(args==[str(layout.binary)], "wrong existing Manager")
         return str(binary),Path(args[0])
     need(args[:3]==["/usr/bin/python3","-I","-B"] and len(args)>=4 and re.fullmatch(ABS,args[3])
          and Path(args[3]).name==name+".py", "unexpected Python service")
+    if layout.root:
+        layout.check_command(name,args)
     return " ".join([*args[:3],str(binary),*args[4:]]),Path(args[3])
 
 
@@ -85,21 +86,28 @@ def files(unit):
 
 
 class Unit:
-    def __init__(self, host, unit, name):
+    def __init__(self, host, unit, name, layout=DEFAULT):
         self.unit = unit
+        self.layout = layout
         self.path = Path("/etc/systemd/system")/(unit+".d")/"zz-sbi-installer.conf"
         self.target = host.kit/("bin/manager" if unit==MANAGER else "scripts/k3s/"+name+".py")
         self.name = name
         self.original_files = [p for p in files(unit) if p!=self.path]
-        text = "\n".join(trusted(p).read_text() for p in self.original_files)
+        parts = [trusted(p).read_text() for p in self.original_files]
+        if layout.root:
+            layout.check_unit(unit,self.original_files,parts)
+        text = "\n".join(parts)
         lines = re.findall(r"(?m)^ExecStart=(.*)$",text)
+        if layout.root and unit==MANAGER:
+            # The base unit and the project's single reset were checked separately.
+            lines = lines[-1:]
         need(len(lines)==1 and lines[0] and not re.search(
             r"(?m)^(Exec(StartPre|StartPost|Stop|StopPost|Condition)|RootDirectory|RootImage|StandardInputData)=",text),
             "custom hooks or service layout require review")
         need(not any(s in text for s in ("SBI_STANDARD_VIEW","SBI_UPGRADE_GATE","SBI_WORKER_BUDGET","SBI_STAGE_CREDENTIAL")),
              "preexisting Installer controls")
         self.old = lines[0]
-        self.new,self.executable = replace_command(self.old,name,self.target)
+        self.new,self.executable = replace_command(self.old,name,self.target,layout)
         self.env_paths = []
         for raw in re.findall(r"(?m)^EnvironmentFile=(.*)$",text):
             path = Path(raw.removeprefix("-"))
@@ -135,7 +143,7 @@ class Unit:
         else:
             need(absent(self.path),"unexpected service override")
         effective(self.unit,self.new if candidate else self.old)
-        if self.unit==GUARD:
+        if self.unit==self.layout.guard:
             return None
         if not running:
             states=("inactive","failed") if failed_ok else ("inactive",)

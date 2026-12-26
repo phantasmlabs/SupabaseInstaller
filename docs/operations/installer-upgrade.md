@@ -161,6 +161,10 @@ installer_upgrade audit-compose
 }
 ```
 
+服务路径取自现用 Manager 的私有环境和原始绑定。标准布局沿用 `/run/sbi-project-join/control.sock`。对于同机隔离的专用布局，项目名必须同时匹配 `sbi-<项目名>` 命名空间、`/opt/sbi-<项目名>-control` 下的 Manager、join.env 和信任文件、同名 systemd 覆盖、服务器管理服务、guard、控制组以及各自的状态目录。只接受原有的专用控制套接字 `/run/sbi-<项目名>-join/control.sock`。发送请求前验证对端进程和属主。专用布局仅支持原来没有额外配置 Worker 的部署。混用另一项目的路径、套接字、操作标识或集群登记时停止。不要重命名服务、覆盖默认登记或创建软链接。
+
+需要先核实服务归属时，使用单独的初检清单和 `installer_upgrade audit-standard`。保留原主密钥的独立取回文件、独立恢复密钥、全套 standard 目标字段及未使用的 state 路径，仅在初检清单中设置 `"recovery":{}`。该检查核对 064 管理库、凭据投影、服务进程及套接字、项目账本、写入口、仲裁和同步副本。输出中的 `authorized`、`databaseVerified` 和 `recoveryVerified` 均为 false。初检不登记身份，不发放批准值。正式 plan 仍需核对数据库签名身份、Storage、函数、外部探测、已登记的恢复仓库及近期联合演练回执。核对 plan 列出的全部服务后再切换。
+
 原来只有服务器管理套接字时，候选版提供限定到该项目的配置只读视图。只读视图不返回密钥、函数变量名或渠道凭据，也不会获得写权限。已有独立配置 Worker 时须在 standard 里另列 `"worker":{"unit":"shop-worker.service","config":"/etc/sbi/shop/worker.json"}`。保留原身份、套接字、权限、私有配置和已有 workerBudget。若已具备函数和配置写权限且只有预算缺失，可在 worker 中增加以下三个字段。数值必须根据实际最短超时、并发和 Pod 资源审核，示例仅展示格式。
 
 ```json
