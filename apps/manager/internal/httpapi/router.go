@@ -122,7 +122,7 @@ func NewRouter(options RouterOptions) http.Handler {
 	RegisterConfigurationRoutes(protected, ConfigurationOptions{Orchestrator: configManager, Auth: options.Auth.Service, PublicOrigin: options.Auth.PublicOrigin, Projects: options.Projects.Projects, ManagedTLS: options.Projects.ManagedTLS})
 	RegisterFunctionsRoutes(protected, FunctionsOptions{Service: options.Functions, Projects: options.Projects.Projects})
 	public.Handle("/api/projects", ProtectAPI(options.Auth, protected))
-	public.Handle("/api/projects/", ProtectAPI(options.Auth, clusterAudit(options, clusterProjects(options, protected))))
+	public.Handle("/api/projects/", ProtectAPI(options.Auth, preservedGuard(options.Projects.Preserved, clusterAudit(options, clusterProjects(options, protected)))))
 	public.Handle("/api/host/", ProtectAPI(options.Auth, protected))
 	public.Handle("/api/operations/", ProtectAPI(options.Auth, protected))
 	if options.Nodes != nil {
@@ -135,4 +135,23 @@ func NewRouter(options RouterOptions) http.Handler {
 		registerHAPreflight(public, protected, options)
 	}
 	return public
+}
+
+// Match decoded route parameters with ServeMux, just like the downstream
+// handlers. Include reads: even a detail GET normally contacts Provisioner.
+func preservedGuard(held map[string]bool, next http.Handler) http.Handler {
+	if len(held) == 0 {
+		return next
+	}
+	gate := http.NewServeMux()
+	check := func(w http.ResponseWriter, r *http.Request) {
+		if held[r.PathValue("project")] {
+			writeError(w, http.StatusLocked, "PROJECT_PRESERVED", "Project is offline and protected pending independent identity and recovery verification.")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+	gate.HandleFunc("/api/projects/{project}", check)
+	gate.HandleFunc("/api/projects/{project}/", check)
+	return gate
 }

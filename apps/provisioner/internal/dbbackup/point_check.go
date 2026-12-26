@@ -13,6 +13,7 @@ type pointCatalog struct {
 	objects   objectIndex
 	identity  *pointIdentity
 	storage   bool
+	r2        bool
 	prefix    string
 	remaining map[string]pointFile
 	totals    contracts.LocalBackupAssets
@@ -51,7 +52,7 @@ func (c *pointCheck) validate(b contracts.DatabaseBackup, idx pointIndex) (*poin
 		return nil, ErrPointChanged
 	}
 	storage := m.Configuration.Storage
-	if storage.Backend != "" && storage.Backend != contracts.StorageBackendLocal {
+	if idx.Format != r2Format && storage.Backend != "" && storage.Backend != contracts.StorageBackendLocal {
 		return nil, ErrPointChanged
 	}
 	rt := runtimePrefix + idx.Generation + "/"
@@ -60,7 +61,13 @@ func (c *pointCheck) validate(b contracts.DatabaseBackup, idx pointIndex) (*poin
 		return nil, ErrCoordination
 	}
 	catalog.totals.Files = int64(len(idx.Files))
-	if catalog.storage {
+	if idx.Format == r2Format {
+		catalog.r2 = true
+		if _, err := r2Binding(c, idx.Generation); err != nil || b.CoordinateStorage || m.BackupSystemID == "" || (b.SystemID != "" && b.SystemID != m.BackupSystemID) {
+			return nil, ErrPointChanged
+		}
+		catalog.prefix = storagePrefix + storage.Bucket + "/" + b.ProjectID + "/"
+	} else if catalog.storage {
 		env, err := pointEnv(c.private[rt+".env"], map[string]bool{"GLOBAL_S3_BUCKET": true, "STORAGE_BACKEND": true, "STORAGE_LOCAL_PATH": true, "STORAGE_TENANT_ID": true})
 		bucket := env["GLOBAL_S3_BUCKET"]
 		if err != nil || env["STORAGE_BACKEND"] != "file" || env["STORAGE_LOCAL_PATH"] != "/var/lib/storage" ||

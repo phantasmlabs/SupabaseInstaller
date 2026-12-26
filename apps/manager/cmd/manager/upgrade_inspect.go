@@ -111,6 +111,50 @@ func coreDigest(db *sql.DB) (string, error) {
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
+// auditEscrowSource checks history before first custody. It emits neither
+// a project proof nor an upgrade authorization. The normal inspection must
+// still independently recover the original key and verify the live runtime.
+func auditEscrowSource(cfg config.Config, archive string) bool {
+	if cfg.Mode != "standalone" || !regularCatalog(cfg.DatabasePath) || !regularCatalog(archive) {
+		return false
+	}
+	var previous string
+	for i, path := range []string{archive, cfg.DatabasePath} {
+		s, err := store.OpenInspection(path)
+		if err != nil {
+			return false
+		}
+		defer s.Close()
+		db := s.DB()
+		staged, err := stagePresent(db)
+		var ok bool
+		if err != nil || staged || store.VerifyMigrationHistory(db, previousSchema) != nil ||
+			db.QueryRow(`SELECT (SELECT max(version) FROM schema_migrations)=64
+                AND (SELECT count(*) FROM admins)=1
+                AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+                AND EXISTS(SELECT 1 FROM projects WHERE status='RUNNING')
+                AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.status='RUNNING' AND
+                    (SELECT count(DISTINCT kind) FROM project_secrets WHERE project_id=p.id
+                     AND kind IN ('database-password','jwt-secret','anon-key','service-role-key'))<>4)`).Scan(&ok) != nil || !ok ||
+			!catalogIdentity(s, cfg, true) {
+			return false
+		}
+		if i == 0 {
+			if db.QueryRow("SELECT count(*)=1 AND min(isolated)=1 FROM region_recovery_isolation").Scan(&ok) != nil || !ok {
+				return false
+			}
+		} else if !safeCatalog(db, previousSchema) {
+			return false
+		}
+		core, err := coreDigest(db)
+		if err != nil || core == "" || previous != "" && core != previous {
+			return false
+		}
+		previous = core
+	}
+	return true
+}
+
 func inspectUpgrade(cfg config.Config, key io.Reader, out io.Writer) error {
 	if !validUpgradeKey(cfg, key) || !regularCatalog(cfg.DatabasePath) {
 		return errStaging

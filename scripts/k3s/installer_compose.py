@@ -8,6 +8,7 @@ import stat
 import time
 
 from installer_source import Inputs, LABEL, NAMES
+import installer_preserve as preserve
 from installer_recovery import stamp as timestamp
 from installer_host import (absent, bound_process, command, decode, digest, encode, file_sha, need,
                             publish, trusted, unique, wait_for)
@@ -135,22 +136,24 @@ def cold_capacity(root, slug, container):
          "insufficient local space to verify a stopped database")
 
 
-def overlay(kit, pin):
+def overlay(kit, pin, policy=""):
     services = {}
     for name in NAMES:
         env = (dict(SBI_EXPECT_EXISTING_MANAGER="1", SBI_UPGRADE_GATE=pin)
                if name == "manager" else dict(SBI_PRESERVE_PROJECTS="1"))
+        if policy:
+            env["SBI_PRESERVED_STOPPED"]=policy
         services[name] = dict(environment=env, volumes=[dict(type="bind", source=str(kit/"bin"/name),
             target=BIN+name, read_only=True, bind=dict(create_host_path=False))])
     return {"services": services}
 
 
-def fingerprint(c, name, kit, pin):
+def fingerprint(c, name, kit, pin, policy=""):
     """The only permitted changes to an existing container are the kit binary and switches."""
     config = c["Config"]
     env = environment(c)
     mounts = [m for m in c["Mounts"] if m["Destination"] != BIN+name]
-    expected = overlay(kit, pin)["services"][name]["environment"]
+    expected = overlay(kit, pin, policy)["services"][name]["environment"]
     if pin:
         m = mount(c, BIN+name)
         need(m["Source"] == str(kit/"bin"/name) and m["Type"] == "bind" and not m["RW"]
@@ -158,7 +161,7 @@ def fingerprint(c, name, kit, pin):
         for k in expected:
             del env[k]
     else:
-        need(len(mounts) == len(c["Mounts"]) and not env.get("SBI_UPGRADE_GATE") and
+        need(len(mounts) == len(c["Mounts"]) and "SBI_PRESERVED_STOPPED" not in env and not env.get("SBI_UPGRADE_GATE") and
              not env.get("SBI_PRESERVE_PROJECTS") and env.get("SBI_EXPECT_EXISTING_MANAGER","0") == "0",
              "unexpected existing override")
         env.pop("SBI_EXPECT_EXISTING_MANAGER", None)
@@ -179,10 +182,12 @@ class Compose:
         self.host = host
         t = host.target
         self.project = t["project"]
+        self.policy=preserve.policy(t) if not audit else ""
         need(re.fullmatch("[a-z0-9][a-z0-9_-]*", self.project), "invalid Installer project")
         if not audit:
-            need(set(t) in ({"project","projects"},{"project","projects","replay"}) and t["projects"] and
-                 not any(self.project == "supabase-manager-"+s for s in t["projects"]), "invalid local target")
+            need(set(t)-{"preserveStopped","replay"}=={"project","projects"} and t["projects"] and
+                 not any(self.project=="supabase-manager-"+s for s in set(t["projects"])|set(t.get("preserveStopped",{}))),
+                 "invalid local target")
         current = self.current()
         self.override = None if audit else host.state/"installer.compose.json"
         self.inputs = Inputs(current, host.journal.get("original"), t.get("replay"))
@@ -214,6 +219,10 @@ class Compose:
         self.config = self.source()
         self.pins = self.base.get("containers") or {
             name:fingerprint(current[name],name,host.kit,None) for name in NAMES}
+        if self.policy:
+            need(not self.env.get("MANAGER_BACKUP_SCHEDULE") and not provisioner.get("DATABASE_BACKUP_ROOT"),
+                 "preservation requires an installation without scheduled database or WAL workers")
+            self.env["SBI_PRESERVED_STOPPED"]=self.policy
         need(self.config == self.base.get("config", self.config), "original Compose files or images changed")
 
     def current(self):
@@ -244,7 +253,7 @@ class Compose:
         need(self.source() == self.config, "Installer source configuration changed")
         pin = self.host.journal["pin"] if candidate else None
         if candidate:
-            need(trusted(self.override,private=True).read_bytes() == encode(overlay(self.host.kit,pin)),
+            need(trusted(self.override,private=True).read_bytes() == encode(overlay(self.host.kit,pin,self.policy)),
                  "Installer override changed")
         hashes = unique([line.split() for line in self.compose(candidate,"config","--hash=*").decode().splitlines()])
         for name,c in current.items():
@@ -255,7 +264,7 @@ class Compose:
                                           self.host.journal.get("phase","").startswith(("rollback-","rolled-back","recovering"))) and
                  c["Config"]["Image"] == "supabase-"+name+":"+self.inputs.tag and
                  c["Image"] == self.config["images"][name] and
-                 fingerprint(c,name,self.host.kit,pin) == self.pins[name],
+                 fingerprint(c,name,self.host.kit,pin,self.policy) == self.pins[name],
                  "Installer services differ from reviewed Compose definition")
 
     def describe(self):
@@ -278,19 +287,31 @@ class Compose:
             docker("exec",manager["Id"],"wget","-q","--spider",
                    "http://127.0.0.1:8080/health/ready",timeout=12)
 
-    def runtime(self, report):
+    def runtime(self, report, *, capture=None):
         expected = self.host.target["projects"]
+        held=self.host.target.get("preserveStopped",{})
         projects = {p["slug"]:p for p in report["projects"]}
-        need(len(projects) == len(report["projects"]) and set(expected) == set(projects),
+        need(len(projects) == len(report["projects"]) and set(expected)|set(held) == set(projects) and
+             not (set(expected)&set(held)),
              "unexpected or missing local project")
         verified = {}
+        isolated={}
         for slug,req in projects.items():
+            if slug in held:
+                anchor=held[slug]
+                need((anchor["id"],anchor["revision"])==(req["id"],req["revision"]) and
+                     preserve.seal(self.root,req,containers("supabase-manager-"+slug))==anchor["seal"],
+                     "preserved project or workload changed")
+                isolated[slug]=dict(seal=anchor["seal"],state="STOPPED",databaseVerified=False)
+                continue
             anchor = expected[slug]
             need(set(anchor) == {"id","system"} and req["id"] == anchor["id"], "local project ID changed")
             need(re.fullmatch("[a-z0-9][a-z0-9-]{0,62}",slug) and
                  re.fullmatch("[1-9][0-9]{0,19}",anchor["system"]), "invalid project identity")
             project="supabase-manager-"+slug
             current=containers(project)
+            if held:
+                preserve.isolated_mounts(self.root,slug,current)
             before=check_workloads(req,current,time.time())
             if req["status"]=="STOPPED":
                 cold_capacity(self.root,slug,current["db"])
@@ -307,11 +328,20 @@ class Compose:
                  check_workloads(req,workloads,time.time())==before and
                  (bool(re.fullmatch("[0-9a-f]{64}",info.get("coldSHA256","")))==cold),
                  "project service or database changed during inspection")
+            if capture is not None and slug==capture["slug"]:
+                need(not cold and "storage" in workloads and environment(workloads["storage"]).get("STORAGE_BACKEND")=="s3",
+                     "R2 capture requires a running Storage project")
+                capture["input"]=dict(request=inspection,binding=info,storage=workloads["storage"]["Id"])
             verified[slug] = dict(revision=req["revision"], system=info["system"], inventory=info["inventory"],
                                   workloads=before, image=info["image"], template=info["template"], assets=info["assets"],
                                   storedHealth=req["health"], observedHealth="STOPPED" if cold else "HEALTHY",
                                   coldSHA256=info.get("coldSHA256"))
-        return dict(projects=verified, functions="preserve", management="local")
+        result=dict(projects=verified, functions="preserve", management="local")
+        if held:
+            need(any(p["observedHealth"]=="HEALTHY" for p in verified.values()),
+                 "preservation requires a verified running project")
+            result["preservedStopped"]=isolated
+        return result
 
     def stop(self, reverse):
         self.validate(self.current(),reverse)
@@ -374,7 +404,7 @@ class Compose:
 
     def activate(self, candidate, pin):
         if candidate:
-            publish(self.override,encode(overlay(self.host.kit,pin)))
+            publish(self.override,encode(overlay(self.host.kit,pin,self.policy)))
         self.frozen(not candidate)
         for name in reversed(NAMES):
             need(self.source() == self.config,"Installer files changed before recreate")
@@ -403,6 +433,10 @@ def audit_compose(kit, target):
     import sqlite3
     from installer_host import Stop
 
+    target=dict(target)
+    held=target.pop("preserveStopped",[])
+    need(isinstance(held,list) and len(held)<=64 and all(preserve.slug_ok(s) for s in held) and
+         len(set(held))==len(held),"expected exact preserved stopped slugs")
     svc=survey_service(kit,target)
     svc.check(False,False)
     initial=svc.describe()
@@ -425,6 +459,9 @@ def audit_compose(kit, target):
             (SELECT count(*) FROM database_backups WHERE project_id=p.id AND scope='local')
             FROM projects p LEFT JOIN project_deployments d ON d.project_id=p.id ORDER BY p.slug""").fetchall()
     need(rows and len(rows)==len({row[0] for row in rows}),"empty or duplicate project registration")
+    if held:
+        need(set(held)<{row[0] for row in rows} and any(row[2]=="RUNNING" for row in rows),
+             "missing preservation target or running project")
     summary={}
     for slug,pid,status,health,updated,services,rev,last,mode,node,generation,backups in rows:
         need(re.fullmatch("[a-z0-9][a-z0-9-]{0,62}",slug), "invalid deployment name")
@@ -432,8 +469,14 @@ def audit_compose(kit, target):
         try:
             need((mode,node,generation)==("standalone","local",1) and rev==last and rev>0,
                  "deployment or last-good revision differs")
-            req=dict(slug=slug,status=status,health=health,updatedAt=updated,services=decode(services))
-            check_workloads(req,containers("supabase-manager-"+slug),time.time())
+            req=dict(slug=slug,id=pid,revision=rev,status=status,health=health,updatedAt=updated,services=decode(services))
+            current=containers("supabase-manager-"+slug)
+            if slug in held:
+                item.update(preserved=True,databaseVerified=False,seal=preserve.seal(svc.root,req,current))
+                continue
+            if held:
+                preserve.isolated_mounts(svc.root,slug,current)
+            check_workloads(req,current,time.time())
             item["docker"]="stopped" if status=="STOPPED" else "healthy"
             path=Path(svc.root)/slug/"project.json"
             need(path.is_absolute() and path.resolve(strict=True)==path and path.is_file() and

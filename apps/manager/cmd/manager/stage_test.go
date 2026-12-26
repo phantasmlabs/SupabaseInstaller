@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,50 @@ func TestInspectStagedLocalProject(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("preserve", func(t *testing.T) {
+		db := s.DB()
+		policy := "store:test-project:1:" + strings.Repeat("e", 64)
+		t.Setenv("SBI_PRESERVED_STOPPED", policy)
+		if _, e := preservedProjects(db, cfg); e == nil {
+			t.Fatal("held a running project")
+		}
+		if err := s.UpdateProjectStatus(t.Context(), p.ID, contracts.ProjectStatusStopped, contracts.HealthStopped); err != nil {
+			t.Fatal(err)
+		}
+		if verifyStage(db, cfg) {
+			t.Fatal("added an unapproved hold to an existing seal")
+		}
+		held, e := preservedProjects(db, cfg)
+		if e != nil || !held[p.ID] {
+			t.Fatal(e)
+		}
+		tag, e := stageTag(db, cfg, "owner")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec("UPDATE manager_upgrade_identity SET proof=?", tag); e != nil || !verifyStage(db, cfg) {
+			t.Fatal("cannot verify approved hold")
+		}
+		t.Setenv("SBI_PRESERVED_STOPPED", "")
+		if verifyStage(db, cfg) {
+			t.Fatal("lost hold on restart")
+		}
+		t.Setenv("SBI_PRESERVED_STOPPED", policy)
+		if err := s.UpdateProjectStatus(t.Context(), p.ID, contracts.ProjectStatusRunning, contracts.HealthHealthy); err != nil {
+			t.Fatal(err)
+		}
+		if verifyStage(db, cfg) {
+			t.Fatal("started project still accepted as stopped")
+		}
+		t.Setenv("SBI_PRESERVED_STOPPED", "")
+		tag, e = stageTag(db, cfg, "owner")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec("UPDATE manager_upgrade_identity SET proof=?", tag); e != nil || !verifyStage(db, cfg) {
+			t.Fatal("reset fixture")
+		}
+	})
 	if _, err := s.DB().Exec("UPDATE projects SET config_revision=2"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +174,42 @@ func TestStageOfflineCatalog(t *testing.T) {
 		t.Fatal(e)
 	}
 	exec("INSERT INTO project_secrets VALUES('shop','service-role-key',?,?,?,'then')", env.Version, env.Nonce, env.Ciphertext)
+	t.Run("escrow source is corroboration only", func(t *testing.T) {
+		exec("UPDATE projects SET status='RUNNING'")
+		for _, kind := range []string{"database-password", "anon-key", "jwt-secret"} {
+			env, err := box.Encrypt("shop", kind, []byte("fixture"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			exec("INSERT INTO project_secrets VALUES('shop',?,?,?,?, 'then')", kind, env.Version, env.Nonce, env.Ciphertext)
+		}
+		isolated := filepath.Join(root, "history.db")
+		exec("VACUUM INTO ?", isolated)
+		copyDB, err := catalog(isolated, "rw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer copyDB.Close()
+		if auditEscrowSource(cfg, isolated) {
+			t.Fatal("accepted unmarked copy")
+		}
+		if _, err = copyDB.Exec("CREATE TABLE region_recovery_isolation(isolated INTEGER PRIMARY KEY); INSERT INTO region_recovery_isolation VALUES(1)"); err != nil {
+			t.Fatal(err)
+		}
+		if !auditEscrowSource(cfg, isolated) || safeCatalog(copyDB, previousSchema) {
+			t.Fatal("wrong boundary between escrow check and upgrade")
+		}
+		bad := cfg
+		bad.MasterEncryptionKey = bytes.Repeat([]byte{54}, 32)
+		if auditEscrowSource(bad, isolated) {
+			t.Fatal("accepted wrong live key")
+		}
+		exec("UPDATE projects SET status='STOPPED'")
+		if auditEscrowSource(cfg, isolated) {
+			t.Fatal("accepted changed project")
+		}
+		exec("DELETE FROM project_secrets WHERE kind!='service-role-key'")
+	})
 	stage := func(name string) error {
 		return stageCatalog(cfg, []string{"stage-upgrade", filepath.Join(root, name)}, bytes.NewReader(key))
 	}

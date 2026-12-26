@@ -94,6 +94,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "audit-escrow-source" {
+		if len(os.Args) != 3 || !auditEscrowSource(cfg, os.Args[2]) {
+			slog.Error("inconsistent or unverified historical Manager credentials")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "inspect-rollback" {
 		if !validUpgradeKey(cfg, os.Stdin) || !previewRollback(cfg, os.Args[2]) {
 			slog.Error("rollback refused, preserve both Manager volumes")
@@ -175,6 +182,11 @@ func main() {
 	staged, err := stagePresent(database.DB())
 	if err != nil || (cfg.ExpectExisting || staged) && (!verifyStage(database.DB(), cfg) || !stageIdentity(database, cfg)) {
 		slog.Error("staged Manager credentials or project binding changed")
+		os.Exit(1)
+	}
+	held, err := preservedProjects(database.DB(), cfg)
+	if err != nil || len(held) > 0 && (!cfg.ExpectExisting || !staged || os.Getenv("SBI_UPGRADE_GATE") == "") {
+		slog.Error("preserved projects require the original staged Installer and stopped bindings")
 		os.Exit(1)
 	}
 	if pin := os.Getenv("SBI_UPGRADE_GATE"); pin != "" {
@@ -415,7 +427,7 @@ func main() {
 		HAReservations:  database,
 		HACipher:        cipher,
 		Auth:            httpapi.AuthOptions{Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
-		Projects:        httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient},
+		Projects:        httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient, Preserved: held},
 		HostResources:   provisionerClient,
 		Operations:      operations,
 		Configuration:   configurationManager,

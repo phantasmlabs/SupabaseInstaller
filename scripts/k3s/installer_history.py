@@ -8,9 +8,11 @@ import re
 import shutil
 import sqlite3
 import stat
+import tempfile
 import time
 
-from installer_host import (absent, archive_check, bound_process, decode, digest, encode, file_sha,
+from installer_host import (absent, archive_check, bound_process, command, decode, digest, encode, file_sha,
+                            manager_environment,
                             need, publish, secret, sha, sync_dir, trusted, verify_kit)
 from installer_recovery import stamp
 
@@ -196,6 +198,62 @@ def snapshot(svc, starts, expected, pin):
                    archive=file_sha(trusted(dest,private=True)), key=str(key), keySHA256=sha(recovery))
     publish(folder/"receipt.json",encode(receipt))
     return folder,receipt
+
+
+def check_closure(old, live, before, receipt, at):
+    """Only the two status columns and the exact closing event may differ."""
+    rows = pending(old)
+    need(rows and len(rows)==len(before["records"]) and not pending(live), "unexpected repair status")
+    for row, record in zip(rows,before["records"]):
+        key = row[0]
+        current = live.execute("""SELECT id,project_id,type,status,current_step,progress,error_code,error_message,
+            created_at,started_at,finished_at,compensation_phase,compensation_idempotency_key
+            FROM operations WHERE id=?""",(key,)).fetchone()
+        expected = row[:3]+("FAILED",)+row[4:10]+(at,)+row[11:]
+        payload = encode(dict(status="FAILED",rollbackOutcome="unknown",reason="detached_legacy_create",
+                              evidence=record["proof"],receipt=receipt)).decode()
+        need(current==expected and instant(record["last"])<instant(at)<=time.time_ns() and
+             read_events(live,key)==read_events(old,key)+[(10,EVENT,at,payload)],
+             "historical operation or event chain changed")
+
+
+def audit_escrow_source(svc, pin):
+    """Corroboration before first custody. No exported key, proof or authorization."""
+    need(isinstance(pin,str) and re.fullmatch("[a-f0-9]{64}",pin), "expected reviewed repair scope")
+    svc.check(False,False)
+    initial = svc.describe()
+    files = db_identity(svc)
+    starts = {k:v[1] for k,v in initial["services"].items()}
+    folder = trusted(Path("/var/backups")/("sbi-history-"+pin),directory=True,private=True)
+    key = Path("/var/lib")/("sbi-history-"+pin+".key")
+    archive = trusted(folder/"before.enc",private=True)
+    rec = decode(trusted(folder/"receipt.json",private=True).read_bytes())
+    done = decode(trusted(folder/"verified.json",private=True).read_bytes())
+    recovery = secret(key)
+    need(not initial["candidate"] and rec==dict(action="repair-history",scope=pin,before=rec["before"],
+         archive=file_sha(archive),key=str(key),keySHA256=sha(recovery)) and
+         done==dict(repaired=len(rec["before"]["records"]),result="FAILED",rollbackOutcome="unknown",
+                    at=done["at"],receipt=digest(rec),directory=str(folder),serviceSwitch=False) and
+         recovery!=svc.env["MASTER_ENCRYPTION_KEY"].encode(),"repair receipt or archive changed")
+    need(any(line.split()[4]=="/run" and " - tmpfs " in line
+             for line in Path("/proc/self/mountinfo").read_text().splitlines()),
+         "expected private temporary recovery on /run tmpfs")
+    manager = svc.host.kit/"bin/manager"
+    env = manager_environment(svc.env,svc.db)
+    with tempfile.TemporaryDirectory(dir=trusted("/run",directory=True)) as tmp:
+        isolated = Path(tmp)/"isolated"
+        command([manager,"restore-control-plane",archive,isolated],"isolated historical recovery",
+                env=env,data=recovery,timeout=300)
+        path = trusted(isolated/"manager.db",private=True)
+        with closing(opened(path)) as old, closing(opened(svc.db)) as current:
+            need(evidence(old,starts,isolated=True)==rec["before"],"historical evidence changed")
+            check_closure(old,current,rec["before"],done["receipt"],done["at"])
+            command([manager,"audit-escrow-source",path],"historical and current credential verification",env=env)
+    svc.check(False,False)
+    need(files==db_identity(svc) and initial==svc.describe() and rec["archive"]==file_sha(archive) and
+         rec["keySHA256"]==sha(secret(key)),"archive or service changed during escrow audit")
+    return dict(authorized=False,escrowed=False,serviceSwitch=False,closures=done["repaired"],
+                historicalCredentialsMatched=True,receipt=done["receipt"])
 
 
 def history(svc, manifest, profile, *, approval=None, optional=False):

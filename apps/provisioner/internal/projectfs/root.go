@@ -1002,6 +1002,7 @@ func syncDirectory(directory string) error {
 }
 
 type Root struct {
+	preserved     map[string]bool
 	base          string
 	baseDir       *os.File
 	baseCloseOnce sync.Once
@@ -1111,6 +1112,33 @@ func OpenExisting(absolute string) (*Root, error) {
 	return root, nil
 }
 
+// Freeze before starting workers. Do not create lock files, follow runtime
+// paths, or bootstrap a tenant under a reserved name.
+func OpenPreserving(absolute, policy string) (*Root, error) {
+	entries, err := contracts.ParsePreservedProjects(policy)
+	if err != nil {
+		return nil, err
+	}
+	root, err := OpenExisting(absolute)
+	if err != nil {
+		return nil, err
+	}
+	root.preserved = make(map[string]bool, len(entries))
+	for _, p := range entries {
+		if root.CheckReconcileProjectPath(p.Slug) != nil {
+			root.Close()
+			return nil, os.ErrInvalid
+		}
+		m, e := root.readMetadata(p.Slug)
+		if e != nil || m.ProjectID != p.ID || m.Slug != p.Slug || m.Rotation != nil {
+			root.Close()
+			return nil, os.ErrInvalid
+		}
+		root.preserved[p.Slug] = true
+	}
+	return root, nil
+}
+
 func (r *Root) Close() error {
 	if r == nil {
 		return nil
@@ -1135,7 +1163,7 @@ func (r *Root) OpenFunctionLogFile(slug, name string) (*os.File, error) {
 }
 
 func (r *Root) OpenFunctionLogDirectory(slug string) (*os.File, error) {
-	if !slugPattern.MatchString(slug) {
+	if !slugPattern.MatchString(slug) || r.preserved[slug] {
 		return nil, errors.New("invalid function log file")
 	}
 	fd, err := unix.Dup(int(r.baseDir.Fd()))
@@ -1191,6 +1219,9 @@ func (r *Root) cleanupAbandonedRuntimeCandidatesAtStartup() error {
 }
 
 func (r *Root) ProjectPath(slug string) (string, error) {
+	if r.preserved[slug] {
+		return "", os.ErrPermission
+	}
 	if !slugPattern.MatchString(slug) {
 		return "", fmt.Errorf("invalid server slug")
 	}

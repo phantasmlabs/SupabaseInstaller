@@ -19,6 +19,7 @@ import (
 	"supabase-manager/apps/manager/internal/config"
 	"supabase-manager/apps/manager/internal/secrets"
 	"supabase-manager/apps/manager/internal/store"
+	"supabase-manager/internal/contracts"
 )
 
 // This pair is deliberately narrow. A new release must qualify its own upgrade
@@ -48,6 +49,25 @@ func existingCatalog(cfg config.Config) bool {
 	return store.VerifyMigrationHistory(db, stagedSchema) == nil && db.QueryRow("SELECT EXISTS(SELECT 1 FROM admins WHERE role='admin')").Scan(&admin) == nil && admin && verifyStage(db, cfg)
 }
 
+func preservedProjects(db *sql.DB, cfg config.Config) (map[string]bool, error) {
+	entries, err := contracts.ParsePreservedProjects(os.Getenv("SBI_PRESERVED_STOPPED"))
+	if err != nil || len(entries) > 0 && (cfg.Mode != "standalone" || cfg.BackupSchedule != nil) {
+		return nil, errCatalog
+	}
+	held := make(map[string]bool, len(entries))
+	for _, p := range entries {
+		var n int
+		if db.QueryRow(`SELECT count(*) FROM projects p JOIN project_deployments d ON d.project_id=p.id
+            WHERE p.id=? AND p.slug=? AND p.status='STOPPED' AND p.health='STOPPED'
+              AND p.config_revision=? AND p.last_good_revision=p.config_revision
+              AND d.mode='standalone' AND d.node_id='local' AND d.generation=1`, p.ID, p.Slug, p.Revision).Scan(&n) != nil || n != 1 {
+			return nil, errCatalog
+		}
+		held[p.ID] = true
+	}
+	return held, nil
+}
+
 // Projects without OAuth or MFA might have no encrypted rows yet. Keep
 // their key check inside the catalog so control-plane backups carry it too.
 // Only immutable historical migration rows are signed. The new rows
@@ -62,6 +82,14 @@ func stageTag(db *sql.DB, cfg config.Config, owner string) ([]byte, error) {
 	}
 	mac := hmac.New(sha256.New, cfg.MasterEncryptionKey)
 	mac.Write([]byte(identity))
+	// A restart without the exact stop policy must not reactivate a tenant.
+	// Retain the existing v1 tag for upgrades that have no preservation set.
+	if raw := os.Getenv("SBI_PRESERVED_STOPPED"); raw != "" {
+		if _, e := preservedProjects(db, cfg); e != nil {
+			return nil, e
+		}
+		mac.Write([]byte("\x00sbi/preserved-stopped/v1\x00" + raw))
+	}
 	return mac.Sum(nil), nil
 }
 

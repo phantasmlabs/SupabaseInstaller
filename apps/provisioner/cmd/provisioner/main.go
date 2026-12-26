@@ -22,8 +22,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "inspect-upgrade" {
-		if inspectInstaller() != nil {
+	if len(os.Args) == 2 && (os.Args[1] == "inspect-upgrade" || os.Args[1] == "capture-installer-r2") {
+		if inspectInstaller(os.Args[1] == "capture-installer-r2") != nil {
 			slog.Error("existing runtime, function or PostgreSQL identity check failed")
 			os.Exit(1)
 		}
@@ -163,9 +163,14 @@ func main() {
 		os.Exit(1)
 	}
 	openRoot := projectfs.New
+	policy := os.Getenv("SBI_PRESERVED_STOPPED")
+	if policy != "" && (os.Getenv("SBI_PRESERVE_PROJECTS") != "1" || os.Getenv("DATABASE_BACKUP_ROOT") != "") {
+		slog.Error("preservation requires an existing Installer root without WAL workers")
+		os.Exit(1)
+	}
 	switch os.Getenv("SBI_PRESERVE_PROJECTS") {
 	case "1":
-		openRoot = projectfs.OpenExisting
+		openRoot = func(base string) (*projectfs.Root, error) { return projectfs.OpenPreserving(base, policy) }
 	case "", "0":
 	default:
 		slog.Error("invalid SBI_PRESERVE_PROJECTS")

@@ -24,6 +24,10 @@ func pointAAD(b contracts.DatabaseBackup) string {
 }
 
 func (r *Repository) sealPoint(ctx context.Context, stage, dir string, b *contracts.DatabaseBackup, before pointIndex) error {
+	return r.sealPointWithMirror(ctx, stage, dir, b, before, nil)
+}
+
+func (r *Repository) sealPointWithMirror(ctx context.Context, stage, dir string, b *contracts.DatabaseBackup, before pointIndex, mirror *r2Mirror) error {
 	index, err := json.Marshal(before)
 	if err != nil || len(index) > pointMaxIndex {
 		return ErrPointChanged
@@ -41,7 +45,7 @@ func (r *Repository) sealPoint(ctx context.Context, stage, dir string, b *contra
 		if _, err := tw.Write(index); err != nil {
 			return err
 		}
-		after, err := scanPoint(ctx, dir, *b, tw)
+		after, err := scanPointWithMirror(ctx, dir, *b, tw, nil, mirror)
 		if err != nil {
 			return err
 		}
@@ -92,7 +96,7 @@ func (r *Repository) readPoint(ctx context.Context, dir string, b contracts.Data
 			return errInvalid
 		}
 		raw, err := io.ReadAll(tr)
-		if err != nil || json.Unmarshal(raw, &index) != nil || index.Format != pointFormat || !generationName.MatchString(index.Generation) ||
+		if err != nil || json.Unmarshal(raw, &index) != nil || (index.Format != pointFormat && index.Format != r2Format) || !generationName.MatchString(index.Generation) ||
 			len(index.Files) > pointMaxFiles || int64(len(index.Files)) != b.Assets.Files {
 			return errInvalid
 		}

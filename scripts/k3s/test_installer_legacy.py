@@ -17,6 +17,7 @@ import installer_compose as compose
 import installer_source as source
 import installer_host as host
 import installer_recovery as recovery
+import installer_preserve as preserve
 
 NOW=1800000000
 
@@ -169,6 +170,96 @@ class Legacy(unittest.TestCase):
         self.assertEqual(result["projects"]["shop"]["blocked"],"no prior database identity registration")
         self.assertEqual(result["projects"]["shop"]["localPoints"],0)
         svc.stop.assert_not_called()
+
+    @patch.object(compose,"docker")
+    def test_preservation_seals_offline_assets_but_never_admits_a_database(self,docker):
+        req,items=project()
+        req.update(id="pid",revision=7,status="STOPPED",health="STOPPED")
+        root=self.root/"shop"
+        for sub in ("volumes/db/data",".manager-runtime/generations/generation-3",".manager-template/files","volumes/functions"):
+            (root/sub).mkdir(parents=True)
+        (root/".manager-runtime/current").symlink_to("generations/generation-3")
+        (root/"project.json").write_bytes(host.encode(dict(slug="shop",projectId="pid",revision=3)))
+        db=items["db"]
+        db["State"].update(Status="exited",Pid=0,Running=False)
+        db["Config"]["Labels"]={source.LABEL+"project.working_dir":str(root),source.LABEL+"config-hash":"abc"}
+        db["Mounts"]=[dict(Type="bind",Source=str(root/"volumes/db/data"),Destination="/var/lib/postgresql/data"),
+                      dict(Type="volume",Name="supabase-manager-shop_db-config",Source="/vol",Destination="/etc/postgresql-custom"),
+                      dict(Type="bind",Source=str(root/".manager-runtime/current"),Destination="/srv/runtime",RW=False)]
+        volume=dict(Driver="local",Name="supabase-manager-shop_db-config",Mountpoint="/vol",Labels={source.LABEL+"project":"supabase-manager-shop"})
+        docker.return_value=host.encode([volume])
+        seal=preserve.seal(self.root,req,items)
+        docker.return_value=host.encode([dict(volume,Options={"device":"other"})])
+        with self.assertRaises(host.Stop):
+            preserve.seal(self.root,req,items)
+        docker.return_value=host.encode([volume])
+        db["Mounts"][-1]["RW"]=True
+        with self.assertRaises(host.Stop):
+            preserve.seal(self.root,req,items)
+        db["Mounts"][-1]["RW"]=False
+        (root/".manager-template").rename(root/"legacy-cache")
+        self.assertNotEqual(seal,preserve.seal(self.root,req,items))
+        (root/"legacy-cache").rename(root/".manager-template")
+        target=dict(projects={"live":dict(id="p2",system="891")},preserveStopped={"shop":dict(id="pid",revision=7,seal=seal)})
+        self.assertEqual(preserve.policy(target),"shop:pid:7:"+seal)
+        for bad in (dict(projects={}),dict(projects={"shop":{"id":"another"}}),dict(projects={"live":{"id":"pid"}})):
+            with self.assertRaises(host.Stop):
+                preserve.policy(dict(target,**bad))
+        for change in (dict(status="RUNNING"),dict(id="p2"),dict(health="UNKNOWN")):
+            with self.assertRaises(host.Stop):
+                preserve.seal(self.root,dict(req,**change),items)
+        for change in (dict(ExitCode=137),dict(Running=True),dict(Pid=1),dict(Error="bad")):
+            changed=copy.deepcopy(items)
+            changed["db"]["State"].update(change)
+            with self.assertRaises(host.Stop):
+                preserve.seal(self.root,req,changed)
+        (root/"volumes/functions/f.ts").write_text("changed")
+        self.assertNotEqual(seal,preserve.seal(self.root,req,items))
+        svc=compose.Compose.__new__(compose.Compose)
+        svc.host,svc.root=SimpleNamespace(target=target),self.root
+        with patch.object(compose,"containers",return_value=items),patch.object(compose,"command") as call:
+            for projects in ([req],[req,dict(req,slug="live")]):
+                with self.assertRaises(host.Stop):
+                    svc.runtime(dict(projects=projects))
+            call.assert_not_called()
+        db["Mounts"][0]["Source"]=str(self.root/"other")
+        with self.assertRaises(host.Stop):
+            preserve.seal(self.root,req,items)
+
+    def test_r2_point_approval_is_not_a_switch_and_requires_existing_peer(self):
+        cfg=dict(recovery=dict(captureR2="live"))
+        service=SimpleNamespace(db=self.root/"manager.db",env={},check=lambda *args:None,
+                                describe=lambda:dict(services=["manager","provisioner"]))
+        service.db.write_bytes(b"fixture")
+        def runtime(report,capture):
+            capture["input"]=dict(request=dict(system="789"),binding=dict(container="db"))
+            return {"test":"private"}
+        service.runtime=runtime
+        h=SimpleNamespace(kind="compose",target=dict(projects={"live":{"id":"pid"}}),cfg=cfg,
+                          journal={},state=self.root/"new",binding="reviewed",inspect=lambda *args:{"core":"ok"})
+        def trusted(p,**kw):
+            return self.root
+        with patch.object(recovery,"trusted",side_effect=trusted),patch.object(compose,"docker") as docker, \
+                patch.object(recovery,"command") as command,patch.object(recovery.shutil,"disk_usage",
+                    return_value=SimpleNamespace(free=1<<30)):
+            catalog=b"|"+b"a"*64
+            docker.return_value=b"789|100|3|20|0|0"+catalog
+            wait=recovery.capture_r2(h,service,None)
+            self.assertFalse(wait["authorized"])
+            self.assertNotIn("approval",wait)
+            docker.return_value=b"789|100|3|20|1|0"+catalog
+            with self.assertRaises(host.Stop):
+                recovery.capture_r2(h,service,None)
+            docker.side_effect=[b"789|100|3|20|1|1"+catalog,str(self.root).encode()]
+            plan=recovery.capture_r2(h,service,None)
+            self.assertFalse(plan["serviceSwitch"])
+            self.assertEqual(plan["action"],"capture-point")
+            self.assertNotIn(b"private",host.encode(plan))
+            # Equal count and sizes do not authorize different object versions.
+            docker.side_effect=[b"789|100|3|20|1|1|"+b"b"*64]
+            with self.assertRaises(host.Stop):
+                recovery.capture_r2(h,service,plan["approval"])
+            command.assert_not_called()
 
     def test_registered_joint_drill_is_bound_to_current_functions(self):
         import checkpoint

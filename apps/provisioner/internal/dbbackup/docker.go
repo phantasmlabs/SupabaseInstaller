@@ -371,6 +371,13 @@ func runVerifier(ctx context.Context, b contracts.DatabaseBackup, src io.Reader,
 	script := verifyScript
 	if rows != nil {
 		script += pointCatalogScript
+		if rows.catalog.r2 {
+			// Also check the actual restored snapshot. An upload may have
+			// started between the last live inventory and pg_basebackup.
+			script += `
+test "$(point_sql "SELECT NOT EXISTS (SELECT 1 FROM storage.s3_multipart_uploads)")" = t
+`
+		}
 		if identity := rows.catalog.identity; identity != nil {
 			// The nonce is freshly generated hex. No key or expected digest
 			// is included in the process arguments or container environment.

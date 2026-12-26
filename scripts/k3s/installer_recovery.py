@@ -2,7 +2,10 @@
 import base64
 from datetime import datetime
 import os
+from pathlib import Path
 import re
+import shutil
+import time
 
 from installer_host import command, decode, digest, file_sha, need, sha, trusted
 
@@ -129,3 +132,93 @@ def check(host, now, fresh, runtime=None):
     if host.kind=="compose":
         return local(host,data,now,fresh,runtime)
     return joint(host,data,now,fresh,runtime)
+
+
+def capture_r2(host,service,approval):
+    """Single-use backup approval only. No SQL writes or changes to pg_hba.conf."""
+    from installer_host import absent, encode, publish, secret, sync_dir, verify_kit
+    from installer_upgrade import safe_db, token
+    from installer_compose import SOCKET, docker
+    request=host.cfg["recovery"]
+    need(host.kind=="compose" and not host.journal and absent(host.state) and set(request)=={"captureR2"} and
+         request["captureR2"] in host.target["projects"],"expected one approved managed R2 project")
+    slug=request["captureR2"]
+    safe_db(service.db)
+    service.check(False,False)
+    initial=service.describe()
+
+    def inspect():
+        report=host.inspect(service.db,service.env,64)
+        capture=dict(slug=slug)
+        runtime=service.runtime(report,capture=capture)
+        need("input" in capture and initial==service.describe(),"capture target changed")
+        return digest([report,runtime]),capture["input"]
+
+    identity,data=inspect()
+    db=data["binding"]["container"]
+    query="""BEGIN READ ONLY;
+        SET LOCAL search_path=pg_catalog;
+        SET LOCAL statement_timeout='30s';
+        SELECT system_identifier, (SELECT sum(pg_database_size(datname)) FROM pg_database),
+            (SELECT count(*) FROM storage.objects),
+            (SELECT coalesce(sum((metadata->>'size')::bigint),0) FROM storage.objects),
+            (SELECT count(*) FROM pg_hba_file_rules WHERE type='local' AND 'replication'=ANY(database)),
+            (SELECT count(*) FROM pg_hba_file_rules WHERE type='local' AND database=ARRAY['replication']::text[]
+                AND user_name=ARRAY['postgres']::text[] AND auth_method='peer' AND coalesce(cardinality(options),0)=0),
+            (SELECT encode(sha256(convert_to(coalesce(string_agg(
+                encode(sha256(convert_to(jsonb_build_array(o.bucket_id,o.name,o.version,o.metadata)::text,'UTF8')),'hex'),
+                '' ORDER BY o.bucket_id COLLATE "C",o.name COLLATE "C"),''),'UTF8')),'hex') FROM storage.objects o)
+        FROM pg_control_system() WHERE NOT pg_is_in_recovery()
+            AND NOT EXISTS (SELECT 1 FROM storage.s3_multipart_uploads)
+            AND NOT EXISTS (SELECT 1 FROM pg_hba_file_rules WHERE error IS NOT NULL);
+        ROLLBACK;"""
+    def inventory():
+        fields=docker("exec","--user","postgres",db,"psql","-XAtqw","-v","ON_ERROR_STOP=1","-U","supabase_admin",
+                      "-d","postgres","-c",query).decode().strip().split("|")
+        need(len(fields)==7 and fields[0]==data["request"]["system"] and all(n.isdecimal() for n in fields[:-1])
+             and re.fullmatch("[0-9a-f]{64}",fields[-1]),"unexpected database, pending uploads or incomplete R2 evidence")
+        return fields
+    fields=inventory()
+    size,count,total,rules,peer=map(int,fields[1:-1])
+    need(size>0 and rules==peer and peer in (0,1),"unexpected local replication policy")
+    if peer==0 and approval is None:
+        return dict(authorized=False,action="prepare-local-replication",slug=slug,identity=identity,
+                    objects=count,objectBytes=total,databaseBytes=size,serviceSwitch=False)
+    need(peer==1,"missing local peer replication for postgres")
+    scope=dict(action="capture-point",binding=host.binding,identity=identity,services=initial,slug=slug,
+               objects=count,objectBytes=total,catalog=fields[-1])
+    stamp=int(time.time())
+    approved=token(scope,stamp,approval)
+    pin=digest([scope,approved])
+    root=trusted("/var/backups",directory=True)/("sbi-point-"+pin)
+    key=trusted("/var/lib",directory=True)/("sbi-point-"+pin+".key")
+    need(absent(root) and absent(key),"point destination exists, inspect before retrying")
+    engine=Path(docker("info","--format","{{.DockerRootDir}}").decode().strip())
+    need(engine.is_absolute() and engine.resolve(strict=True)==engine and engine.is_dir() and
+         all(shutil.disk_usage(d).free>=3*size+2*total+(512<<20) for d in (engine,root.parent)),
+         "insufficient room for encrypted files and isolated database")
+    if approval is None:
+        return dict(action="capture-point",approval=approved,expires=stamp+600,slug=slug,objects=count,
+                    objectBytes=total,databaseBytes=size,serviceSwitch=False,identity=identity)
+    verify_kit(host.kit,host.manifest)
+    need(decode(trusted(host.profile,private=True).read_bytes())==host.cfg and
+         secret(host.cfg["masterFile"])==host.master and secret(host.cfg["recoveryKeyFile"])==host.recovery and
+         initial==service.describe(),"reviewed capture configuration changed")
+    token(scope,int(time.time()),approved)
+    root.mkdir(mode=0o700)
+    sync_dir(root.parent)
+    publish(key,os.urandom(32).hex().encode())
+    data["backup"]=pin
+    env=dict(PATH=os.environ["PATH"],PROJECT_ROOT=service.root,DOCKER_HOST=SOCKET,
+             DATABASE_BACKUP_ROOT=str(root),DATABASE_BACKUP_KEY_FILE=str(key))
+    result=decode(command([host.kit/"bin/provisioner","capture-installer-r2"],"authenticated R2 recovery point",
+                          env=env,data=encode(data),timeout=1830))
+    manifest=require_file(root/pin/"manifest.json",8192)
+    need(result==decode(manifest.read_bytes())["backup"] and result["backupId"]==pin and
+         result["assets"]["objects"]==count and result["assets"]["objectBytes"]==total and
+         inspect()[0]==identity and inventory()[2:]==fields[2:],"project or object set changed during capture")
+    entry=dict(repository=str(root),keyFile=str(key),backupId=pin,manifestSHA256=file_sha(manifest))
+    receipt=dict(targetSHA256=digest(host.target),points={slug:entry})
+    publish(root/"verified.json",encode(receipt))
+    return dict(action="captured",recovery=receipt,objects=count,objectBytes=total,
+                functions=result["assets"]["functions"],serviceSwitch=False)

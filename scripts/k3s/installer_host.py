@@ -151,7 +151,7 @@ def manager_environment(env, db):
              "HA_SOCIAL_SERVER_ID","PROVISIONER_URL","PROVISIONER_TOKEN","SBI_ALERT_HEARTBEAT",
              "SBI_ALERT_WEBHOOK","SBI_ALERT_SIGNING_KEY","SBI_REQUIRE_ADMIN_MFA","SBI_EXPECT_EXISTING_MANAGER",
              "MANAGER_RELOCATABLE","MANAGER_VOLUME_ID","MANAGER_PROJECT_ONLY","MANAGER_MODE",
-             "MANAGER_LISTEN_ADDR","MANAGER_BACKUP_SCHEDULE"}
+             "MANAGER_LISTEN_ADDR","MANAGER_BACKUP_SCHEDULE","SBI_PRESERVED_STOPPED"}
     need(not env.get("MANAGER_FAILOVER") and not env.get("WEB_DIST_PATH"),
          "unsupported Manager service layout")
     return dict({k: v for k,v in env.items() if k in names}, MANAGER_DATABASE_PATH=str(db))
@@ -174,7 +174,8 @@ def verify_kit(kit, expected):
     required = {"bin/manager", "bin/provisioner", "release.json", "scripts/k3s/installer_upgrade.py",
                 "scripts/k3s/installer_host.py", "scripts/k3s/installer_compose.py",
                 "scripts/k3s/installer_source.py", "scripts/k3s/installer_recovery.py", "scripts/k3s/installer_history.py",
-                "scripts/k3s/installer_standard.py","scripts/k3s/installer_units.py","scripts/k3s/standard_config.py"}
+                "scripts/k3s/installer_standard.py","scripts/k3s/installer_units.py","scripts/k3s/standard_config.py",
+                "scripts/k3s/installer_preserve.py"}
     need(required <= entries.keys(), "incomplete kit")
     seen = set()
     for p in kit.rglob("*"):

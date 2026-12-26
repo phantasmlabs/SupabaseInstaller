@@ -205,6 +205,10 @@ func (r *Repository) Verify(ctx context.Context, id string, drill bool) (contrac
 // Create serializes writers on a host. A replay verifies the committed
 // artifact without taking another backup. Recovery never re-runs capture.
 func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupRequest, projectDir, templateHash string, recoverOnly bool) (contracts.DatabaseBackup, error) {
+	return r.create(ctx, req, projectDir, templateHash, recoverOnly, nil)
+}
+
+func (r *Repository) create(ctx context.Context, req contracts.DatabaseBackupRequest, projectDir, templateHash string, recoverOnly bool, mirror *r2Mirror) (contracts.DatabaseBackup, error) {
 	var empty contracts.DatabaseBackup
 	if !req.Valid() {
 		return empty, errInvalid
@@ -223,6 +227,9 @@ func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupReq
 	}
 	dest := filepath.Join(r.root, req.BackupID)
 	if _, err = os.Lstat(dest); err == nil {
+		if mirror != nil {
+			return empty, ErrStorage
+		}
 		b, err := r.load(dest, req.BackupID)
 		if err != nil || b.Validate(req) != nil {
 			return empty, ErrVerification
@@ -252,7 +259,7 @@ func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupReq
 	// encrypted archive made during the lock and the recovered database.
 	var before pointIndex
 	if req.Scope == contracts.BackupScopeLocal {
-		before, err = scanPoint(ctx, projectDir, b, nil)
+		before, err = scanPointWithMirror(ctx, projectDir, b, nil, nil, mirror)
 		if err != nil {
 			return empty, err
 		}
@@ -262,7 +269,7 @@ func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupReq
 			return err
 		}
 		if req.Scope == contracts.BackupScopeLocal {
-			return r.sealPoint(ctx, stage, projectDir, &b, before)
+			return r.sealPointWithMirror(ctx, stage, projectDir, &b, before, mirror)
 		}
 		return nil
 	}
@@ -283,7 +290,14 @@ func (r *Repository) Create(ctx context.Context, req contracts.DatabaseBackupReq
 	}
 	// The source is writable again before booting the isolated verifier.
 	if req.Scope == contracts.BackupScopeLocal {
-		b.Assets, err = r.verifyPoint(ctx, stage, b, &pointIdentity{})
+		identity := &pointIdentity{}
+		if mirror != nil {
+			if b.SystemID != mirror.binding.System || b.ImageID != mirror.binding.Image || !dockerID.MatchString(mirror.binding.Assets) {
+				return empty, ErrVerification
+			}
+			identity.expectedAssets = mirror.binding.Assets
+		}
+		b.Assets, err = r.verifyPoint(ctx, stage, b, identity)
 		if err != nil {
 			return empty, err
 		}

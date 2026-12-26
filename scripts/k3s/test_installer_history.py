@@ -107,6 +107,19 @@ class History(unittest.TestCase):
             self.run_batch()
         self.assertEqual(self.conn.execute("SELECT count(*) FROM operation_events").fetchone(),(70,))
 
+    def test_escrow_source_must_match_every_historical_event(self):
+        copy = self.root/"before.db"
+        self.conn.execute("VACUUM INTO ?",(str(copy),))
+        self.run_batch()
+        at = self.conn.execute("SELECT finished_at FROM operations WHERE id=?",(FIRST,)).fetchone()[0]
+        with closing(history.opened(copy)) as old:
+            history.check_closure(old,self.conn,self.before,"a"*64,at)
+            with self.assertRaises(host.Stop):
+                history.check_closure(old,self.conn,self.before,"b"*64,at)
+            self.conn.execute("UPDATE operation_events SET payload_json='{}' WHERE operation_id=? AND sequence=8",(FIRST,))
+            with self.assertRaises(host.Stop):
+                history.check_closure(old,self.conn,self.before,"a"*64,at)
+
     def test_refuse_one_conflicting_row_or_external_owner(self):
         operations = [
             "UPDATE operations SET project_id='shop' WHERE id=?",

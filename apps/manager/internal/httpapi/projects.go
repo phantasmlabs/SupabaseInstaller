@@ -47,6 +47,7 @@ type LifecycleManager interface {
 }
 
 type ProjectOptions struct {
+	Preserved     map[string]bool
 	clusterList   func(context.Context) ([]clusterCard, error)
 	Projects      *project.Service
 	AuthAdmin     *authadmin.Service
@@ -342,6 +343,9 @@ func (handlers projectHandlers) list(response http.ResponseWriter, request *http
 		return
 	}
 	for index := range projects {
+		if handlers.options.Preserved[projects[index].ID] {
+			continue
+		}
 		// Remote health probes can wait on the network. The list uses the last
 		// persisted health and node liveness only. Detail reads inspect the runtime.
 		if projects[index].Deployment.ValidateLocal() == nil {
