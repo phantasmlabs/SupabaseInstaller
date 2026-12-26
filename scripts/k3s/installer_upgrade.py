@@ -178,6 +178,7 @@ def plan(host,service,reverse,approval=None):
     # An unavailable Manager HTTP endpoint can itself be the reason to
     # roll back. Still check process/lease, services and the entire data plane.
     service.check(candidate,held=reverse)
+    initial=service.describe()
     schema=68 if candidate else 64
     host.capacity(service.db)
     evidence,display=observe(host,service,service.db,schema)
@@ -186,17 +187,19 @@ def plan(host,service,reverse,approval=None):
         with cold_copy(prior) as old:
             command([host.kit/"bin/manager","inspect-rollback",old],"rollback compatibility",
                     env=manager_environment(service.env,service.db),data=host.master,timeout=180)
-    now=int(time.time())
-    host.check_recovery(now,not reverse)
+    recovery=host.check_recovery(time.time(),not reverse,None if reverse else display)
     desc=service.describe()
+    need(desc==initial,"service replaced during preflight")
+    now=int(time.time())
     if reverse:
         need(desc==record.get("active",record["candidate"]), "service replaced after upgrade")
     scope=dict(binding=host.binding,action="rollback" if reverse else "apply",services=desc,
-               operation=record.get("pin"),identity=evidence,version=host.release["commit"])
+               operation=record.get("pin"),identity=evidence,recovery=recovery,version=host.release["commit"])
     approved=token(scope,now,approval)
     return dict(action=scope["action"],approval=approved,expires=int(approved[:10])+600,
                 identity=evidence,release=scope["version"],fromSchema=schema,toSchema=64 if reverse else 68,
-                services=service.names,servicesSHA256=digest(desc),deployment=host.kind,runtime=display)
+                services=service.names,servicesSHA256=digest(desc),deployment=host.kind,runtime=display,
+                recoveryDigest=recovery)
 
 
 def run_switch(host,service,reverse,approval):
@@ -214,7 +217,7 @@ def run_switch(host,service,reverse,approval):
     check_exchange(db.parent)
     host.check_inputs()
     need(digest(service.describe())==review["servicesSHA256"], "service changed before stop")
-    host.save(prefix+"stopping",pin=pin,identity=identity,review=review,
+    host.save(prefix+"stopping",pin=pin,identity=identity,review=review,recoveryDigest=review["recoveryDigest"],
               **({} if reverse else {"original":service.original()}))
     service.stop(reverse)
     with stopped(db):
@@ -287,7 +290,7 @@ def recover(host,service,approval=None):
         with cold_copy(old) as copy:
             need(observe(host,service,copy,64)[0]==record["identity"],"original project or runtime changed")
     now=int(time.time())
-    host.check_recovery(now,False)
+    host.check_recovery(time.time(),False)
     scope=dict(action="recover",receipt=digest(record),services=services,catalog=active)
     approved=token(scope,now,approval)
     if approval is None:
@@ -333,6 +336,7 @@ def execute(host,action,approval):
         candidate=host.journal["phase"]!="rolled-back"
         schema=68 if candidate else 64
         service.check(candidate,held=False)
+        host.check_recovery(time.time(),False)
         evidence,runtime=observe(host,service,service.db,schema)
         need(evidence==host.journal["identity"] and
              service.describe()==(host.journal.get("active") or host.journal["candidate"]),
@@ -343,7 +347,7 @@ def execute(host,action,approval):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("scope","plan","apply","status","verify","rollback-plan","rollback",
+    parser.add_argument("action",choices=("audit-compose","scope","plan","apply","status","verify","rollback-plan","rollback",
                                          "recover-plan","recover"))
     parser.add_argument("--profile",type=Path,required=True)
     parser.add_argument("--manifest",required=True,help="Trusted SHA256 of SHA256SUMS")
@@ -356,6 +360,15 @@ def main():
     os.umask(0o077)
     os.environ.clear()
     os.environ.update(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",HOME="/root",LC_ALL="C")
+    if args.action=="audit-compose":
+        from installer_host import decode
+        from installer_compose import audit_compose
+        kit=HERE.parents[1]
+        verify_kit(kit,args.manifest)
+        report=audit_compose(kit,decode(trusted(args.profile,private=True).read_bytes()))
+        print(encode(report).decode())
+        need(all("blocked" not in item for item in report["projects"].values()),"project survey failed")
+        return
     with serialized() if applying else contextlib.nullcontext():
         host=Host(HERE.parents[1],args.manifest,args.profile)
         print(encode(execute(host,args.action,args.approve)).decode())

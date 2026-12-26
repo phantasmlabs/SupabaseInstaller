@@ -79,18 +79,19 @@ func (o *Orchestrator) RunBackupIdentityUpgrade(ctx context.Context, client iden
 
 var errMigrationPending = errors.New("project is not ready for identity migration")
 
-// InstallerProof has no migration fallback. All projects on this upgrade path
-// must already be running, local, idle and bound to their last good revision.
+// InstallerProof is never a migration authorization. A stopped project must
+// still pass the independent cold database check before a switch.
 func (o *Orchestrator) InstallerProof(ctx context.Context, p contracts.Project) (string, error) {
-	if p.Deployment.ValidateLocal() != nil || !p.Services.Database || p.Status != contracts.ProjectStatusRunning {
+	if p.Deployment.ValidateLocal() != nil || !p.Services.Database {
 		return "", errMigrationPending
 	}
-	ready, err := o.store.BackupIdentityReady(ctx, p)
+	ready, err := o.store.InstallerIdentityReady(ctx, p)
 	if err != nil || !ready {
 		return "", errMigrationPending
 	}
 	s, err := o.store.GetConfiguration(ctx, p.ID)
-	if err != nil || s.Revision != p.ConfigurationRevision || s.LastGoodRevision != s.Revision {
+	if err != nil || s.Revision != p.ConfigurationRevision || s.LastGoodRevision != s.Revision ||
+		s.Configuration.Services != p.Services {
 		return "", contracts.ErrBackupInvalid
 	}
 	kinds := identitySecretKinds()

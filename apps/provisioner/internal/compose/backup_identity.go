@@ -58,6 +58,26 @@ func (r *Runner) backupIdentity(ctx context.Context, project ProjectRef, project
 	if err != nil || binding == "" || previous != "" && previous != system {
 		return "", failure
 	}
+	statement := identityStatement(secret, system, binding, previous, enroll)
+	out, err := input.RunInput(ctx, "docker", append(args, "-XqAtw", "-1", "-f", "-"), nil, []byte(statement))
+	if err != nil || strings.TrimSpace(string(out)) != "SBI_BOUND" {
+		return "", failure
+	}
+	return system, nil
+}
+
+// ColdInspectionSQL returns exactly the read-only assertion used on a live
+// server, after checking the *original* volume. The caller supplies it via
+// stdin only to the isolated copy. No registration can occur here.
+func (r *Runner) ColdInspectionSQL(ctx context.Context, slug, projectID, secret, previous string) (string, error) {
+	binding := dbidentity.Binding(secret, projectID, slug, previous)
+	if binding == "" || r.checkDatabaseConfigOwner(ctx, slug, projectID) != nil {
+		return "", errLocalDatabase
+	}
+	return identityStatement(secret, previous, binding, previous, false), nil
+}
+
+func identityStatement(secret, system, binding, previous string, enroll bool) string {
 	// Only generated hex, a validated decimal identifier and a boolean enter SQL.
 	// Re-read the persisted setting under the lock, including concurrent enrollment.
 	var salt [16]byte
@@ -70,7 +90,7 @@ func (r *Runner) backupIdentity(ctx context.Context, project ProjectRef, project
 		lock = "LOCK TABLE pg_db_role_setting IN SHARE ROW EXCLUSIVE MODE;"
 		change = fmt.Sprintf("IF existing IS NULL THEN ALTER DATABASE postgres SET sbi.jwt_binding_v1 TO '%s'; END IF;", binding)
 	}
-	statement := fmt.Sprintf(`%s
+	return fmt.Sprintf(`%s
 SET LOCAL search_path=pg_catalog;
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='15s';
@@ -100,9 +120,4 @@ END
 $sbi$;
 SELECT 'SBI_BOUND';
 `, begin, lock, system, nonce, expected, binding, previous != "" || !enroll, change)
-	out, err := input.RunInput(ctx, "docker", append(args, "-XqAtw", "-1", "-f", "-"), nil, []byte(statement))
-	if err != nil || strings.TrimSpace(string(out)) != "SBI_BOUND" {
-		return "", failure
-	}
-	return system, nil
 }

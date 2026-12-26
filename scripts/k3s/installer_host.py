@@ -173,6 +173,7 @@ def verify_kit(kit, expected):
         entries[name] = checksum
     required = {"bin/manager", "bin/provisioner", "release.json", "scripts/k3s/installer_upgrade.py",
                 "scripts/k3s/installer_host.py", "scripts/k3s/installer_compose.py",
+                "scripts/k3s/installer_source.py", "scripts/k3s/installer_recovery.py",
                 "scripts/k3s/installer_standard.py","scripts/k3s/installer_units.py","scripts/k3s/standard_config.py"}
     need(required <= entries.keys(), "incomplete kit")
     seen = set()
@@ -238,24 +239,20 @@ class Host:
                                    recovery=sha(self.recovery)))
         self.journal = {}
 
-    def check_recovery(self, now, fresh):
-        # The operator supplies an independently verified business recovery
-        # receipt. The host additionally verifies its bytes and exact scope.
-        r = self.cfg["recovery"]
-        need(set(r) == {"receipt","sha256","verifiedAt","targetSHA256"} and
-             r["targetSHA256"] == digest(self.target) and
-             type(r["verifiedAt"]) is int and 0 < r["verifiedAt"] <= now and
-             (not fresh or now-r["verifiedAt"] <= 86400) and
-             trusted(r["receipt"],private=True).stat().st_size>0 and
-             file_sha(Path(r["receipt"])) == r["sha256"],
-             "check recovery receipt, deployment scope and verification time")
+    def check_recovery(self, now, fresh, runtime=None):
+        import installer_recovery
+        seal=installer_recovery.check(self,now,fresh,runtime)
+        need(seal==self.journal.get("recoveryDigest",seal) and seal==getattr(self,"recovery_digest",seal),
+             "recovery artifacts or keys changed")
+        self.recovery_digest=seal
+        return seal
 
     def check_inputs(self):
         need(decode(trusted(self.profile,private=True).read_bytes())==self.cfg and
              hmac.compare_digest(secret(self.cfg["masterFile"]), self.master) and
              hmac.compare_digest(secret(self.cfg["recoveryKeyFile"]), self.recovery),
              "reviewed configuration or escrow material changed")
-        self.check_recovery(int(time.time()),False)
+        self.check_recovery(time.time(),not self.journal)
 
     def mac(self,value):
         return hmac.digest(self.master,b"sbi/installer-host/v1\0"+encode(value),"sha256").hex()

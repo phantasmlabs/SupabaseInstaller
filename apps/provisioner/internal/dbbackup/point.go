@@ -128,6 +128,9 @@ func (r *Repository) readPoint(ctx context.Context, dir string, b contracts.Data
 		}
 		catalog, err = check.validate(b, index)
 		if err == nil && identity != nil {
+			if identity.expectedAssets != "" && installerAssets(check, index) != identity.expectedAssets {
+				return ErrVerification
+			}
 			err = identity.prepare(check.private[runtimePrefix+index.Generation+"/.env"], b, check.meta.BackupSystemID)
 			catalog.identity = identity
 		}

@@ -6,10 +6,10 @@
 
 | 来源 | 验收范围 | 到达版本 |
 |---|---|---|
-| 0c7a97f4 | 本地 Compose，单管理员，已有项目均为本机独立部署 | 原配置与密钥，Manager 064 → 068 |
+| 0c7a97f4、f44d0210 文件布局 | 本地 Compose，单管理员，已有项目均为本机独立部署，可含已正常停用的项目 | 原配置与密钥，Manager 064 → 068 |
 | b2089626 | 项目专用 K3s Manager，绑定唯一项目，使用原服务凭据和原受限控制套接字 | 原集群和绑定，Manager 064 → 068 |
 
-本表中的提交是本机回归使用的基线。上线前另行读取目标机的实际提交、架构、迁移历史、配置修订和部署方式。此离线命令没有覆盖远程节点、多项目集群管理、原生 HA、可迁移卷、隔离恢复库或其他起点，原有安装和恢复入口保留。两台数据节点无独立见证时不允许自动升主。
+本表中的提交用于标明管理库或文件布局的参考基线。上线前另行读取目标机的实际提交、架构、迁移历史、配置修订和部署方式。此离线命令没有覆盖远程节点、多项目集群管理、原生 HA、可迁移卷、隔离恢复库或其他起点，原有安装和恢复入口保留。两台数据节点无独立见证时不允许自动升主。
 
 ## 构建和校验
 
@@ -35,6 +35,33 @@ python3 -IB scripts/k3s/standard_airgap/upgrade.py --arch amd64 /absolute/privat
 
 任一身份标记缺失、存在历史轮换残留、配置与最后成功修订不一致、工作未结束、密钥不匹配或服务定义变化时停止。预检不会新登记数据库或自动修理冲突。旧项目先通过原有的受控身份核验和业务备份流程取得有效恢复点。不要根据当前扫描结果自行补写系统号、标记或绑定。
 
+### 旧版 Compose 只读初检
+
+运行 `audit-compose` 前，先完成包校验。单独准备 root 私有的初检 JSON，常规安装只需 `{"project":"supabase-manager"}`。初检不需要输入密钥。它检查两个服务的来源、实际进程与工作锁、管理库登记、服务健康、运行元数据和本机恢复点记录数。它不会发放批准值。缺少原有身份登记、服务状态冲突或修订不一致时停止。初检中 `registered` 只表示登记字段存在，`localPoints` 只统计管理库记录。真正的数据库证明和恢复演练由后续 `plan` 完成。
+
+```sh
+python3 -IB "$KIT/scripts/k3s/installer_upgrade.py" --manifest "$MANIFEST" \
+  --profile /etc/sbi-upgrade/survey.json audit-compose
+```
+
+老版本使用外置环境文件时，工具要求两个服务的 `com.docker.compose.project.environment_file` 一致，文件须为 root 私有的绝对路径。只向 Compose 传递 `--env-file`，不将其作为 Shell 脚本执行。工具从两个服务相同的原镜像标签重现启动时的 `MANAGER_IMAGE_TAG`，然后逐一核对镜像 ID、原文件、配置摘要与实际挂载。不得通过编辑原文件、重打标签或覆盖摘要消除差异。
+
+对于组可写的历史发行目录，只支持原来的单个 `docker-compose.yml`、外置环境文件和单独核准的发行副本。先从可信 Git 提交独立提取原版 Compose 文件并核对摘要，将副本放入专用、只有 root 可写、没有 .env 的目录。原件仅按固定文件名读取比对，不作为 Compose 输入。两份文件内容和原摘要都要匹配。初检 JSON 和正式清单的 compose 对象都应包含同一个 replay 字段。下方为文件布局示例。
+
+```json
+{
+  "project": "supabase-manager",
+  "replay": {
+    "file": "/etc/sbi-upgrade/reviewed/docker-compose.yml",
+    "sha256": "sha256-from-reviewed-release"
+  }
+}
+```
+
+在此模式下，新服务以及回退时重新创建的原版本服务均使用受保护目录作为 Compose 工作目录。保持原项目名、命名卷、绝对路径和外置配置。原部署文件与权限不变，保护副本和外置环境文件必须持续保留。
+
+运行中项目要覆盖全部启用的服务。若管理库存有过时的健康状态，工具要求新的容器检查全部成功且晚于该状态，并核对实际数据库连接。认证模板辅助容器没有配置探针时检查其运行进程。历史字段不会被批量改写。停用项目要求登记和健康均为 STOPPED，原服务已退出，数据库正常关机，原数据挂载、配置卷与身份登记完整。工具仅以只读方式导出停用库，在无网络、无生产挂载的临时容器内启动副本，用密码、系统号、JWT 登记和旧版设置进行相同的只读复验。需预留容纳副本及恢复演练的 Docker 空间。没有原登记时不能从本次扫描创建登记，不能自动启动停用项目、跳过它或删掉其登记。
+
 ### 准备目标清单
 
 每台主机各自准备一个 root 私有的 0600 JSON 文件。state 的父目录必须存在，state 本身必须尚未创建。两个密钥文件分别保存独立托管的原主密钥和不同的随机恢复密钥，均使用标准 Base64 表示 32 字节。不得放入命令参数、工作树或离线包。使用完整且已经核验过的业务恢复点回执。所有文件和祖先目录均不可供非 root 用户写入。示例标识均为占位符。
@@ -56,7 +83,7 @@ python3 -IB scripts/k3s/standard_airgap/upgrade.py --arch amd64 /absolute/privat
 
 列出管理库里的全部本机项目。仅支持原有 manager-data 本地命名卷、固定容器路径、本机 Docker 套接字和两个 Installer 服务。原 Compose 配置须能在原工作目录用现有文件完全复现，镜像标签须指向仍在运行的相同镜像。保留原 .env 和覆盖文件。预检拒绝隐式换镜像或修改权限。
 
-标准双节点使用下列 standard 字段替代 compose。identity 来自项目登记和已验证的备份记录，functionsUID 来自该项目已核验的 Functions Deployment。system 是数据库系统号字符串。配置有本机恢复仓库的项目还应填写 repository，指向含 database-identity 账本的原目录。工具会对照回执，不能通过替换仓库来绕过冲突。
+标准双节点使用下列 standard 字段替代 compose。identity 来自项目登记和已验证的备份记录，functionsUID 来自该项目已核验的 Functions Deployment。system 是数据库系统号字符串。完整预检要求填写 repository，指向含 database-identity 账本的原目录。工具会对照回执，不能通过替换仓库来绕过冲突。
 
 ```json
 {
@@ -95,14 +122,35 @@ installer_upgrade() {
 installer_upgrade scope
 ```
 
-对照独立备份记录确认目标。将 recovery 的空对象替换为下面的内容，verifiedAt 使用实际完成独立验证时的 Unix 秒数，targetSHA256 使用上一步返回且已核对的范围摘要。首次升级要求验证时间在最近 24 小时内。这里检查的是回执文件、验证时间和目标范围。工具不会替操作员认定业务备份完整，也不会触发业务数据库恢复。
+对照独立记录核准范围后填写 recovery。不能使用空文件、普通成功日志、单独的 Manager 备份或仅含数据库的归档作为业务恢复证据。首次切换要求业务恢复点在最近 24 小时内。后续回退不因原恢复点自然过期而失去资格，仍须检查原归档、密钥和所有绑定。
+
+本机 Compose 为每个登记项目提供独立核准的本机恢复点，包括停用项目。下列是 recovery 的示例。使用实际备份 ID 和独立保留的原 manifest.json 摘要。仓库为 root 私有的 0700 目录。沿用原数据库备份的独立 32 字节十六进制密钥。若使用外部回执形式，原四个字段 receipt、sha256、verifiedAt、targetSHA256 必须指向私有 JSON，内容为下方两个字段加 `"version":1` 及同一个 verifiedAt。时间为 Unix 秒。
 
 ```json
 {
-  "receipt": "/etc/sbi-upgrade/verified-recovery-receipt",
-  "sha256": "sha256-of-the-verified-receipt",
+  "targetSHA256": "verified-target-sha256",
+  "points": {
+    "shop": {
+      "repository": "/srv/sbi-backup",
+      "keyFile": "/etc/sbi-backup/database.key",
+      "backupId": "verified-operation-id",
+      "manifestSHA256": "original-manifest-file-sha256"
+    }
+  }
+}
+```
+
+工具复核加密数据库及文件归档、签名清单、项目及修订、镜像和模板，并在隔离数据库执行恢复校验。恢复点要同时覆盖当前已登记身份、Storage 对象、函数文件、用户变量和运行配置。备份登记表为空时，可以使用有原始独立证明的仓库副本。没有可验证的完整恢复点时停止。历史备份仍可通过原有恢复入口校验，不能充当缺少当前身份登记的升级凭证。
+
+标准 K3s 使用现有联合恢复演练的原始报告及加密包。示例中的 receipt 应位于已登记仓库的 drills 目录，sha256 为原报告摘要，verifiedAt 取原报告 verifiedAt 的 Unix 秒。检查实际身份、联合封存记录、对象数、函数摘要、恢复目标达成结果和加密文件。不会在生产命名空间直接执行演练。
+
+```json
+{
+  "receipt": "/srv/repository/drills/operation-id/report.json",
+  "sha256": "original-drill-report-sha256",
   "verifiedAt": 0,
-  "targetSHA256": "verified-target-sha256"
+  "targetSHA256": "verified-target-sha256",
+  "bundle": "/srv/joint/point-id.enc"
 }
 ```
 
@@ -118,7 +166,7 @@ plan 不停服务。批准值有效期 10 分钟，绑定清单、主机、程�
 
 管理进程退出后，工具检查工作锁和 WAL，单独加密备份管理库，在临时目录隔离恢复核验。随后用原服务身份暂存并核对副本。原子交换保留 manager.db 的原路径、挂载与完整旧库。候选 Manager 在首启核验期间不开放 API、调度器或管理写入。只有服务、实际工作锁、凭据、项目修订、数据库与函数清单复验通过后才发布本机放行文件。随后核验就绪与项目身份。status 中的 ready 表示本次切换完成，verify 会重新读取现场。
 
-保留已核验的发行目录、原程序、覆盖、回执、密钥和新旧管理库。Compose 后续重建必须沿用原项目名、原文件顺序，并在末尾追加 `-f "$STATE/installer.compose.json"`，STATE 对应清单里的 state。systemd 的持久覆盖仅在这几个单元的 .d 目录下。不要用首次安装程序覆盖它们。验收期间只检查登录、只读配置、项目和业务，不做管理变更。
+保留已核验的发行目录、原程序、覆盖、回执、密钥和新旧管理库。Compose 后续重建必须沿用已复验的工作目录、项目名、镜像标签、外置环境文件和文件顺序，并在末尾追加 `-f "$STATE/installer.compose.json"`，STATE 对应清单里的 state。systemd 的持久覆盖仅在这几个单元的 .d 目录下。不要用首次安装程序覆盖它们。验收期间只检查登录、只读配置、项目和业务，不做管理变更。
 
 ### 回退与中断恢复
 

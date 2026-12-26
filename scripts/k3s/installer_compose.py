@@ -3,14 +3,17 @@ import hmac
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
+import time
 
+from installer_source import Inputs, LABEL, NAMES
+from installer_recovery import stamp as timestamp
 from installer_host import (absent, bound_process, command, decode, digest, encode, file_sha, need,
                             publish, trusted, unique, wait_for)
 
-LABEL = "com.docker.compose."
 DATA = "/var/lib/supabase-manager"
 SOCKET = "unix:///var/run/docker.sock"
-NAMES = ("manager", "provisioner")
 BIN = "/usr/local/bin/"
 
 
@@ -47,6 +50,89 @@ def healthy(c):
     state = c["State"]
     return (state["Status"] == "running" and not state["Paused"] and
             state.get("Health", {}).get("Status", "healthy") == "healthy")
+
+
+def check_workloads(req, current, now):
+    # project_services.status was not refreshed on several older installations.
+    # Require the whole configured service set and fresh Docker successes. A
+    # database password/identity query is additionally required by runtime().
+    slug = req["slug"]
+    flags = req["services"]
+    choices = {"database":("db",), "postgresMeta":("meta",), "gateway":("api-gw","kong","envoy"),
+               "logs":("analytics","logflare")}
+    for flag in ("auth","rest","realtime","storage","functions","supavisor","studio","vector","imgproxy"):
+        choices[flag]=(flag,)
+    need(set(flags)==set(choices)|{"directDb"} and all(type(v) is bool for v in flags.values())
+         and flags["database"], "invalid project service flags")
+    expected=set()
+    for flag,options in choices.items():
+        found=set(options)&set(current)
+        need(len(found)==int(flags[flag]), "configured project service mismatch: "+slug+"/"+flag)
+        expected.update(found)
+    if flags["auth"]:
+        expected.add("auth-templates")
+    if flags["functions"]:
+        expected.add("function-log-collector")
+        if "deno-cache" in current:
+            expected.add("deno-cache")
+    if flags["supavisor"] and "db-config" in current:
+        expected.add("db-config")
+    need(set(current)==expected, "missing or extra project containers: "+slug)
+    cold=req["status"]=="STOPPED"
+    need((cold and req["health"]=="STOPPED") or (req["status"]=="RUNNING" and
+         req["health"] in ("HEALTHY","UNHEALTHY","UNKNOWN","DEGRADED")), "ambiguous project state: "+slug)
+    observed={}
+    for name,c in current.items():
+        st=c["State"]
+        need(not any(st.get(k) for k in ("Paused","Restarting","Dead","Error","OOMKilled")),
+             "unsettled project service: "+slug+"/"+name)
+        if cold:
+            need(st["Status"]=="exited" and not st["Running"] and st["Pid"]==0 and
+                 (name!="db" or st["ExitCode"]==0), "stopped project service changed: "+slug+"/"+name)
+        else:
+            need(st["Running"] and st["Pid"]>0 and healthy(c), "unhealthy project service: "+slug+"/"+name)
+            if name=="auth-templates" and not c["Config"].get("Healthcheck"):
+                need(not st.get("Health"),"unexpected helper health state")
+            else:
+                health=st.get("Health") or {}
+                log=health.get("Log") or []
+                need(health.get("Status")=="healthy" and health.get("FailingStreak")==0 and
+                     log and log[-1]["ExitCode"]==0, "missing successful probe: "+slug+"/"+name)
+                last=timestamp(log[-1]["End"])
+                cfg=c["Config"]["Healthcheck"]
+                window=max(60,3*((cfg.get("Interval") or 30_000_000_000)+
+                                 (cfg.get("Timeout") or 30_000_000_000))/1e9)
+                need(0<=now-last<=min(window,600) and last>=timestamp(st["StartedAt"]) and
+                     (req["health"]=="HEALTHY" or last>timestamp(req["updatedAt"])),
+                     "stale service health evidence: "+slug+"/"+name)
+        observed[name]=[c["Id"],c["Image"],st["StartedAt"],st["FinishedAt"],st["ExitCode"],
+                        c["RestartCount"],c["Mounts"],c["Config"]["Labels"].get(LABEL+"config-hash")]
+    return digest(observed)
+
+
+def cold_capacity(root, slug, container):
+    # Space for an isolated writable copy. Do not estimate from compressed
+    # archive bytes or follow links into other project trees.
+    data=Path(root)/slug/"volumes/db/data"
+    need(data.is_absolute() and data.resolve(strict=True)==data and data.is_dir() and
+         mount(container,"/var/lib/postgresql/data")["Source"]==str(data),
+         "unrecognized stopped data directory")
+    engine=Path(docker("info","--format","{{.DockerRootDir}}").decode().strip())
+    need(engine.is_absolute() and engine.resolve(strict=True)==engine and engine.is_dir(),
+         "cannot identify local Docker storage")
+    size=0
+    stack=[data]
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            for entry in entries:
+                st=entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(st.st_mode):
+                    stack.append(entry.path)
+                else:
+                    need(stat.S_ISREG(st.st_mode) and st.st_nlink==1,"unsupported cold data file")
+                    size+=st.st_size
+    need(size>0 and shutil.disk_usage(engine).free>=2*size+(256<<20),
+         "insufficient local space to verify a stopped database")
 
 
 def overlay(kit, pin):
@@ -89,25 +175,20 @@ def fingerprint(c, name, kit, pin):
 class Compose:
     names = list(NAMES)
 
-    def __init__(self, host):
+    def __init__(self, host, *, audit=False):
         self.host = host
         t = host.target
         self.project = t["project"]
-        need(set(t) == {"project","projects"} and t["projects"] and
-             re.fullmatch("[a-z0-9][a-z0-9_-]*", self.project) and
-             not any(self.project == "supabase-manager-"+s for s in t["projects"]),
-             "invalid local target")
+        need(re.fullmatch("[a-z0-9][a-z0-9_-]*", self.project), "invalid Installer project")
+        if not audit:
+            need(set(t) in ({"project","projects"},{"project","projects","replay"}) and t["projects"] and
+                 not any(self.project == "supabase-manager-"+s for s in t["projects"]), "invalid local target")
         current = self.current()
-        labels = current["manager"]["Config"]["Labels"]
-        self.override = host.state/"installer.compose.json"
-        self.base = host.journal.get("original")
-        if not self.base:
-            self.base = dict(files=labels[LABEL+"project.config_files"].split(","),
-                             directory=labels[LABEL+"project.working_dir"])
-        self.cwd = trusted(self.base["directory"], directory=True)
-        self.files = [trusted(name) for name in self.base["files"]]
-        need(len(set(self.files)) == len(self.files) and self.override not in self.files and
-             re.fullmatch(r"[/A-Za-z0-9_.-]+", str(host.kit)), "invalid Compose paths")
+        self.override = None if audit else host.state/"installer.compose.json"
+        self.inputs = Inputs(current, host.journal.get("original"), t.get("replay"))
+        self.base = self.inputs.base
+        need(self.override not in self.inputs.files and re.fullmatch(r"[/A-Za-z0-9_.-]+", str(host.kit)),
+             "invalid Compose paths")
         self.env = environment(current["manager"])
         provisioner = environment(current["provisioner"])
         self.root = provisioner["PROJECT_ROOT"]
@@ -141,23 +222,20 @@ class Compose:
         return values
 
     def compose(self, candidate, *args):
-        cmd = ["compose","--project-directory",str(self.cwd),"-p",self.project]
-        for path in self.files + ([self.override] if candidate else []):
-            cmd.extend(["-f",str(path)])
-        return docker(*cmd,*args,cwd=self.cwd,timeout=150)
+        cmd,env = self.inputs.arguments(self.project,self.override if candidate else None)
+        return docker(*cmd,*args,cwd=self.inputs.cwd,env=env,timeout=150)
 
     def source(self):
         rendered = decode(self.compose(False,"config","--format","json"))
-        need(set(rendered["services"]) == set(NAMES), "unsupported Installer stack")
+        need(set(rendered["services"]) == set(NAMES) and rendered["name"] == self.project,
+             "unsupported Installer stack")
         images = {}
         for name,service in rendered["services"].items():
-            need(not service.get("profiles") and service["image"].startswith("supabase-"+name+":"),
+            need(not service.get("profiles") and service["image"] == "supabase-"+name+":"+self.inputs.tag,
                  "unexpected Installer image")
             image, = decode(docker("image","inspect",service["image"]))
             images[name] = image["Id"]
-        env = self.cwd/".env"
-        return dict(render=digest(rendered), images=images, files=[file_sha(p) for p in self.files],
-                    env=None if absent(env) else file_sha(trusted(env, private=True)))
+        return dict(render=digest(rendered), images=images, inputs=self.inputs.snapshot())
 
     def original(self):
         return dict(self.base, config=self.config, containers=self.pins)
@@ -165,17 +243,17 @@ class Compose:
     def validate(self, current, candidate):
         need(self.source() == self.config, "Installer source configuration changed")
         pin = self.host.journal["pin"] if candidate else None
-        paths = self.files[:]
         if candidate:
             need(trusted(self.override,private=True).read_bytes() == encode(overlay(self.host.kit,pin)),
                  "Installer override changed")
-            paths.append(self.override)
         hashes = unique([line.split() for line in self.compose(candidate,"config","--hash=*").decode().splitlines()])
         for name,c in current.items():
             labels = c["Config"]["Labels"]
-            need(labels[LABEL+"config-hash"] == hashes[name] and
-                 labels[LABEL+"project.config_files"] == ",".join(map(str,paths)) and
-                 labels[LABEL+"project.working_dir"] == str(self.cwd) and
+            need(labels[LABEL+"config-hash"] == hashes[name],
+                 "original Compose settings did not reproduce the "+name+" configuration hash")
+            need(self.inputs.labels_match(labels,self.override if candidate else None,
+                                          self.host.journal.get("phase","").startswith(("rollback-","rolled-back","recovering"))) and
+                 c["Config"]["Image"] == "supabase-"+name+":"+self.inputs.tag and
                  c["Image"] == self.config["images"][name] and
                  fingerprint(c,name,self.host.kit,pin) == self.pins[name],
                  "Installer services differ from reviewed Compose definition")
@@ -209,16 +287,30 @@ class Compose:
         for slug,req in projects.items():
             anchor = expected[slug]
             need(set(anchor) == {"id","system"} and req["id"] == anchor["id"], "local project ID changed")
+            need(re.fullmatch("[a-z0-9][a-z0-9-]{0,62}",slug) and
+                 re.fullmatch("[1-9][0-9]{0,19}",anchor["system"]), "invalid project identity")
+            project="supabase-manager-"+slug
+            current=containers(project)
+            before=check_workloads(req,current,time.time())
+            if req["status"]=="STOPPED":
+                cold_capacity(self.root,slug,current["db"])
             env = dict(PATH=os.environ["PATH"],PROJECT_ROOT=self.root,DOCKER_HOST=SOCKET)
+            inspection={k:req[k] for k in ("id","slug","revision","status","proof")}
+            inspection["system"]=anchor["system"]
             info = decode(command([self.host.kit/"bin/provisioner","inspect-upgrade"],
-                        "database binding, project keys and function inventory", env=env, data=encode(req)))
+                        slug+" database identity, project configuration and function inventory",
+                        env=env, data=encode(inspection),timeout=320))
             need(info["system"] == anchor["system"], "PostgreSQL system identifier changed")
-            workloads = containers("supabase-manager-"+slug)
-            need(workloads["db"]["Id"] == info["container"] and all(healthy(c) for c in workloads.values()),
-                 "project health or database container changed")
+            workloads = containers(project)
+            cold=req["status"]=="STOPPED"
+            need(workloads["db"]["Id"] == info["container"] and workloads["db"]["Image"]==info["image"] and
+                 check_workloads(req,workloads,time.time())==before and
+                 (bool(re.fullmatch("[0-9a-f]{64}",info.get("coldSHA256","")))==cold),
+                 "project service or database changed during inspection")
             verified[slug] = dict(revision=req["revision"], system=info["system"], inventory=info["inventory"],
-                                  workloads=digest({k:[c["Id"],c["Image"],c["State"]["StartedAt"],c["Mounts"]]
-                                                    for k,c in workloads.items()}))
+                                  workloads=before, image=info["image"], template=info["template"], assets=info["assets"],
+                                  storedHealth=req["health"], observedHealth="STOPPED" if cold else "HEALTHY",
+                                  coldSHA256=info.get("coldSHA256"))
         return dict(projects=verified, functions="preserve", management="local")
 
     def stop(self, reverse):
@@ -289,3 +381,63 @@ class Compose:
             self.compose(candidate,"up","-d","--no-deps","--no-build","--pull","never","--force-recreate",name)
             if name == "provisioner":
                 wait_for(lambda:healthy(self.current()[name]),"Provisioner unavailable")
+
+
+def audit_compose(kit, target):
+    """Non-authorizing survey for hosts without a complete escrow/backup profile.
+
+    Never supply a key from the running service as an independent proof. This
+    survey is intentionally incapable of returning approval or project IDs.
+    """
+    from contextlib import closing
+    import sqlite3
+    from types import SimpleNamespace
+    from installer_host import Stop
+    from installer_upgrade import safe_db
+
+    need(set(target) in ({"project"},{"project","replay"}), "expected project and optional replay")
+    env=SimpleNamespace(kit=kit, target=target, journal={}, state=None)
+    svc=Compose(env,audit=True)
+    safe_db(svc.db)
+    svc.check(False,False)
+    initial=svc.describe()
+    with closing(sqlite3.connect(svc.db.as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        schema,admins,busy=db.execute("""SELECT (SELECT max(version) FROM schema_migrations),
+            (SELECT count(*) FROM admins),(SELECT count(*) FROM operations WHERE status NOT IN
+            ('SUCCEEDED','FAILED','ROLLED_BACK','CANCELLED'))+(SELECT count(*) FROM project_configuration_leases)
+            """).fetchone()
+        need(schema==64 and admins==1 and busy==0, "unsupported Manager schema, account count or pending operations")
+        rows=db.execute("""SELECT p.slug,p.id,p.status,p.health,p.updated_at,p.services_json,
+            p.config_revision,p.last_good_revision,d.mode,d.node_id,d.generation,
+            (SELECT count(*) FROM database_backups WHERE project_id=p.id AND scope='local')
+            FROM projects p LEFT JOIN project_deployments d ON d.project_id=p.id ORDER BY p.slug""").fetchall()
+    need(rows and len(rows)==len({row[0] for row in rows}),"empty or duplicate project registration")
+    summary={}
+    for slug,pid,status,health,updated,services,rev,last,mode,node,generation,backups in rows:
+        need(re.fullmatch("[a-z0-9][a-z0-9-]{0,62}",slug), "invalid deployment name")
+        item=summary[slug]=dict(state=status,storedHealth=health,revision=rev,localPoints=backups)
+        try:
+            need((mode,node,generation)==("standalone","local",1) and rev==last and rev>0,
+                 "deployment or last-good revision differs")
+            req=dict(slug=slug,status=status,health=health,updatedAt=updated,services=decode(services))
+            check_workloads(req,containers("supabase-manager-"+slug),time.time())
+            item["docker"]="stopped" if status=="STOPPED" else "healthy"
+            path=Path(svc.root)/slug/"project.json"
+            need(path.is_absolute() and path.resolve(strict=True)==path and path.is_file() and
+                 path.stat().st_nlink==1 and path.stat().st_size<=16<<20, "untrusted project metadata")
+            metadata=decode(path.read_bytes())
+            need(metadata["projectId"]==pid and metadata["slug"]==slug, "project identity conflict")
+            item["metadataRevision"]=metadata["revision"]
+            item["registered"]=bool(re.fullmatch("[1-9][0-9]{0,19}",metadata.get("backupSystemId","")))
+            need(metadata.get("rotation") is None and metadata["revision"]==rev and
+                 metadata["configuration"]["revision"]==rev, "rotation or runtime revision conflict")
+            need(item["registered"],"no prior database identity registration")
+        except Stop as error:
+            item["blocked"]=str(error)
+        except (OSError,KeyError,TypeError,ValueError):
+            item["blocked"]="incomplete local evidence"
+    need(initial==svc.describe(),"Installer changed during read-only survey")
+    return dict(authorized=False,tag=svc.inputs.tag,schema=schema,externalEnv=bool(svc.inputs.env),
+                serviceHashes="matched",projects=summary)

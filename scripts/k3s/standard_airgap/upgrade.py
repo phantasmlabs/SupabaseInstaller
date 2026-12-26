@@ -66,7 +66,7 @@ import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)
-    for module in ("host", "upgrade", "units", "compose", "standard"):
+    for module in ("host", "upgrade", "units", "compose", "source", "recovery", "standard"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
     return files, digest, sql["ref"]
@@ -137,6 +137,7 @@ import sys
 sys.path.insert(0, "scripts/k3s")
 import project_worker, project_servers, project_services, project_health, project_node_guard
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
+import installer_source, installer_recovery
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
 import standard_envoy, supabase_sql
 standard_envoy.official()

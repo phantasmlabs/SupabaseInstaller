@@ -26,6 +26,7 @@ type IdentityEvidence struct {
 }
 
 type pointIdentity struct {
+	expectedAssets    string
 	nonce             string
 	expected, binding [sha256.Size]byte
 	requireBinding    bool
@@ -36,7 +37,20 @@ type pointIdentity struct {
 // VerifyPointIdentity can be used without extracting anything. When requested,
 // publication of plaintext is conditional on the same authenticated drill.
 func (r *Repository) VerifyPointIdentity(ctx context.Context, id, target string) (contracts.DatabaseBackup, IdentityEvidence, error) {
-	var check pointIdentity
+	return r.verifyIdentifiedPoint(ctx, id, target, "")
+}
+
+// VerifyInstallerPoint never accepts an older unbound point, even if its
+// legacy tokens are internally consistent. Do not change ordinary restore.
+func (r *Repository) VerifyInstallerPoint(ctx context.Context, id, assets string) (contracts.DatabaseBackup, IdentityEvidence, error) {
+	if !dockerID.MatchString(assets) {
+		return contracts.DatabaseBackup{}, IdentityEvidence{}, ErrVerification
+	}
+	return r.verifyIdentifiedPoint(ctx, id, "", assets)
+}
+
+func (r *Repository) verifyIdentifiedPoint(ctx context.Context, id, target, assets string) (contracts.DatabaseBackup, IdentityEvidence, error) {
+	check := pointIdentity{expectedAssets: assets}
 	b, err := r.drillPoint(ctx, id, target, &check)
 	if err != nil {
 		return contracts.DatabaseBackup{}, IdentityEvidence{}, err

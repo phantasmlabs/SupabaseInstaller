@@ -17,13 +17,18 @@ import (
 	"supabase-manager/apps/manager/internal/configuration"
 	"supabase-manager/apps/manager/internal/secrets"
 	"supabase-manager/apps/manager/internal/store"
+	"supabase-manager/internal/contracts"
 )
 
 type upgradeProject struct {
-	ID       string `json:"id"`
-	Slug     string `json:"slug"`
-	Revision int64  `json:"revision"`
-	Proof    string `json:"proof"`
+	UpdatedAt time.Time               `json:"updatedAt"`
+	ID        string                  `json:"id"`
+	Slug      string                  `json:"slug"`
+	Revision  int64                   `json:"revision"`
+	Proof     string                  `json:"proof"`
+	Status    contracts.ProjectStatus `json:"status"`
+	Health    contracts.HealthStatus  `json:"health"`
+	Services  contracts.Services      `json:"services"`
 }
 
 type inspection struct {
@@ -150,7 +155,10 @@ func inspectUpgrade(cfg config.Config, key io.Reader, out io.Writer) error {
 			if e != nil {
 				return errCatalog
 			}
-			report.Projects = append(report.Projects, upgradeProject{p.ID, p.Slug, p.ConfigurationRevision, proof})
+			report.Projects = append(report.Projects, upgradeProject{
+				ID: p.ID, Slug: p.Slug, Revision: p.ConfigurationRevision, Proof: proof,
+				Status: p.Status, Health: p.Health, Services: p.Services, UpdatedAt: p.UpdatedAt,
+			})
 		}
 	}
 	return json.NewEncoder(out).Encode(report)

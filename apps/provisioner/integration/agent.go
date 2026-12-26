@@ -178,7 +178,7 @@ func (*Agent) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, 
 }
 
 // InspectInstaller uses the production read-only upgrade verifier.
-func InspectInstaller(t *testing.T, base string, p contracts.Project, proof string) (string, error) {
+func InspectInstaller(t *testing.T, base string, p contracts.Project, proof, system string) (string, error) {
 	t.Helper()
 	fs, err := projectfs.OpenExisting(base)
 	if err != nil {
@@ -186,7 +186,7 @@ func InspectInstaller(t *testing.T, base string, p contracts.Project, proof stri
 	}
 	defer fs.Close()
 	r, e := dbbackup.InspectInstaller(t.Context(), fs, compose.NewRunner(compose.OSExecutor{}),
-		dbbackup.InstallerRequest{ID: p.ID, Slug: p.Slug, Revision: p.ConfigurationRevision, Proof: proof})
+		dbbackup.InstallerRequest{ID: p.ID, Slug: p.Slug, Revision: p.ConfigurationRevision, Proof: proof, System: system, Status: p.Status})
 	return r.System, e
 }
 

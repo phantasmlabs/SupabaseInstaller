@@ -25,7 +25,7 @@ func inspectInstaller() error {
 		return err
 	}
 	defer fs.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	result, err := dbbackup.InspectInstaller(ctx, fs, compose.NewRunner(compose.OSExecutor{}), req)
 	if err != nil {

@@ -7,19 +7,25 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 
 	"supabase-manager/apps/provisioner/internal/projectfs"
 	"supabase-manager/internal/contracts"
 )
 
 type InstallerRequest struct {
-	ID       string `json:"id"`
-	Slug     string `json:"slug"`
-	Revision int64  `json:"revision"`
-	Proof    string `json:"proof"`
+	Status   contracts.ProjectStatus `json:"status"`
+	System   string                  `json:"system"`
+	ID       string                  `json:"id"`
+	Slug     string                  `json:"slug"`
+	Revision int64                   `json:"revision"`
+	Proof    string                  `json:"proof"`
 }
 
 type InstallerBinding struct {
+	Assets     string `json:"assets"`
+	Template   string `json:"template"`
+	ColdSHA256 string `json:"coldSHA256,omitempty"`
 	System     string `json:"system"`
 	Container  string `json:"container"`
 	Image      string `json:"image"`
@@ -27,7 +33,30 @@ type InstallerBinding struct {
 	Inventory  string `json:"inventory"`
 }
 
+// The projection is common to an authenticated recovery point and the
+// current installation. Storage is verified against the recovered object
+// catalog. Operations appended to project.json after capture are not files
+// deployed with the runtime, and are separately pinned by Inventory.
+func installerAssets(check *pointCheck, index pointIndex) string {
+	m := check.meta
+	h := sha256.New()
+	encoder := json.NewEncoder(h)
+	if m.BackupSystemID == "" || m.Rotation != nil || encoder.Encode([]any{m.ProjectID, m.Slug,
+		m.BackupSystemID, m.Revision, m.TemplateSHA256, m.Configuration, index.Generation}) != nil {
+		return ""
+	}
+	for _, entry := range index.Files {
+		if entry.Path != "project.json" && !strings.HasPrefix(entry.Path, storagePrefix) {
+			if encoder.Encode(entry) != nil {
+				return ""
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 type Inspector interface {
+	ColdInspectionSQL(context.Context, string, string, string, string) (string, error)
 	InspectBackupIdentity(context.Context, string, string, string, string, string) error
 }
 
@@ -55,7 +84,7 @@ func installerInventory(ctx context.Context, root *os.Root, req InstallerRequest
 		}
 	}
 	m := check.meta
-	if m.ProjectID != req.ID || m.Slug != req.Slug || m.Rotation != nil || m.BackupSystemID == "" ||
+	if m.ProjectID != req.ID || m.Slug != req.Slug || m.Rotation != nil || m.BackupSystemID == "" || m.BackupSystemID != req.System ||
 		m.Revision != req.Revision || m.TemplateSHA256 != hex.EncodeToString(check.template.Sum(nil)) {
 		return empty, zero, ErrVerification
 	}
@@ -66,12 +95,13 @@ func installerInventory(ctx context.Context, root *os.Root, req InstallerRequest
 		!hmac.Equal([]byte(req.Proof), []byte(contracts.InstallerProof(req.ID, req.Slug, req.Revision, keys, m.Configuration, functions))) {
 		return empty, zero, ErrVerification
 	}
-	return InstallerBinding{System: m.BackupSystemID, Generation: index.Generation, Inventory: hex.EncodeToString(hash.Sum(nil))}, keys, nil
+	return InstallerBinding{Assets: installerAssets(check, index), Template: m.TemplateSHA256, System: m.BackupSystemID, Generation: index.Generation, Inventory: hex.EncodeToString(hash.Sum(nil))}, keys, nil
 }
 
 func InspectInstaller(ctx context.Context, fs *projectfs.Root, runner Inspector, req InstallerRequest) (InstallerBinding, error) {
 	var empty InstallerBinding
-	if !contracts.ValidBackupID(req.ID) || !contracts.ValidBackupSlug(req.Slug) || req.Revision < 1 ||
+	cold := req.Status == contracts.ProjectStatusStopped
+	if (!cold && req.Status != contracts.ProjectStatusRunning) || !contracts.ValidBackupID(req.ID) || !contracts.ValidBackupSlug(req.Slug) || req.Revision < 1 ||
 		fs.CheckReconcileProjectPath(req.Slug) != nil {
 		return empty, ErrVerification
 	}
@@ -88,22 +118,30 @@ func InspectInstaller(ctx context.Context, fs *projectfs.Root, runner Inspector,
 	if err != nil {
 		return empty, ErrVerification
 	}
-	id, image, err := liveDatabaseContainer(ctx, dir, req.Slug)
+	id, image, err := databaseContainer(ctx, dir, req.Slug, cold)
 	if err != nil {
 		return empty, ErrVerification
 	}
-	nonce := randomSuffix()
-	digest := sha256.Sum256([]byte(nonce + ":" + keys.DatabasePassword))
-	reply, err := output(ctx, "exec", id, "/bin/sh", "-ec", `pg_isready -q -U supabase_admin -d postgres && printf '%s:%s' "$1" "${POSTGRES_PASSWORD:?}" | sha256sum`, "check", nonce)
-	if err != nil || !hmac.Equal([]byte(reply), []byte(hex.EncodeToString(digest[:])+"  -")) ||
-		runner.InspectBackupIdentity(ctx, id, req.Slug, req.ID, keys.JWTSecret, observed.System) != nil {
-		return empty, ErrVerification
+	var seal string
+	if cold {
+		seal, err = inspectCold(ctx, runner, req, dir, id, image, keys)
+		if err != nil {
+			return empty, ErrVerification
+		}
+	} else {
+		nonce := randomSuffix()
+		digest := sha256.Sum256([]byte(nonce + ":" + keys.DatabasePassword))
+		reply, err := output(ctx, "exec", id, "/bin/sh", "-ec", `pg_isready -q -U supabase_admin -d postgres && printf '%s:%s' "$1" "${POSTGRES_PASSWORD:?}" | sha256sum`, "check", nonce)
+		if err != nil || !hmac.Equal([]byte(reply), []byte(hex.EncodeToString(digest[:])+"  -")) ||
+			runner.InspectBackupIdentity(ctx, id, req.Slug, req.ID, keys.JWTSecret, observed.System) != nil {
+			return empty, ErrVerification
+		}
 	}
 	again, _, e := installerInventory(ctx, root, req)
-	current, actual, err := liveDatabaseContainer(ctx, dir, req.Slug)
+	current, actual, err := databaseContainer(ctx, dir, req.Slug, cold)
 	if e != nil || again != observed || err != nil || current != id || actual != image || ctx.Err() != nil {
 		return empty, ErrVerification
 	}
-	observed.Container, observed.Image = id, image
+	observed.Container, observed.Image, observed.ColdSHA256 = id, image, seal
 	return observed, nil
 }

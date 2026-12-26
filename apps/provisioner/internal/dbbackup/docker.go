@@ -55,13 +55,28 @@ func sourceContainer(ctx context.Context, dir, slug string) (string, string, err
 // Only an unavailable daemon or absent running container is retryable.
 // Ambiguous labels or unexpected mounts are ownership conflicts.
 func liveDatabaseContainer(ctx context.Context, dir, slug string) (string, string, error) {
+	return databaseContainer(ctx, dir, slug, false)
+}
+
+func databaseContainer(ctx context.Context, dir, slug string, cold bool) (string, string, error) {
 	project := "supabase-manager-" + slug
-	id, err := output(ctx, "ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=db")
+	args := []string{"ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project=" + project, "--filter", "label=com.docker.compose.service=db"}
+	if cold {
+		args = append(args, "--all")
+	}
+	id, err := output(ctx, args...)
 	if err != nil || id == "" {
 		return "", "", ErrSource
 	}
 	if !dockerID.MatchString(id) {
 		return "", "", ErrVerification
+	}
+	if cold {
+		const state = `{{.State.Status}}|{{.State.Pid}}|{{.State.Running}}|{{.State.OOMKilled}}|{{.State.ExitCode}}|{{.State.Error}}`
+		v, err := output(ctx, "inspect", "--format", state, id)
+		if err != nil || v != "exited|0|false|false|0|" {
+			return "", "", ErrVerification
+		}
 	}
 	const format = `{{.Image}}
 {{index .Config.Labels "com.docker.compose.project.working_dir"}}

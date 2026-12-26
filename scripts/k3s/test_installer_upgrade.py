@@ -140,8 +140,8 @@ class LocalHost(host.Host):
         host.publish(f,b"fake test archive")
         return host.file_sha(f)
 
-    def check_recovery(self,now,fresh):
-        pass
+    def check_recovery(self,now,fresh,runtime=None):
+        return "verified-fixture"
 
     def check_inputs(self):
         pass

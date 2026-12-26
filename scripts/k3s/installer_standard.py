@@ -307,6 +307,7 @@ class Standard:
             need(root==checkpoint.snapshot(path),"project journal changed during inspection")
             return dict(project=self.project,system=t["system"],writer=writer,quorum=health["quorum"],
                         synchronous=1,automatic=False,api="ready",assets=digest(assets),
+                        functionsSHA256=assets["functions"]["sha256"],
                         journal=digest(root),revision=revision,records=self.local_records(),
                         configuration="read-only" if self.view else "existing-worker",
                         workerLimits=self.can_edit_limits())

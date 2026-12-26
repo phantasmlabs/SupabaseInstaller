@@ -99,7 +99,7 @@ volumes:
   db-config:
     labels:
       io.supabase-manager.project-id: `+p.ID+"\n")
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 160*time.Second)
 	defer cancel()
 	docker := func(ctx context.Context, args ...string) string {
 		t.Helper()
@@ -195,16 +195,32 @@ volumes:
 			t.Fatal(e)
 		}
 		before := sql("SELECT current_setting('sbi.jwt_binding_v1')")
-		if system, e := integration.InspectInstaller(t, base, p, proof); e != nil || system != meta.BackupSystemID {
+		if system, e := integration.InspectInstaller(t, base, p, proof, meta.BackupSystemID); e != nil || system != meta.BackupSystemID {
 			t.Fatal("read-only identity check failed", e)
 		}
 		sql("ALTER DATABASE postgres SET app.settings.jwt_secret='wrong'")
-		if _, e := integration.InspectInstaller(t, base, p, proof); e == nil || sql("SELECT current_setting('app.settings.jwt_secret')") != "wrong" || before != sql("SELECT current_setting('sbi.jwt_binding_v1')") {
+		if _, e := integration.InspectInstaller(t, base, p, proof, meta.BackupSystemID); e == nil || sql("SELECT current_setting('app.settings.jwt_secret')") != "wrong" || before != sql("SELECT current_setting('sbi.jwt_binding_v1')") {
 			t.Fatal("inspection ignored or altered conflicting evidence")
 		}
 		sql("ALTER DATABASE postgres RESET app.settings.jwt_secret")
 		if raw, e := os.ReadFile(metaPath); e != nil || string(raw) != string(data) {
 			t.Fatal("inspection changed metadata")
+		}
+		cold := p
+		cold.Status, cold.Health = contracts.ProjectStatusStopped, contracts.HealthStopped
+		if _, e := integration.InspectInstaller(t, base, cold, proof, meta.BackupSystemID); e == nil {
+			t.Fatal("running server accepted as stopped")
+		}
+		docker(ctx, "stop", "db")
+		if got, e := integration.InspectInstaller(t, base, cold, proof, meta.BackupSystemID); e != nil || got != meta.BackupSystemID {
+			t.Fatal("cold verification failed", e)
+		}
+		if _, e := integration.InspectInstaller(t, base, cold, proof, "123"); e == nil || docker(ctx, "ps", "-q", "db") != "" || docker(ctx, "ps", "-aq", "db") != id {
+			t.Fatal("cold evidence changed or project started")
+		}
+		docker(ctx, "start", "--wait", "db")
+		if sql("SELECT v FROM public.upgrade_sentinel") != "42" || before != sql("SELECT current_setting('sbi.jwt_binding_v1')") {
+			t.Fatal("changed database or binding")
 		}
 		exerciseHistoryRepair(t, o, p, client, meta.BackupSystemID, dir, scan, sql)
 	}

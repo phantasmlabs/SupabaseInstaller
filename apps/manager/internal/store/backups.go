@@ -324,6 +324,20 @@ func (s *Store) backupHistory(ctx context.Context, id string, timing bool) ([]Ba
 }
 
 func (s *Store) BackupIdentityReady(ctx context.Context, p contracts.Project) (bool, error) {
+	return s.identityReady(ctx, p, false)
+}
+
+// InstallerIdentityReady admits an explicitly stopped *local* project only
+// for offline inspection. Registration and migration retain the live gate.
+func (s *Store) InstallerIdentityReady(ctx context.Context, p contracts.Project) (bool, error) {
+	if p.Deployment.ValidateLocal() != nil || (p.Status != contracts.ProjectStatusRunning &&
+		(p.Status != contracts.ProjectStatusStopped || p.Health != contracts.HealthStopped)) {
+		return false, nil
+	}
+	return s.identityReady(ctx, p, true)
+}
+
+func (s *Store) identityReady(ctx context.Context, p contracts.Project, inspecting bool) (bool, error) {
 	if p.Deployment.Mode != contracts.DeploymentModeStandalone || p.Deployment.Generation != 1 {
 		return false, contracts.ErrDeploymentUnavailable
 	}
@@ -333,9 +347,12 @@ func (s *Store) BackupIdentityReady(ctx context.Context, p contracts.Project) (b
 	var ready bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p
  WHERE p.id=? AND p.slug=? AND p.config_revision=? AND p.last_good_revision=p.config_revision
- AND p.status IN ('RUNNING','DEGRADED') AND json_extract(p.services_json,'$.database')=1
+ AND ((NOT ? AND p.status IN ('RUNNING','DEGRADED')) OR
+      (? AND p.status=? AND p.health=? AND (p.status='RUNNING' OR (p.status='STOPPED' AND p.health='STOPPED'))))
+ AND json_extract(p.services_json,'$.database')=1
  AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.project_id=p.id AND o.status IN ('RUNNING','QUEUED','ROLLING_BACK'))
- AND NOT EXISTS(SELECT 1 FROM project_configuration_leases WHERE project_id=p.id))`, p.ID, p.Slug, p.ConfigurationRevision).Scan(&ready)
+ AND NOT EXISTS(SELECT 1 FROM project_configuration_leases WHERE project_id=p.id))`, p.ID, p.Slug, p.ConfigurationRevision,
+		inspecting, inspecting, p.Status, p.Health).Scan(&ready)
 	if err != nil || !ready {
 		return false, err
 	}

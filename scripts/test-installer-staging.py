@@ -113,7 +113,7 @@ def exercise(mode, previous, current, root, env):
             env=dict(env,MANAGER_DATABASE_PATH=str(path)),input=env["MASTER_ENCRYPTION_KEY"].encode(),
             capture_output=True,timeout=15)
         if mode=="standalone":
-            assert proc.returncode!=0 and not proc.stdout # deliberately stopped project
+            assert proc.returncode!=0 and not proc.stdout # deliberately incomplete stopped project without credentials
             return
         assert proc.returncode==0 and b"password" not in proc.stdout,proc.stderr[-250:]
         return json.loads(proc.stdout)
