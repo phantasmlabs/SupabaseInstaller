@@ -383,6 +383,16 @@ class Compose:
                 wait_for(lambda:healthy(self.current()[name]),"Provisioner unavailable")
 
 
+def survey_service(kit, target):
+    from types import SimpleNamespace
+    from installer_upgrade import safe_db
+
+    need(set(target) in ({"project"},{"project","replay"}), "expected project and optional replay")
+    service=Compose(SimpleNamespace(kit=kit,target=target,journal={},state=None),audit=True)
+    safe_db(service.db)
+    return service
+
+
 def audit_compose(kit, target):
     """Non-authorizing survey for hosts without a complete escrow/backup profile.
 
@@ -391,14 +401,9 @@ def audit_compose(kit, target):
     """
     from contextlib import closing
     import sqlite3
-    from types import SimpleNamespace
     from installer_host import Stop
-    from installer_upgrade import safe_db
 
-    need(set(target) in ({"project"},{"project","replay"}), "expected project and optional replay")
-    env=SimpleNamespace(kit=kit, target=target, journal={}, state=None)
-    svc=Compose(env,audit=True)
-    safe_db(svc.db)
+    svc=survey_service(kit,target)
     svc.check(False,False)
     initial=svc.describe()
     with closing(sqlite3.connect(svc.db.as_uri()+"?mode=ro",uri=True)) as db:
@@ -408,7 +413,13 @@ def audit_compose(kit, target):
             (SELECT count(*) FROM admins),(SELECT count(*) FROM operations WHERE status NOT IN
             ('SUCCEEDED','FAILED','ROLLED_BACK','CANCELLED'))+(SELECT count(*) FROM project_configuration_leases)
             """).fetchone()
-        need(schema==64 and admins==1 and busy==0, "unsupported Manager schema, account count or pending operations")
+        need(schema==64 and admins==1, "unsupported Manager schema or account count")
+        if busy:
+            from installer_history import evidence
+            starts={name:state[1] for name,state in initial["services"].items()}
+            report=evidence(db,starts)
+            need(initial==svc.describe(),"Installer changed during history survey")
+            return dict(authorized=False,history=report["records"],nextAction="history-plan")
         rows=db.execute("""SELECT p.slug,p.id,p.status,p.health,p.updated_at,p.services_json,
             p.config_revision,p.last_good_revision,d.mode,d.node_id,d.generation,
             (SELECT count(*) FROM database_backups WHERE project_id=p.id AND scope='local')

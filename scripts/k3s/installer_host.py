@@ -173,7 +173,7 @@ def verify_kit(kit, expected):
         entries[name] = checksum
     required = {"bin/manager", "bin/provisioner", "release.json", "scripts/k3s/installer_upgrade.py",
                 "scripts/k3s/installer_host.py", "scripts/k3s/installer_compose.py",
-                "scripts/k3s/installer_source.py", "scripts/k3s/installer_recovery.py",
+                "scripts/k3s/installer_source.py", "scripts/k3s/installer_recovery.py", "scripts/k3s/installer_history.py",
                 "scripts/k3s/installer_standard.py","scripts/k3s/installer_units.py","scripts/k3s/standard_config.py"}
     need(required <= entries.keys(), "incomplete kit")
     seen = set()
@@ -301,16 +301,26 @@ class Host:
 
     def backup(self, db, schema):
         dest=self.state/("manager-"+str(schema)+".enc")
-        env=dict(PATH=os.environ["PATH"],MANAGER_DATABASE_PATH=str(db),
-                 MASTER_ENCRYPTION_KEY=self.master.decode())
-        exe=self.kit/"bin/manager"
-        command([exe,"backup-control-plane",dest],"encrypted Manager backup",env=env,data=self.recovery,timeout=300)
-        with tempfile.TemporaryDirectory(dir=self.state) as tmp:
-            restored=Path(tmp)/"isolated"
-            command([exe,"restore-control-plane",dest,restored],"isolated Manager archive verification",
-                    env=env,data=self.recovery,timeout=300)
-            info=decode((restored/"inventory.json").read_bytes())
+        with archive_check(self.kit,db,dest,self.master,self.recovery) as (info,_):
             need(info["isolated"] is True and info["unfinishedOperations"]==0 and info["schemaVersion"]==schema,
                  "unexpected recovery contents")
-        sync_dir(self.state)
         return file_sha(dest)
+
+
+@contextlib.contextmanager
+def archive_check(kit, db, dest, master, recovery):
+    """Always authenticate an encrypted snapshot by restoring it in isolation.
+
+    The caller checks the exact expected inventory. A pre-repair snapshot
+    with unfinished history can never serve as an upgrade recovery point.
+    """
+    env=dict(PATH=os.environ["PATH"],MANAGER_DATABASE_PATH=str(db),
+             MASTER_ENCRYPTION_KEY=master.decode())
+    exe=kit/"bin/manager"
+    command([exe,"backup-control-plane",dest],"encrypted Manager backup",env=env,data=recovery,timeout=300)
+    sync_dir(dest.parent)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        restored=Path(tmp)/"isolated"
+        command([exe,"restore-control-plane",dest,restored],"isolated Manager archive verification",
+                env=env,data=recovery,timeout=300)
+        yield decode((restored/"inventory.json").read_bytes()),restored/"manager.db"

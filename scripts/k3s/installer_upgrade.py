@@ -327,6 +327,14 @@ def execute(host,action,approval):
     else:
         from installer_standard import Standard as Backend
     service=Backend(host)
+    if host.kind=="compose" and action in ("plan","repair-history") and not host.journal:
+        from installer_history import history
+        need(hmac.compare_digest(host.master,service.env["MASTER_ENCRYPTION_KEY"].encode()),
+             "configured and escrowed master keys disagree")
+        review=history(service,host.manifest,host.profile,approval=approval,optional=action=="plan")
+        if review is not None:
+            return review
+    need(action!="repair-history","history repair requires the original local Compose Manager")
     if action in ("recover-plan","recover"):
         return recover(host,service,approval)
     if action in ("plan","rollback-plan"):
@@ -347,28 +355,37 @@ def execute(host,action,approval):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("audit-compose","scope","plan","apply","status","verify","rollback-plan","rollback",
+    parser.add_argument("action",choices=("audit-compose","history-plan","repair-history","scope","plan","apply","status","verify","rollback-plan","rollback",
                                          "recover-plan","recover"))
     parser.add_argument("--profile",type=Path,required=True)
     parser.add_argument("--manifest",required=True,help="Trusted SHA256 of SHA256SUMS")
     parser.add_argument("--approve")
     args=parser.parse_args()
-    applying=args.action in ("apply","rollback","recover")
+    applying=args.action in ("apply","rollback","recover","repair-history")
     need(sys.flags.isolated and sys.dont_write_bytecode and os.geteuid()==0 and sys.platform=="linux",
          "run on the local Linux host as root with python3 -IB")
     need(applying==(args.approve is not None),"review the plan and provide its approval for a change")
     os.umask(0o077)
     os.environ.clear()
     os.environ.update(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",HOME="/root",LC_ALL="C")
-    if args.action=="audit-compose":
+    if args.action in ("audit-compose","history-plan","repair-history"):
         from installer_host import decode
-        from installer_compose import audit_compose
+        from installer_compose import audit_compose, survey_service
+        from installer_history import history
         kit=HERE.parents[1]
         verify_kit(kit,args.manifest)
-        report=audit_compose(kit,decode(trusted(args.profile,private=True).read_bytes()))
-        print(encode(report).decode())
-        need(all("blocked" not in item for item in report["projects"].values()),"project survey failed")
-        return
+        target=decode(trusted(args.profile,private=True).read_bytes())
+        if args.action=="audit-compose":
+            report=audit_compose(kit,target)
+            print(encode(report).decode())
+            need("history" not in report,"detached history requires history-plan and separate repair-history approval")
+            need(all("blocked" not in item for item in report["projects"].values()),"project survey failed")
+            return
+        if args.action=="history-plan" or "project" in target:
+            with serialized() if applying else contextlib.nullcontext():
+                service=survey_service(kit,target)
+                print(encode(history(service,args.manifest,args.profile,approval=args.approve)).decode())
+            return
     with serialized() if applying else contextlib.nullcontext():
         host=Host(HERE.parents[1],args.manifest,args.profile)
         print(encode(execute(host,args.action,args.approve)).decode())
