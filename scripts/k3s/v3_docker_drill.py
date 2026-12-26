@@ -1,14 +1,13 @@
 """Source-controlled off-cluster joint recovery. No fallback to a weaker restore."""
 import argparse
 import base64
-from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
-import sqlite3
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -33,6 +32,35 @@ BINDING = ("operation","identity","target","point","sha256","limits","functionsS
 BACKEND = "docker-v1"
 
 
+def _local_cri(*args):
+    # Resolve the exact running container on this host. No remote endpoint,
+    # shell, pulls, retagging or CRI diagnostics in logs.
+    return subprocess.run(["k3s",*args],check=True,timeout=15,stdin=subprocess.DEVNULL,
+                          env={"PATH":"/usr/local/bin:/usr/bin:/bin","LC_ALL":"C"},
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout
+
+
+def converted_manifest(pod, status, image, pin):
+    cid = status["containerID"].removeprefix("containerd://")
+    require(status["containerID"]=="containerd://"+cid and re.fullmatch("[0-9a-f]{64}",cid)
+            and status["imageID"]==runtime.IMAGES["postgres"].split("@")[0]+"@"+image,
+            "expected local containerd writer")
+    def inspect():
+        state = json.loads(_local_cri("crictl","inspect",cid),object_pairs_hook=unique)["status"]
+        require(state["id"]==cid and state["state"]=="CONTAINER_RUNNING"
+                and state["metadata"]["name"]=="postgres" and state["imageRef"]==status["imageID"]
+                and state["labels"]["io.kubernetes.pod.uid"]==pod["metadata"]["uid"]
+                and state["image"]["image"]==elastic_pg.IMAGE,"foreign container or image")
+        return state["startedAt"]
+    started = inspect()
+    info = json.loads(_local_cri("crictl","inspecti",status["imageID"]),object_pairs_hook=unique)["status"]
+    require(info["id"]==pin["config"] and status["imageID"] in info["repoDigests"],
+            "containerd PostgreSQL configuration conflict")
+    raw = _local_cri("ctr","content","get",image)
+    require(inspect()==started,"writer restarted during image verification")
+    return raw.decode("ascii")
+
+
 def version(call, live):
     writer = live["database"]["failover"]["primary"]
     dep = recovery.v3_evolve._get(call,live,"deployment/"+writer)
@@ -47,11 +75,19 @@ def version(call, live):
     pod, = topology._items(call,"pods","-l",selector)
     status, = [c for c in pod["status"]["containerStatuses"] if c["name"]=="postgres"]
     image = status["imageID"].split("@")[-1]
+    actual, = [c for c in pod["spec"]["containers"] if c["name"]=="postgres"]
     require(topology._ready(pod) and not pod["metadata"].get("deletionTimestamp") and status["ready"]
+            and actual["image"]==pg["image"] and status["containerID"] and pod["metadata"]["uid"]
+            and status["imageID"] in (image,runtime.IMAGES["postgres"].split("@")[0]+"@"+image)
             and pod["spec"]["nodeName"]==live["database"]["failover"]["anchor"]["name"]
             and re.fullmatch("sha256:[a-f0-9]{64}",image), "writer container changed")
-    return dict(platform=runtime.platform(core_pg.sql(call,writer,"supabase_admin","SELECT version()")),
-                image=image,pod=pod["metadata"]["uid"],container=status["containerID"])
+    source = runtime.platform(core_pg.sql(call,writer,"supabase_admin","SELECT version()"))
+    pin = runtime.postgres_pin(source)
+    manifest = None
+    if image not in (pin["manifest"],pin["index"]):
+        manifest = converted_manifest(pod,status,image,pin)
+    runtime.verify_postgres(source,image,manifest)
+    return dict(platform=source,image=image,manifest=manifest,pod=pod["metadata"]["uid"],container=status["containerID"])
 
 
 def prepare(report, root, doc, secret, r, writer):
@@ -73,6 +109,8 @@ def prepare(report, root, doc, secret, r, writer):
                 querySHA256=doc["querySHA256"],events="events" in doc["inventory"],
                 objects=[dict(row,parts=[dict(part,bytes=(root/part["file"]).stat().st_size)
                                          for part in row["parts"]]) for row in doc["objects"]])
+    if writer.get("manifest") is not None:
+        task["sourceManifest"] = writer["manifest"]
     return task,sodium
 
 
@@ -160,6 +198,8 @@ def execute(call, policy, r, proof, drill, channel):
         system = live["database"]["replication"]["identity"]["system"]
         recovery.verify_writer(call,live,a.repo,system)
         writer = version(call,live)
+        require(writer["platform"]==getattr(a,"docker_platform",writer["platform"]),
+                "Docker source platform changed")
         drill.observe(call,live,a,proof)
         policy.phase = "joint archive and isolated Manager"
         keys = assets.keys([a.key,a.control_key,a.master_key])
@@ -176,7 +216,7 @@ def execute(call, policy, r, proof, drill, channel):
             require(drills.latest(policy)==proof and recovery.source(call,r)==live and version(call,live)==writer
                     and snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket), "source changed during drill")
             recovery.verify_writer(call,live,a.repo,system)
-            with closing(sqlite3.connect(assets.private(a.database).as_uri()+"?mode=ro",uri=True)) as db:
+            with assets.live_database(a,keys[2]) as (db,_):
                 assets.dbcheck(db,snapshot)
             policy.phase = "isolated Docker recovery"
         secret = recovery.v3_evolve._get(call,r,"secret/"+r["name"]+"-pg-keys")
@@ -199,8 +239,10 @@ def work(sock,config):
     sql = joint.query(SimpleNamespace(references=Path(config["references"]),
                                       references_sha256=config["references_sha256"]),task["events"])
     require(wire.sha(sql.encode())==task["querySHA256"], "business SQL differs")
+    runtime.verify_postgres(task["platform"],task["sourceImage"],task.get("sourceManifest"))
     target = runtime.Docker(config["docker"],task["platform"])
-    require(task["sourceImage"] in (runtime.IMAGES["postgres"].split("@")[1],target.digests["postgres"]),
+    pin = runtime.postgres_pin(task["platform"])
+    require(task["sourceImage"]==pin["index"] or target.digests["postgres"]==pin["manifest"],
             "writer and recovery images differ")
     evidence = binding(task)
     wire.send(sock,dict(ready=evidence["taskSHA256"]))
@@ -214,16 +256,52 @@ def work(sock,config):
     require(wire.receive(sock,1024)==dict(accepted=task["challenge"]), "source did not accept the drill")
 
 
-def serve(config):
+def source_paths(config):
     state,repo,kube = (Path(config[k]) for k in ("state","repo","kubeconfig"))
     require(state.resolve()==state and repo.resolve()==repo and repo!=state
             and state not in repo.parents and repo not in state.parents,"invalid repository")
     v3_archive._private(repo,True)
     assets.private(kube)
+    return state,repo,kube
+
+
+def source_policy(config,r,state,repo,kube):
+    bridge = SimpleNamespace(identity=recovery.bind(r),binding=r["identity"],state=state,repo=repo,kubeconfig=kube)
+    return drills.Policy(bridge,Path(config["profile"]))
+
+
+def check(config):
+    """Read-only source eligibility. Never enroll, create a backup or start a listener."""
+    state,repo,kube = source_paths(config)
+    with checkpoint.runtime_reader(state):
+        r = recovery.snapshot(state)
+        policy = source_policy(config,r,state,repo,kube)
+        a = SimpleNamespace(**policy.cfg)
+        require(not policy.target and getattr(a,"docker_platform",None) and a.references,
+                "explicit Docker source profile required")
+        call = release.kubectl(str(kube),r["namespace"])
+        live = recovery.source(call,r)
+        writer = joint.docker_writer(call,a,live)
+        snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
+        master = assets.keys([a.key,a.control_key,a.master_key])[2]
+        with assets.live_database(a,master) as (db,_):
+            assets.dbcheck(db,snapshot)
+            request = joint.objects.store(call,r,snapshot["storage"])
+            initial = joint.storage_check(call,a,live,joint.query(a),request)
+            drills.business(initial["references"])
+            assets.dbcheck(db,snapshot)
+        policy.unchanged(r)
+        require(recovery.source(call,r)==live and version(call,live)==writer
+                and snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket),"source changed during check")
+        return dict(authorized=False,sourceEligible=True,platform=writer["platform"],
+                    image=writer["image"],objects=len(initial["catalog"]["objects"]))
+
+
+def serve(config):
+    state,repo,kube = source_paths(config)
     with wire.connect(config["channel"],server=True) as (sock,peer), checkpoint.runtime_reader(state):
         r = recovery.snapshot(state)
-        bridge = SimpleNamespace(identity=recovery.bind(r),binding=r["identity"],state=state,repo=repo,kubeconfig=kube)
-        policy = drills.Policy(bridge,Path(config["profile"]))
+        policy = source_policy(config,r,state,repo,kube)
         transport = (sock,peer,config["channel"]["peerSHA256"])
         report = drills.run(release.kubectl(str(kube),r["namespace"]),policy,r,None,config["limits"],docker=transport)
         require(report["withinObjectives"] is True,"drill exceeded objectives")
@@ -236,12 +314,15 @@ def serve(config):
 def main(argv):
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("role",choices=("serve","worker"))
+    parser.add_argument("role",choices=("check","serve","worker"))
     parser.add_argument("--config",type=Path,required=True)
     a = parser.parse_args(argv)
     try:
         cfg = json.loads(assets.private(a.config).read_bytes(),object_pairs_hook=unique)
-        if a.role=="serve":
+        if a.role=="check":
+            require(set(cfg)=={"state","repo","kubeconfig","profile"},"invalid preflight policy")
+            print(json.dumps(check(cfg)))
+        elif a.role=="serve":
             require(set(cfg)=={"state","repo","kubeconfig","profile","limits","channel"},"invalid source policy")
             serve(cfg)
         else:
@@ -251,6 +332,12 @@ def main(argv):
                 work(sock,cfg)
             print("Docker recovery verified by source")
         return 0
+    except joint.objects.VersionAccessDenied:
+        print("Storage GetBucketVersioning denied. Check the bound bucket's read permission.",file=sys.stderr)
+        return 1
+    except joint.objects.VersioningInactive:
+        print("Storage bucket versioning is not enabled. Recovery stopped.",file=sys.stderr)
+        return 1
     except Exception:
         print("Docker drill stopped. Check private source history and both pinned policies.",file=sys.stderr)
         return 1

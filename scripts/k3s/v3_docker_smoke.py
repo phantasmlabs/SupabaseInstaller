@@ -54,9 +54,12 @@ def certificates(root):
 def source():
     def docker(*args,data=None):
         return subprocess.run(["docker",*args],input=data,stdout=subprocess.PIPE,check=True,timeout=60).stdout
-    cid = docker("run","-d","--pull=never","--network=none","--cap-drop=ALL","--log-driver=none",
+    platform = os.getenv("SBI_JOINT_PLATFORM")
+    arch = ["--platform",platform] if platform else []
+    cid = docker("run","-d",*arch,"--pull=never","--network=none","--cap-drop=ALL","--log-driver=none",
                  "--security-opt=no-new-privileges","--user=100:101","--cpus=1","--memory=512m",
-                 "--tmpfs","/work:uid=100,gid=101,size=300m","--entrypoint=sh",pg.IMAGE,"-ec","sleep 360").decode().strip()
+                 "--tmpfs","/work:uid=100,gid=101,size=300m","--entrypoint=sh",drill.runtime.IMAGES["postgres"],
+                 "-ec","sleep 360").decode().strip()
     try:
         def run(*args,data=None):
             return docker("exec","-i",cid,*args,data=data)
@@ -87,7 +90,8 @@ def make_point(root,run,shell,manager):
     api = obj(uid(),immutable=True,data=dict(PGRST_JWT_SECRET=jwt))
     dep = obj(r["database"]["failover"]["uid"],spec=dict(replicas=1,selector=dict(matchLabels=dict(app="lab")),
               template=dict(spec=dict(containers=[dict(name="postgres",image=pg.IMAGE)]))))
-    pod = obj(uid(),spec=dict(nodeName="source"),status=dict(conditions=[dict(type="Ready",status="True")],
+    pod = obj(uid(),spec=dict(nodeName="source",containers=dep["spec"]["template"]["spec"]["containers"]),
+              status=dict(conditions=[dict(type="Ready",status="True")],
               containerStatuses=[dict(name="postgres",ready=True,containerID=uid(),imageID=drill.runtime.IMAGES["postgres"])]))
     def call(*args,body=None):
         if args[0]=="get":
@@ -176,13 +180,15 @@ def make_point(root,run,shell,manager):
     with checkpoint.locked(repo/"joint-points"/point) as journal:
         journal.write(dict(identity=item["identity"],point=point,ref=ref,sha256=pin,objects=1,target=target,phase="sealed"))
     profile = {k:str(root/k) for k in ("binding","key","control_key","master_key")}
+    platform = drill.version(call,r)["platform"]
     profile.update(database=str(root/"manager.db"),directory=str(root/"points"),tenant="lab",bucket="fixture",
+                   docker_platform=platform,
                    manager=str(manager),identity=item["identity"],references=str(a.references),references_sha256=a.references_sha256)
     (root/"profile").write_bytes(assets.encoded(profile))
     server,client = certificates(root)
     cfg = dict(profile=str(root/"profile"),repo=str(repo),kubeconfig=str(root/"kube"),state=str(root/"state"),
                channel=server,limits=dict(rpoSeconds=300,rtoSeconds=300))
-    worker = dict(identity=item["identity"],point=point,sha256=pin,platform=drill.version(call,r)["platform"],
+    worker = dict(identity=item["identity"],point=point,sha256=pin,platform=platform,
                   references=str(a.references),references_sha256=a.references_sha256,channel=client,
                   docker=dict(context=os.environ.get("SBI_DOCKER_CONTEXT","desktop-linux"),memoryMiB=1024))
     return call,snapshot,cfg,worker,system
@@ -195,6 +201,11 @@ def main():
         call,snapshot,cfg,worker,system = make_point(Path(tmp),run,shell,manager)
         with patch.object(rec,"source",side_effect=lambda call,r:r),patch.object(release,"kubectl",return_value=call), \
                 patch.object(assets,"collect",return_value=snapshot),ThreadPoolExecutor(1) as pool:
+            with patch.object(joint.objects,"store") as store,patch.object(rec,"create") as create:
+                store.return_value.side_effect = [dict(versioned=True),dict(id="v1"),dict(id="v1")]
+                check = drill.check({k:cfg[k] for k in ("profile","repo","kubeconfig","state")})
+                assert not check["authorized"] and check["sourceEligible"] and check["objects"]==1
+                create.assert_not_called()
             result = pool.submit(drill.serve,cfg)
             time.sleep(.25)
             if result.done():

@@ -45,6 +45,20 @@ class Joint(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"version changed"):
             objects.download(request,[self.row],self.root,[dict(id="v1")])
 
+    def test_version_proof_even_for_empty_bucket_and_exact_get_before_enrollment(self):
+        for response,error in [({"issue":"versioning-denied"},objects.VersionAccessDenied),
+                               ({"issue":"versioning-inactive"},objects.VersioningInactive),
+                               ({"versioned":1},ValueError),({},ValueError)]:
+            with self.assertRaises(error):
+                objects.pin(Mock(return_value=response),[],probe=True)
+        for version in ("null","",None):
+            with self.assertRaises(ValueError):
+                objects.pin(Mock(side_effect=[dict(versioned=True),dict(id=version)]),[self.row],probe=True)
+        request = Mock(side_effect=[dict(versioned=True),dict(id="abc"),dict(id="other")])
+        with self.assertRaisesRegex(ValueError,"unreadable"):
+            objects.pin(request,[self.row],probe=True)
+        request.assert_called_with("probeVersion",item=self.row,id="abc")
+
     def test_readback_and_empty_target_are_mandatory(self):
         request = Mock(return_value=dict(empty=False))
         with self.assertRaisesRegex(ValueError,"occupied"):

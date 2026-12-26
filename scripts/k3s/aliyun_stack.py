@@ -6,6 +6,7 @@ An adopted anchor can join the dedicated project group. Its original group is pr
 import ipaddress
 
 from ecs import matches, require, _FIELDS, _PRIVATE
+from elastic_services import STORAGE_TENANT
 
 
 def _attr(resource, name):
@@ -81,10 +82,13 @@ def template(p):
     arn = "acs:oss:*:${ALIYUN::AccountId}:" + p["bucket"]
     statements = [
         dict(Effect="Allow", Resource=[{"Fn::Sub": arn}],
-             Action=["oss:ListObjects", "oss:ListMultipartUploads", "oss:GetBucketLocation"]),
+             Action=["oss:ListObjects", "oss:ListMultipartUploads", "oss:GetBucketLocation",
+                     "oss:GetBucketVersioning"]),
         dict(Effect="Allow", Resource=[{"Fn::Sub": arn + "/*"}],
              Action=["oss:GetObject", "oss:PutObject", "oss:DeleteObject",
                      "oss:ListParts", "oss:AbortMultipartUpload"]),
+        dict(Effect="Allow", Resource=[{"Fn::Sub": arn + "/" + STORAGE_TENANT + "/*"}],
+             Action=["oss:GetObjectVersion"]),
     ]
     outputs["StorageUserName"] = prefix + "-storage"
     resources["StorageUser"] = dict(Type="ALIYUN::RAM::User", DependsOn=["Bucket"], Properties=dict(

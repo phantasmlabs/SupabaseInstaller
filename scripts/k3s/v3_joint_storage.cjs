@@ -45,6 +45,20 @@ async function run(q) {
     await send("CreateBucket",{Bucket})
     await send("PutBucketVersioning",{Bucket,VersioningConfiguration:{Status:"Enabled"}})
   }
+  // Only expose fixed diagnostics to the read-only preflight. Never forward
+  // SDK messages (they can include a principal, bucket or signed URL).
+  if (action === "inspectSource") {
+    check(!target && !isolated)
+    try {
+      const result = await send("GetBucketVersioning",{Bucket})
+      return result.Status === "Enabled" ? {versioned:true} : {issue:"versioning-inactive"}
+    } catch (e) {
+      if (e.name === "AccessDenied" && e.$metadata?.httpStatusCode === 403) {
+        return {issue:"versioning-denied"}
+      }
+      throw e
+    }
+  }
   check.equal((await send("GetBucketVersioning",{Bucket})).Status,"Enabled")
   if (isolated && action === "initialize") return {initialized:true}
   if (action === "source") {
@@ -89,6 +103,17 @@ async function run(q) {
     check.equal(h.ContentLength,r.bytes)
     check.equal(h.ETag,r.etag)
     return {id:version(h.VersionId),type:h.ContentType,metadata:h.Metadata || {}}
+  }
+  if (action === "probeVersion") {
+    check(!target)
+    // A HEAD of the current object does not prove permission to read its
+    // immutable version. Check one byte (or an empty body) before enrollment.
+    const obj = await send("GetObject",{...args,VersionId:version(q.id),...(r.bytes ? {Range:"bytes=0-0"} : {})})
+    check.equal(obj.VersionId,q.id)
+    check.equal(obj.ETag,r.etag)
+    check.equal(obj.ContentLength,Math.min(1,r.bytes))
+    check.equal((await obj.Body.transformToByteArray()).length,obj.ContentLength)
+    return {id:q.id}
   }
   if (action === "read") {
     const start = q.index*block

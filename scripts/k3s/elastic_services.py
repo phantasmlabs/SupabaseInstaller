@@ -14,6 +14,7 @@ IMAGES = {"auth": "supabase/gotrue:v2.189.0", "storage": "supabase/storage-api:v
           "realtime": "supabase/realtime:v2.102.3"}
 SOCIAL_AUTH = "supabase/gotrue:v2.199.0"
 PORTS = {"auth": 9999, "storage": 5000, "realtime": 4000}
+STORAGE_TENANT = "stub"
 
 
 def sign(key, role):
@@ -111,7 +112,7 @@ def attach(pod, keys, name, origin, config=None, restoring=False):
         auth["env"].extend(dict(name=k,value=v) for k,v in overrides.items())
     if config.get("shared") or not restoring:
         values = dict(POSTGREST_URL="http://"+name+"-rest:3000", STORAGE_PUBLIC_URL=origin,
-                      FILE_SIZE_LIMIT="52428800", TENANT_ID="stub", ENABLE_IMAGE_TRANSFORMATION="false")
+                      FILE_SIZE_LIMIT="52428800", TENANT_ID=STORAGE_TENANT, ENABLE_IMAGE_TRANSFORMATION="false")
         if config.get("shared"):
             values.update(STORAGE_BACKEND="s3",GLOBAL_S3_FORCE_PATH_STYLE="true",
                           AWS_EC2_METADATA_DISABLED="true",S3_PROTOCOL_ENABLED="false")

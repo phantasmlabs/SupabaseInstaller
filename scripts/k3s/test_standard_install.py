@@ -129,6 +129,7 @@ class Anchor(unittest.TestCase):
                              "v3_joint_drill.py","sbi-drill@.service","sbi-drill@.timer","v3_control.py","sbi-control@.service","sbi-control@.timer","v3_backup.py","v3_archive.py","v3_restore.py","project_worker.py","core_pg.py",
                              "starter_evolve.py","compute_nodes.py","v3_joint.py","v3_joint_assets.py",
                              "v3_docker_runtime.py","v3_docker_drill.py","v3_docker_channel.py",
+                             "aliyun_permissions.py","standard_credentials.py","runtime_catalog.py","releases.json",
                              "v3_manager_backup@.service","v3_joint_cut.py","v3_manager_joint.py","v3_joint_objects.py","storage_export.py","v3_joint_storage.cjs"}.issubset(names))
             self.assertNotIn("v3_joint_fixture.cjs",names)
             self.assertNotIn("v3_isolation_probe.py",names)

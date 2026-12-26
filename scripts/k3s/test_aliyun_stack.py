@@ -85,9 +85,25 @@ class StackTest(unittest.TestCase):
         self.assertEqual(props["UserName"], stack["Outputs"]["StorageUserName"]["Value"])
         policy, = props["Policies"]
         self.assertFalse(policy["IgnoreExisting"])
-        bucket, objects = policy["PolicyDocument"]["Statement"]
+        bucket, objects, versions = policy["PolicyDocument"]["Statement"]
         arn = "acs:oss:*:${ALIYUN::AccountId}:sbi-shop-lab"
         self.assertEqual(bucket["Resource"], [{"Fn::Sub": arn}])
+        self.assertEqual(set(bucket["Action"]),{"oss:ListObjects","oss:ListMultipartUploads",
+                                               "oss:GetBucketLocation","oss:GetBucketVersioning"})
+        self.assertEqual(versions,dict(Effect="Allow",Resource=[{"Fn::Sub":arn+"/stub/*"}],
+                                       Action=["oss:GetObjectVersion"]))
         self.assertEqual(objects["Resource"], [{"Fn::Sub": arn + "/*"}])
         self.assertEqual(set(objects["Action"]), {"oss:GetObject", "oss:PutObject", "oss:DeleteObject",
                                                   "oss:ListParts", "oss:AbortMultipartUpload"})
+
+    def test_existing_bucket_policy_never_infers_a_shared_tenant(self):
+        from aliyun_permissions import joint_storage
+        arn = "acs:oss:*:123456:example"
+        self.assertEqual(joint_storage("123456","example"),dict(Version="1",Statement=[
+            dict(Effect="Allow",Action=["oss:GetBucketVersioning"],Resource=[arn])]))
+        self.assertEqual(joint_storage("123456","example","shop")["Statement"][1],
+                         dict(Effect="Allow",Action=["oss:GetObjectVersion"],Resource=[arn+"/shop/*"]))
+        for fields in [("*","example",None),("123456","*","shop"),("123456","example","../other"),
+                       ("123456","example","*"),("123456","example","")]:
+            with self.assertRaises(ValueError):
+                joint_storage(*fields)

@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,6 +22,58 @@ class DockerDrill(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
+
+    def test_converted_image_requires_exact_oci_config_layers_and_running_pod(self):
+        def descriptor(media,letter):
+            return dict(mediaType="application/vnd.oci.image."+media,digest="sha256:"+letter*64,size=100)
+        doc = dict(schemaVersion=2,mediaType="application/vnd.oci.image.manifest.v1+json",
+                   config=descriptor("config.v1+json","c"),
+                   layers=[descriptor("layer.v1.tar+gzip",k) for k in ("a","b")])
+        digest = lambda s:"sha256:"+wire.sha(s.encode())
+        pin = dict(index=runtime.IMAGES["postgres"].split("@")[1],
+                   manifest=digest(json.dumps(doc,indent=2)),config=doc["config"]["digest"])
+        doc["mediaType"] = "application/vnd.docker.distribution.manifest.v2+json"
+        doc["config"]["mediaType"] = "application/vnd.docker.container.image.v1+json"
+        for layer in doc["layers"]:
+            layer["mediaType"] = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+        encode = lambda obj:json.dumps(obj,separators=(",",":"))
+        raw = encode(doc)
+        image = digest(raw)
+        with patch.object(runtime,"postgres_pin",return_value=pin):
+            runtime.verify_postgres("linux/amd64",image,raw)
+            for bad in [None,raw+" ",encode(dict(doc,extra=True)),encode(dict(doc,layers=doc["layers"][::-1])),
+                        raw.replace("a"*64,"d"*64),raw.replace("c"*64,"d"*64),raw.replace("100","200"),
+                        raw.replace("tar.gzip","tar"),raw.replace('"size":100','"size":100,"size":100')]:
+                with self.assertRaises(ValueError):
+                    runtime.verify_postgres("linux/amd64",digest(bad) if bad else image,bad)
+            with self.assertRaises(ValueError):
+                runtime.verify_postgres("linux/amd64","sha256:"+"0"*64,raw)
+        cid = "1"*64
+        ref = runtime.IMAGES["postgres"].split("@")[0]+"@"+image
+        pod = dict(metadata=dict(uid="original"))
+        status = dict(containerID="containerd://"+cid,imageID=ref)
+        state = dict(id=cid,state="CONTAINER_RUNNING",imageRef=ref,startedAt=123,
+                     labels={"io.kubernetes.pod.uid":"original"},metadata=dict(name="postgres"),
+                     image=dict(image=runtime.elastic_pg.IMAGE))
+        info = dict(id=pin["config"],repoDigests=[ref])
+        response = lambda o:encode(dict(status=o)).encode()
+        def inspect(first,metadata,last):
+            with patch.object(drill,"_local_cri",side_effect=[response(first),response(metadata),raw.encode(),response(last)]):
+                return drill.converted_manifest(pod,status,image,pin)
+        self.assertEqual(inspect(state,info,state),raw)
+        for first,metadata,last in [(dict(state,labels={"io.kubernetes.pod.uid":"foreign"}),info,state),
+                                    (state,dict(info,id="other"),state),(state,info,dict(state,startedAt=124))]:
+            with self.assertRaises(ValueError):
+                inspect(first,metadata,last)
+
+    def test_docker_image_conflict_precedes_first_registration(self):
+        a = SimpleNamespace(docker_platform="linux/amd64",binding=None,bucket="b",tenant="t",references=None,
+                            references_sha256=None)
+        with patch.object(v3_recovery,"source",return_value={}),patch("realtime_events.present",return_value=False), \
+             patch.object(v3_joint.assets,"collect"),patch.object(drill,"version",return_value={"platform":"linux/arm64"}), \
+             patch.object(v3_recovery,"create") as create,self.assertRaisesRegex(ValueError,"platform"):
+            v3_joint.capture(None,a,{},self.root,[None]*3)
+        create.assert_not_called()
 
     def test_signed_result_has_no_cross_point_or_challenge_fallback(self):
         key, crt = self.root/"key", self.root/"cert"

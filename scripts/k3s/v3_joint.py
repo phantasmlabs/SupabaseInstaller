@@ -1,6 +1,5 @@
 """Offline operator command for a coordinated V3 backup or an isolated restore."""
 import argparse
-from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -8,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import sys
 import tarfile
 import tempfile
@@ -107,6 +105,31 @@ def decode(a,root,key):
     return doc
 
 
+def docker_writer(call,a,current):
+    if getattr(a,"docker_platform",None) is None:
+        return None
+    import v3_docker_drill
+    a.phase = "Docker source image"
+    writer = v3_docker_drill.version(call,current)
+    require(writer["platform"]==a.docker_platform,"unapproved Docker source platform")
+    return writer
+
+
+def storage_check(call,a,current,statement,request):
+    a.phase = "Storage version access"
+    identity = current["database"]["replication"]["identity"]
+    initial = objects.inventory(call,current,identity,statement)
+    try:
+        objects.pin(request,initial["catalog"]["objects"],probe=True)
+    except objects.VersionAccessDenied:
+        a.phase = "Storage GetBucketVersioning denied"
+        raise
+    except objects.VersioningInactive:
+        a.phase = "Storage versioning not enabled"
+        raise
+    return initial
+
+
 def capture(call,a,r,root,keys):
     key,control,master = keys
     import realtime_events
@@ -116,19 +139,24 @@ def capture(call,a,r,root,keys):
     require(events or not current.get("realtimePair"),"missing Realtime event log")
     statement=query(a,events)
     snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
+    image = docker_writer(call,a,current)
     request = objects.store(call,r,snapshot["storage"])
     # Refuse an active or foreign Manager before creating a physical baseline.
-    dbpath = assets.private(a.database)
-    with closing(sqlite3.connect(dbpath.as_uri()+"?mode=rw",uri=True,timeout=0)) as db:
+    a.phase = "live Manager database"
+    with assets.live_database(a,master,reserve=True) as (db,check_manager):
         assets.dbcheck(db,snapshot)
         # A first physical backup may register the writer. Refuse an unsupported
         # source bucket or an unreadable object version before that first write.
         if not os.path.lexists(a.repo/"database-identity"/"checkpoint.json"):
-            a.phase = "first backup Storage eligibility"
-            identity = current["database"]["replication"]["identity"]
-            initial = objects.inventory(call,current,identity,statement)
-            objects.pin(request,initial["catalog"]["objects"])
+            initial = storage_check(call,a,current,statement,request)
+            if image:
+                import v3_joint_drill
+                v3_joint_drill.business(initial["references"])
+                require(image==docker_writer(call,a,current),"Docker writer changed before enrollment")
             assets.dbcheck(db,snapshot)
+        check_manager()
+        if hasattr(a,"guard"):
+            a.guard()
         a.phase = "physical backup"
         item = recovery.create(call,r,a.repo)
         meta = item["meta"]
@@ -143,9 +171,11 @@ def capture(call,a,r,root,keys):
         versions = objects.pin(request,before["catalog"]["objects"])
         # Hold the Manager write reservation only across the common cut.
         a.phase = "Manager snapshot"
+        check_manager()
         db.execute("BEGIN IMMEDIATE")
         assets.dbcheck(db,snapshot)
-        assets.manager(a.manager,"backup-control-plane",control,root/"manager.enc",db=dbpath)
+        assets.manager(a.manager,"backup-control-plane",control,root/"manager.enc",db=a.database)
+        check_manager()
         if getattr(a,"coordinate",False):
             import v3_joint_cut
             a.phase = "coordinated cut"
@@ -159,6 +189,7 @@ def capture(call,a,r,root,keys):
     a.phase = "function verification"
     assets.materialize(root,snapshot)
     require(snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket),"application changed during capture")
+    require(image==docker_writer(call,a,current),"Docker writer changed during capture")
     a.phase = "WAL boundary"
     item = recovery.seal(call,r,a.repo,item["ref"])
     require(recovery.utc(item["start"])<=recovery.utc(target)<=recovery.utc(item["end"]),"unsealed point")
@@ -333,6 +364,7 @@ def main(argv):
         paths = ["state","manager","binding","key","master-key","control-key","bundle"]
         if action=="pack":
             paths.extend(["repo","database"])
+            p.add_argument("--docker-platform",choices=("linux/amd64","linux/arm64"))
             p.add_argument("--writers-drained",action="store_true",required=True)
         else:
             paths.append("output")

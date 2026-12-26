@@ -7,9 +7,69 @@ import unittest
 from unittest.mock import patch
 
 import standard_credentials as credentials
+import v3_joint_assets as assets
 
 
 class Projection(unittest.TestCase):
+    def test_dynamic_catalog_requires_all_open_inodes_and_exclusive_manager_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)/"123"
+            (proc/"fd").mkdir(parents=True)
+            (proc/"fdinfo").mkdir()
+            db = Path(tmp)/"manager.db"
+            for number,suffix in enumerate(("","-wal","-shm",".worker.lock")):
+                path = Path(str(db)+suffix)
+                path.touch(mode=0o600)
+                (proc/"fd"/str(number)).symlink_to(path)
+            info = proc/"fdinfo"/"3"
+            lease = f"lock: 1: FLOCK ADVISORY WRITE 123 00:03:{path.stat().st_ino} 0 EOF\n"
+            def verify():
+                return credentials._open_catalog(proc,db,db,os.getuid())
+            for bad in ("",lease.replace("123 ","456 "),lease.replace("WRITE","READ")):
+                info.write_text(bad)
+                with self.assertRaises(ValueError):
+                    verify()
+            info.write_text(lease)
+            self.assertEqual(len(verify()),4)
+            with self.assertRaises(ValueError):
+                credentials._open_catalog(proc,db,db,os.getuid()+1)
+            wal = Path(str(db)+"-wal")
+            wal.chmod(0o640)
+            with self.assertRaises(ValueError):
+                verify()
+            wal.chmod(0o600)
+            os.link(wal,wal.with_name("other"))
+            with self.assertRaises(ValueError):
+                verify()
+            wal.with_name("other").unlink()
+            (proc/"fd"/"1").unlink()
+            with self.assertRaises(ValueError):
+                verify()
+
+    def test_dynamic_database_is_not_a_generic_private_file_exception(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            db = root/"manager.db"
+            db.touch(mode=0o600)
+            for name in ("binding","master","token"):
+                (root/name).write_bytes(b"YWJj")
+                (root/name).chmod(0o600)
+            with patch.object(credentials,"DATABASE",db),patch.object(credentials,"CONFIG",root), \
+                 patch.object(credentials,"live_catalog",return_value=("live",)) as live:
+                for path,key in [(root/"foreign",b"abc"),(root/"binding",b"bad")]:
+                    with self.assertRaises(ValueError):
+                        assets.database_pin(db,path,key)
+                live.assert_not_called()
+                self.assertEqual(assets.database_pin(db,root/"binding",b"abc"),("live",))
+                live.assert_called_once_with(b"YWJj",b"YWJj",b"YWJj")
+                link = root/"link"
+                link.symlink_to(db)
+                with self.assertRaises(ValueError):
+                    assets.database_pin(link,root/"binding",b"abc")
+                db.chmod(0o640)
+                with self.assertRaises(ValueError):
+                    assets.private(db)
+
     def test_private_files_stay_content_bound(self):
         with tempfile.TemporaryDirectory() as temp:
             proc = Path(temp)

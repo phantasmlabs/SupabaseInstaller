@@ -52,6 +52,16 @@ openssl x509 -in own.crt -outform DER | openssl dgst -sha256
 
 ## 运行与验收
 
+首次登记前，在联合策略中显式填写 `"docker_platform": "linux/amd64"` 或 `"linux/arm64"`，与实际写主及本机恢复镜像一致。省略 `restore` 并提供经审核的业务查询。创建单独的私有检查配置，只包含与源端完全相同的 `state`、`repo`、`kubeconfig` 和 `profile` 四项。
+
+```sh
+python3 -IB scripts/k3s/v3.py docker-drill check --config /secure/check.json
+```
+
+检查只读核对拓扑、镜像、在线 Manager、业务证据和 Storage 版本读取能力。成功返回 `sourceEligible=true`、`authorized=false`，不会登记、备份、监听或授权升级。创建联合点时再次核对。离线 `joint pack` 使用对应的 `--docker-platform`，仍要求写入已排空。已有封存点和原策略继续受演练时的镜像校验保护。
+
+若离线导入仅把官方 OCI 清单改为 Docker Schema 2，须在写主所在节点执行。源端从本机 K3s CRI 验证容器、Pod UID、镜像和配置，读取原始清单。双方复算实际摘要并按固定字段和媒体类型重建 OCI，要求结果逐字节匹配发行清单锁定的平台摘要。配置、层顺序、压缩层摘要、大小或格式异常均停止。无需重拉、重标记或重启生产容器。
+
 ```sh
 # 在源端启动一次
 python3 -IB scripts/k3s/v3.py docker-drill serve --config /secure/server.json

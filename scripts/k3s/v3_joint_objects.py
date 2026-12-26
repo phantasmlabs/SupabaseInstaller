@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from compute import require
+from compute import require, unique
 import core_pg
 import storage_export
 
@@ -53,16 +53,39 @@ def inventory(call,r,meta,query,pod=None,target=None,node=None,approved=None,uid
 def store(call,r,source):
     script = Path(__file__).with_name("v3_joint_storage.cjs").read_text()
     def request(action, **args):
-        data = json.dumps(dict(source=source,action=action,**args)).encode()
+        data = json.dumps(dict(source=source,action="inspectSource" if action=="source" else action,**args)).encode()
         raw = call("exec","-i","deployment/"+r["name"]+"-storage","-c","storage","--","node","-e",script,
                    body=data,timeout=180)
-        return json.loads(raw)
+        return json.loads(raw,object_pairs_hook=unique)
     return request
 
 
-def pin(request,rows):
-    request("source")
-    return [request("head",item={k:r[k] for k in ("bucket","name","version","bytes","etag")}) for r in rows]
+class VersionAccessDenied(ValueError):
+    pass
+
+
+class VersioningInactive(ValueError):
+    pass
+
+
+def pin(request,rows,*,probe=False):
+    result = request("source")
+    if result=={"issue":"versioning-denied"}:
+        raise VersionAccessDenied("Storage GetBucketVersioning denied")
+    if result=={"issue":"versioning-inactive"}:
+        raise VersioningInactive("Storage versioning is not enabled")
+    require(isinstance(result,dict) and set(result)=={"versioned"} and result["versioned"] is True,
+            "missing source bucket version proof")
+    versions = []
+    for row in rows:
+        item = {k:row[k] for k in ("bucket","name","version","bytes","etag")}
+        info = request("head",item=item)
+        require(isinstance(info["id"],str) and info["id"] not in ("","null"),"unversioned Storage object")
+        if probe:
+            require(request("probeVersion",item=item,id=info["id"])=={"id":info["id"]},
+                    "unreadable Storage version")
+        versions.append(info)
+    return versions
 
 
 def download(request,rows,root,versions):

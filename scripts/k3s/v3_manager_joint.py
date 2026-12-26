@@ -1,11 +1,9 @@
 """Private V3 bridge policy. The browser selects only a recorded point."""
-from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 import tempfile
 from types import SimpleNamespace
 
@@ -32,9 +30,12 @@ class Policy:
         cfg = json.loads(self.raw,object_pairs_hook=unique)
         paths = {"manager","binding","database","key","master_key","control_key","directory"}
         required = paths | {"identity","bucket","tenant"}
-        require(required<=cfg.keys()<=required|{"references","references_sha256","restore"}
+        require(required<=cfg.keys()<=required|{"references","references_sha256","restore","docker_platform"}
                 and cfg.pop("identity")==bridge.identity,"unexpected joint policy or project")
         self.target = cfg.pop("restore",None)
+        if "docker_platform" in cfg:
+            require(self.target is None and cfg["docker_platform"] in ("linux/amd64","linux/arm64"),
+                    "invalid or ambiguous Docker profile")
         if self.target is not None:
             require(set(self.target)=={"node","uid","destination"} and self.target["uid"]
                     and self.target["node"] and re.fullmatch("sbi-restore-[0-9a-f]{16,40}",self.target["destination"])
@@ -61,8 +62,8 @@ class Policy:
     @staticmethod
     def inputs(cfg):
         keys = assets.keys([cfg["key"],cfg["control_key"],cfg["master_key"]])
-        database = assets.private(cfg["database"]).stat()
-        return (database.st_dev,database.st_ino,*(hashlib.sha256(data).digest() for data in
+        database = assets.database_pin(cfg["database"],cfg["binding"],keys[2])
+        return (database,*(hashlib.sha256(data).digest() for data in
                 [*keys,assets.private(cfg["binding"]).read_bytes(),cfg["manager"].read_bytes()]))
 
     def unchanged(self,r):
@@ -171,7 +172,7 @@ class Policy:
                 self.check_node(call,r)
                 require(self.point(point)==proof and recovery.source(call,r)==live,"joint receipt or source changed")
                 recovery.verify_writer(call,live,a.repo,live["database"]["replication"]["identity"]["system"])
-                with closing(sqlite3.connect(assets.private(a.database).as_uri()+"?mode=ro",uri=True)) as db:
+                with assets.live_database(a,assets.keys([a.key,a.control_key,a.master_key])[2]) as (db,_):
                     assets.dbcheck(db,snapshot)
             a.guard = guard
             a.proof = proof

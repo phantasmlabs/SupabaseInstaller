@@ -1,6 +1,6 @@
 """Capture V3 application identity, immutable inputs and isolated Manager state."""
 import base64
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import hmac
 import json
@@ -28,6 +28,31 @@ def private(path):
     require(path.is_absolute() and path.resolve(strict=True)==path,"linked or relative input")
     v3_archive._private(path)
     return path
+
+
+def database_pin(path, binding_path, master):
+    if path!=standard_credentials.DATABASE:
+        info = private(path).stat()
+        return info.st_dev,info.st_ino
+    root = standard_credentials.CONFIG
+    require(binding_path==root/"binding","unexpected DynamicUser binding")
+    original = private(root/"master").read_bytes()
+    require(hmac.compare_digest(original,base64.b64encode(master)),"Manager master key conflict")
+    return standard_credentials.live_catalog(private(binding_path).read_bytes(),
+                                             private(root/"token").read_bytes(),original)
+
+
+@contextmanager
+def live_database(a, master, *, reserve=False):
+    pin = database_pin(a.database,a.binding,master)
+    def guard():
+        require(pin==database_pin(a.database,a.binding,master),"Manager database or service changed")
+    mode = "rw" if reserve else "ro"
+    with closing(sqlite3.connect(a.database.as_uri()+"?mode="+mode,uri=True,timeout=0)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        guard()
+        yield db,guard
+    guard()
 
 
 def keys(paths):
