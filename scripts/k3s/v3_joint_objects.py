@@ -85,7 +85,7 @@ def download(request,rows,root,versions):
     return objects
 
 
-def stage(request,objects,root,target):
+def stage(request,objects,root,target,*,read_part=None):
     require(request("empty",target=target)=={"empty":True},"destination bucket occupied")
     versions = []
     for entry in objects:
@@ -97,7 +97,7 @@ def stage(request,objects,root,target):
             if len(entry["parts"])>1:
                 upload = request("start",**args)["upload"]
             for index,part in enumerate(entry["parts"]):
-                data = (root/part["file"]).read_bytes()
+                data = read_part(part) if read_part is not None else (root/part["file"]).read_bytes()
                 require(hashlib.sha256(data).hexdigest()==part["sha"],"object block changed")
                 result = request("write",**args,index=index,upload=upload,sha=part["sha"],
                                  data=base64.b64encode(data).decode())

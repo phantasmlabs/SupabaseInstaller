@@ -229,6 +229,8 @@ installer_upgrade capture-point --approve "$REVIEWED_POINT_APPROVAL"
 
 标准 K3s 使用现有联合恢复演练的原始报告及加密包。示例中的 receipt 应位于已登记仓库的 drills 目录，sha256 为原报告摘要，verifiedAt 取原报告 verifiedAt 的 Unix 秒。检查实际身份、联合封存记录、对象数、函数摘要、恢复目标达成结果和加密文件。不会在生产命名空间直接执行演练。
 
+没有独立调度节点的双节点项目可以使用[独立 Docker 联合恢复演练](v3-docker-drill.md)。此时还须在下方 recovery 对象内加入 `dockerPeerSHA256`，使用独立核对的执行器证书 DER SHA-256。预检会重新验签。不要从待验报告提取指纹作为授权来源。
+
 ```json
 {
   "receipt": "/srv/repository/drills/operation-id/report.json",

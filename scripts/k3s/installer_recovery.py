@@ -38,6 +38,8 @@ def receipt(host, now, fresh):
     fields={"receipt","sha256","verifiedAt","targetSHA256"}
     if host.kind=="standard":
         fields.add("bundle")
+        if "dockerPeerSHA256" in r:
+            fields.add("dockerPeerSHA256")
     need(set(r)==fields and type(r["verifiedAt"]) is int,"expected a verified recovery receipt")
     recent(r["verifiedAt"],now,fresh)
     raw=require_file(r["receipt"],1<<20).read_bytes()
@@ -104,6 +106,12 @@ def joint(host, report, now, fresh, runtime=None):
     import checkpoint
     t=host.target
     r=host.cfg["recovery"]
+    if "backend" in report or "docker" in report or "dockerPeerSHA256" in r:
+        import v3_docker_drill
+        try:
+            v3_docker_drill.verify_report(report,t["system"],r["dockerPeerSHA256"])
+        except Exception:
+            need(False,"invalid, unsigned or mismatched Docker drill evidence")
     need("repository" in t and report["identity"]==t["identity"] and
          report["status"]=="VERIFIED" and report["withinObjectives"] is True and
          re.fullmatch("[a-f0-9]{32}",report["point"]) and re.fullmatch("[a-f0-9]{32}",report["operation"]) and

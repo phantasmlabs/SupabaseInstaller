@@ -102,7 +102,8 @@ def build(arch, output):
             files[path] = binary
         files["metrics-adapter/Dockerfile"] = source / "apps/metrics-adapter/Dockerfile"
         files["UPGRADE.md"] = source / "docs/operations/installer-upgrade.md"
-        for guide in ("installer-upgrade","cluster-observability","cluster-rollout","mixed-replicas","stage4-gateway"):
+        for guide in ("installer-upgrade","cluster-observability","cluster-rollout","mixed-replicas","stage4-gateway",
+                      "v3-docker-drill","v3-joint-drill","v3-joint-recovery"):
             rel="docs/operations/"+guide+".md"
             files[rel] = source / rel
         metadata = dict(commit=commit, platform="linux/" + arch, catalogSHA256=digest,
@@ -139,6 +140,7 @@ import project_worker, project_servers, project_services, project_health, projec
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import installer_source, installer_recovery, installer_history
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
+import v3_docker_drill, v3_docker_runtime, v3_docker_channel
 import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()

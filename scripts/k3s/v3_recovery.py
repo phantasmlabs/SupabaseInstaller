@@ -170,8 +170,8 @@ def save(path,item):
         journal.write(item)
 
 
-def identity_sql(r,secret,system,*,enroll=False,restoring=False,legacy=False):
-    """Only the pinned project Secret may authorize a live writer enrollment."""
+def identity_parameters(r,secret,system):
+    """Derive only the comparison values. Raw signing material stays on the source."""
     require(re.fullmatch(r"[1-9][0-9]{0,19}",system) and secret["immutable"] is True
             and secret["metadata"]["uid"]==r["keysUID"]
             and secret["metadata"]["annotations"][elastic_pg.OWNER]==r["operation"]
@@ -183,12 +183,31 @@ def identity_sql(r,secret,system,*,enroll=False,restoring=False,legacy=False):
     expected=hmac.digest(key,b"sbi/v3-backup/v1\0"+scope,"sha256").hex()
     nonce=secrets.token_hex(16)
     digest=hashlib.sha256(nonce.encode()+b":"+key).hexdigest()
+    return dict(system=system,sodiumSHA256=hashlib.sha256(sodium).hexdigest(),
+                expected=expected,nonce=nonce,digest=digest)
+
+
+def identity_sql(r,secret,system,*,enroll=False,restoring=False,legacy=False):
+    """Only the pinned project Secret may authorize a live writer enrollment."""
+    return _identity_sql(**identity_parameters(r,secret,system),enroll=enroll,restoring=restoring,legacy=legacy)
+
+
+def restored_identity_sql(parameters):
+    require(set(parameters)=={"system","sodiumSHA256","expected","nonce","digest"}
+            and re.fullmatch("[1-9][0-9]{0,19}",parameters["system"])
+            and re.fullmatch("[a-f0-9]{32}",parameters["nonce"])
+            and all(re.fullmatch("[a-f0-9]{64}",parameters[k]) for k in ("sodiumSHA256","expected","digest")),
+            "invalid recovery comparison")
+    return _identity_sql(**parameters,enroll=False,restoring=True,legacy=False)
+
+
+def _identity_sql(*,system,sodiumSHA256,expected,nonce,digest,enroll,restoring,legacy):
     # SQL is sent on stdin. Do not include raw JWT or sodium keys.
     missing="true" if enroll else ("old IS NOT NULL" if legacy else "false")
     guard=f"""
 SET search_path=pg_catalog;
 SELECT system_identifier::text='{system}'
- AND encode(sha256(pg_read_binary_file('/etc/postgresql-custom/pgsodium_root.key')),'hex')='{hashlib.sha256(sodium).hexdigest()}'
+ AND encode(sha256(pg_read_binary_file('/etc/postgresql-custom/pgsodium_root.key')),'hex')='{sodiumSHA256}'
  AND (old IS NULL OR encode(sha256(convert_to('{nonce}:'||old,'UTF8')),'hex')='{digest}')
  AND (CASE WHEN marker IS NULL THEN {missing} ELSE marker='{expected}' END)
  AND marker IS NOT DISTINCT FROM

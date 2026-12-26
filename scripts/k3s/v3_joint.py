@@ -121,6 +121,14 @@ def capture(call,a,r,root,keys):
     dbpath = assets.private(a.database)
     with closing(sqlite3.connect(dbpath.as_uri()+"?mode=rw",uri=True,timeout=0)) as db:
         assets.dbcheck(db,snapshot)
+        # A first physical backup may register the writer. Refuse an unsupported
+        # source bucket or an unreadable object version before that first write.
+        if not os.path.lexists(a.repo/"database-identity"/"checkpoint.json"):
+            a.phase = "first backup Storage eligibility"
+            identity = current["database"]["replication"]["identity"]
+            initial = objects.inventory(call,current,identity,statement)
+            objects.pin(request,initial["catalog"]["objects"])
+            assets.dbcheck(db,snapshot)
         a.phase = "physical backup"
         item = recovery.create(call,r,a.repo)
         meta = item["meta"]

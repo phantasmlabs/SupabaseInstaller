@@ -14,7 +14,14 @@ async function run(q) {
   check.equal(hash(env.AWS_ACCESS_KEY_ID), source.access)
   check.equal(hash(env.AWS_SECRET_ACCESS_KEY), source.secret)
   const url = new URL(source.endpoint)
-  check(url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash)
+  // Only a separate local invocation inside the isolated MinIO network namespace.
+  // The production driver never accepts a destination endpoint from the request.
+  const isolated = process.argv[1] === "docker-drill"
+  if (isolated) {
+    check(target && source.endpoint === "http://127.0.0.1:9000" && source.bucket === "isolated-source")
+  } else {
+    check(url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash)
+  }
   const client = new S.S3Client({region:source.region,endpoint:source.endpoint,
     forcePathStyle:env.GLOBAL_S3_FORCE_PATH_STYLE === "true",maxAttempts:2})
   const send = (cmd, args) => {
@@ -34,7 +41,12 @@ async function run(q) {
     check.match(target,/^sbi-restore-[a-f0-9]{16,40}$/)
     check.notEqual(target,source.bucket)
   }
+  if (isolated && action === "initialize") {
+    await send("CreateBucket",{Bucket})
+    await send("PutBucketVersioning",{Bucket,VersioningConfiguration:{Status:"Enabled"}})
+  }
   check.equal((await send("GetBucketVersioning",{Bucket})).Status,"Enabled")
+  if (isolated && action === "initialize") return {initialized:true}
   if (action === "source") {
     check(!target)
     return {versioned:true}

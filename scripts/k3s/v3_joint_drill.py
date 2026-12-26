@@ -143,14 +143,18 @@ class Drill:
         self.call("wait","--for=delete","namespace/"+self.ns,"--timeout=90s",timeout=100)
 
 
-def run(call, policy, record, destinations, limits):
-    require(policy.target and policy.cfg["references"], "explicit recovery node and business SQL required")
-    layout = record["identity"]
-    require(all(policy.target["node"] != node["name"] for node in [layout["app"],*layout.get("readers",[])]),
-            "dedicated drill node required")
-    require(isinstance(destinations,list) and destinations and len(set(destinations)) == len(destinations)
-            and all(re.fullmatch("sbi-restore-[a-f0-9]{16,40}", b) and b != policy.cfg["bucket"]
-                    for b in destinations), "invalid drill bucket pool")
+def run(call, policy, record, destinations, limits, *, docker=None):
+    require(policy.cfg["references"], "explicit business SQL required")
+    if docker is None:
+        require(policy.target, "explicit recovery node required")
+        layout = record["identity"]
+        require(all(policy.target["node"] != node["name"] for node in [layout["app"],*layout.get("readers",[])]),
+                "dedicated drill node required")
+        require(isinstance(destinations,list) and destinations and len(set(destinations)) == len(destinations)
+                and all(re.fullmatch("sbi-restore-[a-f0-9]{16,40}", b) and b != policy.cfg["bucket"]
+                        for b in destinations), "invalid drill bucket pool")
+    else:
+        require(policy.target is None and destinations is None, "ambiguous recovery target")
     require(set(limits) == {"rpoSeconds","rtoSeconds"} and all(type(n) is int and n > 0 for n in limits.values()),
             "invalid recovery objectives")
     history = policy.cfg["repo"]/"drills"
@@ -175,30 +179,38 @@ def run(call, policy, record, destinations, limits):
             policy.phase = "point selection"
             proof = latest(policy)
             report.update(point=proof["point"],target=proof["target"],sha256=proof["sha256"])
-            policy.phase = "bucket reservation"
-            bucket = next((b for b in destinations if not os.path.lexists(history/b)), None)
-            require(bucket, "drill bucket pool exhausted")
-            with (history/bucket).open("xb") as f:
-                f.write(op.encode())
-                f.flush()
-                os.fsync(f.fileno())
-            # Do not alter the Manager's manual recovery destination.
-            policy = copy.copy(policy)
-            policy.target = dict(policy.target, destination=bucket)
-            report.update(bucket=bucket)
-            save()
-            job = dict(operationId=op,point=proof["point"],scope="jointRestore")
-            require(not os.path.lexists(output), "restore directory exists")
-            try:
-                result = policy.run(call,record,job,drill=drill)
-                elapsed = time.monotonic()-started
-                report.update(objects=result["objects"],rtoSeconds=elapsed,verifiedAt=now())
-                report["withinObjectives"] = all(report[k] <= v for k,v in limits.items())
-                policy.phase = "isolated cleanup"
-            finally:
-                drill.cleanup()
-            # Retain evidence and isolated object versions, not a live copy or plaintext credentials.
-            shutil.rmtree(output)
+            if docker is not None:
+                report.update(backend="docker-v1")
+                save()
+                import v3_docker_drill
+                v3_docker_drill.execute(call,policy,record,proof,drill,docker)
+            else:
+                policy.phase = "bucket reservation"
+                bucket = next((b for b in destinations if not os.path.lexists(history/b)), None)
+                require(bucket, "drill bucket pool exhausted")
+                with (history/bucket).open("xb") as f:
+                    f.write(op.encode())
+                    f.flush()
+                    os.fsync(f.fileno())
+                # Do not alter the Manager's manual recovery destination.
+                policy = copy.copy(policy)
+                policy.target = dict(policy.target, destination=bucket)
+                report.update(bucket=bucket)
+                save()
+                job = dict(operationId=op,point=proof["point"],scope="jointRestore")
+                require(not os.path.lexists(output), "restore directory exists")
+                try:
+                    result = policy.run(call,record,job,drill=drill)
+                    require(result["objects"]==proof["objects"],"object count changed")
+                    policy.phase = "isolated cleanup"
+                finally:
+                    drill.cleanup()
+                # Retain evidence and isolated object versions, not a live copy or plaintext credentials.
+                shutil.rmtree(output)
+            report.update(objects=proof["objects"],rtoSeconds=time.monotonic()-started,verifiedAt=now())
+            report["withinObjectives"] = all(report[k] <= v for k,v in limits.items())
+            if docker is not None:
+                v3_docker_drill.verify_report(report,record["database"]["replication"]["identity"]["system"],docker[2])
             report["status"] = "VERIFIED"
         except BaseException:
             report.pop("withinObjectives",None)

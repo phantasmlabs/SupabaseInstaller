@@ -128,6 +128,7 @@ class Anchor(unittest.TestCase):
             self.assertTrue({"v3.py","sbi-v3-backup@.service","v3_manager_backup.py","v3_recovery.py",
                              "v3_joint_drill.py","sbi-drill@.service","sbi-drill@.timer","v3_control.py","sbi-control@.service","sbi-control@.timer","v3_backup.py","v3_archive.py","v3_restore.py","project_worker.py","core_pg.py",
                              "starter_evolve.py","compute_nodes.py","v3_joint.py","v3_joint_assets.py",
+                             "v3_docker_runtime.py","v3_docker_drill.py","v3_docker_channel.py",
                              "v3_manager_backup@.service","v3_joint_cut.py","v3_manager_joint.py","v3_joint_objects.py","storage_export.py","v3_joint_storage.cjs"}.issubset(names))
             self.assertNotIn("v3_joint_fixture.cjs",names)
             self.assertNotIn("v3_isolation_probe.py",names)
@@ -145,7 +146,7 @@ class Anchor(unittest.TestCase):
         subprocess.run([sys.executable, "-IB", "-c",
                         "import sys;sys.path.insert(0,'scripts/k3s');import project_node_guard,"
                         "standard_binding,business_signals,project_health,project_starter,elastic_pg,v3_manager_settings,"
-                        "v3_joint_drill,v3_control,v3_manager_joint,v3_joint_cut,v3_joint,v3_recovery,v3_backup,v3_archive,v3_restore,starter_evolve,project_worker,v3_manager_backup,v3_auth_keys,v3_rotation;"
+                        "v3_joint_drill,v3_docker_drill,v3_control,v3_manager_joint,v3_joint_cut,v3_joint,v3_recovery,v3_backup,v3_archive,v3_restore,starter_evolve,project_worker,v3_manager_backup,v3_auth_keys,v3_rotation;"
                         "assert len(elastic_pg.supabase_sql.read()) == 8"],
                        cwd=self.state.parent, check=True)
 

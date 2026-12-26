@@ -175,7 +175,8 @@ def verify_kit(kit, expected):
                 "scripts/k3s/installer_host.py", "scripts/k3s/installer_compose.py",
                 "scripts/k3s/installer_source.py", "scripts/k3s/installer_recovery.py", "scripts/k3s/installer_history.py",
                 "scripts/k3s/installer_standard.py","scripts/k3s/installer_units.py","scripts/k3s/standard_config.py",
-                "scripts/k3s/installer_preserve.py","scripts/k3s/installer_layout.py","scripts/k3s/standard_credentials.py"}
+                "scripts/k3s/installer_preserve.py","scripts/k3s/installer_layout.py","scripts/k3s/standard_credentials.py",
+                "scripts/k3s/v3_docker_drill.py","scripts/k3s/v3_docker_channel.py","scripts/k3s/v3_docker_runtime.py"}
     need(required <= entries.keys(), "incomplete kit")
     seen = set()
     for p in kit.rglob("*"):
