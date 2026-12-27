@@ -126,14 +126,24 @@ def override(service):
     return service.services[MANAGER].content(service.settings(MANAGER,service.host.journal["pin"]))
 
 
-def check_ready(host, service, *, current=None):
+def check_launch(host, service):
     need(host.journal["phase"]=="ready" and service.view and not service.worker and
          "repository" in host.target and "SBI_PROJECT_INVENTORY" not in service.env,
          "a verified standard project without a legacy Worker is required")
-    service.check(True,held=False)
     gate = upgrade.gate(service,host.journal["pin"],"release")
     need(not gate.is_symlink() and gate.is_file() and gate.read_bytes()==host.journal["pin"].encode()
          and gate.stat().st_mode & 0o777 == 0o444,"original launch authorization changed")
+
+
+def registered_runtime(host,current):
+    base = current["baseRuntime"]
+    need(base==host.journal["review"]["runtime"],"different original runtime")
+    return dict(base,assets=current["assets"],revision=current["revision"],functionsSHA256=current["functions"])
+
+
+def check_ready(host, service, *, current=None):
+    check_launch(host,service)
+    service.check(True,held=False)
     before = service.describe()
     if current is None:
         identity, runtime = upgrade.observe(host,service,service.db,68)
@@ -147,9 +157,7 @@ def check_ready(host, service, *, current=None):
         report = host.inspect(service.db,service.env,68)
         identity = digest([upgrade.equivalent(report),base])
         runtime = service.runtime(report)
-        need(base==host.journal["review"]["runtime"] and
-             runtime==dict(base,assets=current["assets"],revision=current["revision"],
-                           functionsSHA256=current["functions"]),"unrecorded runtime change")
+        need(runtime==registered_runtime(host,current),"unrecorded runtime change")
         host.check_recovery(time.time(),False,base)
     need(identity==host.journal["identity"] and service.describe()==before and
          runtime["configuration"]=="read-only" and not runtime["workerLimits"] and
@@ -494,7 +502,7 @@ def execute(args):
         budget = dict(zip(("parallelism","totalMs","idleMs"),values))
         gateway = dict(file=args.gateway_file,sha256=args.gateway_sha256)
     files = Files(args.operation)
-    if args.action=="upgrade":
+    if args.action in ("upgrade","resume-upgrade"):
         import worker_release
         return worker_release.run(args)
     need(not any(getattr(args,k,None) for k in ("current_kit","current_manifest","recovery_profile","current_scope","recovery_sha256")),
@@ -525,7 +533,7 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
+    parser.add_argument("action",choices=("upgrade","resume-upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
     parser.add_argument("--allow",action="append",choices=WRITES)
     parser.add_argument("--parallelism",type=int)
     parser.add_argument("--total-ms",type=int)

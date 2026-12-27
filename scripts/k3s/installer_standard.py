@@ -11,7 +11,7 @@ import struct
 import time
 from types import SimpleNamespace
 
-from installer_host import (absent, bound_process, decode, digest, encode, file_sha, need, sha, trusted, wait_for)
+from installer_host import (Stop, absent, bound_process, decode, digest, encode, file_sha, need, sha, trusted, wait_for)
 import installer_units as units
 from installer_units import DATA, MANAGER, process, proc_env, prop, system
 import installer_layout
@@ -95,6 +95,10 @@ def validate_worker(raw, binding, target, policy):
          "invalid Worker budget")
     value = ":".join([sha(raw),*(str(budget[k]) for k in keys)])
     return project_worker.upgrade_config(raw,value),dict(SBI_WORKER_BUDGET=value)
+
+
+class ManagerUnavailable(Stop):
+    """Only an exhausted readiness probe, never an identity or lease check."""
 
 
 class Standard:
@@ -315,7 +319,11 @@ class Standard:
             need(standard_credentials.matches(name,expected,proc=proc), "credential projection conflict")
         self.status(candidate)
         if not held:
-            wait_for(lambda:manager.healthy(self.port),"Manager did not become ready")
+            try:
+                wait_for(lambda:manager.healthy(self.port),"Manager did not become ready")
+            except Stop as error:
+                bound_process(self.db,int(proc.name))
+                raise ManagerUnavailable(str(error)) from error
         bound_process(self.db,int(proc.name))
 
     @contextmanager

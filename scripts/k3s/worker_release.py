@@ -1,7 +1,11 @@
 """Rotate a protocol-2 Manager and its local executors without replaying a grant."""
+from contextlib import contextmanager
 import copy
 import hmac
 import os
+from pathlib import Path
+import re
+import signal
 import time
 from types import SimpleNamespace
 
@@ -10,7 +14,7 @@ import installer_standard as standard
 import installer_units as units
 import installer_upgrade as upgrade
 import installer_worker as worker
-from installer_host import (Host, absent, decode, digest, encode, file_sha, need, publish,
+from installer_host import (Host, Stop, absent, decode, digest, encode, file_sha, need, publish,
                             sha, sync_dir, trusted, verify_kit)
 import worker_executor
 import worker_guard as guard
@@ -42,11 +46,21 @@ def verify_handoff(host,files,scope):
          ledger.pins(proof["previous"])==ledger.pins(scope) and
          proof["previous"]["target"]==host.target and
          proof["issuer"]==sha(ledger.key(files)), "unverified predecessor or Worker issuer")
+    if "fence" in proof:
+        # The first release format had only handoff.json. New receipts also
+        # authenticate the stopped catalog and the first candidate invocation.
+        start = decode(trusted(folder/"started.json",private=True).read_bytes())
+        stop = decode(trusted(folder/"stopped.json",private=True).read_bytes())
+        need(stop["record"]["handoff"]==digest(doc) and start["record"]["stopped"]==digest(stop),
+             "unrelated service checkpoints")
+        checkpoint(folder,{folder/"handoff.json":signed(host,proof),
+                           folder/"stopped.json":signed(host,stop["record"]),
+                           folder/"started.json":signed(host,start["record"])})
     need(check_point(host.target,entry["recovery"],entry["state"],fresh=False)==entry["proof"],
          "Worker recovery baseline changed")
 
 
-def inspect_release(host,files,manifest,pin):
+def registered(host,files,manifest,pin):
     scope = files.read_scope(pin)
     event = files.access(pin)
     activation = files.confirmed(pin)
@@ -55,29 +69,18 @@ def inspect_release(host,files,manifest,pin):
          activation["identity"]==host.journal["identity"] and event["action"]=="grant" and
          file_sha(trusted(files.home/"installer-original.json",private=True))==scope["receipt"],
          "unrecognized active Worker or original receipt")
-    files.verify_files(scope)
-    guard.check_inputs(scope)
-    guard.check_gateway(event)
-    caller = guard.manager_peer(scope)
-    need(caller[2]==activation["active"]["services"][units.MANAGER] and
-         absent(files.socket.with_suffix(".enrolling")),"unexpected activation or enrollment")
+    need(absent(files.socket.with_suffix(".enrolling")),"unexpected Worker enrollment")
     log = ledger.Ledger(files,scope)
     current = ledger.active(files,scope)
     service = standard.Standard(host,inventory_kit=files.kit)
-    before,runtime = worker.check_ready(host,service,current=current)
     expected = worker.make_scope(files,host,standard.Standard(host),service,scope["baseRuntime"],manifest)
     expected["projection"] = scope["projection"]
     if scope.get("handoffs"):
         verify_handoff(host,files,scope)
         expected["handoffs"] = scope["handoffs"]
-    need(scope==expected and before==activation["active"] and log.current==ledger.pins(current)
-         and log.head==current["head"],"Worker definition, invocation or release changed")
-    # Recheck all previously authorized actions against their ORIGINAL budget.
-    writer = worker_executor.check_grant(scope,current,event["budget"],event["allow"],sources=log.sources)
-    need(guard.manager_peer(scope)==caller and files.read_scope(pin)==scope and
-         files.access(pin)==event and files.confirmed(pin)==activation and service.describe()==before,
-         "Worker changed during inspection")
-    return scope,event,activation,service,log,runtime,writer
+    need(scope==expected and log.current==ledger.pins(current) and log.head==current["head"],
+         "Worker definition or release changed")
+    return scope,event,activation,service,log,current
 
 
 def private_swap(path,expected,replacement):
@@ -99,15 +102,105 @@ def definitions(files,scope,service):
     return result
 
 
-def inactive(files,scope):
-    need(all(units.prop(name,"NConnections")=="0" for name in files.listeners(scope))
-         and units.prop(files.recovery+".service","ActiveState") in ("inactive","failed"),
-         "Worker connection or recovery in progress")
+def show(name,fields):
+    raw = units.system("show",name,"--property="+fields)
+    return units.unique([row.split("=",1) for row in raw.splitlines()])
+
+
+def listeners(files,scope):
+    snapshot = {}
+    for name in files.listeners(scope):
+        state = show(name,"InvocationID,NAccepted,NConnections,ActiveState,SubState,Result,Job")
+        need(state["ActiveState"]=="active" and state["SubState"]=="listening" and
+             state["Result"]=="success" and not state["Job"] and state["NConnections"]=="0" and
+             re.fullmatch("[0-9a-f]{32}",state["InvocationID"]) and int(state["InvocationID"],16) and
+             int(state["NAccepted"])>=0,"Worker connection or listener change in progress")
+        snapshot[name] = [state["InvocationID"],state["NAccepted"]]
+    return snapshot
+
+
+def inactive(files,scope,locked_at):
+    # The exclusive Worker lock is held throughout. Older oneshots may still
+    # be importing Python before their non-blocking flock fails. Never wait
+    # for a socket request, another invocation or a persistent recovery job.
+    before = listeners(files,scope)
+    deadline = time.monotonic()+4
+    invocation = None
+    while True:
+        state = show(files.recovery+".service","ActiveState,SubState,MainPID,InvocationID,Job,"
+                     "Result,ExecMainStatus,ExecMainStartTimestampMonotonic")
+        current = state["InvocationID"]
+        need(invocation is None or invocation==current,"Realtime recovery invocation changed")
+        if state["ActiveState"] in ("inactive","failed"):
+            # Old kits report a nonblocking lock miss as exit 1. A killed
+            # process, timeout, or queued restart is not a lock miss.
+            outcome = (state["ActiveState"],state["Result"],state["ExecMainStatus"])
+            need(state["MainPID"]=="0" and not state["Job"] and
+                 (outcome==("inactive","success","0") or
+                  (outcome==("failed","exit-code","1") and
+                   int(state["ExecMainStartTimestampMonotonic"])>=locked_at)),
+                 "pending or abnormal Realtime operation")
+            break
+        need(state["ActiveState"]=="activating" and state["SubState"]=="start" and
+             re.fullmatch("[0-9a-f]{32}",current) and int(current,16) and time.monotonic()<deadline,
+             "Realtime recovery did not exit")
+        invocation = current
+        time.sleep(0.1)
+    need(listeners(files,scope)==before,"Worker listener changed during inspection")
+    return before
+
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def manager_state():
+    return show(units.MANAGER,"ActiveState,SubState,Result,MainPID,Job,InvocationID,"
+                "ActiveEnterTimestampMonotonic,InactiveEnterTimestampMonotonic")
+
+
+def stopped_state(fence):
+    state = manager_state()
+    need(state["ActiveState"]=="inactive" and state["SubState"]=="dead" and
+         state["MainPID"]=="0" and state["Result"]=="success" and not state["Job"] and
+         state["ActiveEnterTimestampMonotonic"]==fence["started"] and
+         int(state["InactiveEnterTimestampMonotonic"])>int(fence["started"]),
+         "Manager stop, restart or pending job conflict")
+    return state["InactiveEnterTimestampMonotonic"]
+
+
+@contextmanager
+def protected_switch():
+    # An SSH disconnect must not strand the Manager between stop and activation.
+    # Use caught signals (reset to default on exec), not inherited blocked masks.
+    handlers = {}
+    interrupted = []
+    try:
+        for signum in (signal.SIGHUP,signal.SIGINT,signal.SIGTERM):
+            handlers[signum] = signal.signal(signum,lambda sig,frame: interrupted.append(sig))
+        yield interrupted
+    finally:
+        for signum,handler in handlers.items():
+            signal.signal(signum,handler)
+
+
+def signed(host,record):
+    return encode(dict(record=record,mac=host.mac(record)))
+
+
+def checkpoint(folder,expected):
+    trusted(folder,directory=True,private=True)
+    need(set(folder.iterdir())==set(expected) and
+         all(hmac.compare_digest(trusted(path,private=True).read_bytes(),data)
+             for path,data in expected.items()),"interrupted handoff evidence changed")
 
 
 def handoff(host,old,new,args):
-    scope,event,activation,source,log,runtime,writer = inspect_release(
-        host,old,args.current_manifest,args.current_scope)
+    # run() owns the exclusive lock before this timestamp. Only a legacy
+    # oneshot started under that lock can be known to have lost the race.
+    locked_at = time.monotonic_ns()//1000
+    resume = getattr(args,"action","upgrade")=="resume-upgrade"
+    scope,event,activation,source,log,current = registered(host,old,args.current_manifest,args.current_scope)
     raw = trusted(args.recovery_profile,private=True).read_bytes()
     need(sha(raw)==args.recovery_sha256,"unapproved recovery profile")
     cfg = decode(raw)
@@ -127,92 +220,294 @@ def handoff(host,old,new,args):
     folder = new.home/("release-"+pin)
     prior = definitions(old,scope,source)
     desired = definitions(new,successor,target)
-    need(prior.keys()==desired.keys() and absent(folder) and
+    need(prior.keys()==desired.keys() and (resume or absent(folder)) and
          all(prior[worker.SYSTEM/n]==desired[worker.SYSTEM/n] for n in old.listeners(scope)+old.timers(scope)),
-         "unexpected listener, timer or existing handoff")
+         "unexpected listener, timer or existing handoff, review before resume-upgrade")
     paths = [path for path in prior if prior[path]!=desired[path]]
-    need(all(absent(p.with_suffix(".inventory-pending")) for p in paths) and
-         all(absent(new.home/(name+".pending")) for name in ("scope.json","activation.json","ready")),
-         "existing handoff staging files")
+
+    def clean():
+        need(all(absent(p.with_suffix(".inventory-pending")) for p in paths) and
+             all(absent(new.home/(name+".pending")) for name in ("scope.json","activation.json","ready")),
+             "existing handoff staging files")
+    clean()
+    switched = resume and all(trusted(p).read_bytes()==desired[p] for p in paths)
+    files,bound,service = (new,successor,target) if switched else (old,scope,source)
+    units_before = desired if switched else prior
+    need(paths and all(trusted(p).read_bytes()==units_before[p] for p in prior),
+         "mixed or changed Worker service definitions")
+    stopped = dict(before["services"],**{units.MANAGER:None})
+    runtime = worker.registered_runtime(host,current)
+    need(runtime["configuration"]=="read-only" and not runtime["workerLimits"] and
+         before["source"]==source.base and before["candidate"],"unrecognized original runtime")
+    worker.check_launch(host,source)
+    files.verify_files(bound)
+    guard.check_gateway(event)
+    guard.check_inputs(bound)
+    boot = boot_id()
+    first = manager_state()
+    online = first["ActiveState"]=="active"
+    need(online or resume,"unexpected inactive Manager")
+    receipt = folder/"handoff.json"
+    closed = folder/"stopped.json"
+    started = folder/"started.json"
+    evidence = {}
+    if resume:
+        trusted(folder,directory=True,private=True)
+        record = decode(trusted(receipt,private=True).read_bytes())
+        need(hmac.compare_digest(host.mac(record["record"]),record["mac"]) and
+             "fence" in record["record"],"unsigned or legacy interruption, manual review required")
+        fence = record["record"]["fence"]
+        need(fence["boot"]==boot and inactive(old,scope,locked_at)==fence["listeners"],
+             "new boot or Worker listener during interruption")
+    else:
+        fence = dict(boot=boot,started=first["ActiveEnterTimestampMonotonic"],listeners=None)
+    if online:
+        previous_peer = guard.manager_peer(bound)
+        need(first["InvocationID"]==previous_peer[2] and not first["Job"] and
+             (switched or previous_peer[2]==before["services"][units.MANAGER]) and
+             first["Result"]=="success" and first["SubState"]=="running" and int(first["MainPID"])>1 and
+             int(first["ActiveEnterTimestampMonotonic"])>0 and
+             (switched or first["ActiveEnterTimestampMonotonic"]==fence["started"]),
+             "unexpected Manager invocation")
+    else:
+        stopped_state(fence)
+
+    def writer_check(binding):
+        return worker_executor.check_grant(binding,current,event["budget"],event["allow"],sources=log.sources)
+
+    writer = writer_check(bound)
     proof = dict(binding=host.binding,previous=scope,activation=activation,target=pin,
                  issuer=sha(log.secret),writer=writer,
                  units={str(p):[sha(prior[p]),sha(desired[p])] for p in paths})
-    # Verify that the target binary reads the same catalog BEFORE stopping anything.
     candidate = copy.copy(host)
     candidate.kit = new.kit
+
     def inspect_catalog(db):
         report = candidate.inspect(db,target.env,68)
         need(report==host.inspect(db,source.env,68) and
              digest([upgrade.equivalent(report),scope["baseRuntime"]])==host.journal["identity"],
              "candidate catalog or credential mismatch")
         return report
-    inspect_catalog(source.db)
-    inactive(old,scope)
-    approval = upgrade.token(proof,int(time.time()),args.approve)
-    result = dict(worker.result(old,event),action="upgrade",currentScope=args.current_scope,
-                  scope=pin,configurationRevision=runtime["revision"],proof=seal,
-                  synchronous=runtime["synchronous"],automatic=runtime["automatic"])
-    if not args.approve:
-        return dict(result,approval=approval,expires=int(approval[:10])+600)
 
-    def recheck():
+    def recheck(files,binding):
+        worker.check_launch(host,source)
+        clean()
+        if evidence:
+            checkpoint(folder,evidence)
         need(host.read()==host.journal and old.read_scope(args.current_scope)==scope and
              old.access(args.current_scope)==event and old.confirmed(args.current_scope)==activation
              and ledger.Ledger(old,scope).head==log.head and ledger.key(old)==log.secret
-             and file_sha(trusted(args.recovery_profile,private=True))==args.recovery_sha256,
-             "release or recovery inputs changed")
+             and file_sha(trusted(old.home/"installer-original.json",private=True))==scope["receipt"]
+             and file_sha(trusted(args.recovery_profile,private=True))==args.recovery_sha256
+             and absent(old.socket.with_suffix(".enrolling")),"release or recovery inputs changed")
         guard.check_gateway(event)
-        guard.check_inputs(scope)
-        old.verify_files(scope)
-        inactive(old,scope)
+        guard.check_inputs(binding)
+        files.verify_files(binding)
         units.idle_guard(source.layout)
 
-    host.check_inputs()
-    for kit,checksum in ((host.kit,host.manifest),(old.kit,args.current_manifest),(new.kit,args.manifest)):
-        verify_kit(kit,checksum)
+    def offline(service):
+        need(service.snapshot(True,service.names[1:])==stopped and service.local_records()==before["records"],
+             "concurrent cluster operation")
+        need(inactive(old,scope,locked_at)==fence["listeners"],"Worker listener changed during handoff")
+
+    def cold(service):
+        with upgrade.cold_copy(source.db) as db:
+            need(service.runtime(inspect_catalog(db))==runtime,"runtime changed during Manager stop")
+
+    def stopped_proof():
+        info = upgrade.safe_db(source.db)
+        return dict(handoff=sha(evidence[receipt]),stopped=stopped_state(fence),
+                    catalog=file_sha(source.db),volume=[info.st_dev,info.st_ino])
+
+    def peer_record(peer):
+        return signed(host,dict(stopped=sha(evidence[closed]),peer=list(peer)))
+
+    def confirmed(files,binding,service,peer):
+        active,actual = worker.check_ready(host,service,current=ledger.active(files,binding))
+        expected = dict(before,services=dict(stopped,**{units.MANAGER:peer[2]}))
+        need(active==expected and active!=before and actual==runtime and service.describe()==active and
+             guard.manager_peer(binding)==peer,"unexpected service, topology or runtime after handoff")
+        guard.observe(ledger.active(files,binding),True)
+        recheck(files,binding)
+        need(guard.manager_peer(binding)==peer and service.describe()==active,"concurrent Manager activation")
+        return active
+
+    if resume:
+        evidence[receipt] = signed(host,dict(proof,fence=fence))
+        if switched and online:
+            stamp = decode(trusted(closed,private=True).read_bytes())["record"]
+            need(stamp["handoff"]==sha(evidence[receipt]),"different stopped handoff")
+            evidence[closed] = signed(host,stamp)
+            evidence[started] = peer_record(previous_peer)
+        elif not online and (switched or not absent(closed)):
+            evidence[closed] = signed(host,stopped_proof())
+        checkpoint(folder,evidence)
+        host.check_inputs()
+        host.check_recovery(time.time(),False,scope["baseRuntime"])
+    if online:
+        if switched:
+            confirmed(new,successor,target,previous_peer)
+        else:
+            need(worker.check_ready(host,source,current=current)==(before,runtime) and
+                 guard.manager_peer(scope)==previous_peer,"Worker invocation or release changed")
+        inspect_catalog(source.db)
+        recheck(files,bound)
+        need(service.describe()==dict(before,services=dict(stopped,**{units.MANAGER:previous_peer[2]})) and
+             guard.manager_peer(bound)==previous_peer,"Manager changed during inspection")
+        sockets = inactive(old,scope,locked_at)
+        need(not resume or sockets==fence["listeners"],"changed Worker listener")
+        fence["listeners"] = sockets
+        state = None
+    else:
+        with upgrade.stopped(source.db):
+            offline(service)
+            state = stopped_proof()
+            cold(service)
+            recheck(files,bound)
+            offline(service)
+            need(state==stopped_proof(),"stopped service changed during inspection")
+    review = dict(action="resume-upgrade",proof=proof,stopped=state,switched=switched,
+                  receipts={p.name:sha(data) for p,data in evidence.items()}) if resume else proof
+    approval = upgrade.token(review,int(time.time()),args.approve)
+    result = dict(worker.result(old,event),action="resume-upgrade" if resume else "upgrade",
+                  currentScope=args.current_scope,scope=pin,configurationRevision=runtime["revision"],
+                  proof=seal,synchronous=runtime["synchronous"],automatic=runtime["automatic"])
+    if resume:
+        result.update(managerRunning=online,unitsSwitched=switched,handoff=sha(evidence[receipt]))
+    if not args.approve:
+        return dict(result,approval=approval,expires=int(approval[:10])+600)
+
+    def check_kits():
+        host.check_inputs()
+        for kit,checksum in ((host.kit,host.manifest),(old.kit,args.current_manifest),(new.kit,args.manifest)):
+            verify_kit(kit,checksum)
+    check_kits()
     for directory in {p.parent for p in paths}|{new.home}:
         upgrade.check_exchange(directory)
-    recheck()
-    need(source.describe()==before and guard.manager_peer(scope)[2]==before["services"][units.MANAGER],
-         "Manager changed before handoff")
-    folder.mkdir(mode=0o700)
-    sync_dir(new.home)
-    publish(folder/"handoff.json",encode(dict(record=proof,mac=host.mac(proof))))
-    units.system("stop",units.MANAGER)
-    stopped = dict(before["services"],**{units.MANAGER:None})
-    with upgrade.stopped(source.db):
-        need(source.snapshot(True,source.names[1:])==stopped and source.local_records()==before["records"],
-             "concurrent cluster operation")
-        with upgrade.cold_copy(source.db) as db:
-            need(source.runtime(inspect_catalog(db))==runtime,"runtime changed during Manager stop")
-        recheck()
-        need(source.snapshot(True,source.names[1:])==stopped,"unexpected service activation")
-        for path in paths:
-            worker.exchange(path,prior[path],desired[path])
-        units.system("daemon-reload")
-        need(target.snapshot(True,target.names[1:])==stopped,"unexpected candidate unit")
-        new.verify_files(successor)
-        guard.check_inputs(successor)
-    units.system("start",units.MANAGER)
-    active,actual = worker.check_ready(host,target,current=ledger.active(new,successor))
-    need(active==dict(before,services=dict(stopped,**{units.MANAGER:active["services"][units.MANAGER]}))
-         and active!=before and actual==runtime and target.describe()==active and
-         guard.manager_peer(successor)[2]==active["services"][units.MANAGER],
-         "unexpected service, topology or runtime after handoff")
-    # No process can use the old grants with the new binary before these checks.
-    guard.observe(ledger.active(new,successor),True)
-    guard.check_gateway(event)
-    new.verify_files(successor)
-    verify_handoff(host,new,successor)
-    need(ledger.Ledger(new,successor).head==pin and old.access(args.current_scope)==event
-         and target.describe()==active,"concurrent grant or activation")
-    private_swap(new.scope,encode(scope),encode(successor))
-    private_swap(new.home/"activation.json",encode(activation),
-                 encode(dict(active=active,scope=pin,identity=host.journal["identity"])))
-    private_swap(new.home/"ready",args.current_scope.encode(),pin.encode())
-    need(new.read_scope(pin)==successor and new.access(pin)==event and
-         new.confirmed(pin)["active"]==active and guard.manager_peer(successor)[2]==active["services"][units.MANAGER],
-         "handoff not confirmed")
+    recheck(files,bound)
+    need(inactive(old,scope,locked_at)==fence["listeners"],"Worker changed before handoff")
+    upgrade.token(review,int(time.time()),args.approve)
+
+    def append(path,data):
+        publish(path,data)
+        evidence[path] = data
+        checkpoint(folder,evidence)
+
+    def restore_original():
+        units.system("start",units.MANAGER)
+        peer = guard.manager_peer(scope)
+        active = confirmed(old,scope,source,peer)
+        replacement = dict(activation,active=active)
+        append(folder/"rollback.json",signed(host,dict(handoff=sha(evidence[receipt]),activation=replacement)))
+        private_swap(old.home/"activation.json",encode(activation),encode(replacement))
+        need(old.confirmed(args.current_scope)==replacement and old.access(args.current_scope)==event
+             and guard.manager_peer(scope)==peer,"rollback activation not confirmed")
+        raise Stop("Installer upgrade failed, previous Manager and Worker restored and verified")
+
+    def rollback(failed_peer=None):
+        # Only a failed start with *no* new invocation, or a readiness timeout
+        # of our exact candidate, can enter here. Never catch a failed check.
+        check_kits()
+        recheck(new,successor)
+        need(check_point(host.target,cfg,log.current,fresh=True)==seal and writer_check(successor)==writer,
+             "rollback evidence changed")
+        if failed_peer:
+            need(evidence[started]==peer_record(failed_peer) and guard.manager_peer(successor)==failed_peer and
+                 target.describe()==dict(before,services=dict(stopped,**{units.MANAGER:failed_peer[2]})) and
+                 target.runtime(inspect_catalog(target.db))==runtime and
+                 inactive(old,scope,locked_at)==fence["listeners"] and guard.manager_peer(successor)==failed_peer,
+                 "unrecognized candidate during recovery")
+            running = manager_state()
+            need(running["InvocationID"]==failed_peer[2] and not running["Job"],"candidate changed before stop")
+            units.system("stop",units.MANAGER)
+            stopped_state(dict(started=running["ActiveEnterTimestampMonotonic"]))
+        with upgrade.stopped(source.db):
+            offline(target)
+            if not failed_peer:
+                need(signed(host,stopped_proof())==evidence[closed],"Manager started or catalog changed")
+            observed = manager_state()
+            cold(target)
+            recheck(new,successor)
+            offline(target)
+            need(manager_state()==observed,"Manager changed during rollback")
+            for path in reversed(paths):
+                worker.exchange(path,desired[path],prior[path])
+            units.system("daemon-reload")
+            offline(source)
+            recheck(old,scope)
+        restore_original()
+
+    with protected_switch() as interrupted:
+        if online and not switched:
+            need(source.describe()==before and guard.manager_peer(scope)==previous_peer,
+                 "Manager changed before handoff")
+            if not resume:
+                folder.mkdir(mode=0o700)
+                sync_dir(new.home)
+                append(receipt,signed(host,dict(proof,fence=fence)))
+            need(not interrupted,"interrupted before stop, inspect with resume-upgrade")
+            units.system("stop",units.MANAGER)
+        if not (switched and online):
+            with upgrade.stopped(source.db):
+                offline(service)
+                stamp = stopped_proof()
+                need(state is None or state==stamp,"stopped Manager changed after approval")
+                if closed not in evidence:
+                    append(closed,signed(host,stamp))
+                need(evidence[closed]==signed(host,stamp),"different stopped Manager")
+                try:
+                    cold(service)
+                except (InterruptedError,TimeoutError):
+                    # An interrupted read never constitutes proof. Repeat all
+                    # cold checks before allowing an unchanged source restart.
+                    if switched:
+                        raise
+                    interrupted.append(None)
+                    cold(service)
+                recheck(files,bound)
+                offline(service)
+                need(stamp==stopped_proof(),"Manager changed before service exchange")
+                cancel = bool(interrupted) and not switched
+                if not switched and not cancel:
+                    for path in paths:
+                        worker.exchange(path,prior[path],desired[path])
+                    units.system("daemon-reload")
+                    offline(target)
+                    recheck(new,successor)
+            if cancel:
+                check_kits()
+                need(check_point(host.target,cfg,log.current,fresh=True)==seal and writer_check(scope)==writer,
+                     "recovery baseline changed before original Manager restart")
+                with upgrade.stopped(source.db):
+                    recheck(old,scope)
+                    offline(source)
+                    need(stamp==stopped_proof(),"Manager changed before original restart")
+                restore_original()
+            try:
+                units.system("start",units.MANAGER)
+            except Stop:
+                # A systemctl timeout is ambiguous. Roll back only if the
+                # original inactive state and its exact catalog still exist.
+                need(stopped_proof()==stamp,"ambiguous candidate startup")
+                rollback()
+            peer = guard.manager_peer(successor)
+            append(started,peer_record(peer))
+        else:
+            peer = previous_peer
+        try:
+            active = confirmed(new,successor,target,peer)
+        except standard.ManagerUnavailable:
+            rollback(peer)
+        verify_handoff(host,new,successor)
+        need(ledger.Ledger(new,successor).head==pin and old.access(args.current_scope)==event
+             and target.describe()==active,"concurrent grant or activation")
+        private_swap(new.scope,encode(scope),encode(successor))
+        private_swap(new.home/"activation.json",encode(activation),
+                     encode(dict(active=active,scope=pin,identity=host.journal["identity"])))
+        private_swap(new.home/"ready",args.current_scope.encode(),pin.encode())
+        need(new.read_scope(pin)==successor and new.access(pin)==event and
+             new.confirmed(pin)["active"]==active and guard.manager_peer(successor)==peer,
+             "handoff not confirmed")
     return dict(result,verified=True,newRecoveryRequired=False)
 
 

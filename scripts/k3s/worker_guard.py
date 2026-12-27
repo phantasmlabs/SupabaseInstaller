@@ -34,6 +34,10 @@ import v3_worker_limits as limits
 from worker_inventory import grants, inventory, reply
 
 
+class WorkerBusy(BlockingIOError):
+    """Only contention on the enrolled Worker's directory lock."""
+
+
 class Files:
     def __init__(self, operation, *, kit=None):
         self.kit = kit if kit is not None else HERE.parents[1]
@@ -62,7 +66,10 @@ class Files:
         trusted(self.home,directory=True,private=True)
         fd = os.open(self.home,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
-            fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+            try:
+                fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise WorkerBusy("Worker locked") from error
             need(os.path.samestat(os.fstat(fd),self.home.lstat()),"Worker state changed")
         except BaseException:
             os.close(fd)

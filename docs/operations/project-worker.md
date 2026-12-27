@@ -52,7 +52,29 @@ project_worker_upgrade --approve "$UPGRADE_APPROVAL"
 project_worker_release verify
 ```
 
-切换只涉及 Manager 和项目专属的按需执行程序。授权事件、变更签名、套接字、定时器、网关预算和工作负载保持原样。旧审批随范围变更失效。新回执在项目 Worker 目录的 `release-<新范围摘要>/handoff.json`。遇到不一致立即停止，保留原包和所有回执供排查。切换中断可能需要人工复核服务状态，禁止删除记录、强制重试或用首次接入的 restore 覆盖后续修订。
+切换只涉及 Manager 和项目专属的按需执行程序。授权事件、变更签名、套接字、定时器、网关预算和工作负载保持原样。旧审批随范围变更失效。新回执在项目 Worker 目录的 `release-<新范围摘要>/handoff.json`。遇到不一致立即停止，保留原包和所有回执供排查。禁止删除记录、强制重试或用首次接入的 restore 覆盖后续修订。
+
+### 处理升级中断
+
+升级持有项目 Worker 独占锁，定时器始终启用。自动检查遇到该锁会记录 deferred，下一轮重新读取授权、进程和租户。升级程序最多等待同一个正在启动的 Realtime 任务 4 秒。只兼容本次持锁以后启动的旧版任务因抢锁失败退出 1。其他异常退出、监听连接、授权或身份冲突均停止。
+
+停机后、交换前收到挂断或终止信号，复验通过后会重新启动原版。若已开始交换，程序先完成受保护的切换或回退。新版启动请求失败且确认从未启动，或已核实的新进程未通过就绪探测时，程序复核原包、签名、数据库身份、同步状态、网关、业务资产与权限，按原字节恢复服务定义并重新核实原版进程。回退成功仍报告升级失败，保留 `rollback.json`。用原运行包执行 `verify`，重新升级须重新预检。
+
+进程被强制终止后，先用目标包检查 `resume-upgrade`。保持原安装包、运行包、目标包、原 scope 和联合恢复点不变。仅支持同次开机中有签名交接记录、服务文件完整属于同一版本且尚未发布新范围的状态。原进程仍在时须匹配原实例。已停机时复查停机时间、目录数据库、独占租约和两个版本的读取结果。新进程已经启动时须匹配已签名的启动实例。复核 `handoff`、`managerRunning`、`unitsSwitched`、授权、目标范围及恢复证明后，单独批准 10 分钟内的新计划。
+
+```sh
+project_worker_resume() {
+  project_worker_release resume-upgrade --current-kit "$CURRENT_KIT" \
+    --current-manifest "$CURRENT_MANIFEST" --current-scope "$CURRENT_SCOPE" \
+    --recovery-profile "$RECOVERY" --recovery-sha256 "$RECOVERY_SHA" "$@"
+}
+project_worker_resume
+# 人工复核后使用本次续办凭证，不能复用原升级凭证
+project_worker_resume --approve "$RESUME_APPROVAL"
+project_worker_release verify
+```
+
+已完成新范围发布时直接用新包 `verify`。文件混用、遗留待交换文件、部分发布、旧格式中断回执、进程或数据库证据冲突均须停下人工核查。旧格式已完成的交接仍可验证。
 
 后台复核同一项目、授权和修订时保留弹窗中的本地草稿，暂停提交。切换项目、权限撤销、复核失败或修订变化会清除草稿。草稿和变量值不会写入浏览器持久存储。上述上传限额仅适用于受控的集群 Worker，原生 HA 和单机沿用各自的规则。
 

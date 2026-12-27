@@ -182,7 +182,12 @@ def candidate(files,pin):
     # the database or serializes other inventory readers behind a writer.
     import installer_standard
     import release
-    fd = files.lock(False)
+    try:
+        fd = files.lock(False)
+    except guard.WorkerBusy:
+        # Skip just this tick. Never carry a stale observation past a writer.
+        print("Realtime check deferred: Worker locked.")
+        return
     try:
         scope = files.read_scope(pin)
         event = files.access(pin)
@@ -213,7 +218,13 @@ def run(files,pin,*,automatic=False,approval=None,manifest=None):
         observed = candidate(files,pin)
         if observed is None:
             return
-    fd = files.lock(True)
+    try:
+        fd = files.lock(True)
+    except guard.WorkerBusy:
+        if not automatic:
+            raise
+        print("Realtime recovery deferred: Worker locked.")
+        return
     try:
         scope = files.read_scope(pin)
         event = files.access(pin)
