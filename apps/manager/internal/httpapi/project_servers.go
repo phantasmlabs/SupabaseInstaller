@@ -445,7 +445,7 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 				(req.Action == "lifecyclePlan" && !aliyunApproval.MatchString(s.Lifecycle.Approval)) ||
 				(req.Action == "lifecycleApply" && s.Lifecycle.Approval != "") {
 				if req.Operation == "services" || req.Operation == "rollback" {
-					writeError(w, 409, "RELEASE_BLOCKED", "Release not confirmed. Check the two-node journal, database identity, synchronous replication, local images and rollback point before retrying.")
+					writeError(w, 409, "RELEASE_BLOCKED", "Release not confirmed. Check the controller term, database identity, registered replicas, local images and rollback point before retrying.")
 					return
 				}
 				writeError(w, 409, "LIFECYCLE_BLOCKED", "Operation not confirmed. Refresh and check ownership, workload health, autoscaling, local images and preview expiry.")

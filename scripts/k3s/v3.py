@@ -268,6 +268,10 @@ def install(call,args,journal,*,lab_aliases=False):
     require(not record.get("migration"),"migration in progress")
     require(not state.get("generation") and state.get("phase","watch")=="watch","cannot reinstall a retired or transitioning writer")
     require((record["identity"],record["name"],record["namespace"])==(identity,name,ns),"deployment identity changed")
+    if record.get("installed") and identity.get("replicas"):
+        require("singleBinding" in record and "receiverUIDs" in record and
+                (not identity.get("readers") or {"readerKeysUID","readRouteUID"}<=record.keys()),
+                "verify legacy installation inventory with bind-runtime first")
     owner=record["operation"]
     node=identity["app"]["name"]
     create(call,"Secret",name+"-s3",owner,immutable=True,data=storage)
@@ -304,10 +308,21 @@ def install(call,args,journal,*,lab_aliases=False):
     if identity.get("readers"):
         import v3_reads
         v3_reads.install(call,record,data)
-    if identity.get("single"):
+    if identity.get("single") or identity.get("replicas"):
         import v3_evolve
         proof=v3_evolve.source_binding(call,record)
-        require(record.setdefault("singleBinding",proof)==proof,"single writer or service replaced")
+        require(record.setdefault("singleBinding",proof)==proof,"writer or service replaced")
+        if identity.get("replicas"):
+            refs=record["database"]["failover"]["receiverNames"]
+            peers={ref:v3_evolve._get(call,record,"deployment/"+ref)["metadata"]["uid"] for ref in refs}
+            require(record.setdefault("receiverUIDs",peers)==peers,"receiver replaced")
+            if identity.get("readers"):
+                ro=v3_evolve._get(call,record,"secret/"+name+"-ro-keys")
+                require(ro["immutable"] and record.setdefault("readerKeysUID",ro["metadata"]["uid"])==
+                        ro["metadata"]["uid"],"reader secret replaced")
+                route=v3_evolve._get(call,record,"deployment/"+name+"-read")
+                require(record.setdefault("readRouteUID",route["metadata"]["uid"])==route["metadata"]["uid"],
+                        "read router replaced")
     if identity.get("replicas") or identity.get("single"):
         record["installed"]=True
         journal.write(record)
@@ -327,14 +342,17 @@ def reconcile(call,journal,transport=None):
     return core_failover.Controller(call,record,journal,transport).tick()
 
 
-def reader_loop(stop,clients,journal,state):
+def reader_loop(stop,clients,journal,state,root):
     import core_failover,v3_reads
     with checkpoint.locked(state/"readers") as readers:
         while not stop.is_set():
             try:
-                record=journal.read()
-                call=core_failover.available_api(clients,record["cluster"])
-                readers_tick(call,record,readers)
+                with checkpoint.controller_tick(root):
+                    record=journal.read()
+                    call=core_failover.available_api(clients,record["cluster"])
+                    readers_tick(call,record,readers)
+            except checkpoint.RuntimeBusy:
+                pass
             except (RuntimeError,ValueError,KeyError,IndexError,TypeError,OSError) as error:
                 print("readers blocked",type(error).__name__,flush=True)
             stop.wait(2)
@@ -359,7 +377,9 @@ def watch(argv):
     args=p.parse_args(argv)
     require(args.state.is_absolute(),"absolute --state directory required")
     transport=core_fence.management(args.management) if args.management else None
-    with checkpoint.locked(args.state,reader_journal=True) as journal:
+    lease=(checkpoint.locked(args.state,reader_journal=True) if args.initialize_pair
+           else checkpoint.controller(args.state))
+    with lease as journal:
         import v3_evolve
         root=journal
         journal=v3_evolve.active(root)
@@ -375,23 +395,28 @@ def watch(argv):
                 return
             binding=root.read()["pairedController"]
             require(binding and binding["operation"]==record["operation"],"incomplete controller binding")
-            pair.activate(clients[0],binding,record)
-            return pair.watch(pair.Member(clients[0],binding,record["identity"]["db"]["name"],journal),transport)
+            with checkpoint.controller_tick(root):
+                pair.activate(clients[0],binding,journal.read())
+            return pair.watch(pair.Member(clients[0],binding,record["identity"]["db"]["name"],journal),
+                              transport,root=root)
         import threading
         stop=threading.Event()
         watcher=None
         if record["identity"].get("readers"):
-            watcher=threading.Thread(target=reader_loop,args=(stop,clients,journal,args.state),daemon=True)
+            watcher=threading.Thread(target=reader_loop,args=(stop,clients,journal,args.state,root),daemon=True)
             watcher.start()
         try:
             while True:
                 before=journal.read()["database"]["failover"]["phase"]
                 try:
-                    call=clients[0] if len(clients)==1 else core_failover.available_api(clients,args.authorize_cluster)
-                    phase=reconcile(call,journal,transport)
+                    with checkpoint.controller_tick(root):
+                        call=clients[0] if len(clients)==1 else core_failover.available_api(clients,args.authorize_cluster)
+                        phase=reconcile(call,journal,transport)
                     print(phase,flush=True)
                     if before!=phase and phase not in ("watch","returning"):
                         continue
+                except checkpoint.RuntimeBusy:
+                    pass
                 except (RuntimeError,ValueError,KeyError,IndexError,TypeError,OSError) as exc:
                     reason=str(exc) if type(exc) is ValueError else type(exc).__name__
                     print("blocked",before,reason,flush=True)
@@ -405,6 +430,9 @@ def watch(argv):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2]==["bind-runtime"]:
+        import runtime_baseline
+        return runtime_baseline.main(sys.argv[2:])
     if sys.argv[1:2]==["drill"]:
         import v3_joint_drill
         raise SystemExit(v3_joint_drill.main(sys.argv[2:]))

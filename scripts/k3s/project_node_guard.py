@@ -23,13 +23,7 @@ def handle(args, req):
         # A change of member or role invalidates the reviewed scope even when
         # the database UID and the Deployment revisions have not changed.
         members = sorted((n["name"], n["uid"], n.get("role",""), n["ready"]) for n in nodes)
-        coordinated=False
-        if req.get("operation")=="update":
-            import topology
-            targets={args.project+"-"+role for role in project_scaling.ROLES}
-            coordinated=any(h["spec"]["scaleTargetRef"]["name"] in targets
-                            for h in topology._items(call,"horizontalpodautoscalers.autoscaling"))
-        if not coordinated and req.get("operation") in ("stop","restart","delete","update"):
+        if req.get("operation") in ("stop","restart","delete"):
             import checkpoint
             import project_starter
             path = project_starter._state(args)
@@ -39,22 +33,29 @@ def handle(args, req):
                     raise ValueError("Return Realtime to the registered singleton before lifecycle changes")
                 project_scaling.stable_writer(args,call,root)
                 return project_lifecycle.guard(args, call, (*identity, members), req)
-        if coordinated or req.get("operation") in ("services","rollback"):
+        if req.get("operation") in ("update","services","rollback"):
             import checkpoint
             import project_services
             import project_starter
             path = project_starter._state(args)
             if not path.is_dir() or path.resolve() != path or not os.access(path,os.W_OK):
                 raise ValueError("A writable, bound project journal is required")
-            with checkpoint.locked(path, reader_journal=True) as journal:
-                project_scaling.stable_writer(args,call,journal.read())
+            scope=(checkpoint.runtime_preview(path) if req["action"]=="lifecycleCheck" else
+                   checkpoint.locked(path,reader_journal=True,runtime=True))
+            with scope as journal:
+                root=journal.read()
+                project_scaling.stable_writer(args,call,root)
+                lease=project_services.runtime.Lease(call,journal,root)
+                run=project_services.update_apps if req["operation"]=="update" else project_services.guard
                 try:
-                    if coordinated:
-                        return project_services.update_apps(args,call,(*identity,members),req,journal)
-                    return project_services.guard(args, call, (*identity, members), req, journal)
+                    result=run(args,call,(*identity,members),req,journal,lease=lease)
                 except project_services.ReleaseFailure as error:
+                    if error.compensation=="verified":
+                        lease.finish()
                     # No operation or approval field. Older Managers also reject this reply.
                     return dict(compensation=error.compensation)
+                lease.finish()
+                return result
         return project_lifecycle.guard(args, call, (*identity, members), req)
     if req == {"action":"configurationView"} and os.environ.get("SBI_STANDARD_VIEW"):
         import checkpoint

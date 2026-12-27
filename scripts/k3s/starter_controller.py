@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from contextlib import nullcontext
 
 import checkpoint
 from compute import require
@@ -89,6 +90,9 @@ class Member:
 
     def _commit(self):
         require(self.state['holder']==self.holder, 'controller not elected')
+        self._replace()
+
+    def _replace(self):
         self.obj['data'] = _payload(self.state)
         self.obj['metadata']['resourceVersion'] = self.rv
         # A renewal must change the object even if no sample has changed.
@@ -98,9 +102,33 @@ class Member:
                             body=checkpoint._encode(self.obj)).decode().strip()
         require(self.rv,'controller commit not confirmed')
 
+    def reserve_runtime(self, nonce):
+        """One CAS parks the current term. Older peers also see a foreign busy holder."""
+        state=self.state
+        require(state["holder"] and state["term"]>0 and not state["busy"]
+                and "maintenance" not in state and re.fullmatch("[a-f0-9]{32}",nonce)
+                and state["record"]["database"]["failover"]["phase"]=="watch","controller is not idle")
+        state.update(maintenance=dict(holder=state["holder"],nonce=nonce),
+                     busy=True,holder="maintenance/"+nonce)
+        self._replace()
+
+    def resume_runtime(self, nonce, record):
+        state=self.state
+        pin=state["maintenance"]
+        require(state["busy"] and state["holder"]=="maintenance/"+nonce and pin["nonce"]==nonce
+                and checkpoint._binding(record)==checkpoint._binding(state["record"])
+                and record["database"]["failover"]["phase"]=="watch"
+                and record["database"]["failover"]["armed"], "maintenance binding changed")
+        del state["maintenance"]
+        state.update(holder=pin["holder"],busy=False,record=record)
+        self._replace()
+
     def elect(self):
         self._load()
         state = self.state
+        if "maintenance" in state:
+            require(state["busy"],"invalid maintenance receipt")
+            return False
         if self.last != self.rv:
             self.last,self.since = self.rv,time.monotonic()
         if state['holder']!=self.holder:
@@ -136,11 +164,12 @@ class Member:
         return result
 
 
-def watch(member, transport=None):
+def watch(member, transport=None, *, root=None):
     previous = None
     while True:
         try:
-            phase = member.step(transport)
+            with checkpoint.controller_tick(root) if root else nullcontext():
+                phase = member.step(transport)
             print(phase,flush=True)
             # Every step still re-elects by CAS and validates the live witness.
             # Only poll slowly when idle or waiting on the same phase. Re-arm
@@ -149,6 +178,8 @@ def watch(member, transport=None):
             previous = phase
             if advanced:
                 continue
+        except checkpoint.RuntimeBusy:
+            pass
         except (ValueError,RuntimeError,KeyError,TypeError,IndexError,OSError) as exc:
             print('paired controller blocked',type(exc).__name__,flush=True)
         time.sleep(1)

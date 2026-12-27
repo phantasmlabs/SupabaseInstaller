@@ -145,7 +145,7 @@ class ReleaseFailureBoundaries(unittest.TestCase):
         from types import SimpleNamespace
         from contextlib import ExitStack
         objects = {k:deployment(k) for k in ("standby",*release.PAIRS)}
-        record = dict(name="shop",identity={},operation="shop")
+        record = dict(name="shop",identity={},operation="shop",database=dict(failover=dict(primary="shop-pg")))
         journal = Mock()
         state = {}
         journal.read.return_value = state

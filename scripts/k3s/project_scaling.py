@@ -306,6 +306,7 @@ def stable_writer(args,call,root,*,meter_change=False):
                     "Metering upgrade needs reconciliation")
     evolution = root.get("evolution",{})
     require(root["installed"] and not root.get("migration") and not root.get("runtimeScaling")
+            and not root.get("runtimeMaintenance")
             and root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted")
             and evolution.get("phase") in (None,"cancelled","complete"),
             "Scaling frozen during migration or upgrade")

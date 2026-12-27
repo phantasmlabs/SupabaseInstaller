@@ -162,7 +162,7 @@ def eligible(row, writer, name, ip, budget):
             and db_promote._lsn(writer["flush"])-db_promote._lsn(row["replay"])<=budget)
 
 
-def sample(call,record,readers,max_lag_bytes=1048576):
+def sample(call,record,readers,max_lag_bytes=1048576,*,publish=True):
     start=time.monotonic()
     state=record["database"]["failover"]
     import v3_reads
@@ -213,6 +213,8 @@ def sample(call,record,readers,max_lag_bytes=1048576):
     if ttl<=0:
         routes=[]
         ttl=1
+    if not publish:
+        return dict(healthy=[route["name"] for route in routes])
     payload=dict(routes=routes,retain=list(readers),ttl=ttl,failover=not stable)
     return json.loads(call("exec","-i","deployment/"+record["name"]+"-read","-c","route","--","node","-e",PUBLISH,
                            body=json.dumps(payload).encode(),timeout=25))

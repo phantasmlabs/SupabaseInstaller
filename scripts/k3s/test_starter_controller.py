@@ -65,6 +65,25 @@ class PairTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"use paired controller"):
             v3.reconcile(self.call,v3_evolve.active(root))
 
+    def test_runtime_interlock_survives_election_timeout_and_requires_same_cas(self):
+        self.assertTrue(self.a.elect())
+        manager=pair.Member(self.call,self.binding,"a")
+        manager._load()
+        nonce="f"*32
+        manager.reserve_runtime(nonce)
+        self.now+=pair.TIMEOUT*3
+        self.assertFalse(self.a.elect())
+        self.assertFalse(self.b.elect())
+        with self.assertRaises(ValueError):
+            manager.resume_runtime("e"*32,self.record)
+        stale=pair.Member(self.call,self.binding,"a")
+        stale._load()
+        manager.resume_runtime(nonce,self.record)
+        with self.assertRaisesRegex(RuntimeError,"conflict"):
+            stale.resume_runtime(nonce,self.record)
+        self.assertTrue(self.a.elect())
+        self.assertEqual(self.a.state["term"],1)
+
     def test_peer_pending_until_pair_activation_and_idempotent_restart(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

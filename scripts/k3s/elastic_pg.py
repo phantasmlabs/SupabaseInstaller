@@ -14,6 +14,16 @@ import supabase_sql
 IMAGE = "public.ecr.aws/supabase/postgres:17.6.1.156"
 OWNER = "supabase-manager.io/elastic-install"
 ROOT = Path("/var/lib/sbi/elastic-pg")
+
+
+def reviewed_image(record):
+    """New replicas must inherit the committed build, including a reviewed rollback."""
+    from standard_images import SERVICE_PAIRS
+    tag = record.get("runtimePostgres", IMAGE)
+    compute.require(tag in SERVICE_PAIRS["postgres"], "unreviewed database build")
+    return tag
+
+
 BOOT = r"""
 umask 077
 cd /store

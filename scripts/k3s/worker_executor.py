@@ -74,8 +74,7 @@ def read_state(scope,call,r,*,tenant_before=None):
 
 
 def steady(args,call,root,r):
-    need(not root.get("migration") and not root.get("runtimeScaling") and
-         root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted") and
+    need(not root.get("migration") and not checkpoint.unresolved(root) and
          r.get("realtimePair",{}).get("phase") in (None,"maintenance","paired"),
          "runtime transition in progress")
     meter = args.starter_state/("meter-upgrade-"+args.operation)

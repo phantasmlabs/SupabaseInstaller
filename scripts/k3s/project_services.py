@@ -7,7 +7,6 @@ import runtime_catalog
 import time
 
 import core_pg
-import elastic_pg
 import project_lifecycle as life
 import project_scaling as scaling
 import starter_evolve
@@ -15,7 +14,7 @@ import topology
 import v3_apps
 import v3_backup
 import v3_evolve
-import v3_expand
+import runtime_topology as runtime
 import v3_recovery
 from ssh_deploy import require
 from standard_images import SERVICE_PAIRS as PAIRS
@@ -33,8 +32,12 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def reader(key):
+    return key in ("reader1","reader2","reader3","reader4","reader5")
+
+
 def role(key):
-    return "postgres" if key in ("standby", "standby2") else key
+    return "postgres" if key in ("standby", "standby2") or reader(key) else key
 
 
 def pod(obj):
@@ -58,8 +61,9 @@ def edits(obj, key, target):
                 and any(v.get("name") == "DB_SSL" and v.get("value") == "true" for v in app["env"]))
         changes["containers/0/command/2"] = BOOT[options.index(target)]
     if kind == "postgres":
-        require(obj["spec"]["strategy"]["type"] == "Recreate" and obj["spec"]["replicas"] == 1)
-        if key in ("standby", "standby2"):
+        require(obj["spec"]["strategy"]["type"] == "Recreate"
+                and (obj["spec"]["replicas"] == 1 or reader(key) and obj["spec"]["replicas"] == 0))
+        if key != "postgres" or pod(obj).get("initContainers"):
             init, = pod(obj)["initContainers"]
             require(init["name"] == "prepare" and init["image"] == image(obj) and init["imagePullPolicy"] == "Never")
             changes["initContainers/0/image"] = target
@@ -75,14 +79,9 @@ def signature(obj):
 def verify_db(call, r):
     state = r["database"]["failover"]
     writer = state["primary"]
-    system = r["database"]["replication"]["identity"]["system"]
-    v3_recovery.check(call,r)
-    keys = v3_evolve._get(call,r,"secret/"+writer+"-keys")
-    api = v3_evolve._get(call,r,"secret/"+r["name"]+"-api")
-    require(api["immutable"] and api["data"]["PGRST_JWT_SECRET"] == keys["data"]["PGRST_JWT_SECRET"])
+    v3_recovery.verify_bound_writer(call,r)
     def sql(q):
         return core_pg.sql(call,writer,"supabase_admin",q)
-    require(sql(v3_recovery.identity_sql(r,keys,system)) == "t")
     require(sql("SELECT current_setting('server_version_num') WHERE NOT pg_is_in_recovery() "
                 "AND current_setting('fsync')='on' AND current_setting('full_page_writes')='on' "
                 "AND current_setting('synchronous_commit') IN ('on','remote_apply') "
@@ -94,8 +93,7 @@ def verify_db(call, r):
                 "Single writer changed or unexpected replication")
         return
     require(sql("SHOW synchronous_standby_names") == core_pg.SYNC)
-    v3_expand._barrier(call,r,True)
-    v3_recovery.check_streams(call,r,sql)
+    runtime.barrier(call,r)
 
 
 def voters(call,r):
@@ -113,55 +111,48 @@ def voters(call,r):
     v3_recovery.registered_receivers(r)
 
 
-def inspect(args,call,identity,root):
+def inspect(args,call,identity,root,*,readers=None):
     require(root["installed"] and root["operation"] == args.operation == identity[2]
             and root["name"] == args.project and root["namespace"] == args.namespace
             and root["identity"]["cluster"] == args.cluster
             and root["identity"]["namespaceUID"] == args.namespace_uid == identity[0]
-            and "pairedController" not in root and not root.get("migration") and not root.get("runtimeScaling"))
+            and not root.get("migration") and not root.get("runtimeScaling"))
     evolution = root.get("evolution",{})
-    writer = args.project+"-pg"
+    base = args.project+"-pg"
     standbys = {}
-    if evolution.get("phase") in (None,"cancelled"):
-        require(root["identity"].get("single") is True and not root.get("database")
+    if evolution.get("phase") in (None,"cancelled") and root["identity"].get("single"):
+        require(root["identity"]["single"] is True and not root.get("database")
                 and not any(root["identity"].get(k) for k in ("readers","replicas","witness","starterRole")),
                 "Expected bound V3 single writer")
         r = v3_recovery.source(call,root)
     else:
-        require(evolution["phase"]=="complete")
-        r = evolution["ha"]
+        require(evolution.get("phase") in (None,"complete"))
+        r = runtime.active(root)
         layout = r["identity"]
         require(v3_recovery.bind(r) == v3_recovery.bind(root) and r["installed"] and not r.get("migration")
-                and not layout.get("single") and not layout.get("readers") and layout["db"] == root["identity"]["db"])
+                and not layout.get("single") and layout["db"] == root["identity"]["db"])
         voters(call,r)
-        db = r["database"]
-        state = db["failover"]
-        refs = state["receiverNames"]
-        require(state["phase"] == "watch" and not state.get("armed") and not state.get("failures")
-                and state["followers"] == layout["replicas"] and r["expansion"]["refs"] == refs
-                and set(r["expansion"]["uids"]) == set(refs))
-        for key,ref,node in zip(("standby","standby2"),refs,state["followers"]):
-            obj = v3_expand._candidate(call,r,ref,node)
-            require(obj["metadata"]["uid"] == r["expansion"]["uids"][ref])
-            standbys[key] = obj
-        stream = v3_evolve._get(call,r,"secret/"+writer+"-stream")
-        require(stream["metadata"]["uid"] == db["replication"]["uid"] and stream["immutable"])
+        standbys=runtime.targets(call,r,identity[1])
     s = r["database"]["failover"]
-    require(s["primary"] == writer and s["generation"] == 0 and s["uid"] == identity[1]
-            and s["anchor"] == r["identity"]["db"] and s["path"] == str(elastic_pg.ROOT/args.operation))
-    require(v3_evolve.source_binding(call,r) == root["singleBinding"])
-    service = v3_evolve._get(call,r,"service/"+writer)
-    selector = {"sbi-v3-database":args.operation}
-    require(service["metadata"]["uid"] == s["serviceUID"] and service["spec"]["selector"] == selector
-            and (r["identity"].get("single") or s["selector"] == selector))
+    writer = s["primary"]
+    require(v3_evolve.source_binding(call,r) == root["singleBinding"]
+            and root["singleBinding"]["deployment/"+base]==identity[1],"service or credential replaced")
+    service = v3_evolve._get(call,r,"service/"+base)
+    selector = {"sbi-v3-database":args.operation} if r["identity"].get("single") else s["selector"]
+    require(service["metadata"]["uid"] == s["serviceUID"] and service["spec"]["selector"] == selector)
+    if r["identity"].get("readers"):
+        require(readers,"reader journal required")
+        standbys.update(readers.objects())
     apps, status = life.inventory(args,call)
     require(status == "running")
     objects = dict(standbys,postgres=v3_evolve._get(call,r,"deployment/"+writer), **apps)
     primary = objects["postgres"]
     require(primary["metadata"]["uid"] == s["uid"] and pod(primary)["nodeName"] == s["anchor"]["name"]
             and pod(primary)["volumes"][0]["hostPath"]["path"] == s["path"])
-    for obj in objects.values():
-        require(life._healthy(obj) and not obj["spec"].get("paused") and not obj["metadata"].get("ownerReferences")
+    require(selector.items() <= primary["spec"]["selector"]["matchLabels"].items())
+    for key,obj in objects.items():
+        stopped = reader(key) and obj["spec"]["replicas"]==0
+        require((stopped or life._healthy(obj)) and not obj["spec"].get("paused") and not obj["metadata"].get("ownerReferences")
                 and topology.AUTOSCALE not in obj["metadata"]["annotations"])
     verify_db(call,r)
     import realtime_pair
@@ -284,25 +275,26 @@ def scaling_receipt(original):
                    specHash=digest(h["spec"])) for k,h in original.items()}
 
 
-def update_apps(args,call,identity,req,journal):
-    """Use the same pause protocol for the legacy REST/Edge image action."""
+def update_apps(args,call,identity,req,journal,*,lease=None):
+    """REST and Edge share the same release interlock with or without an HPA."""
     root=journal.read()
-    scaling.stable_writer(args,call,root)
-    state=root.get("evolution",{}).get("ha",{}).get("database",{}).get("failover",{})
-    require(not root.get("evolution",{}).get("ha",{}).get("realtimePair"),
-            "Return Realtime to the registered singleton before changing applications")
-    require(root["identity"].get("single") and "pairedController" not in root
-            and not state.get("armed") and not state.get("generation") and not root.get("runtimeScaling"))
+    r=runtime.active(root)
+    if not lease:
+        require(root["identity"].get("single") and not r.get("database") and "pairedController" not in root)
+        scaling.stable_writer(args,call,root)
+    if r.get("realtimePair"):
+        import realtime_pair
+        realtime_pair.verify_active(call,r)
     objects,state=life.inventory(args,call)
     require(state=="running" and all(life._healthy(o) and topology.AUTOSCALE not in o["metadata"]["annotations"]
                                      for o in objects.values()))
     original=controllers(call,objects)
-    require(original,"Autoscalers disappeared")
     active=dict(original)
     for h in original.values():
         set_behavior(call,h,paused(h),dry=True)
     updates=life._updates(call,objects)
-    proof=digest([identity,"update",updates,hpa_proof(original),{k:life._revision(v) for k,v in objects.items()}])
+    proof=digest([identity,"update",updates,hpa_proof(original),{k:life._revision(v) for k,v in objects.items()},
+                  lease.pin if lease else None])
     deploy=req["action"]=="lifecycleDeploy"
     require(req["operation"]=="update" and req["action"] in ("lifecycleCheck","lifecycleDeploy")
             and set(req)==({"action","operation","proof"} if deploy else {"action","operation"}))
@@ -323,6 +315,8 @@ def update_apps(args,call,identity,req,journal):
         return dict(result,proof=proof)
 
     def recheck():
+        if lease:
+            lease.check()
         latest=controllers(call,objects)
         require(hpa_proof(latest)==hpa_proof(active),"Autoscaler changed during update")
         return latest
@@ -331,12 +325,19 @@ def update_apps(args,call,identity,req,journal):
         live,status=life.inventory(args,call)
         require(status=="running" and all(life._healthy(v) and signature(v)==signature(wanted[k])
                                          for k,v in live.items()),"Unexpected runtime revision")
+        if lease:
+            lease.check()
+            v3_recovery.verify_bound_writer(call,v3_recovery.source(call,r))
+        else:
+            scaling.stable_writer(args,call,root)
         return live
 
     record=dict(phase="applying",autoscalers=scaling_receipt(original),updates=updates,previous=result["previous"])
     def save():
         journal.write(dict(root,runtimeScaling=record))
     recheck()
+    if lease:
+        lease.begin(root)
     save()
     change_scaling(call,objects,original,active,record,True,recheck,save)
     try:
@@ -345,7 +346,6 @@ def update_apps(args,call,identity,req,journal):
     except Exception:
         try:
             live=verified(objects)
-            scaling.stable_writer(args,call,root)
             change_scaling(call,live,original,active,record,False,recheck,save)
         except Exception:
             record["phase"]="blocked"
@@ -353,22 +353,27 @@ def update_apps(args,call,identity,req,journal):
             raise ReleaseFailure("blocked")
         journal.write(root)
         raise ReleaseFailure("verified")
-    scaling.stable_writer(args,call,root)
     change_scaling(call,live,original,active,record,False,recheck,save)
     journal.write(root)
     return result
 
 
-def guard(args,call,identity,req,journal):
+def guard(args,call,identity,req,journal,*,lease=None):
     op = req["operation"]
     deploy = req["action"] == "lifecycleDeploy"
     require(op in ("services","rollback") and req["action"] in ("lifecycleCheck","lifecycleDeploy")
             and set(req) == ({"action","operation","proof"} if deploy else {"action","operation"}))
     root = journal.read()
-    r,objects = inspect(args,call,identity,root)
+    live=runtime.active(root)
+    readers=None
+    if live.get("identity",{}).get("readers"):
+        readers=runtime.Readers(call,journal,live)
+    if readers or live.get("database",{}).get("failover",{}).get("armed") or "pairedController" in root:
+        require(lease,"controller and reader lease required")
+    r,objects = inspect(args,call,identity,root,readers=readers)
     previous = root.get("runtimeRelease")
     before = fingerprint(r,objects)
-    receivers = [k for k in ("standby","standby2") if k in objects]
+    receivers = [k for k in objects if k in ("standby","standby2") or reader(k)]
     current = {k:image(objects[k]) for k in (*receivers,*PAIRS)}
     require(all(current[k] == current["postgres"] for k in receivers))
     for k,v in current.items():
@@ -396,7 +401,8 @@ def guard(args,call,identity,req,journal):
     if op=="rollback" and "catalog" in previous:
         require(previous["catalog"]==evidence["catalog"],"Release catalog changed; review rollback")
     instances = running(call,objects,evidence)
-    proof = digest([identity,op,before,generations,targets,previous,evidence,instances,hpa_proof(original),r["identity"]])
+    proof = digest([identity,op,before,generations,targets,previous,evidence,instances,hpa_proof(original),r["identity"],
+                    lease.pin if lease else None,readers.pin if readers else None])
     if deploy:
         require(targets and secrets.compare_digest(req["proof"],proof))
     planned = {}
@@ -416,20 +422,25 @@ def guard(args,call,identity,req,journal):
     if not deploy:
         return dict(result,proof=proof)
     # The snapshot shares the writer volume. Reserve space for WAL and ongoing writes.
-    call("exec","deployment/"+r["name"]+"-pg","-c","postgres","--","sh","-ec",
+    writer=r["database"]["failover"]["primary"]
+    call("exec","deployment/"+writer,"-c","postgres","--","sh","-ec",
          'cd /store; set -- $(du -sk data); size=$1; set -- $(df -Pk . | tail -1); '
          'test "$size" -gt 0 && test "$4" -gt "$((2 * size + 1048576))"')
+    if lease:
+        lease.begin(root)
     backup = v3_backup.backup(call,r,"runtime-"+secrets.token_hex(8))
     root.setdefault("runtimeBackups", []).append(backup)
     journal.write(root)
 
     def confirm(expected):
-        live = inspect(args,call,identity,root)[1]
+        live = inspect(args,call,identity,root,readers=readers)[1]
         require(fingerprint(r,live) == fingerprint(r,expected))
         return fingerprint(r,live)
 
     confirm(objects)
     def recheck():
+        if lease:
+            lease.check()
         require(available(call,objects,targets)==evidence,"Release scope changed")
         if r["identity"].get("witness"):
             voters(call,r)
@@ -448,19 +459,26 @@ def guard(args,call,identity,req,journal):
 
     transition(True)
     applied = []
+    live_objects=dict(objects)
     try:
         if active:
             confirm(objects)
+        if readers:
+            readers.drain()
         for k,v in targets.items():
             recheck()
+            require(running(call,live_objects,evidence)==instances,"runtime changed during rollout")
             obj = objects[k]
             live = life._current(call,obj)
             after = life._patch(call,live,edits(obj,k,v))
             require(signature(after) == signature(planned[k]))
             applied.append((k,after))
+            if lease and role(k)=="postgres" and not reader(k):
+                lease.restarted.add(obj["metadata"]["name"])
             rollout(call,r,k,obj)
             try:
-                running(call,{k:after},evidence)
+                live_objects[k]=after
+                instances.update(running(call,{k:after},evidence))
             except Exception:
                 record["phase"] = "blocked"
                 journal.write(root)
@@ -470,12 +488,14 @@ def guard(args,call,identity,req,journal):
         stable_tenant(call,r)
         recheck()
         try:
-            running(call,dict(objects,**planned),evidence)
+            require(running(call,dict(objects,**planned),evidence)==instances,"unplanned restart")
         except Exception:
             record["phase"] = "blocked"
             journal.write(root)
             raise
         after = confirm(dict(objects,**planned))
+        if readers:
+            readers.resume()
     except Exception:
         if record["phase"]=="blocked":
             raise ReleaseFailure("blocked")
@@ -485,6 +505,8 @@ def guard(args,call,identity,req,journal):
             running(call,objects,evidence)
             stable_tenant(call,r)
             confirm(objects)
+            if readers:
+                readers.resume()
         except Exception:
             record["phase"] = "blocked"
             record["blockedAt"] = "compensation"
@@ -499,6 +521,8 @@ def guard(args,call,identity,req,journal):
         raise ReleaseFailure("verified")
     transition(False)
     record["autoscalerProof"] = digest(hpa_proof(active))
+    if not r["identity"].get("single"):
+        runtime.active(root)["runtimePostgres"]=desired["postgres"]
     record.update(phase="complete" if op=="services" else "reverted",after=after)
     journal.write(root)
     return result
@@ -549,5 +573,5 @@ def stable_tenant(call,r):
 
 def rollout(call,r,k,obj):
     call("rollout","status","deployment/"+obj["metadata"]["name"],"--timeout=120s")
-    if role(k) == "postgres":
+    if role(k) == "postgres" and not reader(k):
         verify_db(call,r)

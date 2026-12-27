@@ -52,6 +52,9 @@ def project_lock(path):
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         need(os.path.samestat(os.fstat(fd),path.lstat()) and not os.path.lexists(path/".checkpoint.tmp"),
              "unfinished or replaced project journal")
+        # An idle watch now releases the directory between ticks. This Worker
+        # has no authority over its controller term or maintenance interlock.
+        need(not os.path.lexists(path/"controller.lock"),"project controller owns this journal")
         yield
     finally:
         os.close(fd)

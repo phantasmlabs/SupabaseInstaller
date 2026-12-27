@@ -10,10 +10,13 @@ import json
 import os
 from pathlib import Path
 import stat
+import secrets
+import time
 
 
 _RECORD = "checkpoint.json"
 _PENDING = ".checkpoint.tmp"
+_LEADER = "controller.lock"
 _LIMIT = 8 * 1024 * 1024
 _FIXED = ("operation", "identity", "name", "namespace", "plan", "before")
 
@@ -45,6 +48,24 @@ class _Journal:
     def __init__(self, path, fd):
         self.path = path
         self.fd = fd
+        self.leader_fd = None
+        self.leader_epoch = None
+
+    def controller_pin(self):
+        """Prove that the very same local controller is still waiting for this transaction."""
+        self._check()
+        if self.leader_epoch is None:
+            return None
+        fd = self.leader_fd
+        _private_file(os.fstat(fd))
+        if not os.path.samestat(os.fstat(fd), os.stat(_LEADER, dir_fd=self.fd, follow_symlinks=False)):
+            raise ValueError("controller lock replaced")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if self.leader_epoch == os.pread(fd, 65, 0) and len(self.leader_epoch) == 64:
+                return self.leader_epoch.decode("ascii")
+        raise ValueError("controller stopped or replaced")
 
     def _check(self):
         if self.fd is None:
@@ -74,6 +95,8 @@ class _Journal:
         return data
 
     def write(self, data):
+        if getattr(self, "preview", False):
+            raise ValueError("read-only runtime preview")
         raw = _record(data)
         if len(raw) > _LIMIT:
             raise ValueError("oversized checkpoint")
@@ -98,7 +121,7 @@ class _Journal:
 
 
 @contextmanager
-def locked(path, *, blocking=False, reader_journal=False):
+def locked(path, *, blocking=False, reader_journal=False, runtime=False):
     """Lock one private directory without waiting by default. Its parent must already exist."""
     path = Path(path).absolute()
     try:
@@ -114,12 +137,28 @@ def locked(path, *, blocking=False, reader_journal=False):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     state = _Journal(path, fd)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError as error:
-            raise ValueError("another operation holds the checkpoint lock") from error
+        until = time.monotonic() + (8 if runtime else 0)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                break
+            except BlockingIOError as error:
+                if time.monotonic() >= until:
+                    raise RuntimeBusy("another operation holds the checkpoint lock") from error
+                time.sleep(.05)
         state._check()
         names = set(os.listdir(fd))
+        if reader_journal and _LEADER in names:
+            state.leader_fd = os.open(_LEADER, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            _private_file(os.fstat(state.leader_fd))
+            try:
+                fcntl.flock(state.leader_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                if not runtime:
+                    raise RuntimeBusy("a controller owns this journal") from error
+                state.leader_epoch = os.pread(state.leader_fd, 65, 0)
+                state.controller_pin()
+            names.remove(_LEADER)
         if reader_journal and "readers" in names:
             child=os.stat("readers",dir_fd=fd,follow_symlinks=False)
             if stat.S_ISDIR(child.st_mode) and child.st_uid==os.geteuid() and stat.S_IMODE(child.st_mode)==0o700:
@@ -134,7 +173,60 @@ def locked(path, *, blocking=False, reader_journal=False):
         yield state
     finally:
         state.fd = None
+        if state.leader_fd is not None:
+            os.close(state.leader_fd)
         os.close(fd)
+
+
+@contextmanager
+def controller(path):
+    """Keep the leadership lock for life. Hold the directory lease only during a tick."""
+    with locked(path, reader_journal=True) as state:
+        if state.leader_fd is None:
+            state.leader_fd = os.open(_LEADER, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                      0o600, dir_fd=state.fd)
+            fcntl.flock(state.leader_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd = state.leader_fd
+        _private_file(os.fstat(fd))
+        epoch = secrets.token_hex(32).encode()
+        if os.pwrite(fd, epoch, 0) != len(epoch):
+            raise OSError("incomplete controller epoch")
+        os.ftruncate(fd, len(epoch))
+        os.fsync(fd)
+        os.fsync(state.fd)
+        state.epoch = epoch
+        fcntl.flock(state.fd, fcntl.LOCK_UN)
+        yield state
+
+
+@contextmanager
+def controller_tick(state):
+    # A separate file description per thread prevents a reader tick from
+    # unlocking an in-flight election. A release never steals an existing tick.
+    state._check()
+    fd = os.open(state.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeBusy("runtime maintenance") from error
+        leader = os.fstat(state.leader_fd)
+        _private_file(leader)
+        if (not os.path.samestat(os.fstat(fd), os.fstat(state.fd))
+                or not os.path.samestat(leader, os.stat(_LEADER, dir_fd=fd, follow_symlinks=False))
+                or os.pread(state.leader_fd, 65, 0) != state.epoch):
+            raise ValueError("controller binding changed")
+        root = state.read() or {}
+        if unresolved(root):
+            raise ValueError("runtime state needs reconciliation")
+        yield
+    finally:
+        os.close(fd)
+
+
+def unresolved(root):
+    return (root.get("runtimeScaling") or root.get("runtimeMaintenance")
+            or root.get("runtimeRelease",{}).get("phase") not in (None,"complete","reverted"))
 
 def snapshot(path):
     """Read the last committed record without waiting for an ongoing rollout."""
@@ -151,31 +243,49 @@ class RuntimeBusy(ValueError):
 
 
 @contextmanager
+def runtime_preview(path):
+    """Read-only planning never pauses elections or renews the controller."""
+    with runtime_reader(path):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        state = _Journal(Path(path),fd)
+        state.preview = True
+        try:
+            state._check()
+            if _LEADER in os.listdir(fd):
+                state.leader_fd = os.open(_LEADER, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                _private_file(os.fstat(state.leader_fd))
+                try:
+                    fcntl.flock(state.leader_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    state.leader_epoch = os.pread(state.leader_fd, 65, 0)
+                    state.controller_pin()
+                else:
+                    fcntl.flock(state.leader_fd, fcntl.LOCK_UN)
+            yield state
+        finally:
+            if state.leader_fd is not None:
+                os.close(state.leader_fd)
+            state.fd = None
+            os.close(fd)
+
+
+@contextmanager
 def runtime_reader(path):
     """Backup and placement hold a shared lease against the upgrade writer."""
     path = Path(path).absolute()
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         journal = _Journal(path, fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeBusy("runtime operation in progress") from error
         root = journal.read() or {}
-        # A long-lived failover controller owns the exclusive lock. Never
-        # interfere with its readers when an in-place release is ineligible.
-        ha = root.get("evolution", {}).get("ha", {})
-        layout = ha.get("identity", {})
-        state = ha.get("database",{}).get("failover",{})
-        if root.get("runtimeScaling") or root.get("runtimeRelease",{}).get("phase") not in (None,"complete","reverted"):
+        ha = root.get("evolution", {}).get("ha", root)
+        if unresolved(root):
             raise ValueError("runtime state needs reconciliation")
         if "realtimePair" in ha and ha["realtimePair"]["phase"] not in ("maintenance","paired"):
             raise ValueError("Realtime handoff needs reconciliation")
-        bound = root.get("identity",{}).get("single") or layout.get("starterRole") in ("mixed","standby")
-        if bound and "pairedController" not in root and not state.get("armed") and not state.get("generation"):
-            try:
-                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise RuntimeBusy("runtime operation in progress") from error
-            current = journal.read()
-            if current != root:
-                raise ValueError("runtime state needs reconciliation")
         yield
     finally:
         os.close(fd)

@@ -197,6 +197,7 @@ def standby(call, name, node, owner, keys, source, system, supabase, *, starter=
                         dict(name="replica",secret=dict(secretName=keys))])
     if prepared:
         require(v3 and not warm,"invalid standby mode")
+        init["image"] = db["image"] = pg.reviewed_image(prepared[0])
         prepare_candidate(call,pod,db,node,*prepared)
         labels["sbi-writer"]=name
     if warm:

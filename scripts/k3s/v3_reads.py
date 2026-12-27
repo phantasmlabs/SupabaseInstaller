@@ -95,7 +95,8 @@ def manifest(record,member,address):
         return dict(name=key,secret=dict(secretName=secret,items=[dict(key=k,path=k) for k in items]))
     store=dict(name="data",mountPath="/store")
     env=[dict(name="OWNER",value=record["operation"])]
-    prepare=dict(name="prepare",image=elastic_pg.IMAGE,imagePullPolicy="Never",
+    image=elastic_pg.reviewed_image(record)
+    prepare=dict(name="prepare",image=image,imagePullPolicy="Never",
                  command=["sh","-ec",core_pg.INIT],volumeMounts=[store],env=env,
                  securityContext=dict(runAsUser=0,allowPrivilegeEscalation=False,
                      capabilities={"drop":["ALL"],"add":["CHOWN","FOWNER","DAC_OVERRIDE"]}))
@@ -110,7 +111,7 @@ exec postgres -D data -k /tmp -c listen_addresses=127.0.0.1 -c ssl=off -c max_co
     def security(uid,gid):
         return dict(runAsUser=uid,runAsGroup=gid,runAsNonRoot=True,allowPrivilegeEscalation=False,
                     capabilities={"drop":["ALL"]})
-    db=dict(name="postgres",image=elastic_pg.IMAGE,imagePullPolicy="Never",
+    db=dict(name="postgres",image=image,imagePullPolicy="Never",
             command=["sh","-ec",boot],securityContext=security(100,101),
             env=env+[dict(name="SOURCE",value=source),
                      dict(name="SYSTEM_ID",value=record["database"]["replication"]["identity"]["system"])],
