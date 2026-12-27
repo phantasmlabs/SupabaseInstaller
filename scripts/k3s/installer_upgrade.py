@@ -156,6 +156,46 @@ def observe(host,service,db,schema):
     return digest([equivalent(report),runtime]),runtime
 
 
+def check_previous(host,service,desc,identity,runtime,recovery):
+    """Replan a dedicated installation only if the original stop never happened."""
+    import installer_units as units
+    prior=host.cfg["previousAttempt"]
+    need(host.kind=="standard" and service.layout.root and not host.journal and not desc["candidate"]
+         and absent(units.STAGE),"unconfirmed pre-stop boundary")
+    old=Host(Path(prior["kit"]),prior["manifest"],Path(prior["profile"]))
+    expected=dict(host.cfg,state=str(old.state))
+    del expected["previousAttempt"]
+    need(old.state!=host.state and old.state not in host.state.parents and encode(old.cfg)==encode(expected) and
+         hmac.compare_digest(old.master,host.master) and hmac.compare_digest(old.recovery,host.recovery),
+         "previous deployment, recovery inputs or state directory changed")
+    record=old.read()  # Authenticate the original machine, kit, profile and master key.
+    receipt=old.state/"receipt.json"
+    need(list(old.state.iterdir())==[receipt] and file_sha(trusted(receipt,private=True))==prior["receiptSHA256"]
+         and set(record)=={"binding","phase","pin","identity","at","original","review","recoveryDigest"}
+         and record["phase"]=="stopping","previous attempt progressed or receipt changed")
+    pin=record["pin"]
+    review=record["review"]
+    need(record["original"]==desc["source"]==service.original() and
+         all(re.fullmatch("[0-9a-f]{32}",desc["services"][name] or "") and
+             int(desc["services"][name],16) for name in (units.MANAGER,service.layout.servers))
+         and review["servicesSHA256"]==digest(desc) and review["services"]==service.names,
+         "original service, process or operation changed")
+    need(review["action"]=="apply" and review["deployment"]=="standard" and
+         review["release"]==old.release["commit"] and (review["fromSchema"],review["toSchema"])==(64,68)
+         and record["identity"]==review["identity"]==identity and review["runtime"]==runtime
+         and record["recoveryDigest"]==review["recoveryDigest"]==recovery,
+         "previous identity, configuration or recovery evidence differs")
+    scope=dict(binding=old.binding,action="apply",services=desc,operation=None,identity=identity,
+               recovery=recovery,version=old.release["commit"])
+    # Reconstruct the old approval only as historical evidence. A new
+    # approval, bound to the new profile and receipt hash, is always required.
+    need(record["at"]<=time.time() and pin==digest([old.binding,token(scope,record["at"],review["approval"])])
+         and all(absent(stage_path(service,pin,d).parent) for d in (False,True))
+         and all(absent(gate(service,pin,f)) for f in ("waiting","release")),
+         "previous approval or launch boundary changed")
+    return prior["receiptSHA256"]
+
+
 def plan(host,service,reverse,approval=None):
     record=host.journal
     candidate=reverse
@@ -190,6 +230,9 @@ def plan(host,service,reverse,approval=None):
     recovery=host.check_recovery(time.time(),not reverse,None if reverse else display)
     desc=service.describe()
     need(desc==initial,"service replaced during preflight")
+    previous={}
+    if not reverse and host.kind=="standard" and "previousAttempt" in host.cfg:
+        previous["previousReceiptSHA256"]=check_previous(host,service,desc,evidence,display,recovery)
     now=int(time.time())
     if reverse:
         need(desc==record.get("active",record["candidate"]), "service replaced after upgrade")
@@ -199,7 +242,7 @@ def plan(host,service,reverse,approval=None):
     return dict(action=scope["action"],approval=approved,expires=int(approved[:10])+600,
                 identity=evidence,release=scope["version"],fromSchema=schema,toSchema=64 if reverse else 68,
                 services=service.names,servicesSHA256=digest(desc),deployment=host.kind,runtime=display,
-                recoveryDigest=recovery)
+                recoveryDigest=recovery,**previous)
 
 
 def run_switch(host,service,reverse,approval):
@@ -216,7 +259,11 @@ def run_switch(host,service,reverse,approval):
     db=service.db
     check_exchange(db.parent)
     host.check_inputs()
-    need(digest(service.describe())==review["servicesSHA256"], "service changed before stop")
+    desc=service.describe()
+    need(digest(desc)==review["servicesSHA256"], "service changed before stop")
+    if "previousReceiptSHA256" in review:
+        need(check_previous(host,service,desc,identity,review["runtime"],review["recoveryDigest"])==
+             review["previousReceiptSHA256"],"previous receipt changed before stop")
     host.save(prefix+"stopping",pin=pin,identity=identity,review=review,recoveryDigest=review["recoveryDigest"],
               **({} if reverse else {"original":service.original()}))
     service.stop(reverse)

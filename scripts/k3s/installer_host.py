@@ -226,8 +226,14 @@ class Host:
         self.profile = trusted(profile,private=True)
         self.cfg = cfg = decode(self.profile.read_bytes())
         fields = {"state","masterFile","recoveryKeyFile","recovery"}
-        need(set(cfg)-fields in ({"compose"},{"standard"}) and fields <= cfg.keys(),
+        need(set(cfg)-fields in ({"compose"},{"standard"},{"standard","previousAttempt"}) and fields <= cfg.keys(),
              "expected exactly one deployment target")
+        if "previousAttempt" in cfg:
+            prior=cfg["previousAttempt"]
+            need(type(prior)==dict and set(prior)=={"kit","manifest","profile","receiptSHA256"} and
+                 all(isinstance(v,str) for v in prior.values()) and
+                 all(re.fullmatch("[a-f0-9]{64}",prior[k]) for k in ("manifest","receiptSHA256")),
+                 "expected a pinned previous upgrade attempt")
         self.kind = "compose" if "compose" in cfg else "standard"
         self.target = cfg[self.kind]
         self.state = Path(cfg["state"])

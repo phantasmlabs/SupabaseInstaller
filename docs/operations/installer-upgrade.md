@@ -257,6 +257,23 @@ plan 不停服务。批准值有效期 10 分钟，绑定清单、主机、程�
 
 ### 回退与中断恢复
 
+专用 K3s 服务的状态查询会触发多个短连接。Installer 核对监听套接字、服务实例和本次查询的连接计数，最多等两秒让同一进程的最后一个查询实例退出。随后必须再次确认连接数为零且守卫空闲。额外连接、来源不明、实例失败或超时都会阻止切换。
+
+若原回执停在 `stopping`，先逐条核对 systemd 日志，确认未实际停机且没有其他操作。仅对原 Manager 和专用服务器管理服务仍保持同一运行实例的项目，可以保留原套件、清单、回执及状态目录，在新清单中只更换 `state` 为独立的新路径，并增加以下顶层字段。
+
+```json
+{
+  "previousAttempt": {
+    "kit": "/opt/sbi-upgrades/previous",
+    "manifest": "原套件 SHA256SUMS 的可信 SHA-256",
+    "profile": "/etc/sbi/recovery/previous.json",
+    "receiptSHA256": "已单独核对的原 receipt.json 的 SHA-256"
+  }
+}
+```
+
+重新执行 `plan`。工具验证原回执认证码、旧批准所绑定的进程和配置、数据库身份、完整恢复证据及启动边界。复核输出的 `previousReceiptSHA256` 和新计划，使用新批准执行 `apply`。停机前会再次核验。若服务已重启、出现暂存或放行文件，或任一证据不一致，保留现场并停止。不得删除原记录或沿用旧批准。
+
 ```sh
 installer_upgrade rollback-plan
 installer_upgrade rollback --approve "$REVIEWED_ROLLBACK_APPROVAL"

@@ -15,6 +15,7 @@ import installer_host as host
 import installer_layout as layouts
 import installer_standard as standard
 import installer_units as units
+import installer_upgrade as upgrade
 import installer_recovery as recovery
 
 
@@ -125,6 +126,8 @@ class Dedicated(unittest.TestCase):
         s.worker=None
         s.host=Mock()
         s.status,s.snapshot=Mock(),Mock()
+        s.describe=Mock(return_value={"active":"original"})
+        s.host.journal={"review":{"servicesSHA256":host.digest(s.describe())}}
         with patch.object(units,"stage"),patch.object(units,"prop",return_value="active") as prop, \
              patch.object(units,"system",return_value="") as guard,patch.object(standard,"system") as system, \
              patch.object(Path,"is_socket",autospec=True,side_effect=lambda p:p==x.control), \
@@ -143,6 +146,98 @@ class Dedicated(unittest.TestCase):
             with self.assertRaises(host.Stop):
                 s.stop(False)
             system.assert_not_called()
+            guard.return_value=""
+            s.describe.return_value={"active":"restarted"}
+            with self.assertRaises(host.Stop):
+                s.stop(False)
+            system.assert_not_called()
+
+    def test_only_final_status_child_can_finish_before_strict_idle(self):
+        x=self.layout
+        peer=Path("/proc/42")
+        origin=("socket",1,2,"server","42",123)
+        row="sbi-shop-guard@12-42-123.service loaded active running"
+        with patch.object(units,"guard_state") as state,patch.object(units,"guard_units") as listing, \
+             patch.object(units,"prop",return_value="active"),patch.object(units.time,"sleep") as sleep:
+            state.side_effect=[(origin,10,0),(origin,13,1),(origin,13,0),(origin,13,0)]
+            listing.side_effect=["",row,"",""]
+            before=units.before_inspection(x,peer)
+            units.finish_inspection(x,peer,before,3)
+            sleep.assert_called_once()
+            for change in (row.replace("42","43"),row.replace("123","321"),row.replace("12-","11-"),
+                           row.replace("active","failed"),row+"\n"+row):
+                state.side_effect=[(origin,13,1)]
+                listing.side_effect=[change]
+                with self.assertRaises(host.Stop):
+                    units.finish_inspection(x,peer,before,3)
+            for changed in ((origin,14,0),(origin,12,0),(("other",*origin[1:]),13,0),(origin,13,2)):
+                state.side_effect=[changed]
+                with self.assertRaises(host.Stop):
+                    units.finish_inspection(x,peer,before,3)
+            state.side_effect=[(origin,13,1)]
+            listing.side_effect=[row]
+            with patch.object(units.time,"monotonic",side_effect=[0,3]),self.assertRaises(host.Stop):
+                units.finish_inspection(x,peer,before,3)
+
+    def test_unstopped_attempt_requires_same_process_profile_recovery_and_authenticated_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(host,"trusted",side_effect=lambda p,**kw:Path(p)), \
+             patch.object(upgrade,"trusted",side_effect=lambda p,**kw:Path(p)), \
+             patch.object(host,"verify_kit",return_value={"commit":"a"*40}), \
+             patch.object(host,"secret",side_effect=lambda p:p.encode()), \
+             patch.object(host,"file_sha",return_value="test-machine"), \
+             patch.object(units,"STAGE",Path(tmp)/"stage"):
+            root=Path(tmp)
+            config=dict(standard={"tenant":"shop"},state=str(root/"first"),masterFile="master",
+                        recoveryKeyFile="key",recovery={"bundle":"same-point"})
+            profile=root/"first.json"
+            profile.write_bytes(host.encode(config))
+            prior=host.Host(root/"old","c"*64,profile)
+            service=Mock(layout=self.layout,db=root/"manager.db")
+            service.names=[units.MANAGER,self.layout.servers,self.layout.guard]
+            desc=dict(source=dict(files="original"),candidate=False,records={},services={
+                units.MANAGER:"a"*32,self.layout.servers:"b"*32,self.layout.guard:None})
+            service.original.return_value=desc["source"]
+            service.describe.return_value=desc
+            prior.capacity=Mock()
+            prior.check_recovery=Mock(return_value="seal")
+            with patch.object(upgrade,"observe",return_value=("identity",{"revision":1})):
+                review=upgrade.plan(prior,service,False)
+            pin=host.digest([prior.binding,review["approval"]])
+            prior.save("stopping",pin=pin,original=desc["source"],identity="identity",review=review,recoveryDigest="seal")
+            receipt=prior.state/"receipt.json"
+            previous=dict(kit=str(prior.kit),manifest=prior.manifest,profile=str(profile),
+                          receiptSHA256=upgrade.file_sha(receipt))
+            cfg=root/"next.json"
+            cfg.write_bytes(host.encode(dict(config,state=str(root/"next"),previousAttempt=previous)))
+            new=host.Host(root/"new","d"*64,cfg)
+            def check(d=desc,identity="identity",runtime=None,recovery="seal"):
+                return upgrade.check_previous(new,service,d,identity,runtime or {"revision":1},recovery)
+            self.assertEqual(check(),previous["receiptSHA256"])
+            for change in (dict(identity="other"),dict(runtime={"revision":2}),dict(recovery="other"),
+                           dict(d=dict(desc,services={**desc["services"],units.MANAGER:"c"*32}))):
+                with self.assertRaises(host.Stop):
+                    check(**change)
+            for path in (prior.state/"receipt.next",upgrade.gate(service,pin,"waiting"),
+                         upgrade.gate(service,pin,"release"),upgrade.stage_path(service,pin,False).parent):
+                path.touch()
+                with self.assertRaises(host.Stop):
+                    check()
+                path.unlink()
+            new.cfg["standard"]["tenant"]="other"
+            with self.assertRaises(host.Stop):
+                check()
+            new.cfg["standard"]["tenant"]="shop"
+            prior.save("stopped")
+            new.cfg["previousAttempt"]["receiptSHA256"]=upgrade.file_sha(receipt)
+            with self.assertRaises(host.Stop):
+                check()
+            row=host.decode(receipt.read_bytes())
+            row["record"]["phase"]="stopping"
+            receipt.write_bytes(host.encode(row))
+            new.cfg["previousAttempt"]["receiptSHA256"]=upgrade.file_sha(receipt)
+            with self.assertRaises(host.Stop):
+                check()
 
     def test_service_audit_cannot_authorize_or_substitute_for_a_recovery_point(self):
         s=standard.Standard.__new__(standard.Standard)

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import time
 
 from installer_host import absent, command, digest, file_sha, need, publish, sync_dir, trusted, unique
 from installer_layout import DEFAULT
@@ -54,10 +55,59 @@ def remove(path, content):
     sync_dir(path.parent)
 
 
+def guard_units(layout):
+    return system("list-units","--plain","--full","--no-legend",
+                  "--state=active,activating,deactivating,failed",layout.guard.replace("@.","@*."))
+
+
 def idle_guard(layout=DEFAULT):
-    need(prop(layout.socket,"ActiveState")=="active" and not system("list-units","--plain","--no-legend",
-          "--state=active,activating,deactivating,failed",layout.guard.replace("@.","@*.")),
+    need(prop(layout.socket,"ActiveState")=="active" and not guard_units(layout),
           "cluster guard unavailable or operation in progress")
+
+
+def guard_state(layout, peer):
+    layout.check_guard_socket()
+    st=layout.guard_path.lstat()
+    values=system("show",layout.socket,
+                  "--property=InvocationID,NAccepted,NConnections,ActiveState,SubState,Result,NeedDaemonReload")
+    status=unique([line.split("=",1) for line in values.splitlines()])
+    server=prop(layout.servers,"InvocationID")
+    need(all(re.fullmatch("[0-9a-f]{32}",v) and int(v,16) for v in (server,status["InvocationID"])) and
+         process(layout.servers)==peer and status["ActiveState"]=="active" and status["SubState"]=="listening"
+         and status["Result"]=="success" and status["NeedDaemonReload"]=="no",
+         "guard listener or project server changed")
+    origin=(status["InvocationID"],st.st_dev,st.st_ino,server,peer.name,peer.stat().st_uid)
+    return origin,int(status["NAccepted"]),int(status["NConnections"])
+
+
+def before_inspection(layout, peer):
+    idle_guard(layout)
+    origin,accepted,connections=guard_state(layout,peer)
+    need(not connections and accepted>=0,"guard already in use")
+    return origin,accepted
+
+
+def finish_inspection(layout, peer, before, calls):
+    # Accept=yes publishes the reply before systemd has reaped the Python
+    # process. Only the last instance of this exact RPC may still be exiting.
+    origin,accepted=before
+    total=accepted+calls
+    last=layout.guard.replace("@.",f"@{total-1}-{origin[-2]}-{origin[-1]}.")
+    deadline=time.monotonic()+2
+    while True:
+        current,count,connections=guard_state(layout,peer)
+        need(current==origin and count==total and connections in (0,1),
+             "unexpected guard connection or changed inspection peer")
+        rows=guard_units(layout).splitlines()
+        if not rows and not connections:
+            break
+        need(not rows or (len(rows)==1 and rows[0].split()[:3] in
+             ([last,"loaded","active"],[last,"loaded","deactivating"])),
+             "failed or unrelated guard instance")
+        need(time.monotonic()<deadline,"inspection guard did not exit")
+        time.sleep(0.05)
+    idle_guard(layout)
+    need(guard_state(layout,peer)==(origin,total,0),"guard changed after inspection")
 
 
 def replace_command(original, name, binary, layout=DEFAULT):

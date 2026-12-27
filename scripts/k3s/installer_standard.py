@@ -237,20 +237,30 @@ class Standard:
              stat.S_IMODE(st.st_mode)==0o660,"wrong service socket credentials")
         need(self.join_env.items() <= proc_env(server).items(),"running project service registration differs")
         self.local_records()
+        if self.layout.root:
+            before=units.before_inspection(self.layout,server)
         result=rpc(path,dict(self.query,request=dict(action="status")),peer=server)
         state=result["starter"]
         need(result["cluster"]==self.args.cluster and result["busy"] is False and
              result["phase"] in ("idle","joined","drained") and state["phase"]=="awaiting-witness" and
              state["synchronous"] is True and state["automatic"] is False,
              "unexpected cluster state or management operation")
+        if self.layout.root:
+            # inventory, starterStatus, lifecycleStatus and (newer servers) healthStatus
+            need("runtimeState" in result,"missing lifecycle inspection")
+            units.finish_inspection(self.layout,server,before,3+int("health" in result))
         if candidate:
             health_check(result["health"],state["primary"])
             if self.view:
+                if self.layout.root:
+                    before=units.before_inspection(self.layout,server)
                 result=rpc(path,dict(self.query,request=dict(action="configurationView")),peer=server)
                 s=result["settings"]
                 need(result["project"]==self.project and result["cluster"]==self.args.cluster and
                      s["revision"]==s["applied"] and s["values"]["configurationReadOnly"]=="true"
                      and s["secrets"]==[], "configuration view was not verified")
+                if self.layout.root:
+                    units.finish_inspection(self.layout,server,before,2)  # inventory and configurationView
         if self.worker:
             for action in ("history","settings"):
                 result=rpc(self.worker_socket,dict(self.worker_binding,action=action))
@@ -364,6 +374,8 @@ class Standard:
         self.snapshot(reverse,self.names)
         if self.layout.root:
             self.status(reverse)
+            need(digest(self.describe())==self.host.journal["review"]["servicesSHA256"],
+                 "service or project operation changed during final inspection")
         units.idle_guard(self.layout)
         system("stop",MANAGER)
         self.status(reverse)
