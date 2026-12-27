@@ -1,6 +1,8 @@
 """Closed set of changes to the bound user Functions deployment. No command or path inputs."""
+import base64
 import copy
 import json
+import hmac
 import re
 
 from installer_host import decode, digest, encode, need
@@ -25,13 +27,27 @@ def intent(req):
          (req["approval"]=="" if req["action"]=="plan" else re.fullmatch(r"[0-9]{10}\."+HEX,req["approval"])),
          "invalid change envelope")
     kind,name,files = req["kind"],req["name"],req["files"]
-    need(type(name) is str and kind in ("deploy","rollback","undoFirstDeploy","configure","settingsRollback"),
+    need(type(name) is str and kind in ("deploy","rollback","undoFirstDeploy","configure","settingsRollback",
+                                       "service","serviceRollback",*view.EDGE),
          "unknown Worker change")
-    if kind in ("configure","settingsRollback"):
+    if kind in ("service","serviceRollback"):
+        import worker_services
+        need(name in view.SERVICES and not files and
+             (worker_services.valid(name,req["value"]) if kind=="service" else req["value"]==""),
+             "invalid service change")
+    elif kind in view.VARIABLES:
+        value = req["value"]
+        need(limits.valid_variable(name) and not files and
+             (0<len(value.encode())<=4096 and "\0" not in value if kind=="setVariable" else value==""),
+             "invalid variable")
+    elif kind in ("enableDispatcher","restoreDispatcher"):
+        need(name=="dispatcher" and not files and not req["value"],"invalid dispatcher request")
+    elif kind in ("configure","settingsRollback"):
         need(name in view.FIELDS and not files and
              (req["value"]!="" if kind=="configure" else req["value"]==""),"invalid configuration intent")
         limits.limits({name:req["value"]})
     else:
+        need(kind!="logs" or req["action"]=="plan","logs are read-only")
         need(re.fullmatch(workloads.LABEL,name) and name not in ("main","health","bgsgs") and
              not req["value"] and (bool(files)==(kind=="deploy")),"invalid user function intent")
         if files:
@@ -52,8 +68,8 @@ def validate_modules(files):
 def permitted(event,req):
     need(event["action"]=="grant" and event["revision"]==req["revision"],"stale or missing grant")
     kind = req["kind"]
-    required = {req["name"]} if kind in ("configure","settingsRollback") else {kind}
-    if kind=="settingsRollback":
+    required = {req["name"]} if kind in ("configure","settingsRollback","service","serviceRollback") else {kind}
+    if kind in ("settingsRollback","serviceRollback"):
         required.add(kind)
     if kind=="undoFirstDeploy":
         required.add("rollback")
@@ -79,9 +95,65 @@ def build(capture,event,req):
     history = dict(capture["previous"])
     annotations = dict(m["annotations"])
     kind,name = req["kind"],req["name"]
-    if kind in ("deploy","rollback","undoFirstDeploy"):
+    archive = copy.deepcopy(capture["archive"])
+    env = c["env"]
+    secret = None
+    if kind in view.VARIABLES:
+        need(capture["managed"],"enable the managed dispatcher first")
+        current = capture["variables"].get(name)
+        previous = archive["variables"]
+        if kind=="setVariable":
+            ref = app+"-wv-"+capture["release"][:20]
+            secret = dict(apiVersion="v1",kind="Secret",type="Opaque",immutable=True,
+                metadata=dict(name=ref,namespace=m["namespace"],
+                    annotations={OWNER:m["annotations"][OWNER],"sbi.local/variable":name}),
+                data=dict(value=base64.b64encode(req["value"].encode()).decode()))
+            if current:
+                old_value = capture["assets"]["inputs"]["secret/"+current]["data"]["value"]
+                need(not hmac.compare_digest(old_value,secret["data"]["value"]),"unchanged variable")
+        elif kind=="removeVariable":
+            need(current,"variable not configured")
+            ref = None
+        else:
+            need(name in previous,"variable has no previous version")
+            ref = previous[name]
+        need(current!=ref,"unchanged variable")
+        previous[name] = current
+        need(len(previous)<=32,"variable history full")
+        var = limits.VARIABLE+name
+        need(not any(e["name"]=="SBI_FN_"+name for e in env),"legacy variable name reserved")
+        env = [v for v in env if v["name"]!=var]
+        if ref:
+            env.append(settings.secret_ref(var,ref,"value"))
+        before = "present" if current else "absent"
+        after = ("replaced" if current else "present") if ref else "absent"
+    elif kind in ("enableDispatcher","restoreDispatcher"):
+        originals = limits.variants(sorted(original))
+        if kind=="enableDispatcher":
+            need(not capture["managed"],"managed dispatcher already active")
+            base = limits.managed(base)
+            before,after = "original","managed"
+        else:
+            need(capture["managed"] and not capture["variables"],"active variables require managed dispatcher")
+            base, = [s for s in originals if limits.managed(s)==base]
+            before,after = "managed","original"
+    elif kind in ("deploy","rollback","undoFirstDeploy","delete","restore"):
+        deleted = archive["deleted"]
         before = digest(original[name]) if name in original else "absent"
-        if kind=="undoFirstDeploy":
+        if kind=="delete":
+            need(name in original and len(deleted)<32,"no active function or archive full")
+            deleted[name] = [source]+([history.pop(name)] if name in history else [])
+            del modules[name]
+            after = "absent"
+        elif kind=="restore":
+            need(name not in original and name in deleted,"restore target was replaced")
+            saved = deleted.pop(name)
+            modules[name] = capture["maps"][saved[0]][1][name]
+            validate_modules(modules[name])
+            if len(saved)==2:
+                history[name] = saved[1]
+            after = digest(modules[name])
+        elif kind=="undoFirstDeploy":
             first = capture.get("first")
             need(first and first["name"]==name and first["source"]==source and name not in history and
                  first["after"]==before and first["revision"]==capture["revision"],"no matching first deployment")
@@ -89,6 +161,7 @@ def build(capture,event,req):
             after = "absent"
         else:
             if kind=="deploy":
+                need(name not in deleted,"restore the archived name first")
                 replacement = req["files"]
             else:
                 need(name in history and name in original,"no rollback version")
@@ -130,7 +203,9 @@ def build(capture,event,req):
     data["main.index.ts"] = limits.render(base,values["values"])
     limits.checked(data,values["values"])
     target = app+"-fn-"+digest(data)[:16]
-    need(target!=source,"ambiguous source replacement")
+    need((target==source)==(kind in view.VARIABLES),"ambiguous source replacement")
+    if archive!=capture["archive"]:
+        annotations[limits.ARCHIVE] = encode(archive).decode()
     if kind=="undoFirstDeploy":
         need(target==first["original"],"unrecognized pre-deployment source")
     annotations[limits.HISTORY] = encode(dict(current=target,previous=history)).decode()
@@ -150,16 +225,33 @@ def build(capture,event,req):
     want["metadata"]["annotations"] = annotations
     spec = want["spec"]["template"]["spec"]
     spec["volumes"][index]["configMap"]["name"] = target
-    spec["containers"][0].update(args=args,volumeMounts=mounts)
+    spec["containers"][0].update(args=args,volumeMounts=mounts,env=env)
+    _,_,variables = limits.archive(want,app)
     ops = []
-    for key in (settings.REV,limits.HISTORY,view.SETTINGS,RELEASE):
+    for key in (settings.REV,limits.HISTORY,limits.ARCHIVE,view.SETTINGS,RELEASE):
         if annotations.get(key)!=m["annotations"].get(key):
             ops.append(dict(op="add",path="/metadata/annotations/"+key.replace("/","~1"),value=annotations[key]))
-    ops.append(dict(op="replace",path=f"/spec/template/spec/volumes/{index}/configMap/name",value=target))
-    for key,value in (("args",args),("volumeMounts",mounts)):
+    if target!=source:
+        ops.append(dict(op="replace",path=f"/spec/template/spec/volumes/{index}/configMap/name",value=target))
+    for key,value in (("args",args),("volumeMounts",mounts),("env",env)):
         if c[key]!=value:
             ops.append(dict(op="replace",path="/spec/template/spec/containers/0/"+key,value=value))
-    return dict(item=item,want=want,ops=ops,before=before,after=after)
+    return dict(item=item,want=want,ops=ops,before=before,after=after,secret=secret,variables=sorted(variables))
+
+
+def stage_secret(call,item,*,dry):
+    ref = "secret/"+item["metadata"]["name"]
+    need(not call("get",ref,"--ignore-not-found","-o","json",timeout=6),"variable source already exists")
+    result = decode(call("create","-f","-","-o","json",*(["--dry-run=server"] if dry else []),
+                         body=encode(item),timeout=10))
+    meta = result["metadata"]
+    need(all(meta[k]==v for k,v in item["metadata"].items()) and not meta.get("ownerReferences") and
+         not meta.get("deletionTimestamp") and all(result[k]==item[k] for k in ("data","immutable","type","kind")),
+         "variable source changed during admission")
+    if not dry:
+        need(meta["uid"] and meta["resourceVersion"] and
+             decode(call("get",ref,"-o","json",timeout=6))==result,"variable source changed after creation")
+        return digest(dict(uid=meta["uid"],data=result["data"]))
 
 
 def signature(dep):
@@ -219,10 +311,6 @@ def no_autoscaler(call,dep):
 
 
 def capacity_check(call,r,dep,desired):
-    import capacity
-    import compute_nodes
-    import mixed_capacity
-    import topology
     spec = dep["spec"]
     pod = spec["template"]["spec"]
     c, = pod["containers"]
@@ -243,7 +331,17 @@ def capacity_check(call,r,dep,desired):
         duration = limits.limits(view.dispatcher(obj)["values"])["workerTimeoutMs"]
         need(pod["terminationGracePeriodSeconds"]*1000>=duration+5000,"insufficient drain time")
     no_autoscaler(call,dep)
-    # The supported two-seat layout pins Functions to a known host. Do not
+    return surge(call,r,dep)
+
+
+def surge(call,r,dep):
+    import capacity
+    import compute_nodes
+    import mixed_capacity
+    import topology
+    pod = dep["spec"]["template"]["spec"]
+    c, = pod["containers"]
+    # The supported two-seat layout pins this workload to a known host. Do not
     # silently assume another node can accept the additional replica.
     node = pod["nodeName"]
     seat, = [n for n in [r["identity"]["db"],*r["identity"]["replicas"]] if n["name"]==node]
@@ -272,14 +370,14 @@ def capacity_check(call,r,dep,desired):
     return [node,live["uid"],requests]
 
 
-def route(call,r,dep):
+def route(call,r,dep,port=9000):
     import standard_gateway
     import topology
     name = dep["metadata"]["name"]
     svc = standard_gateway.owned(call,r,"service",name)
     selector = dep["spec"]["selector"]["matchLabels"]
     need(svc["spec"]["type"]=="ClusterIP" and svc["spec"]["selector"]==selector and
-         selector and any(p["port"]==9000 and p["targetPort"] in (9000,"http")
+         selector and any(p["port"]==port and p["targetPort"] in (port,"http")
                           for p in svc["spec"]["ports"]),"unexpected Functions route")
     query = ",".join(k+"="+v for k,v in sorted(selector.items()))
     sets = {(m["name"],m["uid"]) for obj in topology._items(call,"replicasets","-l",query)
@@ -300,11 +398,10 @@ def route(call,r,dep):
              and topology._ready(obj) and status["ready"] and status["imageID"] and
              p["nodeName"]==want["nodeName"] and p.get("automountServiceAccountToken") is False and
              not any(p.get(k) for k in ("hostNetwork","hostPID","hostIPC","initContainers","ephemeralContainers")) and
-             p["securityContext"]==want["securityContext"] and
+             p.get("securityContext",{})==want.get("securityContext",{}) and
              all(actual.get(k)==expected.get(k) for k in
                  ("name","image","args","command","env","envFrom","resources","volumeMounts","securityContext"))
-             and [v for v in p["volumes"] if v["name"]=="source"]==
-                 [v for v in want["volumes"] if v["name"]=="source"],"unverified function replica")
+             and p.get("volumes",[])==want.get("volumes",[]),"unverified function replica")
         pods[m["uid"]] = [obj["status"]["podIP"],status["imageID"]]
     endpoints = set()
     for obj in topology._items(call,"endpointslices.discovery.k8s.io","-l","kubernetes.io/service-name="+name):

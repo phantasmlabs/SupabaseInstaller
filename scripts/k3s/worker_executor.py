@@ -1,4 +1,4 @@
-"""One-shot, fixed-purpose executor for a verified project's user Functions only."""
+"""One-shot, fixed-purpose executor for a verified project's approved service and Function changes."""
 import os
 from pathlib import Path
 import pwd
@@ -23,7 +23,7 @@ import worker_ledger as ledger
 MAX_REQUEST = 128 << 10
 
 
-def read_state(scope,call,r):
+def read_state(scope,call,r,*,tenant_before=None):
     capture = {}
     _,state = guard.snapshot(scope,call,r,True,capture)
     capture["revision"] = state["revision"]
@@ -49,11 +49,24 @@ def read_state(scope,call,r):
              "joint recovery inputs disagree")
     # All binding, Storage, other service templates, credentials and variable
     # references are invariant. Compare these independently of the new source.
+    capture["assets"] = assets
+    realtime = assets["versions"].get("realtime",{})
+    if "sbi.local/worker-settings" in realtime.get("annotations",{}):
+        import worker_services
+        row = worker_services.tenant(call,r)
+        if tenant_before is not None:
+            need(row==tenant_before,"tenant changed before conditional update")
+        else:
+            worker_services.check_history(dict(metadata=realtime),"realtime",row)
+        capture["tenant"] = digest(row)
+    for ref,pin in capture["variables_pin"].items():
+        need(digest(assets["inputs"]["secret/"+ref])==pin,"variable pin changed")
     stable = dict(assets)
     del stable["functions"]
     stable["versions"] = {k:v for k,v in assets["versions"].items() if k!="functions"}
     stable["inputs"] = {k:v for k,v in assets["inputs"].items()
-                        if not k.startswith("configmap/"+r["name"]+"-fn-")}
+                        if not k.startswith("configmap/"+r["name"]+"-fn-") and
+                        k not in {"secret/"+ref for ref in capture["variables_pin"]}}
     capture["stable"] = digest(stable)
     return state,capture
 
@@ -76,11 +89,11 @@ def steady(args,call,root,r):
          svc["spec"]["selector"]==state["selector"],"database writer route changed")
 
 
-def check_grant(scope,current,budget):
+def check_grant(scope,current,budget,allow=None):
     with guard.project(scope,exclusive=True) as (args,call,root,r):
         steady(args,call,root,r)
         state,capture = read_state(scope,call,r)
-        need(state==ledger.pins(current),"unverified project baseline")
+        need(state==ledger.pins(current) and current.get("tenant")==capture.get("tenant"),"unverified project baseline")
         profile = capture["settings"]
         need(not budget or not profile["values"] or profile["budget"]==budget,
              "active budget differs from grant")
@@ -89,10 +102,13 @@ def check_grant(scope,current,budget):
             c, = dep["spec"]["template"]["spec"]["containers"]
             change.limits.arguments(c,dict(workerBudget=budget,gateway="envoy"),
                                     profile["values"] or {"workerTimeoutMs":"60000"})
-        seat = change.capacity_check(call,r,dep,dep)
+        import worker_services
+        fields = worker_services.describe(call,r,allow or [])
+        mutations = set(allow or [])-set(change.view.SERVICES)-{"logs","serviceRollback"}
+        seat = change.capacity_check(call,r,dep,dep) if mutations or allow is None else None
         route = change.route(call,r,dep)
         change.probes(call,r,scope["target"])
-        return digest([current["head"],route,seat,capture["upstreams"],dep["metadata"]["resourceVersion"]])
+        return digest([current["head"],route,seat,fields,capture["upstreams"],dep["metadata"]["resourceVersion"]])
 
 
 def current_map(call,item):
@@ -116,33 +132,40 @@ def preview(scope,event,req,call,r,state,capture):
         first = capture["first"]
         need(existing==first["references"][first["original"]],"pre-deployment source missing or replaced")
     change.config(call,scope["target"],item,dry=True,expected=existing)
+    if proposal["secret"]:
+        change.stage_secret(call,proposal["secret"],dry=True)
     change.patch(call,dep,proposal,dry=True)
     need(existing==current_map(call,item),"target changed during review")
     name = dep["metadata"]["name"]
     need(decode(call("get","deployment/"+name,"-o","json",timeout=6))==dep,
          "deployment changed during preview")
     review = dict(head=req["head"],grant=digest(event),actor=req["actor"],kind=req["kind"],name=req["name"],
-                  intent=digest(dict(req,action="plan",approval="")),before=proposal["before"],after=proposal["after"],
-                  seat=seat,route=route,stable=capture["stable"],upstreams=capture["upstreams"],uid=dep["metadata"]["uid"],
+                  intent=capture["release"],before=proposal["before"],after=proposal["after"],
+                  tenant=capture.get("tenant"),seat=seat,route=route,stable=capture["stable"],upstreams=capture["upstreams"],uid=dep["metadata"]["uid"],
                   resourceVersion=dep["metadata"]["resourceVersion"],generation=dep["metadata"]["generation"]+1,
                   original=capture["source"],source=item["metadata"]["name"],checksum=digest(item["data"]),
                   references={name:digest(obj) for name,(obj,_) in capture["maps"].items()},
                   rollout=int(dep["metadata"]["annotations"][change.REVISION])+1,
+                  variables={k:v for k,v in capture["variables_pin"].items() if k in proposal["variables"]},
                   existing=existing,target=change.signature(proposal["want"]),revision=state["revision"]+1)
     return review,proposal
 
 
-def revalidate(scope,args,check):
+def revalidate(scope,args,check,*,tenant_before=None):
     check()
     guard.check_inputs(scope)
     call,root,r = guard.validate(scope,args)
     steady(args,call,root,r)
-    state,capture = read_state(scope,call,r)
+    state,capture = read_state(scope,call,r,tenant_before=tenant_before)
     return call,r,state,capture
 
 
 def verify_result(scope,args,review,saved,check):
     call,r,state,capture = revalidate(scope,args,check)
+    if "role" in review:
+        import worker_services
+        return worker_services.verify(scope,call,r,state,capture,review,saved,check)
+    need(capture.get("tenant")==review.get("tenant") and capture["variables_pin"]==saved.get("variables",{}),"variable sources changed")
     dep = capture["dep"]
     meta = dep["metadata"]
     # Deployment controllers may increment generation when they publish the
@@ -169,6 +192,22 @@ def verify_result(scope,args,review,saved,check):
                       history=capture["previous"])
 
 
+def logs(scope,req,call,r,capture,check):
+    import v3_function_logs
+    dep,name = capture["dep"],req["name"]
+    modules = capture["maps"][capture["source"]][1]
+    need(capture["managed"] and name in modules,"no reviewed invocation source")
+    route = change.route(call,r,dep)
+    reader = standard_config.Reader(call,dict(project=scope["binding"]["project"],namespace=r["namespace"],
+                        application=r["name"],uid=scope["target"]["functionsUID"]))
+    rows = sorted(v3_function_logs._records(reader,dep,{name}),key=v3_function_logs._key,reverse=True)
+    need(change.route(call,r,dep)==route and reader.get("deployment/"+dep["metadata"]["name"])==dep,
+         "invocation source changed")
+    check()
+    return dict(binding=scope["binding"],head=req["head"],name=name,
+                logs=[dict(at=v["timestamp"],status=int(v["message"][-3:])) for v in rows[:40]])
+
+
 def execute(files,scope,event,req,check):
     change.intent(req)
     change.permitted(event,req)
@@ -178,13 +217,19 @@ def execute(files,scope,event,req,check):
     with guard.project(scope,exclusive=True) as (args,call,root,r):
         steady(args,call,root,r)
         state,capture = read_state(scope,call,r)
-        need(state==log.current,"unregistered project revision")
+        need(state==log.current and log.tenant==capture.get("tenant"),
+             "unregistered project revision")
+        if req["kind"]=="logs":
+            return logs(scope,req,call,r,capture,check)
         capture["first"] = log.first_deploy()
         capture["registered"] = log.sources
         # A private per-intent marker distinguishes our rollout from an
         # independently submitted equivalent spec during reconciliation.
         capture["release"] = ledger.signature(log.secret,b"worker-release-v1",
             [log.head,event,dict(req,action="plan",approval=""),capture["dep"]["metadata"]["resourceVersion"]])
+        if req["kind"] in ("service","serviceRollback"):
+            import worker_services
+            return worker_services.execute(files,scope,args,call,root,r,state,capture,req,event,log,check)
         review,proposal = preview(scope,event,req,call,r,state,capture)
         proof,expires = ledger.approval(log.secret,review,req["approval"] or None)
         reply = dict(binding=scope["binding"],head=log.head,action=req["action"],kind=req["kind"],name=req["name"],before=review["before"],
@@ -195,7 +240,7 @@ def execute(files,scope,event,req,check):
         call,r,latest,again = revalidate(scope,args,check)
         dep = again["dep"]
         item = proposal["item"]
-        need(latest==state and again["upstreams"]==review["upstreams"] and dep==capture["dep"] and change.route(call,r,dep)==review["route"]
+        need(latest==state and again.get("tenant")==log.tenant and again["upstreams"]==review["upstreams"] and dep==capture["dep"] and change.route(call,r,dep)==review["route"]
              and change.capacity_check(call,r,dep,proposal["want"])==review["seat"] and
              current_map(call,item)==review["existing"],"reviewed resource changed")
         ledger.approval(log.secret,review,proof)
@@ -204,14 +249,23 @@ def execute(files,scope,event,req,check):
         log.begin(review,proof)
         saved = change.config(call,scope["target"],item,dry=False,expected=review["existing"])
         need(review["existing"] is None or digest(saved)==review["existing"],"replaced target source")
-        log.prepare(saved)
+        variables = dict(review["variables"])
+        secret = proposal["secret"]
+        if secret:
+            variables[secret["metadata"]["name"]] = change.stage_secret(call,secret,dry=False)
+        need(sorted(variables)==proposal["variables"],"unregistered variable source")
+        log.prepare(saved,variables)
         call,r,latest,again = revalidate(scope,args,check)
-        need(latest==state and again["upstreams"]==review["upstreams"] and again["dep"]==dep and change.route(call,r,dep)==review["route"] and
+        need(latest==state and again.get("tenant")==log.tenant and again["upstreams"]==review["upstreams"] and again["dep"]==dep and change.route(call,r,dep)==review["route"] and
              change.capacity_check(call,r,dep,proposal["want"])==review["seat"],"project changed before patch")
         change.probes(call,r,scope["target"])
         check()
         need(current_map(call,item)==digest(saved) and checkpoint.snapshot(project_starter._state(args))==root,
              "source or project changed before patch")
+        for ref,pin in variables.items():
+            obj = decode(call("get","secret/"+ref,"-o","json",timeout=6))
+            need(not obj["metadata"].get("deletionTimestamp") and obj["immutable"] is True and
+                 digest(dict(uid=obj["metadata"]["uid"],data=obj["data"]))==pin,"variable changed before patch")
         ledger.approval(log.secret,review,proof)
         applied = change.patch(call,dep,proposal,dry=False)
         name = dep["metadata"]["name"]

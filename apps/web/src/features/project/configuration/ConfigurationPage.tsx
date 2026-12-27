@@ -350,7 +350,7 @@ export function ConfigurationPage() {
               <p className="eyebrow">Installed project</p>
               <h1>{SECTION_LABELS[section]}</h1>
               <p className="muted">
-                {configuration.data.readOnlyValues ? cluster && (section === "functions" || section === "general")
+                {configuration.data.readOnlyValues ? cluster && ["general","functions","storage","realtime"].includes(section)
                     ? "Cluster settings · Project Worker permissions are shown below." : "Read-only · These settings cannot be changed here." :
                   cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
               </p>
@@ -390,8 +390,8 @@ export function ConfigurationPage() {
           )}
           {configuration.data.readOnlyValues ? (
             <>
-              {cluster && (section === "general" || section === "functions") && <ProjectWorkerAccess projectId={projectId}
-                revision={configuration.data.revision} settings={section === "functions"} />}
+              {cluster && ["general","functions","storage","realtime"].includes(section) && <ProjectWorkerAccess projectId={projectId}
+                revision={configuration.data.revision} section={section} />}
               <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
             </>
           ) : <div key={`${section}-${reloadNonce}`}>
@@ -606,7 +606,7 @@ function ClusterSettingsView({ section, values }: { section: ConfigurationSectio
     workerTimeoutMs: "Worker lifetime (ms)", memoryLimitMb: "Worker memory (MB)",
     "network.apiPort": "HTTPS port", "network.poolerPort": "Pooler port",
     "database.maxConnections": "Maximum connections", "database.sharedBuffers": "Shared buffers",
-    "realtime.maxConnections": "Maximum connections", "realtime.databasePoolSize": "Database pool size",
+    "realtime.maxConnections": "Server connection setting", "realtime.databasePoolSize": "Database pool size",
     "realtime.logLevel": "Log level", "pooler.kind": "Connection pooler",
     "pooler.transactionPort": "Transaction port", "pooler.sessionPort": "Session port",
   };

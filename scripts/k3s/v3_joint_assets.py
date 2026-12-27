@@ -137,6 +137,10 @@ def collect(call,r,binding_path,tenant,bucket):
     history = json.loads(functions["metadata"]["annotations"].get("sbi.local/function-history","{}"),
                          object_pairs_hook=unique)
     previous = history.get("previous",{})
+    import v3_worker_limits as limits
+    saved,_,variables = limits.archive(functions,r["name"])
+    refs.update("secret/"+name for name in variables)
+    refs.update("configmap/"+ref for group in saved["deleted"].values() for ref in group)
     for name,config in previous.items():
         require(re.fullmatch(workloads.LABEL,name) and re.fullmatch(re.escape(prefix)+"fn-[0-9a-f]{16}",config),
                 "invalid rollback pointer")
@@ -184,6 +188,10 @@ def collect(call,r,binding_path,tenant,bucket):
                     "function digest conflict")
         else:
             require(owner==r["operation"],"foreign resource")
+        if ref.startswith("secret/"+prefix+"wv-"):
+            require(meta["name"] in variables and obj["type"]=="Opaque" and
+                    meta["annotations"]["sbi.local/variable"]==variables[meta["name"]] and
+                    set(obj["data"])=={"value"} and not meta.get("ownerReferences"),"unregistered variable")
         if ref=="secret/"+prefix+"runtime":
             require(runtime and obj["type"]=="Opaque" and runtime<=obj["data"].keys(),"missing runtime credentials")
             inputs[ref] = dict(uid=meta["uid"],revision=meta["resourceVersion"],
@@ -210,6 +218,9 @@ def collect(call,r,binding_path,tenant,bucket):
     source, = [v["configMap"]["name"] for v in fn["volumes"] if v["name"]=="source"]
     files = inputs["configmap/"+source]["data"]
     require(not history or history["current"]==source,"stale function history")
+    for name,group in saved["deleted"].items():
+        require(name+".index.ts" not in files and name not in previous and
+                all(name+".index.ts" in inputs["configmap/"+ref]["data"] for ref in group),"missing deleted function")
     for name,config in previous.items():
         require(name+".index.ts" in files and name+".index.ts" in inputs["configmap/"+config]["data"],
                 "rollback source missing")

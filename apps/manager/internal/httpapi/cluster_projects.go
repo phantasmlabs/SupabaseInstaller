@@ -288,6 +288,10 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 		if k3s {
 			b := o.Projects.AuthAdmin.K3sProject()
 			cmd.Cluster, cmd.Namespace, cmd.Application = b["cluster"], b["namespace"], b["name"]
+			if strings.HasPrefix(path, "worker-logs/") {
+				serveWorkerLogs(w, r, o, cmd, strings.TrimPrefix(path, "worker-logs/"))
+				return
+			}
 			if strings.HasPrefix(path, "worker-changes/") {
 				serveWorkerChange(w, r, o, cmd, strings.TrimPrefix(path, "worker-changes/"))
 				return

@@ -10,7 +10,14 @@ import type { WorkerAccess } from './WorkerAccess'
 
 export const fieldLabels = { memoryLimitMb: 'Worker memory (MB)', workerTimeoutMs: 'Worker lifetime (ms)' }
 export type WorkerField = keyof typeof fieldLabels
-type Kind = 'configure' | 'settingsRollback' | 'deploy' | 'rollback' | 'undoFirstDeploy'
+export const serviceLabels = {
+  'auth.emailRate': 'Auth emails per hour',
+  'auth.rateLimits.tokenRefresh': 'Auth token refresh rate',
+  'storage.fileLimit': 'Storage upload limit (MiB)',
+  'realtime.maxConcurrentUsers': 'Realtime concurrent users',
+}
+export type ServiceField = keyof typeof serviceLabels
+type Kind = keyof typeof labels
 type Review = {
   before: string
   after: string
@@ -25,7 +32,13 @@ type Props = {
   kind: Kind
   name?: string
 }
-const labels = { configure: 'Edit', settingsRollback: 'Restore value', deploy: 'Deploy function', rollback: 'Roll back', undoFirstDeploy: 'Undo first deployment' }
+const labels = {
+  configure: 'Edit', settingsRollback: 'Restore value', service: 'Edit', serviceRollback: 'Restore value',
+  deploy: 'Deploy function', rollback: 'Roll back', undoFirstDeploy: 'Undo first deployment',
+  delete: 'Delete function', restore: 'Restore function', setVariable: 'Set variable',
+  removeVariable: 'Remove variable', rollbackVariable: 'Restore variable',
+  enableDispatcher: 'Enable managed dispatcher', restoreDispatcher: 'Restore original dispatcher',
+}
 
 function archiveData(file: File) {
   if (!file.size || file.size > 512 * 1024) throw new Error('Choose a nonempty ZIP up to 512 KiB.')
@@ -43,6 +56,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
   const [filename, setFilename] = useState('')
   const [archive, setArchive] = useState<File>()
   const [value, setValue] = useState('')
+  const [confirmation, setConfirmation] = useState('')
   const [password, setPassword] = useState('')
   const [review, setReview] = useState<Review>()
   const [error, setError] = useState('')
@@ -51,12 +65,29 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
   const head = access.change
   const setting = kind === 'configure' || kind === 'settingsRollback'
   const field = name as WorkerField
+  const service = kind === 'service' || kind === 'serviceRollback'
+  const key = name as ServiceField
+  const variable = kind.endsWith('Variable')
+  const dispatcher = kind.endsWith('Dispatcher')
+  const typed = kind === 'delete' || kind === 'removeVariable' || kind === 'rollbackVariable'
+  const unit = setting || service ? 'value' : variable || dispatcher ? 'state' : 'SHA256'
+  const current = service ? head?.services?.[key] : String(head?.values?.[field])
+  const allowed = access.allowed ?? []
   if (!head || access.state !== 'grant' ||
+    (service && (!access.runtimeWrite || !allowed.includes(key) || !current)) ||
+    (kind === 'serviceRollback' && (!allowed.includes(kind) || !head.servicePrevious?.includes(key))) ||
+    ((variable || dispatcher || kind === 'restore' || kind === 'delete') && !allowed.includes(kind)) ||
+    (variable && !head.managed) ||
+    (kind === 'restore' && !head.deleted?.includes(name)) ||
+    (kind === 'removeVariable' && !head.variables?.includes(name)) ||
+    (kind === 'rollbackVariable' && !head.variableHistory?.includes(name)) ||
+    (kind === 'enableDispatcher' && head.managed) ||
+    (kind === 'restoreDispatcher' && (!head.managed || !!head.variables?.length)) ||
     (setting && (!access.runtimeWrite || !head.budget || !access.writableFields.includes(field))) ||
     (kind === 'settingsRollback' && (!access.settingsRollback || !head.previous.includes(field))) ||
     (kind === 'undoFirstDeploy' && (!access.rollback || !access.undoFirstDeploy || head.undoFirst !== name)) ||
     (kind === 'deploy' && !access.deploy) || (kind === 'rollback' && !access.rollback)) return null
-  const target = setting ? fieldLabels[field] : name || filename.trim()
+  const target = service ? serviceLabels[key] : setting ? fieldLabels[field] : name || filename.trim()
   const toggle = (next: boolean) => {
     if (busy) return
     setOpen(next)
@@ -65,7 +96,8 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
     setPassword('')
     setFilename('')
     setArchive(undefined)
-    setValue(kind === 'configure' ? String(head.values[field]) : '')
+    setConfirmation('')
+    setValue(kind === 'configure' || kind === 'service' ? current ?? '' : '')
     setBlocked(false)
   }
   const submit = async () => {
@@ -77,7 +109,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
       const request = {
         revision: access.revision, head: head.head, kind, name: name || filename.trim(), value,
         ...(archive && { archive: await archiveData(archive) }),
-        ...(review && { approval: review.approval, password }),
+        ...(review && { approval: review.approval, password, ...(typed && { confirmName: confirmation }) }),
       }
       const result = await apiFetch<Review>('/api/projects/' + projectId + '/worker-changes/' + (review ? 'apply' : 'plan'),
         { method: 'POST', body: JSON.stringify(request) })
@@ -90,12 +122,17 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         throw new Error('Unexpected release. Inspect the Worker receipt before continuing.')
       }
       setOpen(false)
+      setReview(undefined)
+      setValue('')
+      setConfirmation('')
+      setArchive(undefined)
       toast.success('Worker change verified at revision ' + result.revision)
       for (const key of ['project-functions', 'worker-access', 'project-configuration']) {
         void queryClient.invalidateQueries({ queryKey: [key, projectId] })
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to verify the change.')
+      if (variable) setValue('')
       if (review) setBlocked(true)
     } finally {
       setPassword('')
@@ -103,12 +140,18 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
     }
   }
   return <Dialog open={open} onOpenChange={toggle}>
-    <Button variant={kind === 'deploy' ? 'default' : 'outline'} size="sm" onClick={() => toggle(true)}>{labels[kind]}</Button>
+    <Button variant={kind === 'deploy' ? 'default' : 'outline'} className={typed && kind !== 'rollbackVariable' ? 'text-destructive' : undefined} size="sm" onClick={() => toggle(true)}>{labels[kind]}</Button>
     <DialogContent>
       <DialogHeader>
         <DialogTitle>{labels[kind]}{name ? ' · ' + target : ''}</DialogTitle>
-        <DialogDescription>Only the user Functions deployment will roll. Project revision {head.revision}.</DialogDescription>
+        <DialogDescription>{service
+          ? key === 'realtime.maxConcurrentUsers' ? 'Updates the active Realtime tenant without restarting it. A tenant reseed invalidates this setting and blocks further changes.'
+            : 'Only this service will roll. The current replica stays available until its replacement is ready.'
+          : 'Only the user Functions deployment will roll.'} Project revision {head.revision}.</DialogDescription>
       </DialogHeader>
+      {kind === 'delete' && <Alert>Requests to {target} will stop working. The current and previous source versions will be kept for recovery.</Alert>}
+      {dispatcher && <Alert>The managed dispatcher supplies approved variables to all user functions and records invocation times and HTTP status codes. JWT checks stay enabled.</Alert>}
+      {variable && <Alert>All user functions share these variables. Values are write-only. Restoring the first version removes the variable.</Alert>}
       {kind === 'undoFirstDeploy' && <Alert>This will stop serving {target}. The original source bundle will be restored and the published bundle retained.</Alert>}
       {setting && head.budget && <p className="text-sm text-muted-foreground">
         Overrides apply to all user functions with parallelism {head.budget.parallelism}. Approved gateway timeouts are {head.budget.totalMs} ms total
@@ -118,10 +161,12 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
       {review ? <div className="grid gap-4 text-sm">
         <strong>Review change to {target}</strong>
         <dl className="grid gap-1 break-all">
-          <dt className="text-muted-foreground">Current {setting ? 'value' : 'SHA256'}</dt><dd>{review.before}</dd>
-          <dt className="text-muted-foreground">Proposed {setting ? 'value' : 'SHA256'}</dt><dd>{review.after}</dd>
+          <dt className="text-muted-foreground">Current {unit}</dt><dd>{review.before}</dd>
+          <dt className="text-muted-foreground">Proposed {unit}</dt><dd>{review.after}</dd>
         </dl>
         <p>Revision {review.revision} · Review expires at {new Date(review.expires * 1000).toLocaleTimeString()}</p>
+        {typed && !blocked && <label>Type {target} to confirm<Input value={confirmation} disabled={busy} autoComplete="off"
+          onChange={e => setConfirmation(e.target.value)} /></label>}
         {!blocked && <label>Administrator password<Input type="password" autoComplete="current-password" disabled={busy}
           value={password} onChange={event => setPassword(event.target.value)} /></label>}
       </div> : kind === 'deploy' ? <div className="grid gap-4 text-sm">
@@ -129,13 +174,20 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         <label>Function ZIP<Input type="file" accept=".zip" disabled={busy}
           onChange={event => setArchive(event.target.files?.[0])} /></label>
         <p>ZIP up to 512 KiB. Include index.ts and up to 15 helper modules, with 16 KiB total source. A matching name updates the active function.</p>
-      </div> : kind === 'configure' ? <label>{target}<Input type="number" disabled={busy} value={value}
+      </div> : kind === 'setVariable' ? <div className="grid gap-4 text-sm">
+        <label>Variable name<Input value={filename} autoComplete="off" maxLength={63} placeholder="APP_TOKEN" disabled={busy}
+          onChange={e => setFilename(e.target.value)} /></label>
+        <label>New value<Input type="password" autoComplete="new-password" value={value} disabled={busy}
+          onChange={e => setValue(e.target.value)} /></label>
+        <p>Use uppercase names. Enter up to 4,096 UTF-8 bytes. An existing name replaces its value.</p>
+      </div> : kind === 'configure' || kind === 'service' ? <label>{target}<Input type="number" disabled={busy} value={value}
         onChange={event => setValue(event.target.value)} /></label> :
-        <p>Review the previous version of {target} before restoring it.</p>}
+        <p>Review the proposed change to {target} before applying it.</p>}
       <DialogFooter>
         <Button disabled={busy} variant="outline" onClick={() => toggle(false)}>{blocked ? 'Close' : 'Cancel'}</Button>
-        {!blocked && <Button disabled={busy || (review ? !password : !target || (kind === 'deploy' && !archive) ||
-          (kind === 'configure' && (!value || value === String(head.values[field]))))} onClick={() => void submit()}>
+        {!blocked && <Button disabled={busy || (review ? !password || (typed && confirmation !== target) :
+          !target || (kind === 'deploy' && !archive) || (kind === 'setVariable' && !value) ||
+          ((kind === 'configure' || kind === 'service') && (!value || value === current)))} onClick={() => void submit()}>
           {busy ? (review ? 'Applying and verifying…' : 'Checking…') : review ? 'Confirm and apply' : 'Review change'}
         </Button>}
       </DialogFooter>

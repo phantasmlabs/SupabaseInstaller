@@ -7,7 +7,10 @@ import v3_worker_limits as limits
 
 SETTINGS = "sbi.local/dispatcher-settings"
 FIELDS = ("memoryLimitMb","workerTimeoutMs")
-WRITES = ("deploy","rollback","undoFirstDeploy","settingsRollback",*FIELDS)
+SERVICES = ("auth.emailRate","auth.rateLimits.tokenRefresh","storage.fileLimit","realtime.maxConcurrentUsers")
+VARIABLES = ("setVariable","removeVariable","rollbackVariable")
+EDGE = ("delete","restore","enableDispatcher","restoreDispatcher","logs",*VARIABLES)
+WRITES = ("deploy","rollback","undoFirstDeploy","settingsRollback",*FIELDS,*SERVICES,"serviceRollback",*EDGE)
 
 
 def grants(access,allow=None,budget=None):
@@ -16,6 +19,7 @@ def grants(access,allow=None,budget=None):
              allow==sorted(set(allow)),"unknown, duplicate or empty Worker grant")
         fields = set(allow).intersection(FIELDS)
         need(fields or "settingsRollback" not in allow,"configuration rollback needs a field")
+        need(set(allow).intersection(SERVICES) or "serviceRollback" not in allow,"service rollback needs a field")
         need("undoFirstDeploy" not in allow or "rollback" in allow,"withdrawal needs rollback permission")
         if fields:
             check_budget(budget)
@@ -60,8 +64,8 @@ def inventory(call, target, versions, *, capture=None):
     app, ns = identity["name"], identity["namespace"]
     reader = standard_config.Reader(call, dict(application=app, namespace=ns,
         project="ha.k3s-"+identity["operation"]))
-    ref = "deployment/"+app+"-functions"
-    dep = reader.get(ref)
+    deployment_ref = "deployment/"+app+"-functions"
+    dep = reader.get(deployment_ref)
     m, s, status = dep["metadata"], dep["spec"], dep["status"]
     annotations = m["annotations"]
     need(m["uid"] == target["functionsUID"] and m["namespace"] == ns and
@@ -98,7 +102,23 @@ def inventory(call, target, versions, *, capture=None):
 
     current, files = load(source)
     data = current["data"]
-    limits.checked(data,settings["values"])
+    base = limits.checked(data,settings["values"])
+    originals = limits.variants(sorted(files))
+    managed = base not in originals
+    archive,variables,refs = limits.archive(dep,app)
+    need(not variables or managed,"variable injection without reviewed dispatcher")
+    for key,group in archive["deleted"].items():
+        need(key not in files and all("index.ts" in load(v)[1][key] for v in group),"invalid deletion archive")
+    variables_pin = {}
+    for ref,key in refs.items():
+        obj = reader.get("secret/"+ref)
+        meta = obj["metadata"]
+        need(meta["uid"] and meta["name"]==ref and meta["namespace"]==ns and not meta.get("deletionTimestamp")
+             and meta["annotations"]["supabase-manager.io/elastic-install"]==identity["operation"]
+             and meta["annotations"]["sbi.local/variable"]==key and not meta.get("ownerReferences") and
+             obj.get("immutable") is True and obj["type"]=="Opaque" and set(obj["data"])=={"value"},
+             "unregistered variable source")
+        variables_pin[ref] = project_worker.digest(dict(uid=meta["uid"],data=obj["data"]))
     mounts = [v for v in c["volumeMounts"] if v["name"]=="source"]
     need(len(mounts)==len(data) and all(v.get("readOnly") is True for v in mounts) and
          {v["subPath"]:v["mountPath"] for v in mounts} ==
@@ -128,14 +148,17 @@ def inventory(call, target, versions, *, capture=None):
         rows.append(row)
     for cm,_ in maps.values():
         need(reader.config(cm["metadata"]["name"]) == cm, "function source changed")
-    need(reader.get(ref) == dep, "function revision changed")
+    need(reader.get(deployment_ref) == dep, "function revision changed")
     if capture is not None:
-        capture.update(dep=dep,source=source,maps=maps,previous=previous,settings=settings)
+        capture.update(dep=dep,source=source,maps=maps,previous=previous,settings=settings,
+                       managed=managed,archive=archive,variables=variables,variables_pin=variables_pin)
     # Exclude status and resourceVersion from the persistent pin. They are
     # checked above for races within a read, but can change between reads.
     proof = dict(generation=m["generation"],annotations=annotations,template=template,
                  sources={name:[cm["metadata"]["uid"],cm["metadata"]["creationTimestamp"],
                                 project_worker.digest(cm["data"])] for name,(cm,_) in maps.items()})
+    if variables_pin:
+        proof["variables"] = variables_pin
     return rows, project_worker.digest(data), project_worker.digest(proof)
 
 

@@ -69,6 +69,7 @@ class Ledger:
         self.saved = None
         self.last = None
         self.sources = {}
+        self.tenant = None
         names = set(os.listdir(self.path))
         while names:
             n = str(self.sequence+1)
@@ -97,6 +98,9 @@ class Ledger:
                  record["after"]["revision"]==self.current["revision"]+1,
                  "invalid runtime revision")
             self.last = entry["review"]
+            if self.last.get("role")=="realtime":
+                need(record["evidence"]["tenant"]==saved["tenant"],"unconfirmed tenant revision")
+                self.tenant = saved["tenant"]
             for k,v in [*self.last["references"].items(),(self.last["source"],saved["source"])]:
                 need(self.sources.setdefault(k,v)==v,"immutable source identity changed")
             self.current,self.head = record["after"],digest(record)
@@ -119,9 +123,13 @@ class Ledger:
                             approved=digest(proof),at=int(time.time()))
         self.append("intent",self.pending)
 
-    def prepare(self,source):
+    def prepare(self,source,variables=None,*,tenant=None):
         need(self.pending is not None and self.saved is None,"unexpected source receipt")
         self.saved = dict(intent=digest(self.pending),source=digest(source),uid=source["metadata"]["uid"])
+        if tenant:
+            self.saved["tenant"] = tenant
+        if variables:
+            self.saved["variables"] = variables
         self.append("prepared",self.saved)
 
     def finish(self,after,evidence):
@@ -141,4 +149,4 @@ def active(files,scope):
     if scope.get("protocol")!=2:
         return scope
     ledger = Ledger(files,scope)
-    return dict(scope,**ledger.current,head=ledger.head,first=ledger.first_deploy())
+    return dict(scope,**ledger.current,head=ledger.head,first=ledger.first_deploy(),tenant=ledger.tenant)

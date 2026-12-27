@@ -234,12 +234,18 @@ def validate(scope,args):
 def snapshot(scope,call,r,versions,capture=None):
     settings = standard_config.read(call,r,scope["view"])
     rows,source,functions = inventory(call,scope["target"],versions,capture=capture)
+    if capture is not None and capture.get("allow"):
+        import worker_services
+        capture["fields"] = worker_services.describe(call,r,capture["allow"])
     return rows,dict(functions=source,revision=settings["revision"],projection=digest([settings,functions]))
 
 
 def projection(scope,versions,capture=None):
     with project(scope) as (_,call,_,r):
         rows,state = snapshot(scope,call,r,versions,capture)
+        if scope.get("tenant"):
+            import worker_services
+            need(digest(worker_services.tenant(call,r))==scope["tenant"],"Realtime tenant revision changed")
         need(state["functions"]==scope["functions"] and state["revision"]==scope["revision"],
              "source or revision changed")
         return rows,state["projection"]
@@ -265,7 +271,7 @@ def handle(files,pin,conn):
             files.confirmed(pin)
         files.verify_files(scope)
         current = worker_ledger.active(files,scope) if event["permissions"] else scope
-        capture = {}
+        capture = dict(allow=event.get("allow"))
         rows = observe(current,event["action"] in ("versions","grant"),capture) if event["permissions"] else []
         need(files.access(pin)==event and files.read_scope(pin)==scope and
              manager_peer(scope,(pid,uid))==caller,"Worker or peer changed during read")
@@ -281,6 +287,17 @@ def handle(files,pin,conn):
             snapshot["change"] = dict(head=current["head"],revision=current["revision"],
                                        values=limits.limits(settings["values"]),
                                        previous=sorted(settings["previous"]))
+            head = snapshot["change"]
+            head.update(capture.get("fields",{}))
+            allow = set(event["allow"])
+            if allow.intersection({"enableDispatcher","restoreDispatcher","logs","setVariable","removeVariable","rollbackVariable"}):
+                head["managed"] = capture["managed"]
+            if allow.intersection({"setVariable","removeVariable","rollbackVariable"}):
+                head["variables"] = sorted(capture["variables"])
+            if "rollbackVariable" in allow:
+                head["variableHistory"] = sorted(capture["archive"]["variables"])
+            if allow.intersection({"restore","deploy"}):
+                head["deleted"] = sorted(capture["archive"]["deleted"])
             if current.get("first") and "undoFirstDeploy" in event["allow"]:
                 snapshot["change"]["undoFirst"] = current["first"]["name"]
             if event.get("budget"):

@@ -236,3 +236,36 @@ it('reviews a controlled Worker rollback and sends the approval only after passw
   expect(requests[1]).toEqual([base + '/worker-changes/apply', { ...change, approval: 'review', password: 'example' }])
   expect(screen.queryByText('orders')).not.toBeInTheDocument()
 })
+
+it('limits controlled Worker invocations and requires the exact function name before deletion', async () => {
+  const id = 'ha.k3s-' + 'b'.repeat(32)
+  const head = 'c'.repeat(64)
+  const body = [] as Record<string, string>[]
+  const release = { sha256: 'd'.repeat(64), deployedAt: '2026-01-01T00:00:00Z' }
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith('/functions')) return Response.json({
+      enabled: false, functions: [{ name: 'orders', current: release }],
+      access: { state: 'grant', revision: 4, list: true, versions: true, runtime: 'ready',
+        delete: true, logs: true, allowed: ['delete', 'logs'], change: { head, revision: 6, managed: true } },
+    })
+    if (path.endsWith('/worker-logs/orders')) return Response.json({ head, logs: [{ at: '2026-12-27T10:00:00Z', status: 204 }] })
+    body.push(JSON.parse(String(init?.body)))
+    return Response.json({ revision: 7, before: release.sha256, after: 'absent', verified: false,
+      approval: 'review', expires: Math.floor(Date.now() / 1000) + 300 })
+  }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/projects/'+id+'/functions']}>
+    <Routes><Route path="/projects/:projectId/functions" element={<FunctionsPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'View logs' }))
+  expect(await screen.findByText('HTTP 204')).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(await screen.findByRole('button', { name: 'Delete function' }))
+  await user.click(screen.getByRole('button', { name: 'Review change' }))
+  await user.type(await screen.findByLabelText('Administrator password'), 'local-only')
+  const confirm = screen.getByRole('button', { name: 'Confirm and apply' })
+  expect(confirm).toBeDisabled()
+  await user.type(screen.getByLabelText('Type orders to confirm'), 'orders')
+  expect(confirm).toBeEnabled()
+  expect(body).toEqual([{ revision: 4, head, name: 'orders', kind: 'delete', value: '' }])
+})

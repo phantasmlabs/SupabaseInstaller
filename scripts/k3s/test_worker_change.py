@@ -51,6 +51,8 @@ class Changes(unittest.TestCase):
                           gateway=dict(file=str(self.root/"gateway"),sha256=host.sha(b"gateway")))
         (self.root/"gateway").write_bytes(b"gateway")
         self.writes = []
+        self.secrets = {}
+        self.services = {}
         self.hpa = []
         self.bind(ledger,"trusted",side_effect=lambda p,**kw:Path(p))
         self.bind(guard,"trusted",side_effect=lambda p,**kw:Path(p))
@@ -58,7 +60,7 @@ class Changes(unittest.TestCase):
         self.validate = self.bind(guard,"validate",return_value=(self.call,self.root_record,self.r))
         self.bind(checkpoint,"snapshot",return_value=self.root_record)
         self.bind(writer.standard_config,"read",side_effect=lambda *a:dict(
-            revision=int(self.dep["metadata"]["annotations"].get(change.settings.REV,1))))
+            revision=max(int(d["metadata"]["annotations"].get(change.settings.REV,1)) for d in [self.dep,*self.services.values()])))
         self.bind(v3_joint_assets,"collect",side_effect=self.assets)
         self.bind(writer.standard_gateway,"upstreams",return_value=dict(auth="10.1.0.1:9999",storage="10.1.0.2:5000"))
         self.bind(mixed_capacity,"read",return_value=(2,.25,1536))
@@ -99,11 +101,19 @@ class Changes(unittest.TestCase):
         pod = dep["spec"]["template"]["spec"]
         source = pod["volumes"][0]["configMap"]["name"]
         history = host.decode(m["annotations"].get(change.limits.HISTORY,'{}')).get("previous",{})
+        archive,_,variables = change.limits.archive(dep,"shop")
+        archived = {v for group in archive["deleted"].values() for v in group}
         inputs = {"configmap/"+name:dict(uid=self.sources[name]["metadata"]["uid"],data=self.sources[name]["data"])
-                  for name in {source,*history.values()}}
+                  for name in {source,*history.values(),*archived}}
+        for ref in variables:
+            obj = self.secrets[ref]
+            inputs["secret/"+ref] = dict(uid=obj["metadata"]["uid"],data=obj["data"])
+        versions = {k:dict(uid=v["metadata"]["uid"],generation=v["metadata"]["generation"],
+                    annotations=v["metadata"]["annotations"],template=host.digest(v["spec"]["template"]))
+                    for k,v in self.services.items()}
         return dict(binding=dict(self.scope["target"]["identity"],api=self.scope["target"]["api"],
                     site=self.r["identity"]["origin"],authIP="10.1.0.1",storageIP="10.1.0.2"),inputs=inputs,
-                    versions=dict(functions=dict(uid=m["uid"],generation=m["generation"],annotations=m["annotations"])),
+                    versions=dict(versions,functions=dict(uid=m["uid"],generation=m["generation"],annotations=m["annotations"])),
                     functions=dict(config=source,previous=history,template=pod,sha256=host.digest(self.sources[source]["data"])))
 
     def call(self,verb,ref,*args,body=None,timeout=None):
@@ -111,32 +121,67 @@ class Changes(unittest.TestCase):
         dep = self.dep
         if verb=="create":
             item = host.decode(body)
+            if item["kind"]=="Secret":
+                name = item["metadata"]["name"]
+                self.assertNotIn(name,self.secrets)
+                if not dry:
+                    self.writes.append("secret")
+                    item["metadata"].update(uid="sec-"+str(len(self.secrets)),resourceVersion="7")
+                    self.secrets[name] = item
+                return host.encode(item)
             self.assertNotIn(item["metadata"]["name"],self.sources)
             if not dry:
                 self.writes.append("create")
                 self.save(item)
             return host.encode(item)
         if verb=="patch":
-            self.assertEqual(ref,"deployment/shop-functions")
+            role = ref.removeprefix("deployment/shop-")
+            if role!="functions":
+                dep = self.services[role]
+            else:
+                self.assertEqual(ref,"deployment/shop-functions")
             updated = copy.deepcopy(dep)
             ops = host.decode(body)
             self.assertEqual(ops[:2],[dict(op="test",path="/metadata/"+k,value=dep["metadata"][k])
                                       for k in ("uid","resourceVersion")])
             for op in ops[2:]:
-                self.assertIn(op["op"],("add","replace"))
+                self.assertIn(op["op"],("add","replace","remove"))
                 obj = updated
                 parts = op["path"].split("/")[1:]
                 for part in parts[:-1]:
                     obj = obj[int(part) if isinstance(obj,list) else part]
-                obj[parts[-1].replace("~1","/")] = op["value"]
+                if isinstance(obj,list):
+                    if op["op"]=="remove":
+                        obj.pop(int(parts[-1]))
+                    elif parts[-1]=="-":
+                        obj.append(op["value"])
+                    else:
+                        obj[int(parts[-1])] = op["value"]
+                elif op["op"]=="remove":
+                    del obj[parts[-1]]
+                else:
+                    obj[parts[-1].replace("~1","/")] = op["value"]
             m = updated["metadata"]
             m["generation"] += 1
             if not dry:
                 self.writes.append("patch")
                 m["resourceVersion"] = str(int(m["resourceVersion"])+1)
-                self.dep = updated
+                if role!="functions":
+                    self.services[role] = updated
+                    self.rolling = updated["spec"]["template"]!=dep["spec"]["template"]
+                else:
+                    self.dep = updated
             return host.encode(updated)
         if verb=="rollout":
+            role = args[0].removeprefix("deployment/shop-")
+            if role!="functions":
+                service = self.services[role]
+                m = service["metadata"]
+                if self.rolling:
+                    m["annotations"][change.REVISION] = str(int(m["annotations"][change.REVISION])+1)
+                    m["generation"] += 1
+                service["status"]["observedGeneration"] = m["generation"]
+                return b""
             # The controller publishes the rollout counter after the API
             # acknowledges our conditional patch.
             m = self.dep["metadata"]
@@ -146,6 +191,9 @@ class Changes(unittest.TestCase):
             self.dep["status"]["observedGeneration"] = m["generation"]
             return b""
         self.assertEqual(verb,"get")
+        if ref.startswith("secret/"):
+            obj = self.secrets.get(ref.split("/")[1])
+            return host.encode(obj) if obj else b""
         if ref.startswith("configmap/"):
             obj = self.sources.get(ref.split("/")[1])
             return host.encode(obj) if obj else b""
@@ -218,6 +266,159 @@ class Changes(unittest.TestCase):
         self.assertEqual(rows[1]["previous"]["sha256"],host.digest(new))
         self.assertEqual(ledger.Ledger(self.files,self.scope).current["revision"],7)
         self.assertNotIn("second",str([p.read_text() for p in (self.files.home/"changes").iterdir()]))
+
+    def test_shared_variable_secret_pins_and_dispatcher(self):
+        self.load(orders="source")
+        initial = self.assets()["functions"]["config"]
+        with self.assertRaises(host.Stop):
+            self.plan("setVariable","APP_TOKEN",value="demo-credential-one")
+        self.execute(self.plan("enableDispatcher","dispatcher"))
+        for key in ("SUPABASE_URL","HA_EDGE_JWT_SECRET","SBI_WV_OTHER","LD_PRELOAD","postgres"):
+            with self.assertRaises(host.Stop):
+                self.plan("setVariable",key,value="forbidden")
+        req = self.plan("setVariable","APP_TOKEN",value="demo-credential-one")
+        with self.assertRaises(host.Stop):
+            self.execute(dict(req,value="substituted"))
+        self.assertFalse(self.secrets)
+        out = self.execute(req)
+        first = next(iter(self.secrets))
+        self.assertEqual(out["after"],"present")
+        self.assertNotIn("demo-credential",str(out))
+        with self.assertRaises(host.Stop):
+            self.plan("restoreDispatcher","dispatcher")
+        self.execute(self.plan("setVariable","APP_TOKEN",value="demo-credential-two"))
+        self.execute(self.plan("rollbackVariable","APP_TOKEN"))
+        _,active,_ = change.limits.archive(self.dep,"shop")
+        self.assertEqual(active,{"APP_TOKEN":first})
+        undo = self.plan("removeVariable","APP_TOKEN")
+        self.secrets[first]["metadata"]["uid"] = "foreign"
+        with self.assertRaises(host.Stop):
+            self.execute(undo)
+        self.secrets[first]["metadata"]["uid"] = "sec-0"
+        self.execute(undo)
+        self.assertFalse(change.limits.archive(self.dep,"shop")[1])
+        self.execute(self.plan("restoreDispatcher","dispatcher"))
+        self.assertEqual(self.assets()["functions"]["config"],initial)
+        receipts = str([p.read_text() for p in (self.files.home/"changes").iterdir()])
+        self.assertNotIn("demo-credential",receipts)
+        for secret in self.secrets.values():
+            self.assertNotIn(secret["data"]["value"],receipts)
+
+    def test_delete_restore_and_scoped_invocations(self):
+        import v3_function_logs
+        self.load(orders="first",billing="keep")
+        self.execute(self.plan("deploy","orders",{"index.ts":"replacement"}))
+        self.execute(self.plan("enableDispatcher","dispatcher"))
+        snapshot = self.assets()["functions"]
+        self.event.update(allow=["delete"],budget=None)
+        self.execute(self.plan("delete","orders"))
+        with self.assertRaises(host.Stop):
+            self.plan("restore","orders")
+        self.event.update(allow=["deploy","restore"])
+        with self.assertRaises(host.Stop):
+            self.plan("deploy","orders",{"index.ts":"conflict"})
+        self.execute(self.plan("restore","orders"))
+        self.assertEqual(self.assets()["functions"],snapshot)
+        req = dict(binding=BINDING,actor="a"*64,action="plan",revision=3,head=ledger.Ledger(self.files,self.scope).head,
+                   kind="logs",name="orders",files={},value="",approval="")
+        with self.assertRaises(host.Stop):
+            self.execute(req)
+        self.event.update(allow=["logs"])
+        when = "2026-12-27T05:00:00.000000000Z"
+        stub = self.bind(v3_function_logs,"_records",return_value=[
+            dict(timestamp=when,id="private",message="orders · HTTP 201",raw="private text")])
+        rows = self.execute(req)
+        self.assertEqual(rows["logs"],[dict(at=when,status=201)])
+        self.assertEqual(stub.call_args.args[-1],{"orders"})
+        self.assertNotIn("private",str(rows))
+        with self.assertRaises(host.Stop):
+            self.plan("delete","billing")
+
+    def prepare_services(self):
+        import worker_services as services
+        self.services = {}
+        for role in ("auth","storage","realtime"):
+            dep = copy.deepcopy(self.dep)
+            dep["metadata"].update(name="shop-"+role,uid="uid-"+role)
+            dep["spec"]["strategy"] = dict(type="Recreate")
+            env = [dict(name="KEEP",value="unchanged")]
+            if role=="storage":
+                env.append(dict(name="FILE_SIZE_LIMIT",value="52428800"))
+            dep["spec"]["template"]["spec"]["containers"]=[dict(name=role,env=env)]
+            self.services[role] = dep
+        self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
+        def route(call,r,dep,port=9000):
+            return dict(service="svc",image="pinned",pods=host.digest(dep["spec"]["template"]))
+        self.bind(services,"deployment",side_effect=lambda c,r,role:copy.deepcopy(self.services[role]))
+        self.bind(change,"route",side_effect=route)
+        self.bind(services,"writer_check")
+        self.bind(services.v3_recovery,"verify_bound_writer",return_value="SELECT true AS accepted;")
+        self.bind(services.v3_dual,"_healthy")
+        self.bind(services,"drain",return_value=dict(node="node1",writer="uid",pod="pod"))
+        self.event.update(allow=["auth.emailRate","serviceRollback","storage.fileLimit"],budget=None)
+        return services
+
+    def test_single_service_surge_rollback_and_conflicts(self):
+        self.prepare_services()
+        original = copy.deepcopy(self.services)
+        for name,value in (("auth.emailRate","4"),("storage.fileLimit","24")):
+            role = name.split(".")[0]
+            req = self.plan("service",name,value=value)
+            m = self.services[role]["metadata"]
+            m["resourceVersion"] = "11"
+            before = self.writes[:]
+            with self.assertRaises(host.Stop):
+                self.execute(req)
+            self.assertEqual(self.writes,before)
+            self.execute(self.plan("service",name,value=value))
+            self.assertEqual(self.services[role]["spec"]["strategy"],dict(type="Recreate"))
+            self.assertEqual(self.execute(self.plan("serviceRollback",name))["before"],value)
+            self.assertEqual(self.services[role]["spec"],original[role]["spec"])
+        self.assertEqual(self.services["realtime"],original["realtime"])
+        self.assertEqual(self.writes,["patch"]*8)
+        for name,value in (("auth.rateLimits.tokenRefresh","200"),("auth.signup","1"),
+                           ("storage.fileLimit","51"),("storage.fileLimit","-1"),("realtime.maxConcurrentUsers","80")):
+            with self.assertRaises(host.Stop):
+                self.plan("service",name,value=value)
+
+    def test_realtime_cas_and_tenant_replacement(self):
+        svc = self.prepare_services()
+        self.event.update(allow=[svc.RT,"serviceRollback"])
+        original = copy.deepcopy(self.services["realtime"]["spec"])
+        row = dict(id="a"*8+"-1234-1234-1234-"+"f"*12,version="8",fingerprint="a"*64,value="200")
+        self.bind(svc.realtime_pair,"sql",side_effect=lambda *a:host.encode(list(row[k] for k in ("id","version","value","fingerprint"))))
+        self.bind(svc.realtime_pair,"pods",return_value={"node1":{"name":"rt","uid":"bound"}})
+        for name in ("endpoints","owned","check_wal","slot_sample"):
+            self.bind(svc.realtime_pair,name)
+        self.bind(svc,"cache")
+        self.bind(svc.v3_apps,"wait_tenant")
+        clients = self.bind(svc.realtime_pair,"clients",return_value=180)
+        with self.assertRaises(host.Stop):
+            self.plan("service",svc.RT,value="100")
+        clients.return_value = 10
+        first = self.plan("service",svc.RT,value="100")
+        row["version"] = "9"
+        with self.assertRaises(host.Stop):
+            self.execute(first)
+        self.assertEqual(self.writes,[])
+        def sql(call,r,query):
+            if "UPDATE _realtime.tenants" in query:
+                self.assertIn("SELECT true AS accepted\n        \\gset\n        \\if :accepted",query)
+                self.assertIn("xmin::text='"+row["version"]+"'",query)
+                self.assertIn("id='"+row["id"]+"'",query)
+                row.update(value="100" if row["value"]=="200" else "200",version=str(int(row["version"])+1))
+                return row["id"]
+            return host.encode([row[k] for k in ("id","version","value","fingerprint")])
+        svc.realtime_pair.sql.side_effect = sql
+        self.execute(self.plan("service",svc.RT,value="100"))
+        self.assertEqual(row["value"],"100")
+        self.execute(self.plan("serviceRollback",svc.RT))
+        self.assertEqual(row["value"],"200")
+        self.assertEqual(self.services["realtime"]["spec"],original)
+        row["id"] = "b"+row["id"][1:]
+        with self.assertRaises(host.Stop):
+            self.plan("service",svc.RT,value="100")
+        self.assertEqual(self.writes,["patch","patch"])
 
     def test_undo_only_last_first_release(self):
         before = copy.deepcopy(self.dep["spec"])

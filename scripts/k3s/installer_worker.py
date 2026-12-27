@@ -19,7 +19,7 @@ import installer_units as units
 from installer_units import MANAGER, system
 import installer_upgrade as upgrade
 from worker_guard import Files, check_gateway, manager_peer, observe, projection
-from worker_inventory import grants, FIELDS, WRITES
+from worker_inventory import grants, FIELDS, SERVICES, EDGE, WRITES
 import worker_ledger
 
 SYSTEM = Path("/etc/systemd/system")
@@ -67,8 +67,8 @@ def record(files, pin, previous, review):
 def result(files,event):
     allowed = set(event["permissions"])
     return dict(project="ha.k3s-"+files.op,revision=event["revision"],state=event["action"],
-                permissions=event["permissions"],runtimeWrite=bool(allowed.intersection(FIELDS)),
-                functionWrite=bool(allowed.intersection(("deploy","rollback"))),budget=event.get("budget"))
+                permissions=event["permissions"],runtimeWrite=bool(allowed.intersection((*FIELDS,*SERVICES))),
+                functionWrite=bool(allowed.intersection(("deploy","rollback",*EDGE))-{"logs"}),budget=event.get("budget"))
 
 
 def authorize(files, manifest, action, approval,allow=None,budget=None,gateway=None):
@@ -97,7 +97,7 @@ def authorize(files, manifest, action, approval,allow=None,budget=None,gateway=N
                 grants(action,allow,budget)
                 check_gateway(dict(budget=budget,gateway=gateway))
                 from worker_executor import check_grant
-                evidence["writer"] = check_grant(scope,current,budget)
+                evidence["writer"] = check_grant(scope,current,budget,allow)
             need(evidence["manager"]==manager_peer(scope),"Manager changed during preflight")
         if action=="status":
             check_gateway(event)

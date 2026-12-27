@@ -36,6 +36,7 @@ type inventoryAccess struct {
 	Logs             bool        `json:"logs"`
 	Secrets          bool        `json:"secrets"`
 	SettingsRollback bool        `json:"settingsRollback"`
+	Allowed          []string    `json:"allowed,omitempty"`
 	Change           *workerHead `json:"change,omitempty"`
 }
 type inventoryBinding struct {
@@ -185,8 +186,8 @@ func serveInventory(w http.ResponseWriter, r *http.Request, path string, cmd clu
 		access.Versions = reply.Access == "versions" || reply.Access == "grant"
 		access.List = reply.Access == "names" || access.Versions
 		if reply.Access == "grant" {
-			access.Change = reply.Change
 			if writableSession(r, cmd.Project, false) {
+				access.Change = reply.Change
 				access.permissions(reply.Permissions)
 			}
 		}

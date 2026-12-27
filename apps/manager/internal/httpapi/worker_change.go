@@ -17,12 +17,18 @@ import (
 
 // The browser never chooses a Kubernetes resource, command, cluster or patch.
 type workerHead struct {
-	Head      string         `json:"head"`
-	Revision  int            `json:"revision"`
-	Values    map[string]int `json:"values"`
-	Previous  []string       `json:"previous"`
-	UndoFirst string         `json:"undoFirst,omitempty"`
-	Budget    *workerBudget  `json:"budget,omitempty"`
+	Head            string            `json:"head"`
+	Revision        int               `json:"revision"`
+	Values          map[string]int    `json:"values"`
+	Previous        []string          `json:"previous"`
+	UndoFirst       string            `json:"undoFirst,omitempty"`
+	Services        map[string]string `json:"services,omitempty"`
+	ServicePrevious []string          `json:"servicePrevious,omitempty"`
+	Managed         bool              `json:"managed,omitempty"`
+	Variables       []string          `json:"variables,omitempty"`
+	VariableHistory []string          `json:"variableHistory,omitempty"`
+	Deleted         []string          `json:"deleted,omitempty"`
+	Budget          *workerBudget     `json:"budget,omitempty"`
 }
 
 type workerBudget struct {
@@ -55,6 +61,9 @@ func validGrant(r inventoryReply) bool {
 		}
 	}
 	allow := r.Permissions[2:]
+	if !validExtendedGrant(r, allow) {
+		return false
+	}
 	hasField := false
 	for i, k := range allow {
 		if i > 0 && allow[i-1] >= k {
@@ -65,7 +74,9 @@ func validGrant(r inventoryReply) bool {
 			hasField = true
 		case "deploy", "rollback", "settingsRollback", "undoFirstDeploy":
 		default:
-			return false
+			if !extendedPermission(k) {
+				return false
+			}
 		}
 	}
 	undo := slices.Contains(allow, "undoFirstDeploy")
@@ -83,14 +94,18 @@ func (a *inventoryAccess) permissions(allowed []string) {
 	a.Deploy = slices.Contains(allowed, "deploy")
 	a.Rollback = slices.Contains(allowed, "rollback")
 	a.UndoFirstDeploy = slices.Contains(allowed, "undoFirstDeploy")
-	a.FunctionWrite = a.Deploy || a.Rollback
+	a.Allowed = slices.Clone(allowed[2:])
+	a.Delete = slices.Contains(allowed, "delete")
+	a.Logs = slices.Contains(allowed, "logs")
+	a.Variables = slices.ContainsFunc(allowed, variableChange)
+	a.FunctionWrite = a.Deploy || a.Rollback || a.Delete || a.Variables || slices.Contains(allowed, "restore") || slices.Contains(allowed, "enableDispatcher") || slices.Contains(allowed, "restoreDispatcher")
 	a.SettingsRollback = slices.Contains(allowed, "settingsRollback")
 	for _, field := range allowedFields {
 		if slices.Contains(allowed, field) {
 			a.WritableFields = append(a.WritableFields, field)
 		}
 	}
-	a.RuntimeWrite = len(a.WritableFields) > 0
+	a.RuntimeWrite = len(a.WritableFields) > 0 || slices.ContainsFunc(allowed, serviceField)
 }
 
 func writableSession(r *http.Request, id string, mutation bool) bool {
@@ -102,14 +117,15 @@ func writableSession(r *http.Request, id string, mutation bool) bool {
 }
 
 type changeInput struct {
-	Revision int    `json:"revision"`
-	Head     string `json:"head"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Value    string `json:"value"`
-	Archive  []byte `json:"archive"`
-	Approval string `json:"approval"`
-	Password string `json:"password"`
+	Revision    int    `json:"revision"`
+	Head        string `json:"head"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Value       string `json:"value"`
+	Archive     []byte `json:"archive"`
+	Approval    string `json:"approval"`
+	ConfirmName string `json:"confirmName"`
+	Password    string `json:"password"`
 }
 
 type changeIntent struct {
@@ -133,6 +149,10 @@ func (i changeInput) intent(action, actor string, inv inventoryReply) (changeInt
 		return bad()
 	}
 	grants := inv.Permissions[2:]
+	confirm := action == "apply" && (i.Kind == "delete" || i.Kind == "removeVariable" || i.Kind == "rollbackVariable")
+	if confirm && i.ConfirmName != i.Name || !confirm && i.ConfirmName != "" {
+		return bad()
+	}
 	files := map[string]string{}
 	switch i.Kind {
 	case "deploy", "rollback", "undoFirstDeploy":
@@ -140,7 +160,7 @@ func (i changeInput) intent(action, actor string, inv inventoryReply) (changeInt
 			return bad()
 		}
 		if i.Kind == "deploy" {
-			if len(i.Archive) == 0 || len(i.Archive) > 512<<10 {
+			if slices.Contains(inv.Change.Deleted, i.Name) || len(i.Archive) == 0 || len(i.Archive) > 512<<10 {
 				return bad()
 			}
 			var err error
@@ -168,7 +188,9 @@ func (i changeInput) intent(action, actor string, inv inventoryReply) (changeInt
 			return bad()
 		}
 	default:
-		return bad()
+		if !i.extendedIntent(inv) {
+			return bad()
+		}
 	}
 	return changeIntent{inv.Binding, actor, action, i.Revision, i.Head, i.Kind, i.Name, i.Value, files, i.Approval}, nil
 }
@@ -196,7 +218,11 @@ func changeResponse(raw []byte, request changeIntent, revision int) (changeResul
 		out.Kind != request.Kind || out.Name != request.Name || out.Revision != revision+1 || out.Before == out.After {
 		return changeResult{}, invalidInventory
 	}
-	if request.Kind == "undoFirstDeploy" {
+	if extendedPermission(request.Kind) || request.Kind == "service" {
+		if !extendedResponse(out, request) {
+			return changeResult{}, invalidInventory
+		}
+	} else if request.Kind == "undoFirstDeploy" {
 		if !inventoryDigest.MatchString(out.Before) || out.After != "absent" {
 			return changeResult{}, invalidInventory
 		}
@@ -255,7 +281,10 @@ func serveWorkerChange(w http.ResponseWriter, r *http.Request, o RouterOptions, 
 		return
 	}
 	obs := r.Context().Value(eventKey{}).(*observation)
-	obs.event.Details = request.Kind + " " + request.Name
+	obs.event.Details = request.Kind
+	if !variableChange(request.Kind) {
+		obs.event.Details += " " + request.Name
+	}
 	raw, err := workerRPC(r.Context(), o.ProjectInventory, true, request)
 	if err == nil {
 		result, e := changeResponse(raw, request, inv.Change.Revision)

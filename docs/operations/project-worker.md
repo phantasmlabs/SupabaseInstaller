@@ -78,7 +78,7 @@ project_worker_access grant --allow deploy --allow rollback
 project_worker_access grant --allow deploy --allow rollback --approve "$RELEASE_APPROVAL"
 ```
 
-配置授权需要主机管理员审核并发数、外部入口到函数的最短总超时和空闲超时，并提供独立核对的网关配置文件绝对路径及 SHA256。文件须由 root 管理，路径不能包含符号链接。工具复核文件摘要，无法从单个文件推断公网全链路预算。以下计划只授权内存及其回退，会同时撤销此前的发布权限。核对后在相同命令末尾追加 `--approve "$LIMIT_APPROVAL"`。
+只有 Worker 内存与生命周期授权需要主机管理员审核并发数、外部入口到函数的最短总超时和空闲超时，并提供独立核对的网关配置文件绝对路径及 SHA256。文件须由 root 管理，路径不能包含符号链接。工具复核文件摘要，无法从单个文件推断公网全链路预算。以下计划只授权内存及其回退，会同时撤销此前的发布权限。核对后在相同命令末尾追加 `--approve "$LIMIT_APPROVAL"`。
 
 ```sh
 project_worker_access grant --allow memoryLimitMb --allow settingsRollback \
@@ -86,20 +86,46 @@ project_worker_access grant --allow memoryLimitMb --allow settingsRollback \
   --gateway-file "$GATEWAY_FILE" --gateway-sha256 "$GATEWAY_SHA256"
 ```
 
-首次覆盖限制会同时启用所批准的并发上限。最后一个覆盖项恢复到原始状态时，恢复原启动参数。内存限制乘以并发数再加 96 MiB 须在容器可用预算内。没有硬限制时使用内存请求量。Worker 生命周期必须短于两个网关超时，并在 Pod 终止宽限期内留出至少 5 秒。配置仍有覆盖时不能更换并发或超时预算。未验证网关配置时不要开放这两项。保持 JWT 校验、系统函数、日志、变量、通用删除、Auth、Storage、Realtime 和数据库配置的原有保护。
+首次覆盖限制会同时启用所批准的并发上限。最后一个覆盖项恢复到原始状态时，恢复原启动参数。内存限制乘以并发数再加 96 MiB 须在容器可用预算内。没有硬限制时使用内存请求量。Worker 生命周期必须短于两个网关超时，并在 Pod 终止宽限期内留出至少 5 秒。配置仍有覆盖时不能更换并发或超时预算。未验证网关配置时不要开放这两项。JWT 校验、系统函数、认证策略、密钥轮换、存储后端、桶、租户路径、数据库配置和接管策略均不可通过此入口修改。
+
+## 单项授权和适用条件
+
+新版离线包的 `release.json` 同时包含 `inventoryProtocol=2` 和 `controlledServices=1`。每次 grant 都应列出希望保留的全部能力。例如，以下两次调用仅授权修改 Storage 上传上限和恢复该字段。
+
+```sh
+project_worker_access grant --allow storage.fileLimit --allow serviceRollback
+project_worker_access grant --allow storage.fileLimit --allow serviceRollback --approve "$STORAGE_APPROVAL"
+```
+
+| grant 参数 | 允许的操作 |
+| --- | --- |
+| `--allow auth.emailRate` | General 中的 Auth 邮件发送速率，1 至 1000000 |
+| `--allow auth.rateLimits.tokenRefresh` | General 中的令牌刷新速率，1 至 1000000 |
+| `--allow storage.fileLimit` | Storage 中的上传上限，1 至 50 MiB |
+| `--allow realtime.maxConcurrentUsers` | Realtime 当前租户的在线并发上限，1 至 100000。降低前须有连接余量 |
+| `--allow serviceRollback` | 同时需要相应服务字段授权。只恢复该字段的上一值，原先未显式设置时还原为使用服务默认值 |
+| `--allow enableDispatcher`、`--allow restoreDispatcher` | 分别启用受管入口、恢复原入口，保留原验签实现。恢复前须移除受管变量 |
+| `--allow setVariable`、`--allow removeVariable`、`--allow rollbackVariable` | 分别设置、移除、恢复受管变量。首次设置的上一状态为空。没有明文读取权限 |
+| `--allow logs` | 读取指定函数在当前 Pod 上最近至多 40 条调用的时间与 HTTP 状态码。不能读取原始输出或清空日志 |
+| `--allow delete`、`--allow restore` | 分别停用并归档、恢复单个用户函数。保留当前和上版不可变源码。归档名不可直接重新发布 |
+
+- Auth 和 Storage 仅支持原应用节点固定的健康单副本。检查已登记镜像、TLS 连接、应用连接池、数据库余量、存储任务、监听端口和活动请求。确认能容纳额外副本后才允许临时使用零不可用、最多增加一个 Pod 的滚动策略。新副本至少就绪 10 秒，检查服务端点和健康探针后按原值恢复部署策略及最短就绪时间。切换期间可能有新请求到达，应选择业务低峰，避免长上传。检查不通过就停止，禁止强制重启。
+- Realtime 必须为原节点上的单实例和唯一启用的 `realtime-dev` 租户。仅更新 `_realtime.tenants.max_concurrent_users` 及更新时间。在同一事务复验数据库身份，并对租户 ID、行版本、原值和其余字段摘要做条件更新。复核运行中实例的缓存、连接、复制槽和健康状态。不会重启 Realtime 或创建第二个复制消费者。开启 `SEED_SELF_HOST` 的版本在重启时可能重新创建租户，在线上限会失效。发现租户重建、其他写入或缓存不一致时停止，重新核对登记基线，禁止套用旧回执。
+- 修改变量和查看调用记录需要受管入口。先单独授权并在后台批准启用。全部用户函数共享变量，能发布代码的人也可能通过函数读取这些值，请按此信任边界分配权限。仅允许大写英文字母开头、由大写字母、数字和下划线组成的非保留名称，最多 63 个字符。值为 1 至 4096 字节的 UTF-8 文本。使用独立不可变 Kubernetes Secret，保留回退引用。检查集群 Secret 读取权限、静态加密和联合备份保管。旧变量仍按原入口处理。
+- 删除与恢复均须独立预检。删除函数、移除或恢复变量时，还须输入完整名称。删除只撤下路由和挂载，不清理历史对象。当前支持最多 32 个归档函数和 32 个已登记变量名称。日志来自入口的调用标记，不能用作独立的安全审计证据。
 
 ## 在后台预检和执行
 
-1. 在 Edge Functions 或 Project Settings 的 Functions 页查看授权和当前版本。需要有效的管理员会话、可用的审计库、可写的集群策略。恢复会话不能写入。
-2. 选择 Review change。核对目标、原值和新值或模块摘要、下一修订号及影响范围。执行端复核集群、命名空间、双节点、数据库身份、写入口、同步复制、仲裁和网关。仅支持具有就绪探针、固定节点、允许不可用 0 个且可额外调度 1 个 Pod 的滚动发布。HPA 已接管、资源不足或其他操作占用时停止。Kubernetes 服务端试运行不保存变更。
-3. 在 5 分钟内用当前管理员密码确认。凭据只在 Manager 验证。计划绑定项目、会话、授权、实际资源版本和本次请求，不能换包或跨人使用。执行程序重新预检、创建或校验不可变源，并用 UID 和 resourceVersion 条件更新用户 Functions 的 Deployment。保留原镜像、鉴权入口、环境、其他用户源码和历史指针。与升级、备份和恢复共用项目及仓库锁。
+1. 在 Edge Functions 或 Project Settings 的 General、Storage、Realtime、Functions 页查看授权和当前版本。需要有效的管理员会话、可用的审计库、可写的集群策略。恢复会话不能写入。
+2. 选择 Review change。核对目标、原值和新值或模块摘要、下一修订号及影响范围。执行端复核集群、命名空间、双节点、数据库身份、写入口、同步复制、仲裁和网关。滚动发布需要就绪探针、固定节点、零不可用策略和 1 个额外 Pod 的调度余量。HPA 已接管、资源不足或其他操作占用时停止。Kubernetes 服务端试运行不保存变更。
+3. 在 5 分钟内用当前管理员密码确认。凭据只在 Manager 验证。计划绑定项目、会话、授权、实际资源版本和本次请求，不能换包或跨人使用。执行程序重新预检、创建或校验不可变源，并用 UID 和 resourceVersion 条件更新指定服务的 Deployment。保留原镜像、鉴权规则、未授权字段、其他用户源码和历史指针。与升级、备份和恢复共用项目及仓库锁。
 4. 等待确认。发布后复验身份、服务、所有就绪 Pod、路由、实际镜像、挂载源和联合恢复资产。公网只探测 Auth 健康、无密钥访问函数健康入口被拒绝、匿名项目密钥访问健康入口成功。自定义业务逻辑需要独立验收。回退也必须经过全套审核，不能以回退跳过冲突。
 
 ## 回执中断与恢复点
 
-原 Installer 回执保持不变。保留主机 `/var/lib/sbi-inventory-<OP>` 的受保护授权记录、签发密钥、changes 中的变更意图、源身份及复验记录。不要清理历史 ConfigMap。审计及回执不保存函数源码、管理员密码或数据库凭据。超时、拒绝或连接中断时先检查结果，禁止盲目重试。
+原 Installer 回执保持不变。保留主机 `/var/lib/sbi-inventory-<OP>` 的受保护授权记录、签发密钥、changes 中的变更意图、源身份及复验记录。不要清理历史 ConfigMap 和 Secret。审计及回执不保存函数源码、变量值、管理员密码或数据库凭据。超时、拒绝或连接中断时先检查结果，禁止盲目重试。
 
-若已准备的发布完成而复验回执未落盘，可运行 `project_worker_access reconcile`。此命令只核对现场。确认待补记的目标、摘要和修订号后，执行 `project_worker_access reconcile --approve "$RECONCILE_APPROVAL"`。仅补记与原计划、发布标记、源 UID、路由、身份及关联资源完全一致的成功结果，不重发集群写入，也不恢复已撤销权限。未提交、未就绪或证据不足时保留现场并停止。先排查原因，禁止手改回执或强制覆盖。
+若已准备的发布完成而复验回执未落盘，可运行 `project_worker_access reconcile`。此命令只核对现场。确认待补记的目标、摘要和修订号后，执行 `project_worker_access reconcile --approve "$RECONCILE_APPROVAL"`。仅补记与原计划、发布标记、源 UID、路由、身份及关联资源完全一致的成功结果，不重发集群写入，也不恢复已撤销权限。未提交、仍在使用临时策略、租户更新未取得回执、未就绪或证据不足时保留现场并停止。先排查原因，禁止手改回执或强制覆盖。
 
 合法变更后，`project_worker_release verify` 会校验独立变更链并报告 `newRecoveryRequired=true`。须另行执行联合备份与隔离恢复验证，覆盖当前与历史函数源、配置、凭据引用和业务数据。原恢复点仅证明接入前的版本。即便已恢复字段值或函数内容，新的运行时修订号也不能沿用原 Installer 回执办理降级。本工具不会自动替换恢复基线。
 

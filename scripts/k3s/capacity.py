@@ -350,7 +350,7 @@ def project_observe(call, namespace, name, anchor, operation, workers, proactive
         return result
 
 
-def _pool_sample(call, namespace, name, operation):
+def _pool_sample(call, namespace, name, operation, *, extra_clients=0):
     """Follow the writer Service across failover. Never scrape a standby by prefix."""
     import http.client
     import ipaddress
@@ -412,7 +412,8 @@ def _pool_sample(call, namespace, name, operation):
     if (any(not v.is_integer() for k,v in values.items() if k!="sbi_pool_wait_seconds_total")
             or values["sbi_pool_backend_limit"] != v3_pool.MAX_BACKENDS
             or values["sbi_pool_backends"] > v3_pool.MAX_BACKENDS
-            or values["sbi_pool_clients"] >= v3_pool.MAX_CLIENTS-1):
+            or type(extra_clients) is not int or extra_clients < 0
+            or values["sbi_pool_clients"]+extra_clients >= v3_pool.MAX_CLIENTS-1):
         raise ValueError("database capacity conflict")
     # The exporter reports all clients, including PgBouncer's server connections.
     direct = max(0, int(values["sbi_pg_connections"] - values["sbi_pool_backends"]))

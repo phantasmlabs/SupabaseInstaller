@@ -122,3 +122,74 @@ func TestWorkerChangeSession(t *testing.T) {
 	obs.event = nil
 	check(false)
 }
+
+func TestWorkerServiceAndEdgeScopes(t *testing.T) {
+	h := strings.Repeat("b", 64)
+	inv := inventoryReply{Access: "grant", Revision: 4, Binding: inventoryBinding{Project: "ha.k3s-" + strings.Repeat("a", 32)},
+		Functions: []clusterFunction{{Name: "orders", Current: &clusterRelease{SHA256: h, DeployedAt: time.Now()}}},
+		Change: &workerHead{Head: h, Revision: 9, Values: map[string]int{"workerTimeoutMs": 60000, "memoryLimitMb": 150}, Previous: []string{},
+			Services: map[string]string{"storage.fileLimit": "50"}, ServicePrevious: []string{"storage.fileLimit"}, Managed: true,
+			Variables: []string{"APP_KEY"}, VariableHistory: []string{"APP_KEY"}, Deleted: []string{"billing"}},
+		Permissions: []string{"functions.list", "functions.versions", "delete", "logs", "removeVariable", "restore", "rollbackVariable",
+			"serviceRollback", "setVariable", "storage.fileLimit"}}
+	var a inventoryAccess
+	a.permissions(inv.Permissions)
+	if !a.RuntimeWrite || a.Deploy || a.Rollback || a.Secrets || !a.Logs || !a.Delete || !a.Variables || len(a.WritableFields) > 0 {
+		t.Fatal("unrelated Worker permissions")
+	}
+	for _, tc := range []struct {
+		kind, name, value string
+		allowed           bool
+	}{
+		{"service", "storage.fileLimit", "12", true}, {"service", "storage.fileLimit", "51", false}, {"service", "storage.fileLimit", "050", false},
+		{"service", "auth.emailRate", "5", false}, {"service", "realtime.maxConcurrentUsers", "30", false},
+		{"service", "storage.objectStore", "1", false}, {"serviceRollback", "storage.fileLimit", "", true},
+		{"serviceRollback", "auth.emailRate", "", false}, {"setVariable", "APP_KEY", "private-test", true},
+		{"setVariable", "SUPABASE_URL", "test", false}, {"setVariable", "PATH", "test", false}, {"setVariable", "APP_KEY", "a\x00b", false},
+		{"removeVariable", "OTHER", "", false}, {"rollbackVariable", "APP_KEY", "", true}, {"delete", "orders", "", true},
+		{"delete", "bgsgs", "", false}, {"delete", "missing", "", false}, {"restore", "billing", "", true},
+		{"restore", "orders", "", false}, {"enableDispatcher", "dispatcher", "", false}, {"logs", "orders", "", false},
+	} {
+		in := changeInput{Revision: 4, Head: h, Kind: tc.kind, Name: tc.name, Value: tc.value}
+		if _, err := in.intent("plan", h, inv); (err == nil) != tc.allowed {
+			t.Fatalf("unexpected authorization for %s %s", tc.kind, tc.name)
+		}
+	}
+	del := changeInput{Revision: 4, Head: h, Kind: "delete", Name: "orders", Approval: "1750000000." + h, Password: "private-test"}
+	if _, err := del.intent("apply", h, inv); err == nil {
+		t.Fatal("unconfirmed delete")
+	}
+	del.ConfirmName = "orders"
+	if _, err := del.intent("apply", h, inv); err != nil {
+		t.Fatal(err)
+	}
+	inv.Change.Services["auth.emailRate"] = "3"
+	if validGrant(inv) {
+		t.Fatal("ungranted service exposed")
+	}
+	if extendedResponse(changeResult{Before: "present", After: "private-test"}, changeIntent{Kind: "setVariable"}) {
+		t.Fatal("reflected value")
+	}
+}
+
+func TestWorkerRestrictedInvocationLog(t *testing.T) {
+	req := changeIntent{Binding: inventoryBinding{Project: "bound"}, Head: strings.Repeat("f", 64), Name: "orders"}
+	row := map[string]any{"at": "2026-12-27T01:01:01.000000000Z", "status": 204}
+	data := map[string]any{"binding": req.Binding, "head": req.Head, "name": req.Name, "logs": []any{row}}
+	check := func(ok bool) {
+		t.Helper()
+		raw, _ := json.Marshal(data)
+		if _, err := invocationRows(raw, req); (err == nil) != ok {
+			t.Fatalf("invocation validation %v", err)
+		}
+	}
+	check(true)
+	data["name"] = "other"
+	check(false)
+	data["name"] = req.Name
+	row["message"] = "private"
+	check(false)
+	delete(row, "message")
+	row["status"] = 999
+	check(false)
+}

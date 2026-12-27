@@ -1,5 +1,6 @@
 import { FunctionVersions } from '../ha/FunctionVersions'
 import { WorkerAccessPanel, type WorkerAccess } from './WorkerAccess'
+import { WorkerEdge, WorkerLogs } from './WorkerEdge'
 import { WorkerChange } from './WorkerChange'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -128,22 +129,27 @@ export function FunctionsPage() {
     <Button variant="outline" size="sm" onClick={() => void functions.refetch()}>Retry</Button></Alert></main>
   const items = functions.data?.functions ?? []
   const access = functions.data?.access
+  const workerActions = access && (access.rollback || access.delete || (access.logs && access.change?.managed))
   if (access) return <main className="page functions-page" data-density="dashboard">
     <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="User functions mounted in this cluster."
       actions={!functions.isFetching && <WorkerChange projectId={projectId} access={access} kind="deploy" />} />
     <WorkerAccessPanel access={access} checking={functions.isFetching} refresh={() => void functions.refetch()} />
+    {!functions.isFetching && <WorkerEdge projectId={projectId} access={access} />}
     {access.list && !functions.isFetching && <Card className="functions-list-card">
       <CardHeader><CardTitle>Managed functions</CardTitle><CardDescription>Only user functions are listed. System functions are managed separately.</CardDescription></CardHeader>
       <CardContent>{items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No user functions deployed yet.</p></div> :
         <Table><TableHeader><TableRow><TableHead>Function</TableHead>
           {access.versions && <><TableHead>Current release</TableHead><TableHead>Previous release</TableHead></>}
-          {access.rollback && <TableHead className="text-right">Actions</TableHead>}
+          {workerActions && <TableHead className="text-right">Actions</TableHead>}
         </TableRow></TableHeader><TableBody>{items.map(item => <TableRow key={item.name}>
           <TableCell className="font-medium">{item.name}</TableCell>
           {access.versions && <><TableCell>{item.current && <ReleaseBadge release={item.current} />}</TableCell>
             <TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : 'None'}</TableCell></>}
-          {access.rollback && <TableCell className="text-right">{item.name !== 'bgsgs' &&
-            <WorkerChange projectId={projectId} access={access} kind={item.previous ? 'rollback' : 'undoFirstDeploy'} name={item.name} />}</TableCell>}
+          {workerActions && <TableCell>{item.name !== 'bgsgs' && <div className="flex flex-wrap justify-end gap-2">
+            <WorkerLogs projectId={projectId} access={access} name={item.name} />
+            <WorkerChange projectId={projectId} access={access} kind={item.previous ? 'rollback' : 'undoFirstDeploy'} name={item.name} />
+            <WorkerChange projectId={projectId} access={access} kind="delete" name={item.name} />
+          </div>}</TableCell>}
         </TableRow>)}</TableBody></Table>}
       </CardContent>
     </Card>}
