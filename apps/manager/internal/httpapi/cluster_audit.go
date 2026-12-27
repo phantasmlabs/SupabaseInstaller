@@ -292,6 +292,10 @@ func clusterAudit(o RouterOptions, next http.Handler) http.Handler {
 			}
 		} else if len(parts) > 1 {
 			switch parts[1] {
+			case "worker-changes":
+				if len(parts) == 3 && (parts[2] == "plan" || parts[2] == "apply") {
+					action = "worker." + parts[2]
+				}
 			case "backups", "functions", "auth", "secrets", "settings", "configuration", "auth-keys":
 				action = parts[1] + ".change"
 				if r.Method == "POST" || r.Method == "DELETE" || r.Method == "PATCH" || r.Method == "PUT" {

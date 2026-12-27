@@ -4,6 +4,7 @@ The privileged side accepts no request data. Only the DynamicUser child sees
 the request, after projection. No credentials, descriptors or source cross over.
 """
 import base64
+from contextlib import contextmanager, nullcontext
 import fcntl
 import os
 from pathlib import Path
@@ -28,6 +29,8 @@ import project_starter
 import standard_config
 import standard_credentials
 import v3_recovery
+import worker_ledger
+import v3_worker_limits as limits
 from worker_inventory import grants, inventory, reply
 
 
@@ -43,6 +46,12 @@ class Files:
         self.current = self.home/"current.json"
         self.listener = self.name+".socket"
         self.service = self.name+"@.service"
+        self.writer = "sbi-changes-"+operation
+        self.writer_socket = Path("/run")/(self.writer+".sock")
+        self.writer_user = "sbc-"+self.user[4:]
+
+    def listeners(self,scope):
+        return [self.listener]+([self.writer+".socket"] if scope.get("protocol")==2 else [])
 
     def lock(self, exclusive):
         trusted(self.home,directory=True,private=True)
@@ -75,7 +84,8 @@ class Files:
             event = decode(trusted(self.home/(str(number)+".json"),private=True).read_bytes())
             need(event["scope"]==pin and type(event["revision"]) is int and event["revision"]==number
                  and (number==1)==(event["action"]=="install") and event["previous"]==previous
-                 and event["permissions"]==grants(event["action"]), "broken Worker authorization chain")
+                 and event["permissions"]==grants(event["action"],event.get("allow"),event.get("budget")),
+                 "broken Worker authorization chain")
             previous = digest(event)
         need(previous==current["event"],"Worker authorization changed")
         if event["permissions"]:
@@ -95,7 +105,7 @@ class Files:
              type(scope["gid"]) is int and scope["gid"]>0,"invalid Worker installation")
         # systemd allocates a per-project UID. '!' leaves the initial transition
         # to the fixed verifier, which launches the request handler with that UID.
-        return {self.listener: f"""[Unit]
+        definitions = {self.listener: f"""[Unit]
 Description=Local project inventory socket
 [Socket]
 ListenStream={self.socket}
@@ -126,18 +136,28 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 UMask=0077
 RuntimeMaxSec=60
 """.encode()}
+        if scope.get("protocol")==2:
+            definitions[self.writer+".socket"] = definitions[self.listener].replace(
+                str(self.socket).encode(),str(self.writer_socket).encode()).replace(b"inventory",b"change")
+            definitions[self.writer+"@.service"] = definitions[self.service].replace(
+                self.user.encode(),self.writer_user.encode()).replace(b"worker_guard.py",b"worker_executor.py").replace(
+                b"Verified project inventory",b"Controlled project change").replace(b"RuntimeMaxSec=60",
+                f"ReadWritePaths={self.home}/changes\nRuntimeMaxSec=240".encode())
+        return definitions
 
     def verify_files(self,scope):
         for unit,data in self.definitions(scope).items():
             path = Path("/etc/systemd/system")/unit
             need(trusted(path).read_bytes()==data and units.files(unit)==[path] and
                  units.prop(unit,"NeedDaemonReload")=="no","Worker unit or drop-in changed")
-        info = self.socket.lstat()
-        need(self.socket.resolve()==self.socket and stat.S_ISSOCK(info.st_mode) and info.st_uid==0 and
-             info.st_gid==scope["gid"] and stat.S_IMODE(info.st_mode)==0o660 and
-             units.prop(self.listener,"ActiveState")=="active" and
-             units.prop(self.listener,"Listen")==str(self.socket)+" (Stream)" and
-             units.prop(self.listener,"UnitFileState")=="enabled","Worker socket changed")
+        for listener in self.listeners(scope):
+            socket_path = self.socket if listener==self.listener else self.writer_socket
+            info = socket_path.lstat()
+            need(socket_path.resolve()==socket_path and stat.S_ISSOCK(info.st_mode) and info.st_uid==0 and
+                 info.st_gid==scope["gid"] and stat.S_IMODE(info.st_mode)==0o660 and
+                 units.prop(listener,"ActiveState")=="active" and
+                 units.prop(listener,"Listen")==str(socket_path)+" (Stream)" and
+                 units.prop(listener,"UnitFileState")=="enabled","Worker socket changed")
 
 
 def manager_peer(scope, peer=None):
@@ -162,40 +182,71 @@ def manager_peer(scope, peer=None):
     return proc.name,uid,invocation
 
 
-def projection(scope,versions):
-    target = scope["target"]
-    ident = target["identity"]
-    args = SimpleNamespace(kubeconfig=str(standard.KUBE),starter_state=Path(scope["starter"]),
-        project=ident["name"],cluster=ident["cluster"],namespace=ident["namespace"],
-        namespace_uid=ident["namespaceUID"],operation=ident["operation"],server=scope["server"])
+def check_inputs(scope):
     for unit,paths in scope["unitFiles"].items():
         need(list(map(str,units.files(unit)))==paths and units.prop(unit,"NeedDaemonReload")=="no",
              "bound service definition changed")
     for path,checksum in scope["inputs"].items():
         need(file_sha(trusted(path))==checksum,"bound service input changed")
+
+
+def check_gateway(event):
+    if event.get("budget"):
+        proof = event["gateway"]
+        need(file_sha(trusted(proof["file"]))==proof["sha256"],"approved gateway evidence changed")
+
+
+@contextmanager
+def project(scope,*,exclusive=False):
+    target = scope["target"]
+    ident = target["identity"]
+    args = SimpleNamespace(kubeconfig=str(standard.KUBE),starter_state=Path(scope["starter"]),
+        project=ident["name"],cluster=ident["cluster"],namespace=ident["namespace"],
+        namespace_uid=ident["namespaceUID"],operation=ident["operation"],server=scope["server"])
+    check_inputs(scope)
     path = project_starter._state(args)
-    with checkpoint.runtime_reader(path):
-        root = checkpoint.snapshot(path)
-        r = v3_recovery.snapshot(path)
-        call,nodes,_ = cluster_join._cluster(args)
-        standard.member_check(root,r,target,nodes)
-        need(digest(root)==scope["journal"],"project journal changed")
-        registration = checkpoint.snapshot(trusted(Path(target["repository"])/"database-identity",
-                                                    directory=True,private=True))
-        need(registration==dict(identity=ident,system=target["system"],version=1),
-             "database registration changed")
-        health = project_health.sample(args,call,root)
-        standard.health_check(health,r["database"]["failover"]["anchor"]["name"])
-        v3_recovery.verify_bound_writer(call,r)
-        settings = standard_config.read(call,r,scope["view"])
-        rows,source,functions = inventory(call,target,versions)
-        need(source==scope["functions"] and settings["revision"]==scope["revision"] and
-             checkpoint.snapshot(path)==root,"source, revision or journal changed")
-        return rows,digest([settings,functions])
+    with (worker_ledger.project_lock(path) if exclusive else checkpoint.runtime_reader(path)), \
+         (worker_ledger.project_lock(target["repository"]) if exclusive else nullcontext()):
+        call,root,r = validate(scope,args)
+        yield args,call,root,r
+        need(checkpoint.snapshot(path)==root,"project changed during Worker operation")
 
 
-def observe(scope,versions):
-    rows,proof = projection(scope,versions)
+def validate(scope,args):
+    target = scope["target"]
+    ident = target["identity"]
+    path = project_starter._state(args)
+    root = checkpoint.snapshot(path)
+    r = v3_recovery.snapshot(path)
+    call,nodes,_ = cluster_join._cluster(args)
+    standard.member_check(root,r,target,nodes)
+    need(digest(root)==scope["journal"],"project journal changed")
+    registration = checkpoint.snapshot(trusted(Path(target["repository"])/"database-identity",
+                                                directory=True,private=True))
+    need(registration==dict(identity=ident,system=target["system"],version=1),
+         "database registration changed")
+    health = project_health.sample(args,call,root)
+    standard.health_check(health,r["database"]["failover"]["anchor"]["name"])
+    v3_recovery.verify_bound_writer(call,r)
+    return call,root,r
+
+
+def snapshot(scope,call,r,versions,capture=None):
+    settings = standard_config.read(call,r,scope["view"])
+    rows,source,functions = inventory(call,scope["target"],versions,capture=capture)
+    return rows,dict(functions=source,revision=settings["revision"],projection=digest([settings,functions]))
+
+
+def projection(scope,versions,capture=None):
+    with project(scope) as (_,call,_,r):
+        rows,state = snapshot(scope,call,r,versions,capture)
+        need(state["functions"]==scope["functions"] and state["revision"]==scope["revision"],
+             "source or revision changed")
+        return rows,state["projection"]
+
+
+def observe(scope,versions,capture=None):
+    rows,proof = projection(scope,versions,capture)
     need(proof==scope["projection"],"registered configuration or Functions release changed")
     return rows
 
@@ -213,13 +264,27 @@ def handle(files,pin,conn):
         else:
             files.confirmed(pin)
         files.verify_files(scope)
-        rows = observe(scope,event["action"]=="versions") if event["permissions"] else []
+        current = worker_ledger.active(files,scope) if event["permissions"] else scope
+        capture = {}
+        rows = observe(current,event["action"] in ("versions","grant"),capture) if event["permissions"] else []
         need(files.access(pin)==event and files.read_scope(pin)==scope and
              manager_peer(scope,(pid,uid))==caller,"Worker or peer changed during read")
         account = pwd.getpwnam(files.user)
         need(account.pw_uid>0 and account.pw_gid>0 and account.pw_uid!=uid,"unsafe Worker identity")
         snapshot = dict(binding=scope["binding"],revision=event["revision"],access=event["action"],
                         permissions=event["permissions"],functions=rows)
+        if event["action"]=="grant":
+            check_gateway(event)
+            need(files.confirmed(pin)["active"]["services"][units.MANAGER]==caller[2],
+                 "unregistered writer activation")
+            settings = capture["settings"]
+            snapshot["change"] = dict(head=current["head"],revision=current["revision"],
+                                       values=limits.limits(settings["values"]),
+                                       previous=sorted(settings["previous"]))
+            if current.get("first") and "undoFirstDeploy" in event["allow"]:
+                snapshot["change"]["undoFirst"] = current["first"]["name"]
+            if event.get("budget"):
+                snapshot["change"]["budget"] = event["budget"]
         # The socket is stdout (duplex). stdin is a private pipe containing only
         # sanitized metadata. Explicit IDs and an empty group list drop privileges.
         subprocess.run(["/usr/bin/python3","-IB",str(HERE/"worker_guard.py"),"respond"],

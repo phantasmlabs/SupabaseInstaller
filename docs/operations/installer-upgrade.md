@@ -165,7 +165,7 @@ installer_upgrade audit-compose
 
 需要先核实服务归属时，使用单独的初检清单和 `installer_upgrade audit-standard`。保留原主密钥的独立取回文件、独立恢复密钥、全套 standard 目标字段及未使用的 state 路径，仅在初检清单中设置 `"recovery":{}`。该检查核对 064 管理库、凭据投影、服务进程及套接字、项目账本、写入口、仲裁和同步副本。输出中的 `authorized`、`databaseVerified` 和 `recoveryVerified` 均为 false。初检不登记身份，不发放批准值。正式 plan 仍需核对数据库签名身份、Storage、函数、外部探测、已登记的恢复仓库及近期联合演练回执。核对 plan 列出的全部服务后再切换。
 
-原来只有服务器管理套接字时，候选版提供限定到该项目的配置只读视图。只读视图不返回密钥、函数变量名或渠道凭据，也不会获得写权限。完成 schema 68 验收后，可按[双节点项目 Worker 的只读接入](project-worker.md)单独安装、授权、复验和撤销函数清单访问。接入期间须先撤销并恢复原 Manager，再办理常规升级或回退。
+原来只有服务器管理套接字时，候选版提供限定到该项目的配置只读视图。只读视图不返回密钥、函数变量名或渠道凭据，也不会获得写权限。完成 schema 68 验收后，可按[双节点项目 Worker 接入与授权](project-worker.md)单独启用函数清单、受控发布、版本回退和指定 Worker 限制。接入期间常规升级和回退停止。未发生运行时变更时，可撤销并恢复原 Manager。已有合法运行时变更时，须保留 Worker 记录并为新版本建立独立恢复基线，禁止以原回执覆盖新版本。
 
 已有独立配置 Worker 时须在 standard 里另列 `"worker":{"unit":"shop-worker.service","config":"/etc/sbi/shop/worker.json"}`。保留原身份、套接字、权限、私有配置和已有 workerBudget。若已具备函数和配置写权限且只有预算缺失，可在 worker 中增加以下三个字段。数值必须根据实际最短超时、并发和 Pod 资源审核，示例仅展示格式。
 

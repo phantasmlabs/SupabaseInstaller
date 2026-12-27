@@ -192,9 +192,12 @@ def verify_kit(kit, expected):
     need(seen == entries.keys(), "kit member missing")
     doc = decode((kit/"release.json").read_bytes())
     if "inventoryProtocol" in doc:
-        need(type(doc["inventoryProtocol"]) is int and doc["inventoryProtocol"]==1 and
+        need(type(doc["inventoryProtocol"]) is int and doc["inventoryProtocol"] in (1,2) and
              {"scripts/k3s/installer_worker.py","scripts/k3s/worker_inventory.py",
               "scripts/k3s/worker_guard.py"} <= seen,"incomplete project Worker protocol")
+        if doc["inventoryProtocol"]==2:
+            need({"scripts/k3s/worker_executor.py","scripts/k3s/worker_ledger.py",
+                  "scripts/k3s/worker_change.py"} <= seen,"missing controlled Worker executor")
     need(doc["runtimeUpgrade"] is False and doc["platform"] == "linux/"+arch and
          doc["sourceSchema"] == 64 and doc["managerSchema"] == 68 and
          re.fullmatch("[a-f0-9]{40}",doc["commit"]), "wrong release or catalog versions")

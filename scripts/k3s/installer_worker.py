@@ -1,4 +1,4 @@
-"""Install or authorize the read-only, per-project Worker on a verified schema-68 host."""
+"""Install and separately authorize project Worker operations on a verified schema-68 host."""
 import argparse
 import grp
 import http.client
@@ -18,25 +18,31 @@ import installer_standard as standard
 import installer_units as units
 from installer_units import MANAGER, system
 import installer_upgrade as upgrade
-from worker_guard import Files, manager_peer, observe, projection
-from worker_inventory import grants
+from worker_guard import Files, check_gateway, manager_peer, observe, projection
+from worker_inventory import grants, FIELDS, WRITES
+import worker_ledger
 
 SYSTEM = Path("/etc/systemd/system")
 
 
-def plan(action, op, scope, evidence, approval):
+def plan(action, op, scope, evidence, approval,allow=None,budget=None,gateway=None):
     now = int(time.time())
     request = dict(operation=op,action=action,scope=scope,evidence=evidence)
+    if action=="grant":
+        request.update(allow=allow,budget=budget,gateway=gateway)
     token = upgrade.token(request,now,approval)
-    return dict(project="ha.k3s-"+op,action=action,permissions=[] if action=="restore" else grants(action),
-                scope=scope,approval=token,expires=int(token[:10])+600)
+    return dict(project="ha.k3s-"+op,action=action,permissions=[] if action=="restore" else grants(action,allow,budget),
+                scope=scope,approval=token,expires=int(token[:10])+600,
+                **(dict(allow=allow,budget=budget,gateway=gateway) if action=="grant" else {}))
 
 
 def record(files, pin, previous, review):
     revision = 1 if previous is None else previous["revision"]+1
     event = dict(revision=revision,previous=digest(previous),scope=pin,at=int(time.time()),
-                 actor=str(os.getuid()),action=review["action"],permissions=grants(review["action"]),
+                 actor=str(os.getuid()),action=review["action"],permissions=review["permissions"],
                  approvalSHA256=sha(review["approval"].encode()))
+    if review["action"]=="grant":
+        event.update(allow=review["allow"],budget=review["budget"],gateway=review["gateway"])
     # The append-only sequence is the audit trail. An interrupted append makes
     # the previous grant unusable rather than silently retaining it.
     if previous is None:
@@ -59,11 +65,13 @@ def record(files, pin, previous, review):
 
 
 def result(files,event):
+    allowed = set(event["permissions"])
     return dict(project="ha.k3s-"+files.op,revision=event["revision"],state=event["action"],
-                permissions=event["permissions"],runtimeWrite=False,functionWrite=False)
+                permissions=event["permissions"],runtimeWrite=bool(allowed.intersection(FIELDS)),
+                functionWrite=bool(allowed.intersection(("deploy","rollback"))),budget=event.get("budget"))
 
 
-def authorize(files, manifest, action, approval):
+def authorize(files, manifest, action, approval,allow=None,budget=None,gateway=None):
     lock = files.lock(True)
     try:
         pin = file_sha(trusted(files.scope,private=True))
@@ -77,18 +85,35 @@ def authorize(files, manifest, action, approval):
         if action!="revoke":
             files.verify_files(scope)
             evidence["manager"] = manager_peer(scope)
-            evidence["inventory"] = digest(observe(scope,True))
+            current = worker_ledger.active(files,scope)
+            evidence["inventory"] = digest([current.get("head"),observe(current,True)])
+            if action=="grant":
+                need(files.confirmed(pin)["active"]["services"][MANAGER]==evidence["manager"][2],
+                     "unregistered writer activation")
+                need(scope.get("protocol")==2 and event["action"] in ("versions","grant"),
+                     "approve a version inventory before granting writes")
+                need(allow!=event.get("allow") or budget!=event.get("budget") or gateway!=event.get("gateway"),
+                     "unchanged grant")
+                grants(action,allow,budget)
+                check_gateway(dict(budget=budget,gateway=gateway))
+                from worker_executor import check_grant
+                evidence["writer"] = check_grant(scope,current,budget)
             need(evidence["manager"]==manager_peer(scope),"Manager changed during preflight")
         if action=="status":
+            check_gateway(event)
+            if event["action"]=="grant":
+                need(files.confirmed(pin)["active"]["services"][MANAGER]==evidence["manager"][2],
+                     "unregistered writer activation")
             return result(files,event)
         if action=="revoke":
             need(event["permissions"],"Worker has no grant to revoke")
-        else:
+        elif action!="grant":
             need(action in ("names","versions") and action!=event["action"],"unchanged or unknown permission")
-        review = plan(action,files.op,pin,evidence,approval)
+        review = plan(action,files.op,pin,evidence,approval,allow,budget,gateway)
         if approval is None:
             return review
         need(files.read_scope(pin)==scope,"grant scope changed")
+        check_gateway(review)
         return result(files,record(files,pin,event,review))
     finally:
         os.close(lock)
@@ -98,7 +123,7 @@ def override(service):
     return service.services[MANAGER].content(service.settings(MANAGER,service.host.journal["pin"]))
 
 
-def check_ready(host, service):
+def check_ready(host, service, *, current=None):
     need(host.journal["phase"]=="ready" and service.view and not service.worker and
          "repository" in host.target and "SBI_PROJECT_INVENTORY" not in service.env,
          "a verified standard project without a legacy Worker is required")
@@ -107,8 +132,22 @@ def check_ready(host, service):
     need(not gate.is_symlink() and gate.is_file() and gate.read_bytes()==host.journal["pin"].encode()
          and gate.stat().st_mode & 0o777 == 0o444,"original launch authorization changed")
     before = service.describe()
-    identity, runtime = upgrade.observe(host,service,service.db,68)
-    host.check_recovery(time.time(),False,runtime)
+    if current is None:
+        identity, runtime = upgrade.observe(host,service,service.db,68)
+        host.check_recovery(time.time(),False,runtime)
+    else:
+        # Authenticate the original catalog, service, recovery point and all
+        # unchanged runtime facts. Only the signed Worker chain advances these
+        # three values. Never attest the old point as a backup of newer code.
+        base = current["baseRuntime"]
+        upgrade.safe_db(service.db)
+        report = host.inspect(service.db,service.env,68)
+        identity = digest([upgrade.equivalent(report),base])
+        runtime = service.runtime(report)
+        need(base==host.journal["review"]["runtime"] and
+             runtime==dict(base,assets=current["assets"],revision=current["revision"],
+                           functionsSHA256=current["functions"]),"unrecorded runtime change")
+        host.check_recovery(time.time(),False,base)
     need(identity==host.journal["identity"] and service.describe()==before and
          runtime["configuration"]=="read-only" and not runtime["workerLimits"] and
          host.read()==host.journal,"catalog, runtime or active Manager changed")
@@ -130,6 +169,7 @@ def make_scope(files,host,old,new,runtime,manifest):
     checks = {str(p):file_sha(trusted(p)) for p in paths}
     checks[str(old.services[MANAGER].path)] = sha(override(new))
     return dict(kit=str(KIT),manifest=manifest,machine=file_sha(Path("/etc/machine-id")),
+                protocol=2,assets=runtime["assets"],baseRuntime=runtime,
                 target=host.target,binding=old.worker_binding,view=old.view,server=old.args.server,
                 control=str(old.layout.control),gate=host.journal["pin"],unitFiles=definitions,
                 gid=old.gid,starter=str(old.layout.starter),inputs=checks,binary=file_sha(KIT/"bin/manager"),
@@ -143,16 +183,19 @@ def check_paths(files):
     need(absent(files.home) and absent(files.socket) and absent(files.socket.with_suffix(".enrolling")) and
          absent(SYSTEM/(MANAGER+".d")/"zz-sbi-installer.inventory-pending") and
          absent(SYSTEM/"sockets.target.wants"/files.listener),"Worker installation already exists")
-    for unit in (files.listener,files.service):
+    need(absent(files.writer_socket) and absent(SYSTEM/"sockets.target.wants"/(files.writer+".socket")),
+         "existing Worker executor")
+    for unit in (files.listener,files.service,files.writer+".socket",files.writer+"@.service"):
         need(absent(SYSTEM/unit) and absent(SYSTEM/(unit+".d")) and
              units.prop(unit,"LoadState")=="not-found" and not units.prop(unit,"DropInPaths"),
              "existing or conflicting Worker unit")
-    for lookup in (pwd.getpwnam,grp.getgrnam):
-        try:
-            lookup(files.user)
-        except KeyError:
-            continue
-        raise Stop("Worker identity already assigned")
+    for user in (files.user,files.writer_user):
+        for lookup in (pwd.getpwnam,grp.getgrnam):
+            try:
+                lookup(user)
+            except KeyError:
+                continue
+            raise Stop("Worker identity already assigned")
 
 
 def exchange(path,expected,new):
@@ -220,6 +263,7 @@ def install(files,host,manifest,approval):
     need(host.journal==host.read() and old.describe()==before,"activation changed after preflight")
     files.home.mkdir(mode=0o700)
     sync_dir(files.home.parent)
+    worker_ledger.initialize(files)
     publish(files.scope,encode(scope))
     receipt = trusted(host.state/"receipt.json",private=True).read_bytes()
     need(sha(receipt)==scope["receipt"],"Installer receipt changed")
@@ -231,7 +275,7 @@ def install(files,host,manifest,approval):
     for unit in definitions:
         need(units.files(unit)==[SYSTEM/unit] and trusted(SYSTEM/unit).read_bytes()==definitions[unit],
              "unexpected Worker unit or override")
-    system("enable","--now",files.listener)
+    system("enable","--now",*files.listeners(scope))
     files.verify_files(scope)
     marker = files.socket.with_suffix(".enrolling")
     publish(marker,pin.encode())
@@ -270,17 +314,24 @@ def verify(files,host,manifest):
         old = standard.Standard(host)
         new = standard.Standard(host,inventory_kit=KIT)
         files.verify_files(scope)
+        check_gateway(event)
         need(scope["manifest"]==manifest and scope["source"]==host.binding and
              file_sha(trusted(files.home/"installer-original.json",private=True))==scope["receipt"] and
              manager_peer(scope)[2]==activation["active"]["services"][MANAGER],"different Worker activation")
-        active,runtime = check_ready(host,new)
-        expected = make_scope(files,host,old,new,runtime,manifest)
-        observe(scope,True)
+        current = worker_ledger.active(files,scope)
+        changed = current.get("head",pin)!=pin
+        if changed:
+            active,runtime = check_ready(host,new,current=current)
+        else:
+            active,runtime = check_ready(host,new)
+        expected = make_scope(files,host,old,new,scope.get("baseRuntime",runtime),manifest)
+        observe(current,True)
         need(activation==dict(active=active,scope=pin,identity=host.journal["identity"]) and
              scope==dict(expected,projection=scope["projection"]) and new.describe()==active and
              files.access(pin)==event and files.read_scope(pin)==scope and host.read()==host.journal,
              "Worker activation or project changed")
         return dict(result(files,event),verified=True,schema=68,automatic=runtime["automatic"],
+                    newRecoveryRequired=changed,configurationRevision=runtime.get("revision"),
                     synchronous=runtime["synchronous"],configuration=runtime["configuration"])
     finally:
         os.close(fd)
@@ -298,6 +349,8 @@ def restore(files,host,manifest,approval):
         scope = files.read_scope(pin)
         event = files.access(pin)
         need(not event["permissions"],"revoke the inventory grant before restoring Manager")
+        need(worker_ledger.active(files,scope).get("head",pin)==pin,
+             "runtime changed since enrollment, retain the Worker and establish a new recovery baseline")
         history = files.home.with_name(files.home.name+"-"+pin)
         need(absent(history) and absent(files.home/"returned.json") and absent(files.socket.with_suffix(".enrolling")),
              "conflicting Worker return state")
@@ -358,8 +411,9 @@ def restore(files,host,manifest,approval):
         need(active==dict(prior,services=dict(prior["services"],**{MANAGER:active["services"][MANAGER]}))
              and files.read_scope(pin)==scope,"return service mismatch")
         files.verify_files(scope)
-        system("disable","--now",files.listener)
-        need(absent(files.socket) and units.prop(files.listener,"ActiveState")=="inactive",
+        system("disable","--now",*files.listeners(scope))
+        need(absent(files.socket) and absent(files.writer_socket) and
+             all(units.prop(unit,"ActiveState")=="inactive" for unit in files.listeners(scope)),
              "Worker socket still active")
         for unit,data in files.definitions(scope).items():
             units.remove(SYSTEM/unit,data)
@@ -377,9 +431,57 @@ def restore(files,host,manifest,approval):
         os.close(fd)
 
 
+def reconcile(files,manifest,approval):
+    """Confirm a completed rollout after a lost response. Never submit a Kubernetes write."""
+    import worker_executor
+    from worker_guard import project
+    fd = files.lock(True)
+    try:
+        pin = file_sha(trusted(files.scope,private=True))
+        scope = files.read_scope(pin)
+        activation = files.confirmed(pin)
+        event = files.access(pin)
+        caller = manager_peer(scope)
+        need(scope["manifest"]==manifest and scope["protocol"]==2 and
+             activation["active"]["services"][MANAGER]==caller[2],"unregistered recovery context")
+        log = worker_ledger.Ledger(files,scope,inspect_pending=True)
+        need(log.pending and log.saved,"no recoverable prepared release")
+        review = log.pending["review"]
+        def check():
+            files.verify_files(scope)
+            check_gateway(event)
+            need(files.read_scope(pin)==scope and files.confirmed(pin)==activation and
+                 files.access(pin)==event and manager_peer(scope)==caller,"changed recovery context")
+        check()
+        with project(scope,exclusive=True) as (args,_,_,_):
+            state,evidence = worker_executor.verify_result(scope,args,review,log.saved,check)
+            token = upgrade.token(["reconcile",pin,log.pending,log.saved,state,evidence,event,activation,caller],
+                                  int(time.time()),approval)
+            result = dict(project=scope["binding"]["project"],action="reconcile",kind=review["kind"],
+                          name=review["name"],before=review["before"],after=review["after"],revision=state["revision"])
+            if approval is None:
+                return dict(result,approval=token,expires=int(token[:10])+600)
+            check()
+            log.finish(state,dict(evidence,reconciled=digest(token)))
+            need(worker_ledger.Ledger(files,scope).current==state,"receipt not confirmed")
+            return dict(result,verified=True)
+    finally:
+        os.close(fd)
+
+
 def execute(args):
     need(os.geteuid()==0,"run on the enrolled host as root")
-    need(verify_kit(KIT,args.manifest).get("inventoryProtocol")==1,"missing Worker protocol")
+    need(verify_kit(KIT,args.manifest).get("inventoryProtocol")==2,"missing Worker protocol")
+    values = (args.parallelism,args.total_ms,args.idle_ms)
+    options = (*values,args.gateway_file,args.gateway_sha256)
+    need(args.action=="grant" or not args.allow and all(n is None for n in options),"unexpected grant options")
+    budget = None
+    gateway = None
+    if any(n is not None for n in options):
+        need(all(n is not None for n in options) and re.fullmatch("[a-f0-9]{64}",args.gateway_sha256),
+             "supply the approved concurrency, both timeouts and the gateway file and SHA256")
+        budget = dict(zip(("parallelism","totalMs","idleMs"),values))
+        gateway = dict(file=args.gateway_file,sha256=args.gateway_sha256)
     files = Files(args.operation)
     if args.action in ("install","restore","verify"):
         need(args.installed_kit and args.installed_manifest and args.profile,
@@ -396,12 +498,20 @@ def execute(args):
         return install(files,host,args.manifest,args.approve)
     need(not (args.installed_kit or args.installed_manifest or args.profile) and
          (not args.approve or args.action!="status"),"unexpected Worker arguments")
-    return authorize(files,args.manifest,args.action,args.approve)
+    if args.action=="reconcile":
+        return reconcile(files,args.manifest,args.approve)
+    return authorize(files,args.manifest,args.action,args.approve,sorted(args.allow) if args.allow else None,budget,gateway)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("install","names","versions","revoke","status","verify","restore"))
+    parser.add_argument("action",choices=("install","names","versions","grant","revoke","status","verify","restore","reconcile"))
+    parser.add_argument("--allow",action="append",choices=WRITES)
+    parser.add_argument("--parallelism",type=int)
+    parser.add_argument("--total-ms",type=int)
+    parser.add_argument("--idle-ms",type=int)
+    parser.add_argument("--gateway-file")
+    parser.add_argument("--gateway-sha256")
     parser.add_argument("--operation",required=True)
     parser.add_argument("--manifest",required=True,help="Trusted SHA256 of this kit's SHA256SUMS")
     parser.add_argument("--installed-kit",type=Path)

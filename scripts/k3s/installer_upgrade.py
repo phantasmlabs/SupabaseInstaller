@@ -369,8 +369,7 @@ def execute(host,action,approval):
     if host.kind=="standard":
         operation = host.target["identity"]["operation"]
         need(re.fullmatch("[a-f0-9]{32}",operation),"invalid project operation")
-        name = "sbi-inventory-"+operation
-        inventory = any(not absent(path) for path in (
+        inventory = any(not absent(path) for name in ("sbi-inventory-"+operation,"sbi-changes-"+operation) for path in (
             Path("/var/lib")/name, Path("/run")/(name+".sock"),
             Path("/etc/systemd/system")/(name+".socket"),Path("/etc/systemd/system")/(name+"@.service")))
     if action=="status":

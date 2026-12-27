@@ -196,3 +196,43 @@ it('separates a K3s inventory grant from deployment and removes cached rows on r
   expect(screen.queryByText('orders')).not.toBeInTheDocument()
   expect(screen.queryByText(/No user functions/)).not.toBeInTheDocument()
 })
+
+it('reviews a controlled Worker rollback and sends the approval only after password confirmation', async () => {
+  const id = 'ha.k3s-' + 'a'.repeat(32)
+  const base = '/api/projects/' + id
+  const current = { sha256: 'd'.repeat(64), deployedAt: '2026-01-02T00:00:00Z' }
+  const previous = { sha256: 'c'.repeat(64), deployedAt: '2026-01-01T00:00:00Z' }
+  const head = 'b'.repeat(64)
+  const requests: unknown[] = []
+  let done = false
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === base + '/functions') return Response.json({
+      enabled: false, functions: done ? [] : [{ name: 'orders', current, previous }],
+      access: done ? { state: 'revoke', runtime: 'unknown' } : {
+        state: 'grant', revision: 3, list: true, versions: true, runtime: 'ready', rollback: true,
+        deploy: false, runtimeWrite: false, writableFields: [], change: { head, revision: 1 },
+      },
+    })
+    requests.push([path, JSON.parse(String(init?.body))])
+    done = path.endsWith('/apply')
+    return Response.json({ revision: 2, before: current.sha256, after: previous.sha256, verified: done,
+      ...(!done && { approval: 'review', expires: Math.floor(Date.now()/1000)+300 }) })
+  }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/projects/'+id+'/functions']}>
+    <Routes><Route path="/projects/:projectId/functions" element={<FunctionsPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Roll back' }))
+  expect(screen.queryByRole('button', { name: /deploy|delete/i })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Review change' }))
+  expect(await screen.findByText(previous.sha256)).toBeVisible()
+  const change = { revision: 3, head, kind: 'rollback', name: 'orders', value: '' }
+  expect(requests).toEqual([[base + '/worker-changes/plan', change]])
+  const confirm = screen.getByRole('button', { name: 'Confirm and apply' })
+  expect(confirm).toBeDisabled()
+  await user.type(screen.getByLabelText('Administrator password'), 'example')
+  await user.click(confirm)
+  expect(await screen.findByText('Access revoked')).toBeVisible()
+  expect(requests[1]).toEqual([base + '/worker-changes/apply', { ...change, approval: 'review', password: 'example' }])
+  expect(screen.queryByText('orders')).not.toBeInTheDocument()
+})

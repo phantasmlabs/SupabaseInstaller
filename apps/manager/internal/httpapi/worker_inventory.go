@@ -20,20 +20,23 @@ import (
 // Separate from ClusterSocketDir. This endpoint never accepts an arbitrary
 // Worker action, and a list grant never enables a legacy write route.
 type inventoryAccess struct {
-	State          string   `json:"state"`
-	Revision       int      `json:"revision"`
-	List           bool     `json:"list"`
-	Versions       bool     `json:"versions"`
-	Runtime        string   `json:"runtime"`
-	RuntimeWrite   bool     `json:"runtimeWrite"`
-	WritableFields []string `json:"writableFields"`
-	FunctionWrite  bool     `json:"functionWrite"`
-	Deploy         bool     `json:"deploy"`
-	Rollback       bool     `json:"rollback"`
-	Delete         bool     `json:"delete"`
-	Variables      bool     `json:"variables"`
-	Logs           bool     `json:"logs"`
-	Secrets        bool     `json:"secrets"`
+	State            string      `json:"state"`
+	Revision         int         `json:"revision"`
+	List             bool        `json:"list"`
+	Versions         bool        `json:"versions"`
+	Runtime          string      `json:"runtime"`
+	RuntimeWrite     bool        `json:"runtimeWrite"`
+	WritableFields   []string    `json:"writableFields"`
+	FunctionWrite    bool        `json:"functionWrite"`
+	Deploy           bool        `json:"deploy"`
+	Rollback         bool        `json:"rollback"`
+	UndoFirstDeploy  bool        `json:"undoFirstDeploy"`
+	Delete           bool        `json:"delete"`
+	Variables        bool        `json:"variables"`
+	Logs             bool        `json:"logs"`
+	Secrets          bool        `json:"secrets"`
+	SettingsRollback bool        `json:"settingsRollback"`
+	Change           *workerHead `json:"change,omitempty"`
 }
 type inventoryBinding struct {
 	Project     string `json:"project"`
@@ -47,6 +50,7 @@ type inventoryReply struct {
 	Access      string            `json:"access"`
 	Permissions []string          `json:"permissions"`
 	Functions   []clusterFunction `json:"functions"`
+	Change      *workerHead       `json:"change,omitempty"`
 }
 
 var invalidInventory = errors.New("unverified project inventory")
@@ -76,16 +80,21 @@ func readInventory(reader io.Reader, binding inventoryBinding) (inventoryReply, 
 		expected = []string{"functions.list"}
 	case "versions":
 		expected = []string{"functions.list", "functions.versions"}
+	case "grant":
+		if !validGrant(reply) {
+			return inventoryReply{}, invalidInventory
+		}
+		expected = reply.Permissions
 	default:
 		return inventoryReply{}, invalidInventory
 	}
-	if !slices.Equal(reply.Permissions, expected) {
+	if !slices.Equal(reply.Permissions, expected) || (reply.Change != nil) != (reply.Access == "grant") {
 		return inventoryReply{}, invalidInventory
 	}
 	last := ""
 	for _, fn := range reply.Functions {
 		if !contracts.ValidHAFunctionName(fn.Name) || fn.Name <= last ||
-			(fn.Current != nil) != (reply.Access == "versions") || fn.Previous != nil && fn.Current == nil {
+			(fn.Current != nil) != (reply.Access == "versions" || reply.Access == "grant") || fn.Previous != nil && fn.Current == nil {
 			return inventoryReply{}, invalidInventory
 		}
 		last = fn.Name
@@ -103,33 +112,47 @@ func fetchInventory(ctx context.Context, cmd clusterCommand, operation string) (
 		cmd.Cluster == "" || cmd.Application == "" {
 		return inventoryReply{}, invalidInventory
 	}
-	path := "/run/sbi-inventory-" + operation + ".sock"
+	binding := inventoryBinding{cmd.Project, cmd.Cluster, cmd.Namespace, cmd.Application}
+	raw, err := workerRPC(ctx, operation, false, struct {
+		inventoryBinding
+		Action string `json:"action"`
+	}{binding, "inventory"})
+	if err != nil {
+		return inventoryReply{}, err
+	}
+	return readInventory(bytes.NewReader(raw), binding)
+}
+
+func workerRPC(ctx context.Context, operation string, changes bool, request any) ([]byte, error) {
+	if !clusterID.MatchString("ha.k3s-" + operation) {
+		return nil, invalidInventory
+	}
+	path, timeout := "/run/sbi-inventory-"+operation+".sock", 55*time.Second
+	if changes {
+		path, timeout = "/run/sbi-changes-"+operation+".sock", 235*time.Second
+	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode() != os.ModeSocket|0660 {
-		return inventoryReply{}, invalidInventory
+		return nil, invalidInventory
 	}
 	d := net.Dialer{Timeout: 2 * time.Second}
 	conn, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
-		return inventoryReply{}, invalidInventory
+		return nil, invalidInventory
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if !inventoryPeer(conn, info) || conn.SetDeadline(time.Now().Add(55*time.Second)) != nil {
-		return inventoryReply{}, invalidInventory
+	if !inventoryPeer(conn, info) || conn.SetDeadline(time.Now().Add(timeout)) != nil {
+		return nil, invalidInventory
 	}
-	binding := inventoryBinding{cmd.Project, cmd.Cluster, cmd.Namespace, cmd.Application}
-	if json.NewEncoder(conn).Encode(struct {
-		inventoryBinding
-		Action string `json:"action"`
-	}{binding, "inventory"}) != nil {
-		return inventoryReply{}, invalidInventory
+	if json.NewEncoder(conn).Encode(request) != nil {
+		return nil, invalidInventory
 	}
-	result, err := readInventory(conn, binding)
+	result, err := io.ReadAll(io.LimitReader(conn, 32769))
 	after, e := os.Lstat(path)
-	if err != nil || e != nil || !os.SameFile(info, after) || after.Mode() != info.Mode() || !inventoryPeer(conn, after) {
-		return inventoryReply{}, invalidInventory
+	if err != nil || len(result) == 0 || len(result) > 32768 || e != nil || !os.SameFile(info, after) || after.Mode() != info.Mode() || !inventoryPeer(conn, after) {
+		return nil, invalidInventory
 	}
 	return result, nil
 }
@@ -159,8 +182,14 @@ func serveInventory(w http.ResponseWriter, r *http.Request, path string, cmd clu
 			return true
 		}
 		access.State, access.Revision = reply.Access, reply.Revision
-		access.List = reply.Access == "names" || reply.Access == "versions"
-		access.Versions = reply.Access == "versions"
+		access.Versions = reply.Access == "versions" || reply.Access == "grant"
+		access.List = reply.Access == "names" || access.Versions
+		if reply.Access == "grant" {
+			access.Change = reply.Change
+			if writableSession(r, cmd.Project, false) {
+				access.permissions(reply.Permissions)
+			}
+		}
 		if access.List {
 			// Both grants require a live, fully converged Functions Deployment.
 			access.Runtime = "ready"

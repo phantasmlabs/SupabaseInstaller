@@ -5,12 +5,57 @@ import standard_config
 import v3_worker_limits as limits
 
 
-def grants(access):
+SETTINGS = "sbi.local/dispatcher-settings"
+FIELDS = ("memoryLimitMb","workerTimeoutMs")
+WRITES = ("deploy","rollback","undoFirstDeploy","settingsRollback",*FIELDS)
+
+
+def grants(access,allow=None,budget=None):
+    if access=="grant":
+        need(type(allow) is list and allow and all(a in WRITES for a in allow) and
+             allow==sorted(set(allow)),"unknown, duplicate or empty Worker grant")
+        fields = set(allow).intersection(FIELDS)
+        need(fields or "settingsRollback" not in allow,"configuration rollback needs a field")
+        need("undoFirstDeploy" not in allow or "rollback" in allow,"withdrawal needs rollback permission")
+        if fields:
+            check_budget(budget)
+        else:
+            need(budget is None,"unexpected configuration budget")
+        return ["functions.list","functions.versions"]+allow
+    need(allow is None and budget is None,"unexpected write grant")
     need(access in ("install", "names", "versions", "revoke"), "unsupported Worker access")
     return {"names": ["functions.list"], "versions": ["functions.list", "functions.versions"]}.get(access, [])
 
 
-def inventory(call, target, versions):
+def check_budget(budget):
+    need(type(budget) is dict and set(budget)=={"parallelism","totalMs","idleMs"} and
+         all(type(n) is int for n in budget.values()) and 1<=budget["parallelism"]<=100 and
+         0<budget["totalMs"]<=410000 and 0<budget["idleMs"]<=160000,"invalid approved gateway budget")
+
+
+def dispatcher(dep):
+    # The server-only settings reader in older schema-68 kits cannot validate
+    # generic Worker budgets. Keep this independent from its write mechanism.
+    annotations = dep["metadata"]["annotations"]
+    need(limits.MARK not in annotations,"conflicting generic Worker settings")
+    settings = decode(annotations.get(SETTINGS,'{"values":{},"previous":{}}'))
+    values = settings["values"]
+    previous = settings["previous"]
+    need(set(settings)==({"values","previous","budget"} if values else {"values","previous"})
+         and type(previous) is dict and set(previous)<=set(FIELDS) and all(values.values()),
+         "invalid Worker settings")
+    limits.limits(previous)
+    limits.limits(values)
+    if values:
+        check_budget(settings["budget"])
+    return settings
+
+
+def arguments(container,settings):
+    return limits.arguments(container,dict(workerBudget=settings.get("budget"),gateway="envoy"),settings["values"])
+
+
+def inventory(call, target, versions, *, capture=None):
     identity = target["identity"]
     app, ns = identity["name"], identity["namespace"]
     reader = standard_config.Reader(call, dict(application=app, namespace=ns,
@@ -33,8 +78,9 @@ def inventory(call, target, versions):
          "foreign Functions selector")
     c, = template["spec"]["containers"]
     env = {e["name"]:e for e in c["env"]}
+    settings = dispatcher(dep)
     need(c["name"]=="functions" and c["command"]==["/usr/local/bin/edge-runtime"] and
-         c["args"]==limits.BASE and len(env)==len(c["env"]) and not c.get("envFrom") and
+         c["args"]==arguments(c,settings) and len(env)==len(c["env"]) and not c.get("envFrom") and
          env.get("HA_VERIFY_JWT",{"value":"true"}).get("value")=="true" and
          env["HA_EDGE_JWT_SECRET"]["valueFrom"]["secretKeyRef"]==
          {"name":app+"-api","key":"PGRST_JWT_SECRET"},
@@ -45,14 +91,14 @@ def inventory(call, target, versions):
         if name not in maps:
             cm = reader.config(name)
             limits.owned(reader,cm)
-            need(cm["metadata"]["uid"] and cm["metadata"]["creationTimestamp"],"missing source identity")
+            need(cm["metadata"]["uid"] and cm["metadata"]["creationTimestamp"] and
+                 not cm["metadata"].get("ownerReferences"),"missing or foreign source identity")
             maps[name] = cm, project_worker.sources(cm)
         return maps[name]
 
     current, files = load(source)
     data = current["data"]
-    values = decode(annotations.get(limits.MARK,"{}"))
-    limits.checked(data,values)
+    limits.checked(data,settings["values"])
     mounts = [v for v in c["volumeMounts"] if v["name"]=="source"]
     need(len(mounts)==len(data) and all(v.get("readOnly") is True for v in mounts) and
          {v["subPath"]:v["mountPath"] for v in mounts} ==
@@ -83,6 +129,8 @@ def inventory(call, target, versions):
     for cm,_ in maps.values():
         need(reader.config(cm["metadata"]["name"]) == cm, "function source changed")
     need(reader.get(ref) == dep, "function revision changed")
+    if capture is not None:
+        capture.update(dep=dep,source=source,maps=maps,previous=previous,settings=settings)
     # Exclude status and resourceVersion from the persistent pin. They are
     # checked above for races within a read, but can change between reads.
     proof = dict(generation=m["generation"],annotations=annotations,template=template,

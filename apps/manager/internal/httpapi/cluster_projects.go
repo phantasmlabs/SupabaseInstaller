@@ -172,6 +172,11 @@ func clusterArchive(w http.ResponseWriter, r *http.Request, name string) (map[st
 	if _, err = reader.NextPart(); err != io.EOF {
 		return nil, invalid
 	}
+	return clusterArchiveFiles(raw, name)
+}
+
+func clusterArchiveFiles(raw []byte, name string) (map[string]string, error) {
+	invalid := errors.New("invalid cluster archive")
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil || len(archive.File) > 17 {
 		return nil, invalid
@@ -283,6 +288,10 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 		if k3s {
 			b := o.Projects.AuthAdmin.K3sProject()
 			cmd.Cluster, cmd.Namespace, cmd.Application = b["cluster"], b["namespace"], b["name"]
+			if strings.HasPrefix(path, "worker-changes/") {
+				serveWorkerChange(w, r, o, cmd, strings.TrimPrefix(path, "worker-changes/"))
+				return
+			}
 			if o.ProjectServersSocket != "" && o.ClusterSocketDir == "" &&
 				serveInventory(w, r, path, cmd, o.ProjectInventory) {
 				return

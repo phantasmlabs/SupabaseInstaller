@@ -1,4 +1,4 @@
-# 双节点项目 Worker 的只读接入
+# 双节点项目 Worker 接入与授权
 
 适用于已通过 [Installer 升级](installer-upgrade.md) 验收、具有 schema 68 签名回执、已登记数据库身份及联合恢复点的双数据节点项目。支持标准服务布局和 BGS 使用的项目独立服务布局。已有通用 Worker、无验收回执、见证节点、接管已开启或正在演进的项目均停止办理。常规升级不会自动授予新权限。
 
@@ -6,7 +6,9 @@
 
 ## 预检和安装
 
-在 Manager 所在的 Linux 主机以 root 执行。使用 Python 3.10 以上版本。按升级手册独立校验原包和新包，将新包解到单独的、仅 root 可写且允许服务用户遍历的 /opt 子目录。新包的 release.json 应有 `inventoryProtocol=1`。保留原包、原升级目录及其 profile，勿重写原回执或调整控制套接字。
+在 Manager 所在的 Linux 主机以 root 执行。使用 Python 3.10 以上版本。按升级手册独立校验原包和新包，将新包解到单独的、仅 root 可写且允许服务用户遍历的 /opt 子目录。新包的 release.json 应有 `inventoryProtocol=2`。保留原包、原升级目录及其 profile，勿重写原回执或调整控制套接字。已安装协议 1 的项目先用原来的协议 1 工具撤销授权、恢复并复验原 Manager，再单独接入协议 2。禁止复用旧授权或覆盖原目录。
+
+协议 2 分离本机清单和变更套接字，分别使用 `/run/sbi-inventory-<OP>.sock` 和 `/run/sbi-changes-<OP>.sock`。两者均校验 Manager 的进程、可执行文件、服务定义、项目绑定和凭据投影。变更还须匹配接入时的 Manager 服务实例。请求由独立低权限进程解析。固定执行程序只接收限定字段，按登记范围自行构造变更。Manager 无需 kubeconfig 或集群管理权限。不要将这些套接字转发到网络。
 
 - `KIT` 和 `INSTALLED_KIT` 分别是新包和已验收原包的绝对路径。`MANIFEST` 和 `INSTALLED_MANIFEST` 分别是经独立核对的两个 SHA256SUMS 文件本身的 SHA256。
 - `PROFILE` 为原升级使用的受保护 profile。安装、完整复验和恢复原版时，须在原受保护路径提供独立托管的原主密钥和恢复密钥。按原托管流程临时取回并在完成后收回。密钥内容不得出现在命令、环境变量或工单中。
@@ -43,7 +45,8 @@ Installer 核对原进程、受管服务、主机和集群绑定、联合恢复�
 | `status` | 现场复核当前授权和项目绑定，无需取回托管密钥 |
 | `names` | 仅列用户函数名。已授权版本时可降级到此范围 |
 | `versions` | 读取名称和当前、上一版本的模块 SHA256 与对应 ConfigMap 创建时间 |
-| `revoke` | 收回全部清单权限，保留零权限服务、审计和原配置只读通道 |
+| `grant` | 先获批 versions，再指定完整写权限集。省略的权限自动收回 |
+| `revoke` | 收回全部清单和写入权限，保留已发布函数、配置、审计和原配置只读通道 |
 
 例如，只开放名称时先执行 `project_worker_access names`，审核后再执行以下命令。
 
@@ -56,9 +59,53 @@ project_worker_access status
 
 撤销时先运行 `project_worker_access revoke`。核对计划后执行 `project_worker_access revoke --approve "$REVOKE_APPROVAL"`。撤销仅依赖本机已确认的接入范围和授权记录，无需数据库在线或恢复密钥。生效后新的读取不再返回函数信息。已经打开的页面应刷新以移除先前展示的结果。遇到正在读取、并发变更、断裂的记录链或身份冲突，停止并查明原因。不得强改授权文件。
 
+## 分别批准函数发布和配置修改
+
+先审核 `project_worker_access versions`，再执行 `project_worker_access versions --approve "$VERSIONS_APPROVAL"`。每次 grant 都替换上次写权限，可再次批准 versions 仅收回写入权限。未单独批准的操作均关闭。只授予实际需要的权限。
+
+| grant 参数 | 允许的操作 |
+| --- | --- |
+| `--allow deploy` | 发布或更新单个用户函数。最多 8 个函数，每个 ZIP 上限 512 KiB，包含 index.ts 和至多 15 个同目录 TypeScript 模块，源码和模块封装合计不超过 16 KiB |
+| `--allow rollback` | 恢复某个函数有记录的上一版本，保留其他模块和当前配置 |
+| `--allow undoFirstDeploy` | 另须 rollback。仅当最近一次变更就是新增该函数且原始源仍一致时，允许撤回这次发布，包括恢复空基线。撤回后该函数停止提供服务，保留已发布源 |
+| `--allow memoryLimitMb` 或 `--allow workerTimeoutMs` | 修改指定的用户 Worker 内存或生命周期。生效范围是项目内全部用户函数 |
+| `--allow settingsRollback` | 另须相应字段授权。只恢复该字段的上一值，保留其他设置 |
+
+例如，只允许普通发布和版本回退时，分别执行并审核下面两次调用。
+
+```sh
+project_worker_access grant --allow deploy --allow rollback
+project_worker_access grant --allow deploy --allow rollback --approve "$RELEASE_APPROVAL"
+```
+
+配置授权需要主机管理员审核并发数、外部入口到函数的最短总超时和空闲超时，并提供独立核对的网关配置文件绝对路径及 SHA256。文件须由 root 管理，路径不能包含符号链接。工具复核文件摘要，无法从单个文件推断公网全链路预算。以下计划只授权内存及其回退，会同时撤销此前的发布权限。核对后在相同命令末尾追加 `--approve "$LIMIT_APPROVAL"`。
+
+```sh
+project_worker_access grant --allow memoryLimitMb --allow settingsRollback \
+  --parallelism "$PARALLELISM" --total-ms "$TOTAL_MS" --idle-ms "$IDLE_MS" \
+  --gateway-file "$GATEWAY_FILE" --gateway-sha256 "$GATEWAY_SHA256"
+```
+
+首次覆盖限制会同时启用所批准的并发上限。最后一个覆盖项恢复到原始状态时，恢复原启动参数。内存限制乘以并发数再加 96 MiB 须在容器可用预算内。没有硬限制时使用内存请求量。Worker 生命周期必须短于两个网关超时，并在 Pod 终止宽限期内留出至少 5 秒。配置仍有覆盖时不能更换并发或超时预算。未验证网关配置时不要开放这两项。保持 JWT 校验、系统函数、日志、变量、通用删除、Auth、Storage、Realtime 和数据库配置的原有保护。
+
+## 在后台预检和执行
+
+1. 在 Edge Functions 或 Project Settings 的 Functions 页查看授权和当前版本。需要有效的管理员会话、可用的审计库、可写的集群策略。恢复会话不能写入。
+2. 选择 Review change。核对目标、原值和新值或模块摘要、下一修订号及影响范围。执行端复核集群、命名空间、双节点、数据库身份、写入口、同步复制、仲裁和网关。仅支持具有就绪探针、固定节点、允许不可用 0 个且可额外调度 1 个 Pod 的滚动发布。HPA 已接管、资源不足或其他操作占用时停止。Kubernetes 服务端试运行不保存变更。
+3. 在 5 分钟内用当前管理员密码确认。凭据只在 Manager 验证。计划绑定项目、会话、授权、实际资源版本和本次请求，不能换包或跨人使用。执行程序重新预检、创建或校验不可变源，并用 UID 和 resourceVersion 条件更新用户 Functions 的 Deployment。保留原镜像、鉴权入口、环境、其他用户源码和历史指针。与升级、备份和恢复共用项目及仓库锁。
+4. 等待确认。发布后复验身份、服务、所有就绪 Pod、路由、实际镜像、挂载源和联合恢复资产。公网只探测 Auth 健康、无密钥访问函数健康入口被拒绝、匿名项目密钥访问健康入口成功。自定义业务逻辑需要独立验收。回退也必须经过全套审核，不能以回退跳过冲突。
+
+## 回执中断与恢复点
+
+原 Installer 回执保持不变。保留主机 `/var/lib/sbi-inventory-<OP>` 的受保护授权记录、签发密钥、changes 中的变更意图、源身份及复验记录。不要清理历史 ConfigMap。审计及回执不保存函数源码、管理员密码或数据库凭据。超时、拒绝或连接中断时先检查结果，禁止盲目重试。
+
+若已准备的发布完成而复验回执未落盘，可运行 `project_worker_access reconcile`。此命令只核对现场。确认待补记的目标、摘要和修订号后，执行 `project_worker_access reconcile --approve "$RECONCILE_APPROVAL"`。仅补记与原计划、发布标记、源 UID、路由、身份及关联资源完全一致的成功结果，不重发集群写入，也不恢复已撤销权限。未提交、未就绪或证据不足时保留现场并停止。先排查原因，禁止手改回执或强制覆盖。
+
+合法变更后，`project_worker_release verify` 会校验独立变更链并报告 `newRecoveryRequired=true`。须另行执行联合备份与隔离恢复验证，覆盖当前与历史函数源、配置、凭据引用和业务数据。原恢复点仅证明接入前的版本。即便已恢复字段值或函数内容，新的运行时修订号也不能沿用原 Installer 回执办理降级。本工具不会自动替换恢复基线。
+
 ## 恢复原 Manager
 
-若须撤下 Worker 或回退原 Installer，先确认未授权或已撤销，然后运行 `project_worker_release restore` 并审核新的计划。
+仅适用于从未提交过运行时变更、没有待核实回执的接入。若须撤下 Worker 或回退原 Installer，先确认未授权或已撤销，然后运行 `project_worker_release restore` 并审核新的计划。
 
 ```sh
 project_worker_release restore --approve "$RESTORE_APPROVAL"
@@ -66,7 +113,7 @@ project_worker_release restore --approve "$RESTORE_APPROVAL"
 
 恢复会核对原始签名回执、启动定义、现有进程、恢复点及项目身份，只移除本次创建且内容一致的 Worker 单元。核验原 schema 68 Manager 后归档授权历史与原回执，重新签认 Manager 实例。此后按原升级手册用原包执行 `installer_upgrade verify`。Worker 接入期间使用 `project_worker_release verify` 做完整复验，常规升级和回退遇到未解除的接入记录将停止。
 
-中断时保留现场。只有已确认本机套接字和两个单元完整、未授权、原回执匹配，并且 Manager 处于可证明的服务边界，才可审核恢复计划。发现启动定义、数据库、节点、修订、函数源或服务实例冲突时，不要覆盖、跳过校验或手工创建放行文件。
+中断时保留现场。只有已确认两个本机套接字及对应单元完整、未授权、原回执匹配，并且 Manager 处于可证明的服务边界，才可审核恢复计划。发现启动定义、数据库、节点、修订、函数源或服务实例冲突时，不要覆盖、跳过校验或手工创建放行文件。
 
 ## 主机权限边界
 

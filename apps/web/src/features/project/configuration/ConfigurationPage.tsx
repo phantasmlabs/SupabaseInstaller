@@ -350,7 +350,8 @@ export function ConfigurationPage() {
               <p className="eyebrow">Installed project</p>
               <h1>{SECTION_LABELS[section]}</h1>
               <p className="muted">
-                {configuration.data.readOnlyValues ? "Read-only · This project has no authorized configuration writer." :
+                {configuration.data.readOnlyValues ? cluster && (section === "functions" || section === "general")
+                    ? "Cluster settings · Project Worker permissions are shown below." : "Read-only · These settings cannot be changed here." :
                   cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
               </p>
             </div>
@@ -389,7 +390,8 @@ export function ConfigurationPage() {
           )}
           {configuration.data.readOnlyValues ? (
             <>
-              {cluster && (section === "general" || section === "functions") && <ProjectWorkerAccess projectId={projectId} />}
+              {cluster && (section === "general" || section === "functions") && <ProjectWorkerAccess projectId={projectId}
+                revision={configuration.data.revision} settings={section === "functions"} />}
               <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
             </>
           ) : <div key={`${section}-${reloadNonce}`}>

@@ -1,5 +1,6 @@
 import { FunctionVersions } from '../ha/FunctionVersions'
 import { WorkerAccessPanel, type WorkerAccess } from './WorkerAccess'
+import { WorkerChange } from './WorkerChange'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Archive, Check, ChevronDown, Code2, FileArchive, LoaderCircle, RotateCcw, ScrollText, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
@@ -128,17 +129,21 @@ export function FunctionsPage() {
   const items = functions.data?.functions ?? []
   const access = functions.data?.access
   if (access) return <main className="page functions-page" data-density="dashboard">
-    <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="Inspect the user functions mounted in this cluster." />
+    <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="User functions mounted in this cluster."
+      actions={!functions.isFetching && <WorkerChange projectId={projectId} access={access} kind="deploy" />} />
     <WorkerAccessPanel access={access} checking={functions.isFetching} refresh={() => void functions.refetch()} />
     {access.list && !functions.isFetching && <Card className="functions-list-card">
       <CardHeader><CardTitle>Managed functions</CardTitle><CardDescription>Only user functions are listed. System functions are managed separately.</CardDescription></CardHeader>
       <CardContent>{items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No user functions deployed yet.</p></div> :
         <Table><TableHeader><TableRow><TableHead>Function</TableHead>
           {access.versions && <><TableHead>Current release</TableHead><TableHead>Previous release</TableHead></>}
+          {access.rollback && <TableHead className="text-right">Actions</TableHead>}
         </TableRow></TableHeader><TableBody>{items.map(item => <TableRow key={item.name}>
           <TableCell className="font-medium">{item.name}</TableCell>
           {access.versions && <><TableCell>{item.current && <ReleaseBadge release={item.current} />}</TableCell>
             <TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : 'None'}</TableCell></>}
+          {access.rollback && <TableCell className="text-right">{item.name !== 'bgsgs' &&
+            <WorkerChange projectId={projectId} access={access} kind={item.previous ? 'rollback' : 'undoFirstDeploy'} name={item.name} />}</TableCell>}
         </TableRow>)}</TableBody></Table>}
       </CardContent>
     </Card>}

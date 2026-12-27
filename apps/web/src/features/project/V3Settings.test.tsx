@@ -55,3 +55,32 @@ it('uses the original confirmation flow and sends only updated function credenti
   await waitFor(() => expect(updates).toEqual([{key:'batch', revision:1, value:JSON.stringify({'secret:CUSTOM_KEY':'replacement'})}]))
   expect(screen.queryByText('replacement')).not.toBeInTheDocument()
 })
+
+it('exposes only the authorized controlled Worker field on the read-only cluster settings view', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const posts: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith('/runtime-settings')) return Response.json({ revision: 5, applied: 5, secrets: [],
+      values: { apiOrigin: 'https://shop.test', configurationReadOnly: 'true', workerLimitsEnabled: 'false', verifyJWT: 'true' } })
+    if (path.endsWith('/worker-access')) return Response.json({ state: 'grant', revision: 3, runtime: 'ready',
+      list: true, versions: true, writableFields: ['memoryLimitMb'], runtimeWrite: true, settingsRollback: false,
+      change: { head: 'reviewed', revision: 5, previous: ['memoryLimitMb'],
+        values: { memoryLimitMb: 150, workerTimeoutMs: 60000 }, budget: { parallelism: 1, totalMs: 90000, idleMs: 70000 } } })
+    if (init?.method === 'POST') posts.push([path, JSON.parse(String(init.body))])
+    return Response.json({ error: { message: 'Preflight stopped.' } }, {status:409})
+  }))
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects/'+id+'/configuration?section=functions']}>
+    <Routes><Route path="/projects/:projectId/configuration" element={<ConfigurationPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', {name:'Edit'}))
+  expect(screen.queryByRole('button', {name:'Restore value'})).not.toBeInTheDocument()
+  const input = screen.getByRole('spinbutton')
+  await user.clear(input)
+  await user.type(input,'144')
+  await user.click(screen.getByRole('button',{name:'Review change'}))
+  expect(await screen.findByText('Preflight stopped.')).toBeVisible()
+  expect(screen.queryByLabelText('Administrator password')).not.toBeInTheDocument()
+  expect(posts).toEqual([['/api/projects/'+id+'/worker-changes/plan',
+    {revision:3,head:'reviewed',kind:'configure',name:'memoryLimitMb',value:'144'}]])
+})

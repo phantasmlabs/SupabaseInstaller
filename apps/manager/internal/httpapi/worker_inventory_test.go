@@ -23,7 +23,7 @@ func TestWorkerInventoryScopes(t *testing.T) {
 			t.Errorf("accepted=%t, wanted %t for %s", err == nil, valid, data)
 		}
 	}
-	r := inventoryReply{b, 1, "install", []string{}, []clusterFunction{}}
+	r := inventoryReply{b, 1, "install", []string{}, []clusterFunction{}, nil}
 	check(r, true)
 	r.Functions = []clusterFunction{{Name: "orders"}}
 	check(r, false)

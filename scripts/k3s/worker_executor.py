@@ -1,0 +1,279 @@
+"""One-shot, fixed-purpose executor for a verified project's user Functions only."""
+import os
+from pathlib import Path
+import pwd
+import socket
+import struct
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+import checkpoint
+from installer_host import decode, digest, encode, need
+import project_starter
+import standard_config
+import standard_gateway
+import standard_manager_install as manager
+import v3_joint_assets
+import worker_change as change
+import worker_guard as guard
+import worker_ledger as ledger
+
+MAX_REQUEST = 128 << 10
+
+
+def read_state(scope,call,r):
+    capture = {}
+    _,state = guard.snapshot(scope,call,r,True,capture)
+    capture["revision"] = state["revision"]
+    t = scope["target"]
+    # Reuse the joint recovery collector. Never return its secrets or source data.
+    assets = v3_joint_assets.collect(call,r,manager.ROOT/"binding",t["tenant"],t["bucket"])
+    fn = assets["functions"]
+    need(fn["config"]==capture["source"] and fn["sha256"]==state["functions"] and
+         fn["previous"]==capture["previous"] and fn["template"]==capture["dep"]["spec"]["template"]["spec"]
+         and assets["versions"]["functions"]["uid"]==t["functionsUID"] and
+         assets["versions"]["functions"]["generation"]==capture["dep"]["metadata"]["generation"] and
+         assets["versions"]["functions"]["annotations"]==capture["dep"]["metadata"]["annotations"],
+         "joint recovery source changed")
+    b = assets["binding"]
+    routes = standard_gateway.upstreams(call,r)
+    need(b["api"]==t["api"] and b["site"]==r["identity"]["origin"] and
+         all(b[k+"IP"]==routes[k].split(":")[0] for k in ("auth","storage")),
+         "changed gateway binding")
+    capture["upstreams"] = digest(routes)
+    state["assets"] = digest(assets)
+    for name,(cm,_) in capture["maps"].items():
+        need(assets["inputs"]["configmap/"+name]==dict(uid=cm["metadata"]["uid"],data=cm["data"]),
+             "joint recovery inputs disagree")
+    # All binding, Storage, other service templates, credentials and variable
+    # references are invariant. Compare these independently of the new source.
+    stable = dict(assets)
+    del stable["functions"]
+    stable["versions"] = {k:v for k,v in assets["versions"].items() if k!="functions"}
+    stable["inputs"] = {k:v for k,v in assets["inputs"].items()
+                        if not k.startswith("configmap/"+r["name"]+"-fn-")}
+    capture["stable"] = digest(stable)
+    return state,capture
+
+
+def steady(args,call,root,r):
+    need(not root.get("migration") and not root.get("runtimeScaling") and
+         root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted") and
+         r.get("realtimePair",{}).get("phase") in (None,"maintenance","paired"),
+         "runtime transition in progress")
+    meter = args.starter_state/("meter-upgrade-"+args.operation)
+    if meter.exists():
+        record = checkpoint.snapshot(meter)
+        need(record and record["operation"]==args.operation and record["phase"] in ("complete","reverted"),
+             "gateway transition in progress")
+    state = r["database"]["failover"]
+    svc = standard_config.Reader(call,dict(project="ha.k3s-"+args.operation)).get(
+        "service/"+r["name"]+"-pg")
+    need(svc["metadata"]["uid"]==state["serviceUID"] and not svc["metadata"].get("deletionTimestamp") and
+         svc["metadata"]["annotations"][change.OWNER]==args.operation and
+         svc["spec"]["selector"]==state["selector"],"database writer route changed")
+
+
+def check_grant(scope,current,budget):
+    with guard.project(scope,exclusive=True) as (args,call,root,r):
+        steady(args,call,root,r)
+        state,capture = read_state(scope,call,r)
+        need(state==ledger.pins(current),"unverified project baseline")
+        profile = capture["settings"]
+        need(not budget or not profile["values"] or profile["budget"]==budget,
+             "active budget differs from grant")
+        dep = capture["dep"]
+        if budget:
+            c, = dep["spec"]["template"]["spec"]["containers"]
+            change.limits.arguments(c,dict(workerBudget=budget,gateway="envoy"),
+                                    profile["values"] or {"workerTimeoutMs":"60000"})
+        seat = change.capacity_check(call,r,dep,dep)
+        route = change.route(call,r,dep)
+        change.probes(call,r,scope["target"])
+        return digest([current["head"],route,seat,capture["upstreams"],dep["metadata"]["resourceVersion"]])
+
+
+def current_map(call,item):
+    name = item["metadata"]["name"]
+    raw = call("get","configmap/"+name,"--ignore-not-found","-o","json",timeout=6)
+    return digest(decode(raw)) if raw else None
+
+
+def preview(scope,event,req,call,r,state,capture):
+    dep = capture["dep"]
+    change.signature(dep)
+    proposal = change.build(capture,event,req)
+    seat = change.capacity_check(call,r,dep,proposal["want"])
+    route = change.route(call,r,dep)
+    change.probes(call,r,scope["target"])
+    item = proposal["item"]
+    existing = current_map(call,item)
+    registered = capture["registered"].get(item["metadata"]["name"])
+    need(registered is None or registered==existing,"registered immutable source replaced or missing")
+    if req["kind"]=="undoFirstDeploy":
+        first = capture["first"]
+        need(existing==first["references"][first["original"]],"pre-deployment source missing or replaced")
+    change.config(call,scope["target"],item,dry=True,expected=existing)
+    change.patch(call,dep,proposal,dry=True)
+    need(existing==current_map(call,item),"target changed during review")
+    name = dep["metadata"]["name"]
+    need(decode(call("get","deployment/"+name,"-o","json",timeout=6))==dep,
+         "deployment changed during preview")
+    review = dict(head=req["head"],grant=digest(event),actor=req["actor"],kind=req["kind"],name=req["name"],
+                  intent=digest(dict(req,action="plan",approval="")),before=proposal["before"],after=proposal["after"],
+                  seat=seat,route=route,stable=capture["stable"],upstreams=capture["upstreams"],uid=dep["metadata"]["uid"],
+                  resourceVersion=dep["metadata"]["resourceVersion"],generation=dep["metadata"]["generation"]+1,
+                  original=capture["source"],source=item["metadata"]["name"],checksum=digest(item["data"]),
+                  references={name:digest(obj) for name,(obj,_) in capture["maps"].items()},
+                  rollout=int(dep["metadata"]["annotations"][change.REVISION])+1,
+                  existing=existing,target=change.signature(proposal["want"]),revision=state["revision"]+1)
+    return review,proposal
+
+
+def revalidate(scope,args,check):
+    check()
+    guard.check_inputs(scope)
+    call,root,r = guard.validate(scope,args)
+    steady(args,call,root,r)
+    state,capture = read_state(scope,call,r)
+    return call,r,state,capture
+
+
+def verify_result(scope,args,review,saved,check):
+    call,r,state,capture = revalidate(scope,args,check)
+    dep = capture["dep"]
+    meta = dep["metadata"]
+    # Deployment controllers may increment generation when they publish the
+    # new rollout counter. Accept only that exact counter and the reviewed spec.
+    need(state["revision"]==review["revision"] and state["functions"]==review["checksum"] and
+         capture["source"]==review["source"] and capture["stable"]==review["stable"] and
+         capture["upstreams"]==review["upstreams"] and
+         meta["uid"]==review["uid"] and meta["generation"] in (review["generation"],review["generation"]+1) and
+         meta["annotations"][change.REVISION]==str(review["rollout"]) and
+         change.signature(dep)==review["target"],"unreviewed result or unrelated service change")
+    source = capture["maps"][capture["source"]][0]
+    need(digest(source)==saved["source"] and source["metadata"]["uid"]==saved["uid"] and
+         all(current_map(call,dict(metadata=dict(name=k)))==v for k,v in review["references"].items()),
+         "replaced or missing rollback source")
+    change.no_autoscaler(call,dep)
+    route = change.route(call,r,dep)
+    need(all(route[k]==review["route"][k] for k in ("service","image")),"route or running image changed")
+    change.probes(call,r,scope["target"])
+    need(decode(call("get","deployment/"+dep["metadata"]["name"],"-o","json",timeout=6))==dep,
+         "concurrent change after rollout")
+    check()
+    return state,dict(route=route,version=dep["metadata"]["resourceVersion"],
+                      configUID=source["metadata"]["uid"],source=digest(source),
+                      history=capture["previous"])
+
+
+def execute(files,scope,event,req,check):
+    change.intent(req)
+    change.permitted(event,req)
+    need(scope.get("protocol")==2 and req["binding"]==scope["binding"],"foreign project request")
+    log = ledger.Ledger(files,scope)
+    need(log.head==req["head"],"stale Worker release")
+    with guard.project(scope,exclusive=True) as (args,call,root,r):
+        steady(args,call,root,r)
+        state,capture = read_state(scope,call,r)
+        need(state==log.current,"unregistered project revision")
+        capture["first"] = log.first_deploy()
+        capture["registered"] = log.sources
+        # A private per-intent marker distinguishes our rollout from an
+        # independently submitted equivalent spec during reconciliation.
+        capture["release"] = ledger.signature(log.secret,b"worker-release-v1",
+            [log.head,event,dict(req,action="plan",approval=""),capture["dep"]["metadata"]["resourceVersion"]])
+        review,proposal = preview(scope,event,req,call,r,state,capture)
+        proof,expires = ledger.approval(log.secret,review,req["approval"] or None)
+        reply = dict(binding=scope["binding"],head=log.head,action=req["action"],kind=req["kind"],name=req["name"],before=review["before"],
+                     after=review["after"],revision=review["revision"])
+        check()
+        if req["action"]=="plan":
+            return dict(reply,approval=proof,expires=expires)
+        call,r,latest,again = revalidate(scope,args,check)
+        dep = again["dep"]
+        item = proposal["item"]
+        need(latest==state and again["upstreams"]==review["upstreams"] and dep==capture["dep"] and change.route(call,r,dep)==review["route"]
+             and change.capacity_check(call,r,dep,proposal["want"])==review["seat"] and
+             current_map(call,item)==review["existing"],"reviewed resource changed")
+        ledger.approval(log.secret,review,proof)
+        check()
+        # Persist before the first mutation. Never replay an uncertain API call.
+        log.begin(review,proof)
+        saved = change.config(call,scope["target"],item,dry=False,expected=review["existing"])
+        need(review["existing"] is None or digest(saved)==review["existing"],"replaced target source")
+        log.prepare(saved)
+        call,r,latest,again = revalidate(scope,args,check)
+        need(latest==state and again["upstreams"]==review["upstreams"] and again["dep"]==dep and change.route(call,r,dep)==review["route"] and
+             change.capacity_check(call,r,dep,proposal["want"])==review["seat"],"project changed before patch")
+        change.probes(call,r,scope["target"])
+        check()
+        need(current_map(call,item)==digest(saved) and checkpoint.snapshot(project_starter._state(args))==root,
+             "source or project changed before patch")
+        ledger.approval(log.secret,review,proof)
+        applied = change.patch(call,dep,proposal,dry=False)
+        name = dep["metadata"]["name"]
+        call("rollout","status","deployment/"+name,"--timeout=100s",timeout=110)
+        after,evidence = verify_result(scope,args,review,log.saved,check)
+        need(evidence["configUID"]==saved["metadata"]["uid"] and
+             applied["metadata"]["generation"]==review["generation"],"unrelated release")
+        log.finish(after,evidence)
+        need(ledger.Ledger(files,scope).current==after,"unconfirmed release receipt")
+        return dict(reply,verified=True)
+
+
+def parse():
+    # The network-facing decoder has no supplementary groups, credentials,
+    # Kubernetes connection, state descriptor or caller-specified command.
+    need(os.geteuid()>0 and os.getegid()>0 and not os.getgroups(),"privilege drop failed")
+    with socket.socket(fileno=0) as conn:
+        conn.settimeout(4)
+        with conn.makefile("rb") as stream:
+            line = stream.readline(MAX_REQUEST+1)
+        need(line.endswith(b"\n") and len(line)<=MAX_REQUEST,"invalid frame")
+        sys.stdout.buffer.write(encode(change.intent(decode(line))))
+
+
+def handle(files,pin,conn):
+    pid,uid,_ = struct.unpack("3i",conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+    fd = files.lock(True)
+    try:
+        scope = files.read_scope(pin)
+        caller = guard.manager_peer(scope,(pid,uid))
+        event = files.access(pin)
+        activation = files.confirmed(pin)
+        need(scope.get("protocol")==2 and event["action"]=="grant" and
+             activation["active"]["services"][guard.units.MANAGER]==caller[2],"unregistered writer")
+        def check():
+            files.verify_files(scope)
+            guard.check_gateway(event)
+            need(files.read_scope(pin)==scope and files.access(pin)==event and
+                 files.confirmed(pin)==activation and guard.manager_peer(scope,(pid,uid))==caller,
+                 "Worker peer, scope or authority changed")
+        check()
+        account = pwd.getpwnam(files.writer_user)
+        need(account.pw_uid>0 and account.pw_gid>0 and account.pw_uid!=uid,"unsafe writer identity")
+        data = subprocess.run(["/usr/bin/python3","-IB",str(HERE/"worker_executor.py"),"parse"],
+                    stdin=conn,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=7,check=True,
+                    user=account.pw_uid,group=account.pw_gid,extra_groups=(),close_fds=True,
+                    env={"PATH":"/usr/bin:/bin"},cwd="/").stdout
+        need(len(data)<=MAX_REQUEST,"excessive intent")
+        result = execute(files,scope,event,decode(data),check)
+        conn.sendall(encode(result)+b"\n")
+    finally:
+        os.close(fd)
+
+
+if __name__=="__main__":
+    try:
+        if sys.argv[1:]==["parse"]:
+            parse()
+        else:
+            op,pin = sys.argv[1:]
+            need(os.geteuid()==0 and len(pin)==64,"unverified change executor")
+            with socket.socket(fileno=0) as conn:
+                handle(guard.Files(op),pin,conn)
+    except Exception:
+        sys.exit("Controlled Worker change blocked. Check the project and local receipt before retrying.")
