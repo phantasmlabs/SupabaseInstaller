@@ -12,6 +12,16 @@ REST_IMAGE = "postgrest/postgrest:v14.12"
 FUNCTIONS_IMAGE = "supabase/edge-runtime:v1.74.0"
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 MAX_SOURCE = 16 << 10
+# Only the controlled Worker and joint restore use the larger format.
+WORKER_SOURCE = 256 << 10
+WORKER_FILES = 65
+WORKER_PROJECT = 768 << 10
+
+
+def bundle_size(files):
+    header = 5 if len(files)>1 else 0
+    return header + sum(len(text.encode()) + (len(name)+2 if header else 0)
+                        for name,text in files.items())
 
 # Keep the standalone, offline renderer independent of a Go toolchain. The
 # parity test compares this dispatcher with the authenticated HA worker.
@@ -75,7 +85,9 @@ Deno.serve({hostname:"0.0.0.0",port:9000}, async req => {
 """
 
 
-def _sources(root):
+def _sources(root, *, controlled=False):
+    limit, count = (WORKER_SOURCE, WORKER_FILES) if controlled else (MAX_SOURCE, 16)
+    total = 0
     data = {}
     names = []
     if root is not None:
@@ -88,20 +100,25 @@ def _sources(root):
                 raise ValueError("expected at most eight named HA function directories")
             names.append(fn.name)
             files = sorted(fn.iterdir())
-            if not 1 <= len(files) <= 16 or fn / "index.ts" not in files:
-                raise ValueError("each function requires index.ts and at most 15 helper modules")
-            # Account for the HA bundle header, names and NUL delimiters.
-            size = 5 if len(files) > 1 else 0
+            if not 1 <= len(files) <= count or fn / "index.ts" not in files:
+                raise ValueError(f"each function requires index.ts and at most {count-1} helper modules")
+            modules = {}
+            remaining = limit
             for module in files:
                 if (module.is_symlink() or not module.is_file() or
                         not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,62}\.ts", module.name)):
                     raise ValueError("expected regular .ts files")
                 with module.open("rb") as stream:
-                    raw = stream.read(MAX_SOURCE + 1)
-                size += len(raw) + (len(module.name) + 2 if len(files) > 1 else 0)
-                if size > MAX_SOURCE or b"\0" in raw or not raw.decode().strip():
-                    raise ValueError("invalid function source or bundle exceeds 16 KiB")
-                data[fn.name + "." + module.name] = raw.decode()
+                    raw = stream.read(remaining + 1)
+                remaining -= len(raw)
+                if remaining < 0 or b"\0" in raw or not raw.decode().strip():
+                    raise ValueError("invalid or oversized function source")
+                modules[module.name] = raw.decode()
+            size = bundle_size(modules)
+            total += size
+            if size > limit or total > WORKER_PROJECT:
+                raise ValueError("function or project source budget exceeded")
+            data.update({fn.name+"."+name: text for name,text in modules.items()})
     data["main.index.ts"] = DISPATCHER.replace("__NAMES__", json.dumps(names, separators=(",", ":")))
     return data
 
@@ -183,7 +200,7 @@ def _pair(namespace, name, component, replicas, workload):
     ]
 
 
-def render(namespace, name, secret, functions_dir=None, rest_replicas=1, functions_replicas=1, pool=8):
+def render(namespace, name, secret, functions_dir=None, rest_replicas=1, functions_replicas=1, pool=8, *, controlled=False):
     if not all(re.fullmatch(LABEL, token) for token in (namespace, name, secret)):
         raise ValueError("namespace, name and secret must be lowercase DNS labels")
     if not name[0].isalpha() or len(name) > 43:
@@ -191,7 +208,7 @@ def render(namespace, name, secret, functions_dir=None, rest_replicas=1, functio
     for value, limit in ((rest_replicas, 100), (functions_replicas, 100), (pool, 100000)):
         if type(value) is not int or not 1 <= value <= limit:
             raise ValueError("replicas must be 1..100 and pool must be 1..100000")
-    sources = _sources(functions_dir)
+    sources = _sources(functions_dir, controlled=controlled)
     digest = hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     config = {"apiVersion": "v1", "kind": "ConfigMap", "immutable": True, "data": sources,
               "metadata": {"name": name + "-fn-" + digest[:16], "namespace": namespace, "labels": {

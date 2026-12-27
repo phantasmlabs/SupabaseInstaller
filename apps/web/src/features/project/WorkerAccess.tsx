@@ -4,6 +4,7 @@ import { apiFetch } from '@/api/client'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { WorkerSession } from './WorkerSession'
 import { WorkerEdge } from './WorkerEdge'
 import { WorkerChange, fieldLabels, serviceLabels, type WorkerField, type ServiceField } from './WorkerChange'
 
@@ -92,7 +93,9 @@ export function WorkerAccessPanel({ access, refresh, checking }: Props) {
   </section>
 }
 
-export function ProjectWorkerAccess({ projectId, revision, section }: { projectId: string; revision: number; section: string }) {
+export function ProjectWorkerAccess({ projectId, revision, section, refreshing }: {
+  projectId: string; revision: number; section: string; refreshing: boolean
+}) {
   const client = useQueryClient()
   const query = useQuery({
     queryKey: ['worker-access', projectId],
@@ -108,31 +111,34 @@ export function ProjectWorkerAccess({ projectId, revision, section }: { projectI
     void query.refetch()
     void client.invalidateQueries({ queryKey: ['project-configuration', projectId] })
   }
-  if (!query.isFetching && head && head.revision !== revision) return <Alert variant="destructive">
+  const checking = refreshing || query.fetchStatus !== 'idle'
+  if (!checking && head && head.revision !== revision) return <Alert variant="destructive">
     Worker and project revisions differ. Refresh both before making changes.
     <Button variant="outline" size="sm" onClick={refresh}>Refresh</Button>
   </Alert>
   const prefix = section === 'general' ? 'auth' : section
   const fields = (Object.keys(serviceLabels) as ServiceField[]).filter(key => key.startsWith(prefix + '.') &&
     head?.services?.[key] && access.allowed?.includes(key))
-  return <>
-    <WorkerAccessPanel access={access} checking={query.isFetching} refresh={refresh} />
-    {section === 'variables' && !query.isFetching && <WorkerEdge access={access} projectId={projectId} variablesOnly />}
-    {fields.length > 0 && head && !query.isFetching && <section aria-label="Service settings" className="mb-5 rounded-lg border px-5 py-4 text-sm">
-      <h2 className="font-medium">Approved settings · Revision {head.revision}</h2>
-      {fields.map(key => <div key={key} className="mt-3 flex flex-wrap items-center gap-3">
-        <span>{serviceLabels[key]}</span><strong className="mr-auto">{head.services?.[key]}</strong>
-        <WorkerChange projectId={projectId} access={access} kind="service" name={key} />
-        <WorkerChange projectId={projectId} access={access} kind="serviceRollback" name={key} />
-      </div>)}
-    </section>}
-    {section === 'functions' && head && !query.isFetching && <section aria-label="Worker settings" className="mb-5 rounded-lg border px-5 py-4 text-sm">
-      <h2 className="font-medium">Active Worker limits · Revision {head.revision}</h2>
-      {(Object.keys(fieldLabels) as WorkerField[]).map(field => <div key={field} className="mt-3 flex flex-wrap items-center gap-3">
-        <span>{fieldLabels[field]}</span><strong className="mr-auto">{head.values[field]}</strong>
-        <WorkerChange projectId={projectId} access={access} kind="configure" name={field} />
-        <WorkerChange projectId={projectId} access={access} kind="settingsRollback" name={field} />
-      </div>)}
-    </section>}
-  </>
+  return <WorkerSession key={section} projectId={projectId} access={access} checking={checking}>
+    <WorkerAccessPanel access={access} checking={checking} refresh={refresh} />
+    <div hidden={checking}>
+      {section === 'variables' && <WorkerEdge access={access} projectId={projectId} variablesOnly />}
+      {fields.length > 0 && head && <section aria-label="Service settings" className="mb-5 rounded-lg border px-5 py-4 text-sm">
+        <h2 className="font-medium">Approved settings · Revision {head.revision}</h2>
+        {fields.map(key => <div key={key} className="mt-3 flex flex-wrap items-center gap-3">
+          <span>{serviceLabels[key]}</span><strong className="mr-auto">{head.services?.[key]}</strong>
+          <WorkerChange projectId={projectId} access={access} kind="service" name={key} />
+          <WorkerChange projectId={projectId} access={access} kind="serviceRollback" name={key} />
+        </div>)}
+      </section>}
+      {section === 'functions' && head && <section aria-label="Worker settings" className="mb-5 rounded-lg border px-5 py-4 text-sm">
+        <h2 className="font-medium">Active Worker limits · Revision {head.revision}</h2>
+        {(Object.keys(fieldLabels) as WorkerField[]).map(field => <div key={field} className="mt-3 flex flex-wrap items-center gap-3">
+          <span>{fieldLabels[field]}</span><strong className="mr-auto">{head.values[field]}</strong>
+          <WorkerChange projectId={projectId} access={access} kind="configure" name={field} />
+          <WorkerChange projectId={projectId} access={access} kind="settingsRollback" name={field} />
+        </div>)}
+      </section>}
+    </div>
+  </WorkerSession>
 }

@@ -14,8 +14,27 @@ const bundlePrefix = "\x00ha1\x00"
 var moduleName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}\.ts$`)
 var errBundle = errors.New("invalid function modules")
 
+// The socket-activated K3s Worker has its own bounded transport and storage.
+// Native HA Agents still enforce the original bundle format and limits.
+const (
+	MaxWorkerFunctionBytes = 256 << 10
+	MaxWorkerFunctionFiles = 65 // index.ts plus 64 siblings
+)
+
+func ValidWorkerModules(files map[string]string) bool {
+	if len(files) == 1 {
+		return validModuleSource([]byte(files["index.ts"]), MaxWorkerFunctionBytes)
+	}
+	_, err := packModules(files, MaxWorkerFunctionFiles, MaxWorkerFunctionBytes)
+	return err == nil
+}
+
 func PackHAFunction(files map[string]string) ([]byte, error) {
-	if len(files) < 2 || len(files) > 16 || files["index.ts"] == "" {
+	return packModules(files, 16, MaxHAFunctionSourceBytes)
+}
+
+func packModules(files map[string]string, count, limit int) ([]byte, error) {
+	if len(files) < 2 || len(files) > count || files["index.ts"] == "" {
 		return nil, errBundle
 	}
 	names := make([]string, 0, len(files))
@@ -26,7 +45,7 @@ func PackHAFunction(files map[string]string) ([]byte, error) {
 	src := []byte(bundlePrefix)
 	for _, name := range names {
 		data := []byte(files[name])
-		if !moduleName.MatchString(name) || !ValidHAFunctionSource(data) || len(src)+len(name)+len(data)+2 > MaxHAFunctionSourceBytes {
+		if !moduleName.MatchString(name) || !validModuleSource(data, limit) || len(src)+len(name)+len(data)+2 > limit {
 			return nil, errBundle
 		}
 		src = append(src, name...)

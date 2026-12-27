@@ -5,6 +5,7 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { WorkerAccess } from './WorkerAccess'
+import { useWorkerChecking } from './WorkerSession'
 import { WorkerChange } from './WorkerChange'
 
 type Props = { access: WorkerAccess; projectId: string }
@@ -46,22 +47,23 @@ export function WorkerEdge({ access, projectId, variablesOnly = false }: Props &
 
 type Invocations = { head: string; logs: { at: string; status: number }[] }
 export function WorkerLogs({ projectId, access, name }: Props & { name: string }) {
+  const checking = useWorkerChecking()
   const [open, setOpen] = useState(false)
   const head = access.change
   const granted = !!(access.logs && head?.managed && access.allowed?.includes('logs'))
   const query = useQuery({
     queryKey: ['worker-logs', projectId, access.revision, head?.head, name],
     queryFn: ({ signal }) => apiFetch<Invocations>('/api/projects/' + projectId + '/worker-logs/' + encodeURIComponent(name), { signal }),
-    enabled: granted && open, retry: false, gcTime: 0, refetchOnWindowFocus: false,
+    enabled: granted && open && !checking, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
   if (!granted) return null
   return <Dialog open={open} onOpenChange={setOpen}>
-    <Button size="sm" variant="outline" onClick={() => setOpen(true)}>View logs</Button>
+    <Button size="sm" variant="outline" disabled={checking} onClick={() => setOpen(true)}>View logs</Button>
     <DialogContent>
       <DialogHeader><DialogTitle>Invocations · {name}</DialogTitle>
         <DialogDescription>Up to 40 recent calls from current replicas. Request bodies and console output are excluded.</DialogDescription>
       </DialogHeader>
-      {query.isFetching ? <p role="status">Verifying invocation source…</p> :
+      {checking || query.isFetching ? <p role="status">Verifying invocation source…</p> :
         query.error || !query.data || query.data.head !== head?.head ? <Alert variant="destructive">Refresh Worker access to verify the current release.</Alert> :
           query.data.logs.length === 0 ? <p>No recent invocations.</p> :
             <ol className="max-h-80 overflow-y-auto text-sm tabular-nums">{query.data.logs.map(({ at, status }, i) =>

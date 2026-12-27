@@ -63,7 +63,10 @@ class Ledger:
         self.secret = key(files)
         self.pin = digest(scope)
         self.current = pins(scope)
-        self.head = self.pin
+        handoffs = iter(scope.get("handoffs",[]))
+        boundary = next(handoffs,None)
+        owner = boundary["scope"] if boundary else self.pin
+        self.head = owner
         self.sequence = 0
         self.pending = None
         self.saved = None
@@ -73,7 +76,16 @@ class Ledger:
         self.realtime = None
         self.realtime_at = None
         names = set(os.listdir(self.path))
-        while names:
+        while True:
+            while boundary and self.sequence==boundary["sequence"]:
+                need(self.head==boundary["head"] and self.current==boundary["state"],
+                     "runtime chain changed at Worker handoff")
+                boundary = next(handoffs,None)
+                owner = boundary["scope"] if boundary else self.pin
+                # Invalidate outstanding approvals without changing any release.
+                self.head = owner
+            if not names:
+                break
             n = str(self.sequence+1)
             start = n+".intent"
             end = n+".verified"
@@ -81,7 +93,7 @@ class Ledger:
             entry = self.read(start)
             names.remove(start)
             need(entry["previous"]==self.head and entry["before"]==self.current and
-                 entry["scope"]==self.pin,"mismatched change receipt")
+                 entry["scope"]==owner,"mismatched change receipt")
             prepared = n+".prepared"
             if prepared in names:
                 saved = self.read(prepared)
@@ -109,6 +121,7 @@ class Ledger:
                 need(self.sources.setdefault(k,v)==v,"immutable source identity changed")
             self.current,self.head = record["after"],digest(record)
             self.sequence += 1
+        need(boundary is None,"missing signed changes before Worker handoff")
 
     def read(self,name):
         doc = decode(trusted(self.path/name,private=True).read_bytes())

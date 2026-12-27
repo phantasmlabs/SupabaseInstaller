@@ -167,15 +167,15 @@ def make_scope(files,host,old,new,runtime,manifest):
     definitions = {u:list(map(str,units.files(u))) for u in old.names+[old.layout.socket]}
     for definition in definitions.values():
         paths.extend(definition)
-    paths.extend(HERE.glob("*.py"))
+    paths.extend((files.kit/"scripts/k3s").glob("*.py"))
     paths.extend((host.kit/"scripts/k3s").glob("*.py"))
     checks = {str(p):file_sha(trusted(p)) for p in paths}
     checks[str(old.services[MANAGER].path)] = sha(override(new))
-    return dict(kit=str(KIT),manifest=manifest,machine=file_sha(Path("/etc/machine-id")),
+    return dict(kit=str(files.kit),manifest=manifest,machine=file_sha(Path("/etc/machine-id")),
                 protocol=2,realtimeRecovery=1,assets=runtime["assets"],baseRuntime=runtime,
                 target=host.target,binding=old.worker_binding,view=old.view,server=old.args.server,
                 control=str(old.layout.control),gate=host.journal["pin"],unitFiles=definitions,
-                gid=old.gid,starter=str(old.layout.starter),inputs=checks,binary=file_sha(KIT/"bin/manager"),
+                gid=old.gid,starter=str(old.layout.starter),inputs=checks,binary=file_sha(files.kit/"bin/manager"),
                 source=host.binding,receipt=file_sha(host.state/"receipt.json"),original=sha(override(old)),
                 journal=runtime["journal"],functions=runtime["functionsSHA256"],revision=runtime["revision"])
 
@@ -317,7 +317,7 @@ def verify(files,host,manifest):
         activation = files.confirmed(pin)
         event = files.access(pin)
         old = standard.Standard(host)
-        new = standard.Standard(host,inventory_kit=KIT)
+        new = standard.Standard(host,inventory_kit=files.kit)
         files.verify_files(scope)
         check_gateway(event)
         need(scope["manifest"]==manifest and scope["source"]==host.binding and
@@ -325,11 +325,15 @@ def verify(files,host,manifest):
              manager_peer(scope)[2]==activation["active"]["services"][MANAGER],"different Worker activation")
         current = worker_ledger.active(files,scope)
         changed = current.get("head",pin)!=pin
-        if changed:
+        if changed or scope.get("handoffs"):
             active,runtime = check_ready(host,new,current=current)
         else:
             active,runtime = check_ready(host,new)
         expected = make_scope(files,host,old,new,scope.get("baseRuntime",runtime),manifest)
+        if scope.get("handoffs"):
+            import worker_release
+            worker_release.verify_handoff(host,files,scope)
+            expected["handoffs"] = scope["handoffs"]
         observe(current,True)
         need(activation==dict(active=active,scope=pin,identity=host.journal["identity"]) and
              scope==dict(expected,projection=scope["projection"]) and new.describe()==active and
@@ -354,7 +358,7 @@ def restore(files,host,manifest,approval):
         scope = files.read_scope(pin)
         event = files.access(pin)
         need(not event["permissions"],"revoke the inventory grant before restoring Manager")
-        need(worker_ledger.active(files,scope).get("head",pin)==pin,
+        need(not scope.get("handoffs") and worker_ledger.active(files,scope).get("head",pin)==pin,
              "runtime changed since enrollment, retain the Worker and establish a new recovery baseline")
         history = files.home.with_name(files.home.name+"-"+pin)
         need(absent(history) and absent(files.home/"returned.json") and absent(files.socket.with_suffix(".enrolling")),
@@ -490,6 +494,11 @@ def execute(args):
         budget = dict(zip(("parallelism","totalMs","idleMs"),values))
         gateway = dict(file=args.gateway_file,sha256=args.gateway_sha256)
     files = Files(args.operation)
+    if args.action=="upgrade":
+        import worker_release
+        return worker_release.run(args)
+    need(not any(getattr(args,k,None) for k in ("current_kit","current_manifest","recovery_profile","current_scope","recovery_sha256")),
+         "unexpected Worker upgrade arguments")
     if args.action in ("install","restore","verify"):
         need(args.installed_kit and args.installed_manifest and args.profile,
              "supply the verified active kit, manifest and original profile")
@@ -516,7 +525,7 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
+    parser.add_argument("action",choices=("upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
     parser.add_argument("--allow",action="append",choices=WRITES)
     parser.add_argument("--parallelism",type=int)
     parser.add_argument("--total-ms",type=int)
@@ -525,6 +534,11 @@ def main():
     parser.add_argument("--gateway-sha256")
     parser.add_argument("--operation",required=True)
     parser.add_argument("--manifest",required=True,help="Trusted SHA256 of this kit's SHA256SUMS")
+    parser.add_argument("--current-kit",type=Path)
+    parser.add_argument("--current-manifest")
+    parser.add_argument("--current-scope")
+    parser.add_argument("--recovery-profile",type=Path)
+    parser.add_argument("--recovery-sha256")
     parser.add_argument("--installed-kit",type=Path)
     parser.add_argument("--installed-manifest")
     parser.add_argument("--profile",type=Path)

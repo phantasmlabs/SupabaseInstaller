@@ -256,7 +256,7 @@ def materialize(root,assets):
         directory.mkdir(mode=0o700,exist_ok=True)
         with (directory/module).open("xb") as f:
             f.write(content.encode())
-    rendered = workloads.render(assets["binding"]["namespace"],assets["binding"]["name"],"unused",functions)["items"]
+    rendered = workloads.render(assets["binding"]["namespace"],assets["binding"]["name"],"unused",functions,controlled=True)["items"]
     if rendered[0]["data"]!=files:
         import v3_worker_limits as limits
         source = files["main.index.ts"]

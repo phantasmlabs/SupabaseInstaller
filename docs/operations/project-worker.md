@@ -36,6 +36,26 @@ project_worker_release verify
 
 Installer 核对原进程、受管服务、主机和集群绑定、联合恢复证据、数据库写入口、两个登记投票节点、一条 TLS 同步流和禁用自动接管的状态。核验 Functions 的 Deployment UID、默认参数、JWT 校验、不可变 ConfigMap、挂载及历史指针。切换前后复验身份，初次启动还须通过真实零权限握手。只有全部成功才允许单独授权。第一次成功应显示 `install`、修订 1 和空权限。
 
+## 升级已授权的协议 2 Worker
+
+已接入 Realtime 恢复定时器且持有有效 `grant` 的项目，使用标有 `workerRelease=1` 的新包。保留原安装包和 profile。另行核对当前运行包、清单和主机已登记的 scope.json 摘要。使用新工具为当前修订制作联合恢复点并完成隔离 Docker 演练。将独立核验的 recovery 对象单独存入 root 专属文件，含 receipt、sha256、verifiedAt、targetSHA256、bundle 和 dockerPeerSHA256。旧演练仍可验证原安装回执，缺少已签名的完整资产摘要时不能用于本次切换。
+
+```sh
+project_worker_upgrade() {
+  project_worker_release upgrade --current-kit "$CURRENT_KIT" \
+    --current-manifest "$CURRENT_MANIFEST" --current-scope "$CURRENT_SCOPE" \
+    --recovery-profile "$RECOVERY" --recovery-sha256 "$RECOVERY_SHA" "$@"
+}
+project_worker_upgrade
+# 复核新旧范围、配置修订、授权、预算、同步流和恢复证据后，在十分钟内执行
+project_worker_upgrade --approve "$UPGRADE_APPROVAL"
+project_worker_release verify
+```
+
+切换只涉及 Manager 和项目专属的按需执行程序。授权事件、变更签名、套接字、定时器、网关预算和工作负载保持原样。旧审批随范围变更失效。新回执在项目 Worker 目录的 `release-<新范围摘要>/handoff.json`。遇到不一致立即停止，保留原包和所有回执供排查。切换中断可能需要人工复核服务状态，禁止删除记录、强制重试或用首次接入的 restore 覆盖后续修订。
+
+后台复核同一项目、授权和修订时保留弹窗中的本地草稿，暂停提交。切换项目、权限撤销、复核失败或修订变化会清除草稿。草稿和变量值不会写入浏览器持久存储。上述上传限额仅适用于受控的集群 Worker，原生 HA 和单机沿用各自的规则。
+
 ## 独立授权与撤销
 
 在 Manager 的配置页和 Edge Functions 页查看 Project Worker，使用 Refresh 重新取证。后台登录身份须有现有的管理员访问权限。只读配置仍由原服务器管理通道提供。Worker 不可达或证据失配时拒绝返回历史清单，保留原配置通道。
@@ -65,7 +85,7 @@ project_worker_access status
 
 | grant 参数 | 允许的操作 |
 | --- | --- |
-| `--allow deploy` | 发布或更新单个用户函数。最多 8 个函数，每个 ZIP 上限 512 KiB，包含 index.ts 和至多 15 个同目录 TypeScript 模块，源码和模块封装合计不超过 16 KiB |
+| `--allow deploy` | 发布或更新单个用户函数。最多 8 个函数，每个 ZIP 上限 512 KiB，包含 index.ts 和至多 64 个同目录 TypeScript 辅助模块。单个函数含模块封装最多 256 KiB，项目当前用户函数合计最多 768 KiB。发布、恢复和回退均检查实际 ConfigMap 的 1 MiB 上限 |
 | `--allow rollback` | 恢复某个函数有记录的上一版本，保留其他模块和当前配置 |
 | `--allow undoFirstDeploy` | 另须 rollback。仅当最近一次变更就是新增该函数且原始源仍一致时，允许撤回这次发布，包括恢复空基线。撤回后该函数停止提供服务，保留已发布源 |
 | `--allow memoryLimitMb` 或 `--allow workerTimeoutMs` | 修改指定的用户 Worker 内存或生命周期。生效范围是项目内全部用户函数 |

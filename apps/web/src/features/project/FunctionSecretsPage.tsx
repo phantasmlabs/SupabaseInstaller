@@ -100,9 +100,9 @@ export function FunctionSecretsPage() {
   }
 
   if (configuration.isLoading) return <main className="page">Loading function secrets…</main>
-  if (configuration.data?.readOnlyValues && projectId.startsWith('ha.k3s-')) return <main className="page">
+  if (!configuration.error && configuration.data?.readOnlyValues && projectId.startsWith('ha.k3s-')) return <main className="page">
     <PageHeader title="Edge Function variables" description="Shared by the user functions in this project." />
-    <ProjectWorkerAccess projectId={projectId} revision={configuration.data.revision} section="variables" />
+    <ProjectWorkerAccess projectId={projectId} revision={configuration.data.revision} section="variables" refreshing={configuration.fetchStatus !== 'idle'} />
   </main>
   if (configuration.data?.readOnlyValues) return <main className="page"><Alert>This project has no authorized secrets worker. Existing variables are unchanged.</Alert></main>
   if (configuration.error || !configuration.data || !config) return <main className="page"><Alert variant="destructive">Unable to load function secrets.</Alert></main>

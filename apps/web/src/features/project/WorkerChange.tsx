@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useWorkerChecking } from './WorkerSession'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { apiFetch } from '@/api/client'
@@ -52,6 +53,12 @@ function archiveData(file: File) {
 
 export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
   const queryClient = useQueryClient()
+  const checking = useWorkerChecking()
+  const canSend = useRef(false)
+  useLayoutEffect(() => {
+    canSend.current = !checking
+    return () => { canSend.current = false }
+  }, [checking])
   const [open, setOpen] = useState(false)
   const [filename, setFilename] = useState('')
   const [archive, setArchive] = useState<File>()
@@ -101,7 +108,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
     setBlocked(false)
   }
   const submit = async () => {
-    if (busy || blocked) return
+    if (busy || blocked || !canSend.current) return
     setBusy(true)
     setError('')
     try {
@@ -111,6 +118,8 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         ...(archive && { archive: await archiveData(archive) }),
         ...(review && { approval: review.approval, password, ...(typed && { confirmName: confirmation }) }),
       }
+      // Reading a ZIP is asynchronous. A refresh or unmount can intervene.
+      if (!canSend.current) throw new Error('Worker access is being checked. Review again when ready.')
       const result = await apiFetch<Review>('/api/projects/' + projectId + '/worker-changes/' + (review ? 'apply' : 'plan'),
         { method: 'POST', body: JSON.stringify(request) })
       if (!review) {
@@ -139,8 +148,12 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
       setBusy(false)
     }
   }
-  return <Dialog open={open} onOpenChange={toggle}>
-    <Button variant={kind === 'deploy' ? 'default' : 'outline'} className={typed && kind !== 'rollbackVariable' ? 'text-destructive' : undefined} size="sm" onClick={() => toggle(true)}>{labels[kind]}</Button>
+  const dirty = !!(filename || archive || review || value !== (kind === 'configure' || kind === 'service' ? current : ''))
+  return <Dialog open={open} disablePointerDismissal onOpenChange={(next, details) => {
+    if (!next && dirty && details.reason === 'escape-key') return
+    toggle(next)
+  }}>
+    <Button variant={kind === 'deploy' ? 'default' : 'outline'} className={typed && kind !== 'rollbackVariable' ? 'text-destructive' : undefined} size="sm" disabled={checking} onClick={() => toggle(true)}>{labels[kind]}</Button>
     <DialogContent>
       <DialogHeader>
         <DialogTitle>{labels[kind]}{name ? ' · ' + target : ''}</DialogTitle>
@@ -159,6 +172,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         Overrides apply to all user functions with parallelism {head.budget.parallelism}. Approved gateway timeouts are {head.budget.totalMs} ms total
         and {head.budget.idleMs} ms idle. Restoring the last override returns to default parallelism.
       </p>}
+      {checking && <p role="status">Rechecking Worker access… Changes are paused.</p>}
       {error && <Alert variant="destructive">{error}</Alert>}
       {review ? <div className="grid gap-4 text-sm">
         <strong>Review change to {target}</strong>
@@ -175,7 +189,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         <label>Function name<Input value={filename} disabled={busy} onChange={event => setFilename(event.target.value)} /></label>
         <label>Function ZIP<Input type="file" accept=".zip" disabled={busy}
           onChange={event => setArchive(event.target.files?.[0])} /></label>
-        <p>ZIP up to 512 KiB. Include index.ts and up to 15 helper modules, with 16 KiB total source. A matching name updates the active function.</p>
+        <p>ZIP up to 512 KiB. Include index.ts and up to 64 sibling .ts modules. Allow 256 KiB per function including module names and separators, and 768 KiB across active user functions. A matching name updates the active function.</p>
       </div> : kind === 'setVariable' ? <div className="grid gap-4 text-sm">
         <label>Variable name<Input value={filename} autoComplete="off" maxLength={63} placeholder="APP_TOKEN" disabled={busy}
           onChange={e => setFilename(e.target.value)} /></label>
@@ -187,7 +201,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         <p>Review the proposed change to {target} before applying it.</p>}
       <DialogFooter>
         <Button disabled={busy} variant="outline" onClick={() => toggle(false)}>{blocked ? 'Close' : 'Cancel'}</Button>
-        {!blocked && <Button disabled={busy || (review ? !password || (typed && confirmation !== target) :
+        {!blocked && <Button disabled={checking || busy || (review ? !password || (typed && confirmation !== target) :
           !target || (kind === 'deploy' && !archive) || (kind === 'setVariable' && !value) ||
           ((kind === 'configure' || kind === 'service') && (!value || value === current)))} onClick={() => void submit()}>
           {busy ? (review ? 'Applying and verifying…' : 'Checking…') : review ? 'Confirm and apply' : 'Review change'}

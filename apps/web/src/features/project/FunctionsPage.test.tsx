@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { FunctionsPage } from './FunctionsPage'
@@ -195,6 +195,57 @@ it('separates a K3s inventory grant from deployment and removes cached rows on r
   expect(await screen.findByText('Access revoked')).toBeVisible()
   expect(screen.queryByText('orders')).not.toBeInTheDocument()
   expect(screen.queryByText(/No user functions/)).not.toBeInTheDocument()
+})
+
+it('keeps the ZIP draft through a permission check and drops approval on a different release', async () => {
+  const id = 'ha.k3s-' + 'a'.repeat(32)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  let head = 'a'.repeat(64)
+  const pending: { resume?: () => void } = {}
+  let pause = false
+  const posts: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(path)
+      return Response.json({ revision: 3, before: 'absent', after: 'b'.repeat(64),
+        approval: 'review', expires: Date.now() / 1000 + 300, verified: false })
+    }
+    if (pause) await new Promise<void>(resolve => { pending.resume = resolve })
+    return Response.json({ functions: [], access: { state: 'grant', revision: 4,
+      deploy: true, list: true, writableFields: [], allowed: ['deploy'], change: { head, revision: 2 } } })
+  }))
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects/'+id+'/functions']}>
+    <Routes><Route path="/projects/:projectId/functions" element={<FunctionsPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', {name:'Deploy function'}))
+  expect(screen.getByText(/64 sibling.*256 KiB.*768 KiB/)).toBeVisible()
+  await user.type(screen.getByLabelText('Function name'), 'orders')
+  const zip = new File(['test'], 'orders.zip', {type:'application/zip'})
+  await user.upload(screen.getByLabelText('Function ZIP'), zip)
+  await user.keyboard('{Escape}')
+  pause = true
+  const refresh = () => client.invalidateQueries({queryKey:['project-functions',id]})
+  let finished: Promise<void>
+  act(() => { finished = refresh() })
+  expect(await screen.findByText(/Rechecking Worker/)).toBeVisible()
+  expect(screen.getByRole('button', {name:'Review change'})).toBeDisabled()
+  pause = false
+  await act(async () => { pending.resume!(); await finished })
+  await waitFor(() => expect(screen.getByRole('button', {name:'Review change'})).toBeEnabled())
+  expect(screen.getByLabelText('Function name')).toHaveValue('orders')
+  expect((screen.getByLabelText('Function ZIP') as HTMLInputElement).files?.[0]).toBe(zip)
+  await user.click(screen.getByRole('button', {name:'Review change'}))
+  await user.type(await screen.findByLabelText('Administrator password'), 'example')
+  await act(refresh)
+  expect(screen.getByRole('button',{name:'Confirm and apply'})).toBeEnabled()
+  head = 'c'.repeat(64)
+  await act(refresh)
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await user.click(screen.getByRole('button', {name:'Deploy function'}))
+  expect(screen.getByLabelText('Function name')).toHaveValue('')
+  expect(screen.queryByLabelText('Administrator password')).not.toBeInTheDocument()
+  expect(posts).toEqual(['/api/projects/'+id+'/worker-changes/plan'])
 })
 
 it('reviews a controlled Worker rollback and sends the approval only after password confirmation', async () => {

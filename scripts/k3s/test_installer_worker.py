@@ -155,7 +155,7 @@ class Worker(unittest.TestCase):
     def test_enroll_verify_and_restore_scoped_units(self):
         # Only systemd, live host evidence and the switch itself are simulated.
         # Exercise real plans, unit bytes, approval pins, receipts and retirement.
-        f = guard.Files(OP)
+        f = guard.Files(OP,kit=Path("/opt/kit"))
         f.home,self.system = self.root/f.name,self.root/"units"
         self.system.mkdir()
         f.scope,f.current,f.socket = f.home/"scope.json",f.home/"current.json",self.root/"inventory.sock"
@@ -190,7 +190,6 @@ class Worker(unittest.TestCase):
             for mod in (installer,guard,installer.units):
                 replace(mod,"trusted",side_effect=lambda p,**kw:Path(p))
             replace(installer,"SYSTEM",new=self.system)
-            replace(guard,"HERE",new=Path("/opt/kit/scripts/k3s"))
             replace(guard,"file_sha",return_value="machine")
             replace(installer.standard,"Standard",side_effect=lambda h,**kw:candidate if kw else previous)
             replace(installer.units,"files",side_effect=lambda unit:[self.system/unit])

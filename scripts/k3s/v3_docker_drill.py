@@ -78,7 +78,7 @@ def prepare(report, root, doc, secret, r, writer):
             "unsealed backup window")
     sodium = base64.b64decode(secret["data"]["sodium"],validate=True)
     task = {k:report[k] for k in BINDING}
-    task.update(format=wire.FORMAT,challenge=secrets.token_hex(32),platform=writer["platform"],
+    task.update(assetsSHA256=wire.digest(doc["assets"]),format=wire.FORMAT,challenge=secrets.token_hex(32),platform=writer["platform"],
                 sourceImage=writer["image"],images=runtime.IMAGES,
                 meta={k:meta[k] for k in ("system","timeline","sha256","jwtBinding","endLSN")},
                 base=dict(bytes=(base/"base.tar.gz").stat().st_size,sha256=index["baseSHA256"]),
@@ -106,7 +106,13 @@ def stream_file(sock, path, expected, length):
 
 
 def binding(task):
-    return dict(format=wire.FORMAT, **{k:task[k] for k in BINDING}, system=task["meta"]["system"],
+    # Old drills did not carry a digest of the complete, decrypted snapshot.
+    # Keep reading them, but never infer that digest from live resources.
+    extra = {}
+    if "assetsSHA256" in task:
+        require(re.fullmatch("[0-9a-f]{64}",task["assetsSHA256"]), "invalid asset digest")
+        extra["assetsSHA256"] = task["assetsSHA256"]
+    return dict(format=wire.FORMAT, **{k:task[k] for k in BINDING}, **extra, system=task["meta"]["system"],
                 images=task["images"], platform=task["platform"], objects=len(task["objects"]),
                 challenge=task["challenge"], taskSHA256=wire.digest(task), cleanup=True)
 

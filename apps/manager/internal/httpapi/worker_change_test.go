@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,6 +14,58 @@ import (
 	"supabase-manager/apps/manager/internal/auth"
 	"supabase-manager/apps/manager/internal/store"
 )
+
+func TestWorkerZipLimits(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	inv := inventoryReply{Access: "grant", Revision: 4, Permissions: []string{"functions.list", "functions.versions", "deploy"},
+		Change: &workerHead{Head: h, Revision: 2, Values: map[string]int{"workerTimeoutMs": 60000, "memoryLimitMb": 150}, Previous: []string{}}}
+	check := func(files map[string]string, ok bool) {
+		t.Helper()
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		for name, content := range files {
+			entry, err := z.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = entry.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := changeInput{Revision: 4, Head: h, Kind: "deploy", Name: "orders", Archive: buf.Bytes()}
+		_, err := req.intent("plan", h, inv)
+		if (err == nil) != ok {
+			t.Fatalf("files=%d expected accepted=%v got %v", len(files), ok, err)
+		}
+	}
+	single := strings.Repeat("é", 128<<10)
+	check(map[string]string{"index.ts": single}, true)
+	check(map[string]string{"index.ts": single + "x"}, false)
+	files := map[string]string{}
+	remaining := (256 << 10) - 5 - len("index.ts") - 2
+	for n := 0; n < 64; n++ {
+		name := fmt.Sprintf("h%d.ts", n)
+		files[name] = "x"
+		remaining -= len(name) + 3
+	}
+	files["index.ts"] = strings.Repeat("a", remaining)
+	check(files, true)
+	if _, err := packProjectFunction(files); err == nil {
+		t.Fatal("extended native HA limits")
+	}
+	files["index.ts"] += "x"
+	check(files, false)
+	files["index.ts"] = "x"
+	files["extra.ts"] = "x"
+	check(files, false)
+	for _, s := range []string{"", " ", "\x00", "\xff"} {
+		check(map[string]string{"index.ts": s}, false)
+	}
+	check(map[string]string{"index.ts": "a", "orders/index.ts": "b"}, false)
+}
 
 func TestWorkerChangeGrantAndEnvelope(t *testing.T) {
 	h := strings.Repeat("b", 64)

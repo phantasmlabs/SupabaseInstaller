@@ -164,7 +164,7 @@ func (i changeInput) intent(action, actor string, inv inventoryReply) (changeInt
 				return bad()
 			}
 			var err error
-			files, err = clusterArchiveFiles(i.Archive, i.Name)
+			files, err = readFunctionZip(i.Archive, i.Name, contracts.MaxWorkerFunctionFiles, contracts.MaxWorkerFunctionBytes, contracts.ValidWorkerModules)
 			if err != nil {
 				return bad()
 			}

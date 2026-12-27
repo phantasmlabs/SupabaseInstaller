@@ -93,6 +93,16 @@ class DockerDrill(unittest.TestCase):
         signed = drill.attest(result,task,{},peer,pin)
         report.update(backend="docker-v1",objects=0,docker=signed,verifiedAt=t,rpoSeconds=0,rtoSeconds=3)
         drill.verify_report(report,"123",pin)
+        # A new drill attests every input, even when the user sources are unchanged.
+        current = dict(task,assetsSHA256=wire.digest({"revision":2}))
+        with self.assertRaises(ValueError):
+            drill.attest(result,current,{},peer,pin)
+        full = dict(drill.binding(current),inventorySHA256=wire.digest({}),versionsSHA256=wire.digest([]))
+        signed_full = drill.attest(dict(evidence=full,signature=wire.sign(key,full)),current,{},peer,pin)
+        drill.verify_report(dict(report,docker=signed_full),"123",pin)
+        with self.assertRaises(ValueError):
+            drill.attest(dict(evidence=full,signature=wire.sign(key,full)),
+                         dict(current,assetsSHA256="1"*64),{},peer,pin)
         for change in (dict(operation="1"*32),dict(point="2"*32),dict(sha256="3"*64),
                        dict(identity={}),dict(objects=1),dict(rtoSeconds=99),dict(sessions=3)):
             with self.assertRaises(ValueError):

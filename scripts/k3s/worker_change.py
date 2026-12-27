@@ -58,13 +58,11 @@ def intent(req):
 
 
 def validate_modules(files):
-    need("index.ts" in files and 1<=len(files)<=16,"incomplete module set")
-    size = 0 if len(files)==1 else 5
+    need("index.ts" in files and 1<=len(files)<=workloads.WORKER_FILES,"incomplete module set")
     for filename,text in files.items():
         need(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,62}\.ts",filename)
              and type(text) is str and text.strip() and "\0" not in text,"invalid module")
-        size += len(text.encode())+(len(filename)+2 if len(files)>1 else 0)
-    need(size<=workloads.MAX_SOURCE,"oversized function")
+    need(workloads.bundle_size(files)<=workloads.WORKER_SOURCE,"oversized function")
 
 
 def permitted(event,req):
@@ -201,9 +199,13 @@ def build(capture,event,req):
         else:
             values.pop("budget",None)
         annotations[view.SETTINGS] = encode(values).decode()
+    # Apply the same budget to replacements, archived restores and rollbacks.
+    need(sum(workloads.bundle_size(files) for files in modules.values())<=workloads.WORKER_PROJECT,
+         "project source budget exceeded")
     data = {fn+"."+module:text for fn,files in modules.items() for module,text in files.items()}
     data["main.index.ts"] = limits.render(base,values["values"])
     limits.checked(data,values["values"])
+    need(sum(len(v.encode()) for v in data.values())<=1<<20,"oversized ConfigMap")
     target = app+"-fn-"+digest(data)[:16]
     need((target==source)==(kind in view.VARIABLES),"ambiguous source replacement")
     if archive!=capture["archive"]:

@@ -67,7 +67,11 @@ func ValidHAFunctionName(name string) bool {
 }
 
 func ValidHAFunctionSource(src []byte) bool {
-	return len(src) > 0 && len(src) <= MaxHAFunctionSourceBytes && utf8.Valid(src) && bytes.IndexByte(src, 0) < 0 && len(bytes.TrimSpace(src)) > 0
+	return validModuleSource(src, MaxHAFunctionSourceBytes)
+}
+
+func validModuleSource(src []byte, limit int) bool {
+	return len(src) > 0 && len(src) <= limit && utf8.Valid(src) && bytes.IndexByte(src, 0) < 0 && len(bytes.TrimSpace(src)) > 0
 }
 
 func (r HAAppRequest) validReleases() bool {

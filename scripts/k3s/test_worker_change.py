@@ -252,6 +252,31 @@ class Changes(unittest.TestCase):
     def execute(self,req):
         return writer.execute(self.files,self.scope,self.event,req,lambda:None)
 
+    def test_large_bundles_restore_rollback_and_project_cap(self):
+        self.load(orders="first")
+        self.execute(self.plan("enableDispatcher","dispatcher"))
+        files = {"m%d.ts"%n:"x" for n in range(64)}
+        files["index.ts"] = ""
+        files["index.ts"] = "<"*((256<<10)-workloads.bundle_size(files))
+        for bad in [dict(files,extra="x"),dict(files,**{"extra.ts":"x","index.ts":"x"}),
+                    dict(files,**{"index.ts":files["index.ts"]+"x"})]:
+            with self.assertRaises(host.Stop):
+                self.plan("deploy","orders",bad)
+        req = self.plan("deploy","orders",files)
+        self.assertLessEqual(len(host.encode(req))+1,writer.MAX_REQUEST)
+        self.execute(req)
+        for name in ("two","three"):
+            self.execute(self.plan("deploy",name,{"index.ts":"é"*(128<<10)}))
+        before = self.writes[:]
+        with self.assertRaisesRegex(host.Stop,"project source budget"):
+            self.plan("deploy","four",{"index.ts":"x"})
+        self.assertEqual(before,self.writes)
+        v3_joint_assets.materialize(self.root,self.assets())
+        self.assertEqual((self.root/"functions/orders/index.ts").read_text(),files["index.ts"])
+        self.execute(self.plan("rollback","orders"))
+        self.assertEqual(view.inventory(self.call,self.scope["target"],True)[0][0]["current"]["sha256"],
+                         host.digest({"index.ts":"first"}))
+
     def test_deploy_update_rollback_and_settings(self):
         self.load(orders="first",billing="keep")
         original = copy.deepcopy(self.dep["spec"])

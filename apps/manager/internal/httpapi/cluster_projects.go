@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -172,23 +173,28 @@ func clusterArchive(w http.ResponseWriter, r *http.Request, name string) (map[st
 	if _, err = reader.NextPart(); err != io.EOF {
 		return nil, invalid
 	}
-	return clusterArchiveFiles(raw, name)
+	return readFunctionZip(raw, name, 16, contracts.MaxHAFunctionSourceBytes, func(files map[string]string) bool { _, err := packProjectFunction(files); return err == nil })
 }
 
-func clusterArchiveFiles(raw []byte, name string) (map[string]string, error) {
+func readFunctionZip(raw []byte, name string, count, limit int, validate func(map[string]string) bool) (map[string]string, error) {
 	invalid := errors.New("invalid cluster archive")
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil || len(archive.File) > 17 {
+	if err != nil || len(archive.File) > count+1 {
 		return nil, invalid
 	}
 	files := map[string]string{}
-	remaining := contracts.MaxHAFunctionSourceBytes
+	remaining := limit
+	directory := false
 	for _, f := range archive.File {
-		if f.Name == name+"/" && f.FileInfo().IsDir() {
+		if f.Flags&1 != 0 || f.Method != zip.Store && f.Method != zip.Deflate || f.UncompressedSize64 > uint64(remaining) {
+			return nil, invalid
+		}
+		if f.Name == name+"/" && f.Mode().Type() == os.ModeDir && !directory && f.UncompressedSize64 == 0 {
+			directory = true
 			continue
 		}
 		key := strings.TrimPrefix(f.Name, name+"/")
-		if _, exists := files[key]; exists || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
+		if _, exists := files[key]; exists || len(files) >= count || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
 			return nil, invalid
 		}
 		in, e := f.Open()
@@ -203,7 +209,7 @@ func clusterArchiveFiles(raw []byte, name string) (map[string]string, error) {
 		remaining -= len(data)
 		files[key] = string(data)
 	}
-	if _, err := packProjectFunction(files); err != nil {
+	if !validate(files) {
 		return nil, invalid
 	}
 	return files, nil

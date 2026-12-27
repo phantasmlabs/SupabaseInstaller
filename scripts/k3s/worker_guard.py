@@ -35,7 +35,8 @@ from worker_inventory import grants, inventory, reply
 
 
 class Files:
-    def __init__(self, operation):
+    def __init__(self, operation, *, kit=None):
+        self.kit = kit if kit is not None else HERE.parents[1]
         need(re.fullmatch("[0-9a-f]{32}",operation),"invalid project operation")
         self.op = operation
         self.name = "sbi-inventory-"+operation
@@ -72,7 +73,7 @@ class Files:
         raw = trusted(self.scope,private=True).read_bytes()
         value = decode(raw)
         need(digest(value)==pin and value["target"]["identity"]["operation"]==self.op and
-             value["kit"]==str(HERE.parents[1]) and value["machine"]==file_sha(Path("/etc/machine-id")),
+             value["kit"]==str(self.kit) and value["machine"]==file_sha(Path("/etc/machine-id")),
              "Worker scope changed")
         return value
 
@@ -84,14 +85,22 @@ class Files:
         need(absent(self.home/(str(current["revision"]+1)+".json")) and absent(self.home/"next.json"),
              "incomplete or changed Worker authorization")
         previous = digest(None)
+        # Each approved handoff preserves the exact historical grant bytes.
+        # A later revocation must never be mistaken for the old grant.
+        handoffs = iter(self.read_scope(pin).get("handoffs",[]))
+        boundary = next(handoffs,None)
         for number in range(1,current["revision"]+1):
             event = decode(trusted(self.home/(str(number)+".json"),private=True).read_bytes())
-            need(event["scope"]==pin and type(event["revision"]) is int and event["revision"]==number
+            owner = boundary["scope"] if boundary else pin
+            need(event["scope"]==owner and type(event["revision"]) is int and event["revision"]==number
                  and (number==1)==(event["action"]=="install") and event["previous"]==previous
                  and event["permissions"]==grants(event["action"],event.get("allow"),event.get("budget")),
                  "broken Worker authorization chain")
             previous = digest(event)
-        need(previous==current["event"],"Worker authorization changed")
+            while boundary and number==boundary["revision"]:
+                need(previous==boundary["grant"],"grant changed at Worker handoff")
+                boundary = next(handoffs,None)
+        need(boundary is None and previous==current["event"],"Worker authorization changed")
         if event["permissions"]:
             self.confirmed(pin)
         return event
@@ -105,7 +114,8 @@ class Files:
 
     def definitions(self,scope):
         pin = digest(scope)
-        need(str(HERE).startswith("/opt/") and re.fullmatch(units.ABS,str(HERE)) and
+        scripts = self.kit/"scripts/k3s"
+        need(str(scripts).startswith("/opt/") and re.fullmatch(units.ABS,str(scripts)) and
              type(scope["gid"]) is int and scope["gid"]>0,"invalid Worker installation")
         # systemd allocates a per-project UID. '!' leaves the initial transition
         # to the fixed verifier, which launches the request handler with that UID.
@@ -125,7 +135,7 @@ Description=Verified project inventory
 [Service]
 User={self.user}
 DynamicUser=yes
-ExecStart=!/usr/bin/python3 -I -B {HERE}/worker_guard.py {self.op} {pin}
+ExecStart=!/usr/bin/python3 -I -B {scripts}/worker_guard.py {self.op} {pin}
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -162,7 +172,7 @@ WantedBy=timers.target
 Description=Verify and restore a registered Realtime limit
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I -B {HERE}/worker_realtime.py {self.op} {pin}
+ExecStart=/usr/bin/python3 -I -B {scripts}/worker_realtime.py {self.op} {pin}
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=HOME=/tmp
 PrivateTmp=yes

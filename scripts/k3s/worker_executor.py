@@ -20,7 +20,9 @@ import worker_change as change
 import worker_guard as guard
 import worker_ledger as ledger
 
-MAX_REQUEST = 128 << 10
+# Go escapes HTML and Python canonicalizes non-ASCII. Even the worst
+# one-byte JSON escape needs six bytes. Keep the rest of the frame bounded.
+MAX_REQUEST = 6 * change.workloads.WORKER_SOURCE + (16 << 10)
 
 
 def read_state(scope,call,r,*,tenant_before=None):
@@ -89,11 +91,14 @@ def steady(args,call,root,r):
          svc["spec"]["selector"]==state["selector"],"database writer route changed")
 
 
-def check_grant(scope,current,budget,allow=None):
+def check_grant(scope,current,budget,allow=None,*,sources=None):
     with guard.project(scope,exclusive=True) as (args,call,root,r):
         steady(args,call,root,r)
         state,capture = read_state(scope,call,r)
         need(state==ledger.pins(current) and current.get("tenant")==capture.get("tenant"),"unverified project baseline")
+        # Signed rollback sources may include ConfigMaps no longer mounted.
+        for name,pin in (sources or {}).items():
+            need(current_map(call,dict(metadata=dict(name=name)))==pin,"registered function source changed")
         profile = capture["settings"]
         need(not budget or not profile["values"] or profile["budget"]==budget,
              "active budget differs from grant")
@@ -287,7 +292,10 @@ def parse():
         with conn.makefile("rb") as stream:
             line = stream.readline(MAX_REQUEST+1)
         need(line.endswith(b"\n") and len(line)<=MAX_REQUEST,"invalid frame")
-        sys.stdout.buffer.write(encode(change.intent(decode(line))))
+        req = change.intent(decode(line))
+        need(len(encode(dict(req,files={}))) <= 128 << 10 and
+             (req["kind"]=="deploy" or len(line)<=128 << 10),"oversized Worker envelope")
+        sys.stdout.buffer.write(encode(req))
 
 
 def handle(files,pin,conn):

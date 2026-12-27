@@ -391,7 +391,7 @@ export function ConfigurationPage() {
           {configuration.data.readOnlyValues ? (
             <>
               {cluster && ["general","functions","storage","realtime"].includes(section) && <ProjectWorkerAccess projectId={projectId}
-                revision={configuration.data.revision} section={section} />}
+                revision={configuration.data.revision} section={section} refreshing={configuration.fetchStatus !== "idle"} />}
               <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
             </>
           ) : <div key={`${section}-${reloadNonce}`}>
