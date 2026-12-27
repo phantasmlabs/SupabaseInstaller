@@ -167,3 +167,32 @@ it.each([
   await user.click(screen.getByRole('button', { name: 'Deploy a new function' }))
   expect(await screen.findByLabelText('Function ZIP file')).toBeVisible()
 })
+
+it('separates a K3s inventory grant from deployment and removes cached rows on revocation', async () => {
+  const id = 'ha.k3s-' + 'a'.repeat(32)
+  let granted = true
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    expect(path).toBe('/api/projects/' + id + '/functions')
+    expect(init?.method ?? 'GET').toBe('GET')
+    return Response.json({
+      enabled: false,
+      functions: granted ? [{ name: 'orders', current: { sha256: 'a'.repeat(64), deployedAt: '2026-01-01T00:00:00Z' } }] : [],
+      access: { state: granted ? 'versions' : 'revoke', revision: granted ? 2 : 3, list: granted, versions: granted,
+        runtime: granted ? 'ready' : 'unknown', runtimeWrite: false, writableFields: [], functionWrite: false,
+        deploy: false, rollback: false, delete: false, logs: false, variables: false, secrets: false },
+    })
+  }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/projects/'+id+'/functions']}>
+    <Routes><Route path="/projects/:projectId/functions" element={<FunctionsPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText('orders')).toBeVisible()
+  expect(screen.getByText('Ready')).toBeVisible()
+  expect(screen.getByText('aaaaaaaaaaaa')).toBeVisible()
+  expect(screen.queryByRole('button', {name:/deploy|actions/i})).not.toBeInTheDocument()
+  expect(screen.queryByText(/Enable the Functions service/i)).not.toBeInTheDocument()
+  granted = false
+  await userEvent.setup().click(screen.getByRole('button', {name:'Refresh'}))
+  expect(await screen.findByText('Access revoked')).toBeVisible()
+  expect(screen.queryByText('orders')).not.toBeInTheDocument()
+  expect(screen.queryByText(/No user functions/)).not.toBeInTheDocument()
+})

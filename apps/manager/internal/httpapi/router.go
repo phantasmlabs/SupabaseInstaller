@@ -19,6 +19,7 @@ type RouterOptions struct {
 	AlertHeartbeat       bool
 	ClusterAudit         *store.Store
 	ClusterReadOnly      bool
+	ProjectInventory     string
 	ClusterSocketDir     string
 	ElasticSnapshot      string
 	ComputeSocket        string

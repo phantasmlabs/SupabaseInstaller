@@ -1,4 +1,5 @@
 import { FunctionVersions } from '../ha/FunctionVersions'
+import { WorkerAccessPanel, type WorkerAccess } from './WorkerAccess'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Archive, Check, ChevronDown, Code2, FileArchive, LoaderCircle, RotateCcw, ScrollText, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
@@ -46,7 +47,12 @@ export function FunctionsPage() {
   const [operationSurface, setOperationSurface] = useState<'dialog' | 'page' | null>(null)
   const handledTerminalOperation = useRef<string | null>(null)
   const archiveInputRef = useRef<HTMLInputElement>(null)
-  const functions = useQuery({ queryKey: ['project-functions', projectId], queryFn: () => apiFetch<{ functions: FunctionSummary[]; enabled: boolean }>(`/api/projects/${projectId}/functions`), enabled: Boolean(projectId) })
+  const functions = useQuery({
+    queryKey: ['project-functions', projectId],
+    queryFn: () => apiFetch<{ functions: FunctionSummary[]; enabled: boolean; access?: WorkerAccess }>(`/api/projects/${projectId}/functions`),
+    enabled: Boolean(projectId),
+    ...(projectId.startsWith('ha.k3s-') ? { retry: false, gcTime: 0 } : {}),
+  })
   const operation = useQuery({
     queryKey: ['operation', activeOperationId],
     queryFn: () => apiFetch<Operation>(`/api/operations/${activeOperationId}`),
@@ -117,8 +123,26 @@ export function FunctionsPage() {
     if (selected && !name) setName(selected.name.replace(/\.zip$/i, ''))
   }
   if (functions.isLoading) return <main className="page">Loading functions…</main>
-  if (functions.error) return <main className="page"><Alert variant="destructive">{functions.error.message}</Alert></main>
+  if (functions.error) return <main className="page"><Alert variant="destructive">{functions.error.message}
+    <Button variant="outline" size="sm" onClick={() => void functions.refetch()}>Retry</Button></Alert></main>
   const items = functions.data?.functions ?? []
+  const access = functions.data?.access
+  if (access) return <main className="page functions-page" data-density="dashboard">
+    <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="Inspect the user functions mounted in this cluster." />
+    <WorkerAccessPanel access={access} checking={functions.isFetching} refresh={() => void functions.refetch()} />
+    {access.list && !functions.isFetching && <Card className="functions-list-card">
+      <CardHeader><CardTitle>Managed functions</CardTitle><CardDescription>Only user functions are listed. System functions are managed separately.</CardDescription></CardHeader>
+      <CardContent>{items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No user functions deployed yet.</p></div> :
+        <Table><TableHeader><TableRow><TableHead>Function</TableHead>
+          {access.versions && <><TableHead>Current release</TableHead><TableHead>Previous release</TableHead></>}
+        </TableRow></TableHeader><TableBody>{items.map(item => <TableRow key={item.name}>
+          <TableCell className="font-medium">{item.name}</TableCell>
+          {access.versions && <><TableCell>{item.current && <ReleaseBadge release={item.current} />}</TableCell>
+            <TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : 'None'}</TableCell></>}
+        </TableRow>)}</TableBody></Table>}
+      </CardContent>
+    </Card>}
+  </main>
   const enabled = functions.data?.enabled ?? false
   const operationInProgress = Boolean(activeOperationId && !terminalOperation(operation.data?.status))
   const deploymentStatusVisible = upload.isPending || (activeOperationId !== null && operationSurface === 'dialog')

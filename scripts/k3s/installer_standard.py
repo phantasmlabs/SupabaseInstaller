@@ -98,7 +98,7 @@ def validate_worker(raw, binding, target, policy):
 
 
 class Standard:
-    def __init__(self,host):
+    def __init__(self,host,*,inventory_kit=None):
         self.host = host
         t = self.target = host.target
         need(set(t)-{"repository","worker"}=={"identity","functionsUID","api","system","tenant","bucket"}
@@ -162,6 +162,13 @@ class Standard:
             self.view = standard_config.policy(t["identity"],t["api"],t["functionsUID"],t["system"])
             self.variables[layout.guard] = dict(SBI_STANDARD_VIEW=self.view)
         self.names = list(self.services)
+        self.inventory_kit = inventory_kit
+        if inventory_kit is not None:
+            need(self.view and not self.worker and re.fullmatch(units.ABS,str(inventory_kit))
+                 and str(inventory_kit).startswith("/opt/"), "conflicting Worker or invalid inventory kit")
+            unit = self.services[MANAGER]
+            unit.target = trusted(inventory_kit/"bin/manager")
+            unit.new,_ = units.replace_command(unit.old,"manager",unit.target,layout)
         need(str(host.kit).startswith("/opt/") and all(p.stat().st_mode & 0o001 for p in [host.kit,*host.kit.parents])
              and all((u.target.stat().st_mode & 0o004) and all(d.stat().st_mode & 0o001 for d in u.target.parents)
                      for u in self.services.values()) and self.services[MANAGER].target.stat().st_mode & 0o001,
@@ -198,7 +205,10 @@ class Standard:
 
     def settings(self, unit, pin):
         if unit==MANAGER:
-            return dict(SBI_EXPECT_EXISTING_MANAGER="1",SBI_UPGRADE_GATE=pin)
+            values = dict(SBI_EXPECT_EXISTING_MANAGER="1",SBI_UPGRADE_GATE=pin)
+            if self.inventory_kit is not None:
+                values["SBI_PROJECT_INVENTORY"] = self.args.operation
+            return values
         return self.variables[unit]
 
     def local_records(self):

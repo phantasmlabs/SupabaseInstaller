@@ -417,6 +417,7 @@ func main() {
 		}
 	}
 	options := httpapi.RouterOptions{
+		ProjectInventory: os.Getenv("SBI_PROJECT_INVENTORY"),
 		ClusterSocketDir: os.Getenv("CLUSTER_PROJECT_SOCKET_DIR"),
 		ComputeSocket:    os.Getenv("ELASTIC_COMPUTE_SOCKET"),
 		AliyunSocket:     os.Getenv("ALIYUN_SOCKET"), SSHDeploySocket: os.Getenv("SSH_DEPLOY_SOCKET"), ProjectServersSocket: os.Getenv("PROJECT_SERVERS_SOCKET"),
@@ -432,6 +433,12 @@ func main() {
 		Operations:      operations,
 		Configuration:   configurationManager,
 		Functions:       functionManager,
+	}
+	if op := options.ProjectInventory; op != "" && (authAdmin.K3sID() != "ha.k3s-"+op ||
+		cfg.Mode != "cluster" || os.Getenv("MANAGER_PROJECT_ONLY") != "1" ||
+		options.ClusterSocketDir != "" || !filepath.IsAbs(options.ProjectServersSocket)) {
+		slog.Error("conflicting project Worker or unbound inventory")
+		os.Exit(1)
 	}
 	if endpoint, key := os.Getenv("SBI_ALERT_WEBHOOK"), os.Getenv("SBI_ALERT_SIGNING_KEY"); endpoint != "" || key != "" || options.ProjectServersSocket != "" && authAdmin.K3sID() != "" && authAdmin.K3sProject()["namespace"] != "docker" {
 		options.ClusterNotifications = endpoint != "" || key != ""
@@ -458,6 +465,7 @@ func main() {
 	ready := func(ctx context.Context) bool {
 		return provisionerReady(ctx, cfg.ProvisionerURL, provisionerHTTP)
 	}
+	enrolled := false
 	if os.Getenv("MANAGER_PROJECT_ONLY") == "1" {
 		project := authAdmin.K3sProject()
 		path := os.Getenv("PROJECT_SERVERS_SOCKET")
@@ -466,11 +474,23 @@ func main() {
 			os.Exit(1)
 		}
 		ready = func(ctx context.Context) bool { return projectReady(ctx, path, project) }
+		// The root-owned marker exists only during an explicitly approved
+		// switch. A broken inventory must not gate normal service restarts.
+		if op := options.ProjectInventory; op != "" {
+			if _, err := os.Lstat("/run/sbi-inventory-" + op + ".enrolling"); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				enrolled = httpapi.InventoryEnrollment(ctx, project, op)
+				cancel()
+			}
+		}
 	}
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, request *http.Request) {
 		if err := database.DB().PingContext(request.Context()); err != nil || !ready(request.Context()) {
 			http.Error(w, "dependencies unavailable", http.StatusServiceUnavailable)
 			return
+		}
+		if enrolled {
+			w.Header().Set("X-SBI-Inventory-Enrolled", "1")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})

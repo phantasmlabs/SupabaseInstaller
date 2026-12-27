@@ -365,10 +365,20 @@ def execute(host,action,approval):
         host.journal=host.read()
     if action=="scope":
         return dict(targetSHA256=digest(host.target),deployment=host.kind)
+    inventory = False
+    if host.kind=="standard":
+        operation = host.target["identity"]["operation"]
+        need(re.fullmatch("[a-f0-9]{32}",operation),"invalid project operation")
+        name = "sbi-inventory-"+operation
+        inventory = any(not absent(path) for path in (
+            Path("/var/lib")/name, Path("/run")/(name+".sock"),
+            Path("/etc/systemd/system")/(name+".socket"),Path("/etc/systemd/system")/(name+"@.service")))
     if action=="status":
         value=host.journal
         return dict(phase=value.get("phase","new"),updated=value.get("at"),release=host.release["commit"],
-                    identity=value.get("identity"),deployment=host.kind)
+                    identity=value.get("identity"),deployment=host.kind,
+                    **({"projectWorker":"detected-unverified"} if inventory else {}))
+    need(not inventory,"project Worker detected: use installer_worker verify or revoke and restore it first")
     if host.kind=="compose":
         from installer_compose import Compose as Backend
     else:

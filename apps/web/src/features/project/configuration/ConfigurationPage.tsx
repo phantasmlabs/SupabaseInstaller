@@ -1,5 +1,6 @@
 import { sessionQueryOptions } from '@/api/session'
 import { applyRuntimeBatch, readConfiguration } from '../../ha/runtimeConfiguration'
+import { ProjectWorkerAccess } from '../WorkerAccess'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -387,7 +388,10 @@ export function ConfigurationPage() {
             </Alert>
           )}
           {configuration.data.readOnlyValues ? (
-            <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
+            <>
+              {cluster && (section === "general" || section === "functions") && <ProjectWorkerAccess projectId={projectId} />}
+              <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
+            </>
           ) : <div key={`${section}-${reloadNonce}`}>
             {section === "general" && (
               <GeneralSection cluster={cluster}

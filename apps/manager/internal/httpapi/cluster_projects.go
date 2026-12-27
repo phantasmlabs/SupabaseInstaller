@@ -263,6 +263,11 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 			}
 		}
 		path := strings.Join(segments[1:], "/")
+		if k3s && o.ProjectInventory != "" && (o.ClusterSocketDir != "" || o.ProjectServersSocket == "" ||
+			id != "ha.k3s-"+o.ProjectInventory) {
+			fail()
+			return
+		}
 		if path == "auth/users" || path == "auth/users/invite" || path == "auth/oauth-apps" {
 			next.ServeHTTP(w, r)
 			return
@@ -278,6 +283,10 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 		if k3s {
 			b := o.Projects.AuthAdmin.K3sProject()
 			cmd.Cluster, cmd.Namespace, cmd.Application = b["cluster"], b["namespace"], b["name"]
+			if o.ProjectServersSocket != "" && o.ClusterSocketDir == "" &&
+				serveInventory(w, r, path, cmd, o.ProjectInventory) {
+				return
+			}
 		}
 		if k3s && path == "auth/login-report" && r.Method == http.MethodGet {
 			cmd.Action = "loginReport"

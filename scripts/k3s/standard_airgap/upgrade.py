@@ -66,8 +66,11 @@ import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)
-    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve"):
+    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker"):
         name = "scripts/k3s/installer_"+module+".py"
+        files[name] = source/name
+    for module in ("worker_guard","worker_inventory"):
+        name = "scripts/k3s/"+module+".py"
         files[name] = source/name
     return files, digest, sql["ref"]
 
@@ -102,12 +105,12 @@ def build(arch, output):
             files[path] = binary
         files["metrics-adapter/Dockerfile"] = source / "apps/metrics-adapter/Dockerfile"
         files["UPGRADE.md"] = source / "docs/operations/installer-upgrade.md"
-        for guide in ("installer-upgrade","cluster-observability","cluster-rollout","mixed-replicas","stage4-gateway",
+        for guide in ("installer-upgrade","project-worker","cluster-observability","cluster-rollout","mixed-replicas","stage4-gateway",
                       "v3-docker-drill","v3-joint-drill","v3-joint-recovery"):
             rel="docs/operations/"+guide+".md"
             files[rel] = source / rel
         metadata = dict(commit=commit, platform="linux/" + arch, catalogSHA256=digest,
-                        selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False,
+                        selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False, inventoryProtocol=1,
                         adapterSHA256=full.bundle.transfer(files["metrics-adapter/adapter"]))
         files["release.json"] = work / "release.json"
         files["release.json"].write_bytes(full.bundle.encode(metadata))
@@ -138,14 +141,14 @@ import sys
 sys.path.insert(0, "scripts/k3s")
 import project_worker, project_servers, project_services, project_health, project_node_guard
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
-import installer_source, installer_recovery, installer_history
+import installer_source, installer_recovery, installer_history, installer_worker, worker_guard, worker_inventory
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
 import v3_docker_drill, v3_docker_runtime, v3_docker_channel
 import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=directory, check=True)
-    for script in ("installer_upgrade", "demand_adapter", "demand_upgrade", "realtime_pair", "realtime_events",
+    for script in ("installer_upgrade", "installer_worker", "demand_adapter", "demand_upgrade", "realtime_pair", "realtime_events",
                    "manager_watch", "mixed_capacity", "v3_isolation", "standard_envoy"):
         subprocess.run([sys.executable, "-IB", f"scripts/k3s/{script}.py", "--help"],
                        cwd=directory, check=True, stdout=subprocess.DEVNULL)
