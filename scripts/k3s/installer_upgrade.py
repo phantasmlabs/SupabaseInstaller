@@ -353,17 +353,60 @@ def run_switch(host,service,reverse,approval):
         need(waiting.is_file() and not waiting.is_symlink() and waiting.read_bytes()==pin.encode()
              and absent(gate(service,pin,"release")), "wrong maintenance receipt")
         host.save("held",candidate=service.describe())
-        service.check(True,held=True)
-        need(observe(host,service,db,68)[0]==identity, "identity conflict, Manager remains closed")
-        need(service.describe()==host.journal["candidate"],"service changed during verification")
-        verify_kit(host.kit,host.manifest)
-        host.check_inputs()
-        publish(gate(service,pin,"release"),pin.encode(),0o444)
-        host.save("released")
-    service.check(not reverse,held=False)
+        return finish_candidate(host,service,approval)
+    service.check(False,held=False)
     need(observe(host,service,db,dest)[0]==identity, "post-switch database or workload mismatch")
-    host.save("rolled-back" if reverse else "ready",active=service.describe())
+    host.save("rolled-back",active=service.describe())
     return dict(phase=host.journal["phase"],schema=dest,identity=identity,services=service.names)
+
+
+def launch_marker(path,pin,mode):
+    info=path.lstat()
+    need(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==mode
+         and info.st_size==len(pin) and path.read_bytes()==pin.encode()
+         and os.path.samestat(info,path.lstat()),"Manager launch marker changed")
+
+
+def finish_candidate(host,service,approval):
+    """Complete the same signed launch only. No service start, exchange or replay of release."""
+    record=host.journal
+    pin=record["pin"]
+    need(record["phase"] in ("held","released","ready") and record["review"]["approval"]==approval
+         and pin==digest([host.binding,approval]) and record["review"]["identity"]==record["identity"]
+         and record["review"]["toSchema"]==68 and record["review"]["release"]==host.release["commit"]
+         and record["recoveryDigest"]==record["review"]["recoveryDigest"]
+         and record.get("active",record["candidate"])==record["candidate"],"wrong candidate handoff")
+    waiting,release=(gate(service,pin,f) for f in ("waiting","release"))
+    def check():
+        need(host.read()==host.journal and absent(host.state/"receipt.next")
+             and service.describe()==record["candidate"],"service or release receipt changed")
+        launch_marker(waiting,pin,0o600)
+        if host.journal["phase"]=="held":
+            need(absent(release),"unacknowledged release, inspect launch receipt")
+        else:
+            launch_marker(release,pin,0o444)
+    check()
+    prior=stage_path(service,pin,False)
+    safe_db(prior)
+    need(file_sha(prior)==record["old"]==record["sourceHash"] and
+         file_sha(trusted(host.state/"manager-64.enc",private=True))==record["backup64"],
+         "changed rollback evidence during handoff")
+    if record["phase"]=="held":
+        service.check(True,held=True)
+        need(observe(host,service,service.db,68)[0]==record["identity"],
+             "identity conflict, Manager remains closed")
+    verify_kit(host.kit,host.manifest)
+    host.check_inputs()
+    if record["phase"]=="held":
+        check()
+        publish(release,pin.encode(),0o444)
+        host.save("released")
+    service.check(True,held=False)
+    need(observe(host,service,service.db,68)[0]==record["identity"],"post-switch database or workload mismatch")
+    check()
+    if host.journal["phase"]!="ready":
+        host.save("ready",active=record["candidate"])
+    return dict(phase="ready",schema=68,identity=record["identity"],services=service.names)
 
 
 def recover(host,service,approval=None,*,interrupted_approval=None):
@@ -481,6 +524,8 @@ def execute(host,action,approval):
         need(not host.journal and approval,"expected a new, approved Installer operation")
         def abort():
             host.journal = host.read()
+            if host.journal["phase"] in ("held","released","ready"):
+                return finish_candidate(host,service,approval)
             recover(host,service,interrupted_approval=approval)
             raise Stop("Installer interrupted, previous installation restored and verified")
         return supervised_switch(lambda:run_switch(host,service,False,approval),abort)

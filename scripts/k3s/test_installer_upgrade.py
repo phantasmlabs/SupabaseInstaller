@@ -253,6 +253,50 @@ class AtomicSwitch(unittest.TestCase):
         self.assertFalse(self.s.candidate)
         self.assertEqual(self.h.inspect(self.s.db,{},64)["core"],host.digest(("keep",)))
 
+    def interrupt_at(self,stage):
+        original=self.h.save
+        def interrupt(phase,**fields):
+            original(phase,**fields)
+            if phase==stage:
+                raise InterruptedError
+        with patch.object(self.h,"save",side_effect=interrupt),self.assertRaises(InterruptedError):
+            self.apply()
+        self.h.journal=self.h.read()
+        self.assertEqual(self.h.journal["phase"],stage)
+        return upgrade.gate(self.s,self.h.journal["pin"],"release")
+
+    def test_interrupted_hold_only_releases_the_approved_candidate(self):
+        marker=self.interrupt_at("held")
+        with patch.object(self.s,"activate") as activate, patch.object(self.s,"stop") as stop:
+            for error in ("approval","identity","invocation","ambiguous"):
+                with self.subTest(error=error),self.assertRaises(host.Stop):
+                    if error=="approval":
+                        upgrade.finish_candidate(self.h,self.s,"wrong")
+                    elif error=="identity":
+                        with patch.object(self.s,"identity","changed"):
+                            upgrade.finish_candidate(self.h,self.s,self.approval)
+                    elif error=="invocation":
+                        with patch.object(self.s,"describe",return_value={"candidate":"other"}):
+                            upgrade.finish_candidate(self.h,self.s,self.approval)
+                    else:
+                        with patch.object(upgrade,"absent",side_effect=lambda p:p!=marker and host.absent(p)):
+                            upgrade.finish_candidate(self.h,self.s,self.approval)
+                self.assertFalse(marker.exists())
+            self.assertEqual(upgrade.finish_candidate(self.h,self.s,self.approval)["phase"],"ready")
+            self.assertEqual(marker.read_bytes(),self.h.journal["pin"].encode())
+            activate.assert_not_called()
+            stop.assert_not_called()
+
+    def test_interrupted_release_never_republishes_marker(self):
+        marker=self.interrupt_at("released")
+        before=marker.stat()
+        with patch.object(upgrade,"publish") as publish, patch.object(self.s,"activate") as activate:
+            self.assertEqual(upgrade.finish_candidate(self.h,self.s,self.approval)["phase"],"ready")
+            self.assertEqual(upgrade.finish_candidate(self.h,self.s,self.approval)["phase"],"ready")
+            activate.assert_not_called()
+            publish.assert_not_called()
+        self.assertTrue(os.path.samestat(before,marker.stat()))
+
     def test_conflict_before_stop_or_on_hold(self):
         self.s.identity="foreign"
         with self.assertRaises(host.Stop):
