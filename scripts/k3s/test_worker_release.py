@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 import os
+import fcntl
 import signal
 import sys
 import tempfile
@@ -17,6 +18,43 @@ from worker_release import guard, ledger, units, upgrade, worker
 
 
 class Release(unittest.TestCase):
+    def test_supervisor_compensates_only_its_interrupted_child(self):
+        recover = Mock(return_value="recovered")
+        self.assertEqual(upgrade.supervised_switch(lambda:dict(ok=True),recover),dict(ok=True))
+        def conflict():
+            raise ih.Stop("identity changed")
+        with self.assertRaisesRegex(ih.Stop,"identity changed"):
+            upgrade.supervised_switch(conflict,recover)
+        recover.assert_not_called()
+        def interrupt():
+            raise InterruptedError
+        self.assertEqual(upgrade.supervised_switch(interrupt,recover),"recovered")
+        recover.assert_called_once()
+
+    def test_release_lease_conflicts_and_replacement(self):
+        pin = "b"*64
+        h = SimpleNamespace(journal=dict(phase="ready",pin=pin))
+        with tempfile.TemporaryDirectory() as root, patch.object(units,"DATA",Path(root)):
+            gate = Path(root)/("upgrade-"+pin+".release")
+            ih.publish(gate,pin.encode(),0o444)
+            with gate.open("rb") as reader:
+                with worker.release_lease(h):
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(reader,fcntl.LOCK_SH|fcntl.LOCK_NB)
+                fcntl.flock(reader,fcntl.LOCK_SH|fcntl.LOCK_NB)
+                with patch.object(worker.time,"monotonic",side_effect=[0,31]),self.assertRaises(ih.Stop):
+                    with worker.release_lease(h):
+                        self.fail("entered maintenance with active request")
+            with self.assertRaisesRegex(ih.Stop,"replaced"):
+                with worker.release_lease(h):
+                    gate.rename(gate.with_suffix(".old"))
+                    ih.publish(gate,pin.encode(),0o444)
+
+    def test_supervised_stop_restarts_source_only_with_exact_receipts(self):
+        for phase in ("auto-closed","auto-started","auto-drift"):
+            with self.subTest(phase=phase):
+                self.exercise(phase)
+
     def test_old_or_mismatched_drill_is_not_a_new_baseline(self):
         active = dict(assets="a"*64,functions="f"*64)
         evidence = {}
@@ -259,6 +297,10 @@ class Release(unittest.TestCase):
                 if phase=="attest" and saved.name=="started.json":
                     raise KeyboardInterrupt
                 ih.publish(saved,data,*args)
+                if phase.startswith("auto-") and saved.name==("started.json" if phase=="auto-started" else "stopped.json"):
+                    if phase=="auto-drift":
+                        db.write_bytes(b"replaced")
+                    raise InterruptedError
                 if saved.name==phase+".json":
                     raise KeyboardInterrupt
             ih.publish(root/"catalog.worker.lock",b"")
@@ -280,6 +322,25 @@ class Release(unittest.TestCase):
             system.assert_not_called()
             writer.return_value = "evidence"
             folder = root/("release-"+plan["scope"])
+            if phase.startswith("auto-"):
+                def supervise(apply,abort):
+                    try:
+                        return apply()
+                    except InterruptedError:
+                        return abort()
+                with patch.object(upgrade,"supervised_switch",side_effect=supervise), \
+                     patch.object(release,"publish",side_effect=crash):
+                    if phase=="auto-started":
+                        self.assertTrue(release.handoff(h,old,new,args,supervised=True)["verified"])
+                        self.assertEqual([c.args[0] for c in system.call_args_list],["stop","daemon-reload","start"])
+                    else:
+                        message = "stop changed" if phase=="auto-drift" else "restored and verified"
+                        with self.assertRaisesRegex(ih.Stop,message):
+                            release.handoff(h,old,new,args,supervised=True)
+                        self.assertEqual([c.args[0] for c in system.call_args_list],
+                                         ["stop"] if phase=="auto-drift" else ["stop","start"])
+                        self.assertEqual(old.read_scope(pin),scope)
+                return
             if phase=="conflict":
                 with self.assertRaisesRegex(ih.Stop,"wrong identity"):
                     release.handoff(h,old,new,args)

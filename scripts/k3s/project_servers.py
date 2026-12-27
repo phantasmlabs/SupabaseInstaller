@@ -306,8 +306,10 @@ class Console:
             if req == {"action":"configurationView"}:
                 require(args.guard_socket and self.record["phase"] in ("idle","joined","drained")
                         and not self.record.get("stopped"))
-                return dict(cluster=args.cluster,project=self.binding["id"],
-                            settings=cluster_join._guard(args,"configurationView"))
+                settings = cluster_join._guard(args,"configurationView")
+                if isinstance(settings,dict) and set(settings)=={"busy"} and settings["busy"] is True:
+                    return dict(cluster=args.cluster,project=self.binding["id"],busy=True)
+                return dict(cluster=args.cluster,project=self.binding["id"],settings=settings)
             if self.record.get("stopped"):
                 require(action in ("drainFinish","scalingStatus"))
             if action in ("lifecyclePlan", "lifecycleApply"):

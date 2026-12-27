@@ -146,6 +146,10 @@ def snapshot(path):
         os.close(fd)
 
 
+class RuntimeBusy(ValueError):
+    """Only the nonblocking runtime lease was busy. No data was accessed under it."""
+
+
 @contextmanager
 def runtime_reader(path):
     """Backup and placement hold a shared lease against the upgrade writer."""
@@ -168,7 +172,7 @@ def runtime_reader(path):
             try:
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError as error:
-                raise ValueError("runtime operation in progress") from error
+                raise RuntimeBusy("runtime operation in progress") from error
             current = journal.read()
             if current != root:
                 raise ValueError("runtime state needs reconciliation")

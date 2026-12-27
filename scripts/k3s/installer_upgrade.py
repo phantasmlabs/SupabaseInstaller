@@ -8,6 +8,7 @@ import os
 import platform
 from pathlib import Path
 import re
+import signal
 import shutil
 import stat
 import sys
@@ -16,7 +17,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
-from installer_host import (Host, Stop, absent, command, digest, encode, file_sha, need, publish,
+from installer_host import (Host, Stop, absent, command, decode, digest, encode, file_sha, need, publish,
                             manager_environment, serialized, sync_dir, trusted, verify_kit, wait_for)
 
 
@@ -245,6 +246,62 @@ def plan(host,service,reverse,approval=None):
                 recoveryDigest=recovery,**previous)
 
 
+@contextlib.contextmanager
+def protected_switch():
+    # Do not inherit a blocked signal mask in systemctl or a Manager tool.
+    handlers, interrupted = {}, []
+    try:
+        for signum in (signal.SIGHUP,signal.SIGINT,signal.SIGTERM):
+            handlers[signum] = signal.signal(signum,lambda sig,frame: interrupted.append(sig))
+        yield interrupted
+    finally:
+        for signum,handler in handlers.items():
+            signal.signal(signum,handler)
+
+
+def supervised_switch(apply, interrupted):
+    """Keep the original leases in a single-threaded local supervisor.
+
+    Only a known interruption of our own child invokes the compensation
+    check. Never interpret a rejected operation, unknown exception or lost
+    successful reply as permission to write again.
+    """
+    with protected_switch():
+        read_fd,write_fd = os.pipe()
+        try:
+            child = os.fork()
+        except BaseException:
+            os.close(read_fd)
+            os.close(write_fd)
+            raise
+        if child==0:
+            os.close(read_fd)
+            try:
+                try:
+                    message = dict(result=apply())
+                except (KeyboardInterrupt,InterruptedError,TimeoutError):
+                    os._exit(75)
+                except Stop as error:
+                    message = dict(stop=str(error))
+                with os.fdopen(write_fd,"wb") as stream:
+                    stream.write(encode(message))
+                os._exit(0)
+            except BaseException:
+                os._exit(1)
+        os.close(write_fd)
+        with os.fdopen(read_fd,"rb") as stream:
+            raw = stream.read(65537)
+        _,status = os.waitpid(child,0)
+        exit_code = os.waitstatus_to_exitcode(status)
+        if not raw and exit_code in (75,-signal.SIGKILL):
+            return interrupted()
+        need(exit_code==0 and 0<len(raw)<=65536,"unconfirmed Installer result, inspect the signed receipt")
+        message = decode(raw)
+        if "stop" in message:
+            raise Stop(message["stop"])
+        return message["result"]
+
+
 def run_switch(host,service,reverse,approval):
     review=plan(host,service,reverse,approval)
     pin=host.journal["pin"] if reverse else digest([host.binding,approval])
@@ -309,7 +366,7 @@ def run_switch(host,service,reverse,approval):
     return dict(phase=host.journal["phase"],schema=dest,identity=identity,services=service.names)
 
 
-def recover(host,service,approval=None):
+def recover(host,service,approval=None,*,interrupted_approval=None):
     """Abort only a provably unopened launch. Never discard a possible 068 write."""
     record=host.journal
     need(record.get("phase") in ("stopped","backed-up","prepared","switched"),
@@ -340,7 +397,15 @@ def recover(host,service,approval=None):
     host.check_recovery(time.time(),False)
     scope=dict(action="recover",receipt=digest(record),services=services,catalog=active)
     approved=token(scope,now,approval)
-    if approval is None:
+    if interrupted_approval is not None:
+        # Same invocation only. Other stages may still own a running stage
+        # helper or a pending systemd/Docker job and require manual review.
+        need(approval is None and record["phase"] in ("stopped","prepared") and
+             record["review"]["approval"]==interrupted_approval and
+             pin==digest([host.binding,interrupted_approval]) and
+             absent(host.state/"receipt.next") and service.original()==record["original"],
+             "interrupted release is outside an authenticated recovery boundary")
+    elif approval is None:
         return dict(action="recover",approval=approved,expires=now+600,identity=record["identity"],
                     services=service.names,exchange=switched)
     verify_kit(host.kit,host.manifest)
@@ -412,6 +477,13 @@ def execute(host,action,approval):
              service.describe()==(host.journal.get("active") or host.journal["candidate"]),
              "service or project changed since activation")
         return dict(verified=True,schema=schema,runtime=runtime,identity=evidence)
+    if action=="apply":
+        need(not host.journal and approval,"expected a new, approved Installer operation")
+        def abort():
+            host.journal = host.read()
+            recover(host,service,interrupted_approval=approval)
+            raise Stop("Installer interrupted, previous installation restored and verified")
+        return supervised_switch(lambda:run_switch(host,service,False,approval),abort)
     return run_switch(host,service,action=="rollback",approval)
 
 

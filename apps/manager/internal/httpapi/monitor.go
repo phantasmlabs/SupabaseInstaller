@@ -86,6 +86,16 @@ func NewMonitor(o RouterOptions, endpoint, key string) (func(context.Context), e
 }
 func (m monitor) poll(ctx context.Context) {
 	o := m.opts
+	if o.ProjectLease != nil {
+		release, err := o.ProjectLease()
+		if err != nil {
+			if !errors.Is(err, errReleaseBusy) {
+				slog.Error("cluster monitor release verification failed")
+			}
+			return // Keep existing alarms. Delivery and heartbeat run independently.
+		}
+		defer release()
+	}
 	b := o.Auth.k3sSocial
 	ctx = context.WithValue(ctx, eventKey{}, &observation{notify: true, managedDelivery: m.endpoint == "", db: o.ClusterAudit, project: b["id"]})
 	record := func(source string, codes []string) {

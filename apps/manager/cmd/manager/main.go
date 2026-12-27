@@ -436,9 +436,16 @@ func main() {
 	}
 	if op := options.ProjectInventory; op != "" && (authAdmin.K3sID() != "ha.k3s-"+op ||
 		cfg.Mode != "cluster" || os.Getenv("MANAGER_PROJECT_ONLY") != "1" ||
-		options.ClusterSocketDir != "" || !filepath.IsAbs(options.ProjectServersSocket)) {
+		options.ClusterSocketDir != "" || !filepath.IsAbs(options.ProjectServersSocket) || os.Getenv("SBI_UPGRADE_GATE") == "") {
 		slog.Error("conflicting project Worker or unbound inventory")
 		os.Exit(1)
+	}
+	if options.ProjectInventory != "" {
+		options.ProjectLease, err = httpapi.ProjectReleaseLease(cfg.DatabasePath, os.Getenv("SBI_UPGRADE_GATE"))
+		if err != nil {
+			slog.Error("unverified project release gate")
+			os.Exit(1)
+		}
 	}
 	if endpoint, key := os.Getenv("SBI_ALERT_WEBHOOK"), os.Getenv("SBI_ALERT_SIGNING_KEY"); endpoint != "" || key != "" || options.ProjectServersSocket != "" && authAdmin.K3sID() != "" && authAdmin.K3sProject()["namespace"] != "docker" {
 		options.ClusterNotifications = endpoint != "" || key != ""

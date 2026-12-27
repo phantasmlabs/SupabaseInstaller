@@ -93,7 +93,7 @@ func TestStandardSettingsSocket(t *testing.T) {
 	}
 	defer l.Close()
 	cmd := clusterCommand{Action: "settings", Cluster: "cluster-a", Namespace: "shop", Application: "store", Project: "ha.k3s-" + strings.Repeat("b", 32)}
-	for _, kind := range []string{"bound", "foreign", "private", "writable", "pending"} {
+	for _, kind := range []string{"bound", "busy", "foreign", "private", "writable", "pending"} {
 		go func() {
 			c, e := l.Accept()
 			if e != nil {
@@ -112,6 +112,9 @@ func TestStandardSettingsSocket(t *testing.T) {
 			s := clusterSettings{Revision: 3, Applied: 3, Secrets: []string{}, Values: map[string]string{"workerLimitsEnabled": "false", "configurationReadOnly": "true"}}
 			cluster := cmd.Cluster
 			switch kind {
+			case "busy":
+				json.NewEncoder(c).Encode(map[string]any{"project": cmd.Project, "cluster": cluster, "busy": true})
+				return
 			case "foreign":
 				cluster = "other"
 			case "private":
@@ -124,7 +127,7 @@ func TestStandardSettingsSocket(t *testing.T) {
 			json.NewEncoder(c).Encode(map[string]any{"project": cmd.Project, "cluster": cluster, "settings": s})
 		}()
 		_, err = standardSettings(t.Context(), path, cmd)
-		if (err == nil) != (kind == "bound") {
+		if (err == nil) != (kind == "bound") || (err == errReleaseBusy) != (kind == "busy") {
 			t.Fatal(kind, err)
 		}
 	}

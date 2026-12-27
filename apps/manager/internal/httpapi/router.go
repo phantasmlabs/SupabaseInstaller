@@ -20,6 +20,7 @@ type RouterOptions struct {
 	ClusterAudit         *store.Store
 	ClusterReadOnly      bool
 	ProjectInventory     string
+	ProjectLease         func() (func(), error)
 	ClusterSocketDir     string
 	ElasticSnapshot      string
 	ComputeSocket        string
@@ -123,7 +124,7 @@ func NewRouter(options RouterOptions) http.Handler {
 	RegisterConfigurationRoutes(protected, ConfigurationOptions{Orchestrator: configManager, Auth: options.Auth.Service, PublicOrigin: options.Auth.PublicOrigin, Projects: options.Projects.Projects, ManagedTLS: options.Projects.ManagedTLS})
 	RegisterFunctionsRoutes(protected, FunctionsOptions{Service: options.Functions, Projects: options.Projects.Projects})
 	public.Handle("/api/projects", ProtectAPI(options.Auth, protected))
-	public.Handle("/api/projects/", ProtectAPI(options.Auth, preservedGuard(options.Projects.Preserved, clusterAudit(options, clusterProjects(options, protected)))))
+	public.Handle("/api/projects/", ProtectAPI(options.Auth, preservedGuard(options.Projects.Preserved, clusterAudit(options, projectReleaseGuard(options, clusterProjects(options, protected))))))
 	public.Handle("/api/host/", ProtectAPI(options.Auth, protected))
 	public.Handle("/api/operations/", ProtectAPI(options.Auth, protected))
 	if options.Nodes != nil {

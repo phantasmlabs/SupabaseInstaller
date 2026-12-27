@@ -1,11 +1,14 @@
 """Install and separately authorize project Worker operations on a verified schema-68 host."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import grp
 import http.client
 import os
 from pathlib import Path
 import pwd
 import re
+import stat
 import sys
 import time
 
@@ -133,6 +136,49 @@ def check_launch(host, service):
     gate = upgrade.gate(service,host.journal["pin"],"release")
     need(not gate.is_symlink() and gate.is_file() and gate.read_bytes()==host.journal["pin"].encode()
          and gate.stat().st_mode & 0o777 == 0o444,"original launch authorization changed")
+    if hasattr(host,"release_check") and callable(host.release_check):
+        host.release_check()
+
+
+@contextmanager
+def release_lease(host):
+    """Exclude new UI and monitor RPCs before taking any Worker or project lock.
+
+    The startup receipt remains read-only. Never create or replace it. The
+    kernel releases this additional lock even on an unexpected process exit.
+    """
+    pin = host.journal["pin"]
+    need(host.journal["phase"]=="ready" and re.fullmatch("[a-f0-9]{64}",pin),
+         "no completed Installer admission")
+    path = units.DATA.resolve(strict=True)/("upgrade-"+pin+".release")
+    fd = os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        def check():
+            current = path.lstat()
+            need(os.path.samestat(info,current) and stat.S_ISREG(current.st_mode) and
+                 stat.S_IMODE(current.st_mode)==0o444 and current.st_nlink==1 and
+                 os.pread(fd,65,0)==pin.encode(),"release receipt replaced or modified")
+        check()
+        # Readers have a short drain window. Do not stop services, replay any
+        # operation or relax the exact listener counts during the handoff.
+        deadline = time.monotonic()+30
+        while True:
+            try:
+                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                need(time.monotonic()<deadline,"Manager project request still in progress")
+                time.sleep(0.1)
+        check()
+        host.release_check = check
+        try:
+            yield
+            check()
+        finally:
+            del host.release_check
+    finally:
+        os.close(fd)
 
 
 def registered_runtime(host,current):
@@ -518,7 +564,8 @@ def execute(args):
              "different deployment or project")
         if args.action=="verify":
             need(args.approve is None,"verify is read-only")
-            return verify(files,host,args.manifest)
+            with release_lease(host):
+                return verify(files,host,args.manifest)
         if args.action=="restore":
             return restore(files,host,args.manifest,args.approve)
         return install(files,host,args.manifest,args.approve)

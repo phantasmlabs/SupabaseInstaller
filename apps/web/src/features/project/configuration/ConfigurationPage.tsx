@@ -146,6 +146,10 @@ function ProjectSettingsNavigation({
   );
 }
 
+function maintenance(error: unknown) {
+  return error instanceof APIError && error.status === 409 && error.code === 'INSTALLER_MAINTENANCE'
+}
+
 export function ConfigurationPage() {
   const { projectId = "" } = useParams();
   const [params] = useSearchParams();
@@ -171,6 +175,7 @@ export function ConfigurationPage() {
     queryFn: () =>
       readConfiguration(projectId) as Promise<Snapshot>,
     enabled: Boolean(projectId) && !authenticationRedirect,
+    refetchInterval: query => maintenance(query.state.error) ? 5000 : false,
   });
   const [pending, setPending] = useState<PendingConfigurationSave>();
   const [operation, setOperation] = useState<{
@@ -311,11 +316,12 @@ export function ConfigurationPage() {
         <div className="empty-state">Loading configuration…</div>
       </main>
     );
-  if (configuration.error || !configuration.data || !config)
+  const paused = maintenance(configuration.error)
+  if ((configuration.error && !paused) || !configuration.data || !config)
     return (
       <main className="page">
-        <Alert variant="destructive">
-          Unable to load project configuration.
+        <Alert variant={paused ? "default" : "destructive"}>
+          {paused ? "Maintenance in progress. Settings will refresh automatically." : "Unable to load project configuration."}
         </Alert>
       </main>
     );
@@ -359,6 +365,7 @@ export function ConfigurationPage() {
               Revision {configuration.data.revision}
             </Badge>
           </div>
+          {paused && <Alert>Maintenance in progress. Showing the last verified settings. Updates are paused.</Alert>}
           {conflict && (
             <Alert variant="destructive" className="mb-4">
               <div className="flex items-center justify-between gap-3">
@@ -391,7 +398,7 @@ export function ConfigurationPage() {
           {configuration.data.readOnlyValues ? (
             <>
               {cluster && ["general","functions","storage","realtime"].includes(section) && <ProjectWorkerAccess projectId={projectId}
-                revision={configuration.data.revision} section={section} refreshing={configuration.fetchStatus !== "idle"} />}
+                revision={configuration.data.revision} section={section} refreshing={paused || configuration.fetchStatus !== "idle"} />}
               <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
             </>
           ) : <div key={`${section}-${reloadNonce}`}>

@@ -57,8 +57,14 @@ def handle(args, req):
                     return dict(compensation=error.compensation)
         return project_lifecycle.guard(args, call, (*identity, members), req)
     if req == {"action":"configurationView"} and os.environ.get("SBI_STANDARD_VIEW"):
+        import checkpoint
         import standard_config
-        return standard_config.view(args,call,os.environ["SBI_STANDARD_VIEW"])
+        try:
+            return standard_config.view(args,call,os.environ["SBI_STANDARD_VIEW"])
+        except checkpoint.RuntimeBusy:
+            # A read refused before it started is a valid protocol response.
+            # Leave identity errors and every other failure visible to systemd.
+            return dict(busy=True)
     if req == {"action":"healthStatus"}:
         import project_health
         return project_health.observe(args,call)

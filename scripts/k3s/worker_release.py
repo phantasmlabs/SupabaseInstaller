@@ -1,11 +1,9 @@
 """Rotate a protocol-2 Manager and its local executors without replaying a grant."""
-from contextlib import contextmanager
 import copy
 import hmac
 import os
 from pathlib import Path
 import re
-import signal
 import time
 from types import SimpleNamespace
 
@@ -254,21 +252,6 @@ def stopped_state(fence):
     return state["InactiveEnterTimestampMonotonic"]
 
 
-@contextmanager
-def protected_switch():
-    # An SSH disconnect must not strand the Manager between stop and activation.
-    # Use caught signals (reset to default on exec), not inherited blocked masks.
-    handlers = {}
-    interrupted = []
-    try:
-        for signum in (signal.SIGHUP,signal.SIGINT,signal.SIGTERM):
-            handlers[signum] = signal.signal(signum,lambda sig,frame: interrupted.append(sig))
-        yield interrupted
-    finally:
-        for signum,handler in handlers.items():
-            signal.signal(signum,handler)
-
-
 def signed(host,record):
     return encode(dict(record=record,mac=host.mac(record)))
 
@@ -280,7 +263,7 @@ def checkpoint(folder,expected):
              for path,data in expected.items()),"interrupted handoff evidence changed")
 
 
-def handoff(host,old,new,args):
+def handoff(host,old,new,args,*,supervised=False):
     # run() owns the exclusive lock before this timestamp. Only a legacy
     # oneshot started under that lock can be known to have lost the race.
     locked_at = time.monotonic_ns()//1000
@@ -554,7 +537,71 @@ def handoff(host,old,new,args):
             recheck(old,scope)
         restore_original()
 
-    with protected_switch() as interrupted:
+    def finish(peer):
+        try:
+            active = confirmed(new,successor,target,peer)
+        except standard.ManagerUnavailable:
+            if online and switched:
+                raise
+            rollback(peer)
+        verify_handoff(host,new,successor)
+        need(ledger.Ledger(new,successor).head==pin and old.access(args.current_scope)==event
+             and target.describe()==active,"concurrent grant or activation")
+        private_swap(new.scope,encode(scope),encode(successor))
+        private_swap(new.home/"activation.json",encode(activation),
+                     encode(dict(active=active,scope=pin,identity=host.journal["identity"])))
+        private_swap(new.home/"ready",args.current_scope.encode(),pin.encode())
+        need(new.read_scope(pin)==successor and new.access(pin)==event and
+             new.confirmed(pin)["active"]==active and guard.manager_peer(successor)==peer,
+             "handoff not confirmed")
+        return dict(result,verified=True,newRecoveryRequired=False)
+
+    def restart_original(stamp):
+        check_kits()
+        need(check_point(host.target,cfg,log.current,fresh=True)==seal and writer_check(scope)==writer,
+             "recovery baseline changed before original Manager restart")
+        with upgrade.stopped(source.db):
+            recheck(old,scope)
+            offline(source)
+            need(stamp==stopped_proof(),"Manager changed before original restart")
+        restore_original()
+
+    def interrupted_child():
+        # These values are independently reconstructed in the supervising
+        # process. No exception message or child-supplied path is authority.
+        need(not resume and boot_id()==boot and not absent(closed),
+             "no signed stop for automatic Installer recovery")
+        evidence[receipt] = signed(host,dict(proof,fence=fence))
+        stamp = decode(trusted(closed,private=True).read_bytes())["record"]
+        need(stamp["handoff"]==sha(evidence[receipt]),"unrelated stopped Manager")
+        evidence[closed] = signed(host,stamp)
+        check_kits()
+        if not absent(started):
+            peer = guard.manager_peer(successor)
+            evidence[started] = peer_record(peer)
+            checkpoint(folder,evidence)
+            recheck(new,successor)
+            need(inactive(old,scope,locked_at)==fence["listeners"] and
+                 check_point(host.target,cfg,log.current,fresh=True)==seal and writer_check(successor)==writer,
+                 "interrupted Manager evidence changed")
+            return finish(peer)
+        checkpoint(folder,evidence)
+        with upgrade.stopped(source.db):
+            need(stopped_proof()==stamp,"interrupted Manager stop changed")
+            if all(trusted(path).read_bytes()==prior[path] for path in prior):
+                offline(source)
+                cold(source)
+                recheck(old,scope)
+                original = True
+            else:
+                need(all(trusted(path).read_bytes()==desired[path] for path in desired),
+                     "partial service exchange requires review")
+                original = False
+        if original:
+            restart_original(stamp)
+        rollback()
+
+    def commit(interrupted):
         if online and not switched:
             need(source.describe()==before and guard.manager_peer(scope)==previous_peer,
                  "Manager changed before handoff")
@@ -592,14 +639,7 @@ def handoff(host,old,new,args):
                     offline(target)
                     recheck(new,successor)
             if cancel:
-                check_kits()
-                need(check_point(host.target,cfg,log.current,fresh=True)==seal and writer_check(scope)==writer,
-                     "recovery baseline changed before original Manager restart")
-                with upgrade.stopped(source.db):
-                    recheck(old,scope)
-                    offline(source)
-                    need(stamp==stopped_proof(),"Manager changed before original restart")
-                restore_original()
+                restart_original(stamp)
             try:
                 units.system("start",units.MANAGER)
             except Stop:
@@ -617,23 +657,14 @@ def handoff(host,old,new,args):
                      inactive(old,scope,locked_at)==fence["listeners"],"Manager launch changed after review")
                 checkpoint(folder,evidence)
                 append(started,peer_record(peer))
-        try:
-            active = confirmed(new,successor,target,peer)
-        except standard.ManagerUnavailable:
-            if online and switched:
-                raise
-            rollback(peer)
-        verify_handoff(host,new,successor)
-        need(ledger.Ledger(new,successor).head==pin and old.access(args.current_scope)==event
-             and target.describe()==active,"concurrent grant or activation")
-        private_swap(new.scope,encode(scope),encode(successor))
-        private_swap(new.home/"activation.json",encode(activation),
-                     encode(dict(active=active,scope=pin,identity=host.journal["identity"])))
-        private_swap(new.home/"ready",args.current_scope.encode(),pin.encode())
-        need(new.read_scope(pin)==successor and new.access(pin)==event and
-             new.confirmed(pin)["active"]==active and guard.manager_peer(successor)==peer,
-             "handoff not confirmed")
-    return dict(result,verified=True,newRecoveryRequired=False)
+        return finish(peer)
+
+    def apply():
+        with upgrade.protected_switch() as interrupted:
+            return commit(interrupted)
+    if supervised and not resume:
+        return upgrade.supervised_switch(apply,interrupted_child)
+    return apply()
 
 
 def run(args):
@@ -658,8 +689,9 @@ def run(args):
         args.verifier_manifest,args.manifest = args.manifest,args.interrupted_manifest
     new = guard.Files(args.operation,kit=kit)
     old = guard.Files(args.operation,kit=args.current_kit)
-    fd = old.lock(True)
-    try:
-        return handoff(host,old,new,args)
-    finally:
-        os.close(fd)
+    with worker.release_lease(host):
+        fd = old.lock(True)
+        try:
+            return handoff(host,old,new,args,supervised=True)
+        finally:
+            os.close(fd)

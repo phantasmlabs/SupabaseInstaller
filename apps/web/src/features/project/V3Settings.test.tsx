@@ -9,6 +9,21 @@ import { ConfigurationPage } from './configuration/ConfigurationPage'
 import { StudioLink } from './StudioLink'
 
 const id = 'ha.k3s-' + 'a'.repeat(32)
+it('waits for Installer maintenance without submitting settings or displaying a failed configuration', async () => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}})
+  const fetcher = vi.fn(async (_path:string, init?:RequestInit) => {
+    expect(init?.method ?? 'GET').toBe('GET')
+    return Response.json({error:{code:'INSTALLER_MAINTENANCE',message:'Maintenance'}},{status:409})
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/projects/'+id+'/configuration']}>
+    <Routes><Route path="/projects/:projectId/configuration" element={<ConfigurationPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByText(/Settings will refresh automatically/)).toBeVisible()
+  expect(screen.queryByText(/Unable to load project configuration/)).not.toBeInTheDocument()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
 function open(section: string) {
   const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}})
   client.setQueryData(['session'], {haPreflight:true,k3sSocial:{id, name:'shop',namespace:'sbi-shop',studioPort:'18092'}})

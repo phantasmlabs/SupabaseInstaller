@@ -135,6 +135,7 @@ func standardSettings(ctx context.Context, path string, cmd clusterCommand) (*cl
 		Project  string           `json:"project"`
 		Cluster  string           `json:"cluster"`
 		Settings *clusterSettings `json:"settings"`
+		Busy     bool             `json:"busy,omitempty"`
 	}
 	dec := json.NewDecoder(io.LimitReader(conn, 256<<10))
 	dec.DisallowUnknownFields()
@@ -143,6 +144,12 @@ func standardSettings(ctx context.Context, path string, cmd clusterCommand) (*cl
 		return nil, invalid
 	}
 	s := reply.Settings
+	if reply.Busy {
+		if s != nil {
+			return nil, invalid
+		}
+		return nil, errReleaseBusy
+	}
 	if s == nil || s.Revision < 1 || s.Revision != s.Applied || s.Values["configurationReadOnly"] != "true" ||
 		s.Values["workerLimitsEnabled"] != "false" || s.Secrets == nil || len(s.Secrets) > 0 {
 		return nil, invalid
@@ -465,6 +472,10 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 					return
 				}
 				settings, e := standardSettings(ctx, o.ProjectServersSocket, cmd)
+				if errors.Is(e, errReleaseBusy) {
+					writeError(w, 409, "INSTALLER_MAINTENANCE", "Project maintenance is in progress. Configuration was not read.")
+					return
+				}
 				if e != nil || settings.Values["apiOrigin"] != o.Projects.AuthAdmin.K3sProject()["api"] {
 					fail()
 					return
