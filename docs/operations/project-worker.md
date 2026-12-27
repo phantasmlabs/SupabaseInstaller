@@ -156,6 +156,14 @@ project_worker_access recover-realtime --approve "$RT_RECOVERY_APPROVAL"
 
 若已准备的发布完成而复验回执未落盘，可运行 `project_worker_access reconcile`。此命令只核对现场。确认待补记的目标、摘要和修订号后，执行 `project_worker_access reconcile --approve "$RECONCILE_APPROVAL"`。仅补记与原计划、发布标记、源 UID、路由、身份及关联资源完全一致的成功结果，不重发集群写入，也不恢复已撤销权限。未提交、仍在使用临时策略、租户更新未取得回执、未就绪或证据不足时保留现场并停止。先排查原因，禁止手改回执或强制覆盖。
 
+### Functions 滚动发布容量诊断
+
+本机逐层验算镜像可能占满一个 CPU 核。为避开包含核验工作的 Kubelet 统计区间，每次 Functions 容量检查先静置 21 秒，再间隔 11 秒读取第二份样本。两份样本的 CPU 和内存时间都必须前进。任一份超限、过期、节点身份或可调度状态变化时立即停止。不会取平均值、扣除预检负载或重试到通过。
+
+两份样本均须满足当前 CPU 使用率不超过 75%，加临时副本请求后不超过 90%，可用内存至少覆盖副本内存上限（未设上限时按请求量计算）加 384 MiB。另核对全部命名空间已绑定的 Pod 数量和资源预留、HPA 所有权、Deployment UID 和资源版本。另一个节点的空闲容量不能替代绑定节点的余量。
+
+主机授权命令在标准错误中输出采样时间、CPU 核数及内存 MiB。后台操作在主机上用 `journalctl -u "sbi-changes-${OP}@*.service" --since "10 minutes ago"` 查看 `Functions surge sample` 和 `Rolling update blocked`，依据失败时的数值排查。
+
 合法变更后，`project_worker_release verify` 会校验独立变更链并报告 `newRecoveryRequired=true`。须另行执行联合备份与隔离恢复验证，覆盖当前与历史函数源、配置、凭据引用和业务数据。原恢复点仅证明接入前的版本。即便已恢复字段值或函数内容，新的运行时修订号也不能沿用原 Installer 回执办理降级。本工具不会自动替换恢复基线。
 
 ## 恢复原 Manager

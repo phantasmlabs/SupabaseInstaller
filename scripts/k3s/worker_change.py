@@ -4,8 +4,10 @@ import copy
 import json
 import hmac
 import re
+import sys
+import time
 
-from installer_host import decode, digest, encode, need
+from installer_host import Stop, decode, digest, encode, need
 import project_lifecycle
 import standard_config
 import v3_manager_settings as settings
@@ -315,7 +317,7 @@ def capacity_check(call,r,dep,desired):
     pod = spec["template"]["spec"]
     c, = pod["containers"]
     strategy = spec["strategy"]
-    need(not spec.get("paused") and strategy["type"]=="RollingUpdate" and
+    need(c["name"]=="functions" and not spec.get("paused") and strategy["type"]=="RollingUpdate" and
          strategy["rollingUpdate"]=={"maxUnavailable":0,"maxSurge":1} and
          c["readinessProbe"]["httpGet"]["path"]=="/health" and
          c["readinessProbe"]["httpGet"]["port"] in (9000,"http") and not pod.get("initContainers") and
@@ -331,12 +333,78 @@ def capacity_check(call,r,dep,desired):
         duration = limits.limits(view.dispatcher(obj)["values"])["workerTimeoutMs"]
         need(pod["terminationGracePeriodSeconds"]*1000>=duration+5000,"insufficient drain time")
     no_autoscaler(call,dep)
-    return surge(call,r,dep)
+    seat = surge(call,r,dep)
+    no_autoscaler(call,dep)
+    need(decode(call("get","deployment/"+dep["metadata"]["name"],"-o","json",timeout=6))==dep,
+         "Functions deployment changed while sampling")
+    return seat
+
+
+def _admit(ok,message):
+    # Only fixed reasons and resource quantities reach the local journal.
+    # Never forward exception contents or host statistics over the socket.
+    if not ok:
+        print("Rolling update blocked",message,file=sys.stderr,flush=True)
+        raise Stop(message)
+
+
+def _host(call,seat):
+    import compute_nodes
+    nodes = compute_nodes._inventory(call)
+    found = [(n,o) for n,o in nodes if n["name"]==seat["name"]]
+    _admit(len(found)==1 and seat["ip"] and sum(n["ip"]==seat["ip"] for n,_ in nodes)==1,
+         "missing or ambiguous surge host")
+    live,obj = found[0]
+    _admit(live["schedulable"] and live["uid"]==seat["uid"] and live["ip"]==seat["ip"],
+         "unknown or unavailable surge host")
+    for key in ("MemoryPressure","DiskPressure","PIDPressure"):
+        _admit([v["status"] for v in obj["status"]["conditions"] if v["type"]==key]==["False"],
+             "surge host pressure or missing condition "+key)
+    return obj
+
+
+def _headroom(reading,requested,required):
+    cpu,used,free = reading[:3]
+    _admit(cpu>0,"invalid surge CPU capacity")
+    _admit(used<=cpu*.75,f"surge CPU used {used:.9f} exceeds 75 percent limit {cpu*.75:.9f}")
+    _admit(used+requested<=cpu*.90,
+         f"surge projected CPU {used+requested:.9f} exceeds 90 percent limit {cpu*.90:.9f}")
+    _admit(free>=required,f"surge available memory {free} MiB below required {required} MiB")
+
+
+def _observe(call,seat,obj,requested,required):
+    import mixed_capacity
+    # K3s reports cached CPU rates over the preceding kubelet interval. Leave
+    # two 10 s ticks for the last local image read to leave that interval.
+    # Fixed schedule, independent of values. Never poll until a low reading.
+    start = time.time()
+    deadline = time.monotonic()+45
+    previous = None
+    for index,delay in enumerate((21,11),1):
+        time.sleep(delay)
+        current = _host(call,seat)
+        _admit(all(obj["status"][key]==current["status"][key] for key in ("capacity","allocatable")),
+             "surge host capacity changed")
+        try:
+            reading = mixed_capacity.sample(call,current)
+        except (KeyError,ValueError,TypeError,OverflowError):
+            _admit(False,"invalid, stale or unavailable surge measurement")
+        print(f"Functions surge sample {index} cpu_time={reading.cpu_time:.3f} memory_time={reading.memory_time:.3f} "
+              f"used={reading.used:.9f} cores={reading.cores:g} request={requested:g} "
+              f"free_MiB={reading.free} required_MiB={required}",file=sys.stderr,flush=True)
+        _admit(time.monotonic()<=deadline and min(reading.cpu_time,reading.memory_time)>start+10
+             and abs(reading.cpu_time-reading.memory_time)<=5,
+             "missing timely post-verification capacity sample")
+        if previous:
+            _admit(reading.cpu_time>previous.cpu_time and reading.memory_time>previous.memory_time,
+                 "repeated or regressing surge capacity sample")
+        _headroom(reading,requested,required)
+        previous = reading
+    return current
 
 
 def surge(call,r,dep):
     import capacity
-    import compute_nodes
     import mixed_capacity
     import topology
     pod = dep["spec"]["template"]["spec"]
@@ -345,19 +413,20 @@ def surge(call,r,dep):
     # silently assume another node can accept the additional replica.
     node = pod["nodeName"]
     seat, = [n for n in [r["identity"]["db"],*r["identity"]["replicas"]] if n["name"]==node]
-    live,obj = next((n,o) for n,o in compute_nodes._inventory(call) if n["name"]==node)
-    need(live["schedulable"] and live["uid"]==seat["uid"] and live["ip"]==seat["ip"],
-         "unknown or unavailable Functions host")
-    cpu,used,free = mixed_capacity.read(call,obj)
+    obj = _host(call,seat)
     requests = c["resources"]["requests"]
     memory = limits.mib(c["resources"].get("limits",{}).get("memory",requests["memory"]))
-    need(used+capacity._quantity(requests["cpu"],"cpu")<=cpu*.90 and used<=cpu*.75 and free>=384+memory,
-         "no capacity for surge replica")
+    requested = capacity._quantity(requests["cpu"],"cpu")
+    if c["name"]=="functions":
+        obj = _observe(call,seat,obj,requested,384+memory)
+    else:
+        _headroom(mixed_capacity.read(call,obj),requested,384+memory)
     # Check all bound Pod reservations, not just instantaneous utilization.
     pods = topology._items(call,"pods","--all-namespaces","--field-selector=spec.nodeName="+node)
     active = [p["spec"] for p in pods if p["status"]["phase"] not in ("Failed","Succeeded")]
     available = obj["status"]["allocatable"]
-    need(len(active)+1<=int(available["pods"]),"pod slots exhausted")
+    slots = int(available["pods"])
+    _admit(len(active)+1<=slots,f"pod slots exhausted required {len(active)+1} allocatable {slots}")
     for key in ("cpu","memory"):
         def quantity(values):
             return capacity._quantity(values.get(key,"0"),key)
@@ -365,9 +434,10 @@ def surge(call,r,dep):
             # Conservatively count all init and sidecar requests.
             return quantity(p.get("overhead",{}))+sum(quantity(item.get("resources",{}).get("requests",{}))
                      for item in p["containers"]+p.get("initContainers",[]))
-        need(sum(reservation(p) for p in active)+reservation(pod)<=quantity(available),
-             "insufficient schedulable capacity")
-    return [node,live["uid"],requests]
+        reserved = sum(reservation(p) for p in active)+reservation(pod)
+        _admit(reserved<=quantity(available),
+             f"insufficient schedulable {key} required {reserved} allocatable {quantity(available)}")
+    return [node,seat["uid"],requests]
 
 
 def functions_image(call,r,dep,pod,tag,status):

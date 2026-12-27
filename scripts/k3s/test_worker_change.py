@@ -64,7 +64,13 @@ class Changes(unittest.TestCase):
             revision=max(int(d["metadata"]["annotations"].get(change.settings.REV,1)) for d in [self.dep,*self.services.values()])))
         self.bind(v3_joint_assets,"collect",side_effect=self.assets)
         self.bind(writer.standard_gateway,"upstreams",return_value=dict(auth="10.1.0.1:9999",storage="10.1.0.2:5000"))
-        self.bind(mixed_capacity,"read",return_value=(2,.25,1536))
+        self.clock = 1000
+        def wait(seconds):
+            self.clock += seconds
+        self.bind(change,"time",time=lambda:self.clock,monotonic=lambda:self.clock,sleep=wait)
+        self.sample = self.bind(mixed_capacity,"sample",side_effect=lambda *_:
+                                 mixed_capacity.Reading(2,.25,1536,self.clock,self.clock))
+        self.pressure = [dict(type=k,status="False") for k in ("MemoryPressure","DiskPressure","PIDPressure")]
         self.probes = self.bind(change,"probes")
         pin = runtime_catalog.pin(runtime_catalog.catalog()[0],"linux/amd64",workloads.FUNCTIONS_IMAGE)
         self.image = "docker.io/supabase/edge-runtime@"+pin["manifest"]
@@ -225,7 +231,8 @@ class Changes(unittest.TestCase):
         elif ref=="nodes":
             items = [dict(metadata=dict(name="node1",uid="node1-uid",
                           labels={"kubernetes.io/os":"linux","kubernetes.io/hostname":"node1"}),
-                          status=dict(conditions=ready,nodeInfo=dict(operatingSystem="linux",architecture="amd64"),addresses=[dict(type="InternalIP",address="10.1.0.1")],
+                          status=dict(conditions=ready+self.pressure,capacity=dict(cpu="2",memory="2Gi"),
+                                      nodeInfo=dict(operatingSystem="linux",architecture="amd64"),addresses=[dict(type="InternalIP",address="10.1.0.1")],
                                       allocatable=dict(cpu="2",memory="2Gi",pods="100")))]
         elif ref=="horizontalpodautoscalers.autoscaling":
             items = self.hpa
@@ -336,6 +343,72 @@ class Changes(unittest.TestCase):
         self.assertNotIn("private",str(rows))
         with self.assertRaises(host.Stop):
             self.plan("delete","billing")
+
+    def test_surge_both_distinct_samples_must_pass_without_retry(self):
+        first = mixed_capacity.Reading(2,1.5,640,1020,1020)
+        last = first._replace(cpu_time=1030,memory_time=1030)
+        for values,error in (
+            ([first._replace(used=1.662045824,free=1314),last],"75 percent"),
+            ([first,last._replace(used=1.500000001)],"75 percent"),
+            ([first._replace(free=639),last],"639 MiB"),
+            ([first,last._replace(free=639)],"639 MiB"),
+            ([first._replace(cpu_time=999)],"post-verification"),
+            ([first,last._replace(cpu_time=1023)],"post-verification"),
+            ([first,first],"repeated"),([first,first._replace(cpu_time=1021,memory_time=1019)],"regressing")):
+            with self.subTest(error=error):
+                self.clock = 1000
+                self.sample.reset_mock()
+                self.sample.side_effect = values
+                with self.assertRaisesRegex(host.Stop,error):
+                    self.plan("deploy","orders",{"index.ts":"test"})
+                self.assertEqual(self.sample.call_count,1 if values[0]!=first else 2)
+        self.clock = 1000
+        self.sample.side_effect = [first,last]
+        self.plan("deploy","orders",{"index.ts":"test"})
+        self.assertEqual(self.writes,[])
+        change._headroom(first,.3,640)
+        with self.assertRaisesRegex(host.Stop,"90 percent"):
+            change._headroom(first,.301,640)
+
+    def test_surge_abort_on_host_replacement_or_reserved_capacity(self):
+        for key,value,why in (("uid","changed","unavailable surge host"),
+                              ("pods","1","slots exhausted"),("cpu","150m","schedulable cpu"),
+                              ("memory","511Mi","schedulable memory")):
+            def changed(verb,ref,*args,**kwargs):
+                raw=self.call(verb,ref,*args,**kwargs)
+                if ref!="nodes":
+                    return raw
+                nodes=host.decode(raw)
+                node=nodes["items"][0]
+                if key=="uid":
+                    if self.sample.call_count:
+                        node["metadata"]["uid"]=value
+                else:
+                    node["status"]["allocatable"][key]=value
+                return host.encode(nodes)
+            self.sample.reset_mock()
+            with self.subTest(key=key),self.assertRaisesRegex(host.Stop,why):
+                change.capacity_check(changed,self.r,self.dep,self.dep)
+        self.assertEqual(self.writes,[])
+
+    def test_surge_resamples_identity_and_ownership_without_writes(self):
+        def mutate(kind):
+            def read(*_):
+                if kind=="pressure":
+                    self.pressure[0]["status"]="True"
+                elif kind=="hpa":
+                    self.hpa=[dict(spec=dict(scaleTargetRef=dict(name="shop-functions")))]
+                elif kind=="revision":
+                    self.dep["metadata"]["resourceVersion"]="200"
+                return mixed_capacity.Reading(2,.1,768,self.clock,self.clock)
+            return read
+        for kind,error in (("pressure","MemoryPressure"),("hpa","owned by HPA"),("revision","deployment changed")):
+            self.pressure[0]["status"]="False"
+            self.hpa=[]
+            self.sample.side_effect=mutate(kind)
+            with self.assertRaisesRegex(host.Stop,error):
+                self.plan("deploy","orders",{"index.ts":"test"})
+        self.assertEqual(self.writes,[])
 
     def test_unbound_edge_image_stops_before_write(self):
         self.image = "docker.io/foreign/edge-runtime@sha256:"+"a"*64

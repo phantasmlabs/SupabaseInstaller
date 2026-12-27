@@ -6,13 +6,14 @@ from pathlib import Path
 import sys
 import time
 import math
+from typing import NamedTuple
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import topology
 import capacity
 import starter_evolve
 import v3_dual
-from compute import require
+from compute import require, unique
 
 
 class Policy:
@@ -89,15 +90,27 @@ class Policy:
         return chosen
 
 
-def read(call,obj):
+class Reading(NamedTuple):
+    cores: float
+    used: float
+    free: int
+    cpu_time: float
+    memory_time: float
+
+
+def sample(call,obj):
     name=obj["metadata"]["name"]
     status=obj["status"]
-    raw=json.loads(call("get","--raw=/api/v1/nodes/"+name+"/proxy/stats/summary",timeout=7))["node"]
+    raw=json.loads(call("get","--raw=/api/v1/nodes/"+name+"/proxy/stats/summary",timeout=7),
+                   object_pairs_hook=unique)["node"]
     require(raw["nodeName"]==name, "node binding changed")
+    timestamps = []
+    now = datetime.now(timezone.utc)
     for key in ("cpu","memory"):
         measured=datetime.fromisoformat(raw[key]["time"].replace("Z","+00:00"))
-        age=(datetime.now(timezone.utc)-measured).total_seconds()
-        require(-5<=age<=45,"stale resource sample")
+        age=(now-measured).total_seconds()
+        require(-5<=age<=45,"stale resource sample for "+key)
+        timestamps.append(measured.timestamp())
     cpu=capacity._quantity(status["capacity"]["cpu"],"cpu")
     available=raw["memory"]["availableBytes"]
     usage=raw["cpu"]["usageNanoCores"]
@@ -108,7 +121,11 @@ def read(call,obj):
     if any(c["type"] in ("MemoryPressure","DiskPressure","PIDPressure") and c["status"]!="False"
            for c in status["conditions"]):
         free=0
-    return cpu,usage/1e9,free
+    return Reading(cpu,usage/1e9,free,*timestamps)
+
+
+def read(call,obj):
+    return sample(call,obj)[:3]
 
 
 def configured(raw,operation):
