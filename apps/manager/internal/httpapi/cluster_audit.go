@@ -336,7 +336,7 @@ func clusterAudit(o RouterOptions, next http.Handler) http.Handler {
 			writeError(out, 403, "READ_ONLY", "Cluster changes are disabled.")
 			return
 		}
-		if revoke || req.Action == "lifecycleApply" && (req.Operation == "delete" || req.Operation == "services" || req.Operation == "rollback") {
+		if revoke || req.Action == "lifecycleApply" && requiresRuntimeConfirmation(req.Operation) {
 			if req.AdminPassword == "" || o.Auth.Service.VerifyPassword(r.Context(), user, req.AdminPassword) != nil {
 				writeError(out, 403, "RECENT_AUTH_REQUIRED", "Confirm the current administrator password.")
 				return

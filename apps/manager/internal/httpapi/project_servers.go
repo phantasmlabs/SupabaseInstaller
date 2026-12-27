@@ -62,6 +62,8 @@ func validHATargets(targets []haTarget) bool {
 
 type joinRequest struct {
 	AdminPassword   string         `json:"-"`
+	EnvoyTotal      *uint          `json:"envoyTotal,omitempty"`
+	EnvoyIdle       *uint          `json:"envoyIdle,omitempty"`
 	RestRPS         *uint          `json:"restRps,omitempty"`
 	FunctionsActive *uint          `json:"functionsActive,omitempty"`
 	Operation       string         `json:"operation,omitempty"`
@@ -166,12 +168,14 @@ type starterStatus struct {
 	Message      string       `json:"message,omitempty"`
 }
 type lifecycleResult struct {
-	Compensation string            `json:"compensation,omitempty"`
-	Previous     map[string]string `json:"previous,omitempty"`
-	Operation    string            `json:"operation"`
-	Approval     string            `json:"approval,omitempty"`
-	Count        uint              `json:"count"`
-	Updates      map[string]string `json:"updates,omitempty"`
+	Review              *runtimeReview    `json:"review,omitempty"`
+	RealtimeMaintenance bool              `json:"realtimeMaintenance,omitempty"`
+	Compensation        string            `json:"compensation,omitempty"`
+	Previous            map[string]string `json:"previous,omitempty"`
+	Operation           string            `json:"operation"`
+	Approval            string            `json:"approval,omitempty"`
+	Count               uint              `json:"count"`
+	Updates             map[string]string `json:"updates,omitempty"`
 }
 
 // Health observations are display-only. They are never accepted as request fields.
@@ -285,6 +289,7 @@ func decodeJoinFields(r io.Reader, fields map[string]any) bool {
 
 func readJoinRequest(r io.Reader, c *joinRequest) bool {
 	fields := map[string]any{
+		"envoyTotal": &c.EnvoyTotal, "envoyIdle": &c.EnvoyIdle,
 		"adminPassword": &c.AdminPassword, "restRps": &c.RestRPS, "functionsActive": &c.FunctionsActive,
 		"operation": &c.Operation, "confirmation": &c.Confirmation, "targets": &c.Targets, "role": &c.Role,
 		"template": &c.Template, "upWindows": &c.UpWindows, "downWindows": &c.DownWindows, "cooldown": &c.Cooldown,
@@ -297,6 +302,15 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 	ip, e := netip.ParseAddr(c.Host)
 	target := e == nil && ip.Is4() && ip.IsPrivate() && c.Port > 0
 	used := total - len(fields)
+	_, noTotal := fields["envoyTotal"]
+	_, noIdle := fields["envoyIdle"]
+	if !noTotal || !noIdle {
+		if c.Action != "lifecyclePlan" || c.Operation != "envoyConfigure" || c.EnvoyTotal == nil || c.EnvoyIdle == nil ||
+			!validEnvoyBudget(*c.EnvoyTotal, *c.EnvoyIdle) {
+			return false
+		}
+		used -= 2
+	}
 	if _, missing := fields["adminPassword"]; !missing {
 		if c.Action != "lifecycleApply" || len(c.AdminPassword) > 1024 {
 			return false
@@ -342,12 +356,17 @@ func readJoinRequest(r io.Reader, c *joinRequest) bool {
 			c.DownWindows != nil && *c.DownWindows >= 1 && *c.DownWindows <= 120 && c.Cooldown != nil && *c.Cooldown <= 3600
 	case "lifecyclePlan", "lifecycleApply":
 		switch c.Operation {
-		case "start", "stop", "restart", "update", "services", "rollback", "clean", "delete", "restore":
+		case "start", "stop", "restart", "update", "appsRollback", "services", "rollback", "clean", "delete", "restore":
 		default:
-			return false
+			if !managedOperation(c.Operation) {
+				return false
+			}
 		}
 		if c.Action == "lifecyclePlan" {
-			return used == 2
+			return used == 2 && (c.Operation != "envoyConfigure" || c.EnvoyTotal != nil && c.EnvoyIdle != nil)
+		}
+		if c.Operation == "realtimeInspect" || c.Operation == "envoyInspect" {
+			return false
 		}
 		if !aliyunApproval.MatchString(c.Approval) {
 			return false
@@ -409,7 +428,7 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		defer conn.Close()
 		msg := map[string]any{"cluster": b["cluster"], "namespace": b["namespace"], "project": b["name"], "id": b["id"], "request": req}
 		timeout := 90 * time.Second
-		if req.Operation == "services" || req.Operation == "rollback" {
+		if requiresRuntimeConfirmation(req.Operation) && req.Operation != "delete" {
 			timeout = 4 * time.Minute
 			if req.Action == "lifecycleApply" {
 				timeout = 91 * time.Minute
@@ -441,10 +460,14 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 			return
 		}
 		if req.Action == "lifecyclePlan" || req.Action == "lifecycleApply" {
-			if s.Lifecycle == nil || s.Lifecycle.Operation != req.Operation || s.Nodes == nil ||
+			if s.Lifecycle == nil || s.Lifecycle.Operation != req.Operation || s.Nodes == nil || !s.Lifecycle.validReview(req) ||
 				(req.Action == "lifecyclePlan" && !aliyunApproval.MatchString(s.Lifecycle.Approval)) ||
 				(req.Action == "lifecycleApply" && s.Lifecycle.Approval != "") {
-				if req.Operation == "services" || req.Operation == "rollback" {
+				if managedOperation(req.Operation) {
+					writeError(w, 409, "RUNTIME_BLOCKED", "Operation not confirmed. Check project identity, member health, credentials, routing and the latest runtime receipt before retrying.")
+					return
+				}
+				if requiresRuntimeConfirmation(req.Operation) && req.Operation != "delete" {
 					writeError(w, 409, "RELEASE_BLOCKED", "Release not confirmed. Check the controller term, database identity, registered replicas, local images and rollback point before retrying.")
 					return
 				}

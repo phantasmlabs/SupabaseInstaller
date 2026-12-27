@@ -17,13 +17,13 @@ const menu = async (name:string) => {
 }
 const upload = () => user.upload(screen.getByLabelText(/SSH private key/),new File(['key'],'test.pem'))
 
-function mount(enabled = true, cloud = false, starter?:object, mixed = false) {
+function mount(enabled = true, cloud = false, starter?:object, mixed = false, health?:object) {
   const client = new QueryClient()
   client.setQueryData(['session'],{ aliyun:cloud, projectServers:enabled, haPreflight:true, k3sSocial:{id:project, name:'shop', namespace:'prod'} })
   const commands: object[] = []
   const policy = {enabled:false,minReplicas:1,maxReplicas:3,cpuPercent:70,maxWorkers:0,budgetCents:0}
   let preview = {...policy, approval, expires:Math.floor(Date.now()/1000)+120}
-  const base = { runtimeState:'running', starter, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
+  const base = { runtimeState:'running', starter, health, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
   vi.stubGlobal('fetch', vi.fn(async (url:string, init:RequestInit) => {
     if (cloud && url === '/api/host/aliyun') return Response.json({
       connected:true,region:'cn-hangzhou',inventory:['primary','spare','paused'].map((name,i)=>({
@@ -35,6 +35,13 @@ function mount(enabled = true, cloud = false, starter?:object, mixed = false) {
     if (init.method !== 'POST') return Response.json(base)
     const req = JSON.parse(String(init.body))
     commands.push(req)
+    if (/^(realtime|envoy)/.test(req.operation)) {
+      const review = req.operation.startsWith('realtime')
+        ? {phase:'paired',members:['a','b'],registered:true}
+        : {phase:'nginx',active:'nginx',totalSeconds:req.envoyTotal ?? 410,idleSeconds:req.envoyIdle ?? 160}
+      return Response.json({lifecycle:{operation:req.operation,review,count:req.operation.endsWith('Inspect') ? 0 : 1,
+        approval:req.action==='lifecyclePlan' ? approval : undefined}})
+    }
     if (req.action === 'lifecyclePlan' || req.action === 'lifecycleApply')
       return Response.json({lifecycle:{operation:req.operation, count:5, approval:req.action === 'lifecyclePlan' ? approval : undefined}})
     if (req.action === 'scalingStatus') return Response.json({policy})
@@ -338,7 +345,52 @@ it('keeps failover prerequisites online on a witnessed cluster',async()=>{
   }
 })
 
-it.each([['services','Upgrade database and services'],['rollback','Roll back database and services']])(
+it('keeps Realtime membership read-only until a distinct repair is reviewed',async()=>{
+  const {commands}=mount(true,false,{phase:'awaiting-witness',primary:'a',standby:'b'},true)
+  await screen.findByText(/10.0.0.11/)
+  await menu('Realtime cluster')
+  await click('Preview changes')
+  expect(await screen.findByText('Hosts · a, b')).toBeVisible()
+  expect(screen.queryByLabelText('Administrator password')).toBeNull()
+  expect(screen.getByRole('button',{name:'Inspect Realtime'})).toBeDisabled()
+  await user.selectOptions(screen.getByRole('combobox',{name:'Realtime action'}),'realtimeRepair')
+  await click('Preview changes')
+  expect(await screen.findByRole('button',{name:'Repair failed members'})).toBeDisabled()
+  await user.type(screen.getByLabelText('Administrator password'),'mock-pass')
+  await click('Repair failed members')
+  expect(commands).toEqual([{action:'lifecyclePlan',operation:'realtimeInspect'},
+    {action:'lifecyclePlan',operation:'realtimeRepair'},
+    {action:'lifecycleApply',operation:'realtimeRepair',approval,adminPassword:'mock-pass'}])
+})
+
+it('pins Envoy settings to a new preview and sends no mutable settings with approval',async()=>{
+  const now=Math.floor(Date.now()/1000)
+  const {commands}=mount(true,false,{phase:'protected',witness:'vote',primary:'a',standby:'b',automatic:true,
+    synchronous:true,entry:{phase:'ready',managed:true}},true,{at:now,heartbeat:now,writer:'a',controller:'recorded',
+    term:1,holder:'a',quorum:'ready',sync:1,expected:1,voters:3})
+  await screen.findByText(/10.0.0.11/)
+  await menu('Envoy gateway')
+  await user.selectOptions(screen.getByRole('combobox',{name:'Gateway action'}),'envoyConfigure')
+  const input=screen.getByLabelText('Total timeout (s)')
+  fireEvent.change(input,{target:{value:'409'}})
+  expect(screen.getByRole('button',{name:'Preview changes'})).toBeDisabled()
+  fireEvent.change(input,{target:{value:'520'}})
+  await click('Preview changes')
+  await user.type(await screen.findByLabelText('Administrator password'),'discard-me')
+  fireEvent.change(input,{target:{value:'540'}})
+  expect(screen.queryByLabelText('Administrator password')).toBeNull()
+  await click('Preview changes')
+  expect(await screen.findByText('Functions · 540s total · 160s idle')).toBeVisible()
+  expect(screen.getByLabelText('Administrator password')).toHaveValue('')
+  await user.type(screen.getByLabelText('Administrator password'),'mock-pass')
+  await click('Stage gateway settings')
+  expect(commands).toEqual([{action:'lifecyclePlan',operation:'envoyConfigure',envoyTotal:520,envoyIdle:160},
+    {action:'lifecyclePlan',operation:'envoyConfigure',envoyTotal:540,envoyIdle:160},
+    {action:'lifecycleApply',operation:'envoyConfigure',approval,adminPassword:'mock-pass'}])
+})
+
+it.each([['services','Upgrade database and services'],['rollback','Roll back database and services'],
+  ['appsRollback','Roll back REST and Edge Runtime']])(
   'requires a fresh preview for %s', async(operation,label)=>{
     const {commands} = mount()
     await screen.findByText(/10.0.0.11/)
