@@ -212,7 +212,7 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 	// The ZIP byte cap bounds this metadata pass. Count only distinct, valid
 	// modules, excluding the optional enclosing directory and entry point.
 	sizes := map[string]uint64{}
-	directory := false
+	var directory, rootFiles, folderFiles bool
 	for i, f := range archive.File {
 		if f.Flags&1 != 0 || f.Method != zip.Store && f.Method != zip.Deflate {
 			return nil, invalid
@@ -224,7 +224,7 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 			directory = true
 			continue
 		}
-		key := strings.TrimPrefix(f.Name, name+"/")
+		key, wrapped := strings.CutPrefix(f.Name, name+"/")
 		if strings.Contains(key, "\\") || !f.Mode().IsRegular() && !f.Mode().IsDir() {
 			return nil, invalid
 		}
@@ -249,6 +249,17 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 				"Duplicate module %q. Keep one copy or rename the duplicate and update its imports.", key)}
 		}
 		sizes[key] = f.UncompressedSize64
+		if wrapped {
+			folderFiles = true
+		} else {
+			rootFiles = true
+		}
+	}
+	// Check the whole layout after duplicate detection, before extraction.
+	// Silently flattening a mixed ZIP can break relative imports.
+	if rootFiles && (folderFiles || directory) {
+		return nil, &functionArchiveError{"FUNCTION_MIXED_LAYOUT", fmt.Sprintf(
+			"The ZIP mixes files at the root with the %[1]q folder. Put index.ts and all helpers together at the ZIP root or inside %[1]q. Update relative imports to match.", name+"/")}
 	}
 	if _, ok := sizes["index.ts"]; !ok {
 		return nil, &functionArchiveError{"FUNCTION_MISSING_INDEX",

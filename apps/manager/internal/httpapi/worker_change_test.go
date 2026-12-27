@@ -121,6 +121,11 @@ func TestWorkerZipLimits(t *testing.T) {
 
 func TestWorkerArchiveRejections(t *testing.T) {
 	h := strings.Repeat("a", 64)
+	folder80 := strings.Repeat("a", 80)
+	const maskedFolder = `Folder name at ZIP entry 1 does not match function name "orders".`
+	const folderFix = `Rename the folder to "orders" or move index.ts and all helpers to the ZIP root.`
+	const mixedReason = `The ZIP mixes files at the root with the "orders/" folder.`
+	const mixedFix = `Put index.ts and all helpers together at the ZIP root or inside "orders/".`
 	inv := inventoryReply{Access: "grant", Revision: 4, Permissions: []string{"functions.list", "functions.versions", "deploy"},
 		Change: &workerHead{Head: h, Revision: 2, Values: map[string]int{"workerTimeoutMs": 60000, "memoryLimitMb": 150}, Previous: []string{}}}
 	for _, tc := range []struct {
@@ -130,9 +135,18 @@ func TestWorkerArchiveRejections(t *testing.T) {
 		{[]string{"helper.ts"}, "FUNCTION_MISSING_INDEX", "missing index.ts", "Add a file named exactly index.ts"},
 		{[]string{"index.ts", "helper.ts", "helper.ts"}, "FUNCTION_DUPLICATE_MODULE", `Duplicate module "helper.ts"`, "Keep one copy"},
 		{[]string{"index.ts", "bad name.ts"}, "FUNCTION_INVALID_MODULE_NAME", `Invalid module name "bad name.ts"`, "1 to 63 ASCII"},
-		{[]string{"other/", "other/index.ts", "other/helper.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name "other" does not match function name "orders".`, `Rename the folder to "orders" or move index.ts and all helpers to the ZIP root.`},
-		{[]string{"Orders/helper.ts", "Orders/index.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name "Orders" does not match function name "orders".`, `Rename the folder to "orders"`},
-		{[]string{"untrusted\n<script>/index.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name at ZIP entry 1 does not match function name "orders".`, `Rename the folder to "orders"`},
+		{[]string{"other/", "other/index.ts", "other/helper.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name "other" does not match function name "orders".`, folderFix},
+		{[]string{"Orders/helper.ts", "Orders/index.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name "Orders" does not match function name "orders".`, folderFix},
+		{[]string{folder80 + "/", folder80 + "/index.ts"}, "FUNCTION_FOLDER_MISMATCH", fmt.Sprintf(`Folder name %q does not match function name "orders".`, folder80), folderFix},
+		{[]string{folder80 + "b/index.ts"}, "FUNCTION_FOLDER_MISMATCH", maskedFolder, folderFix},
+		{[]string{"中文目录/", "中文目录/index.ts"}, "FUNCTION_FOLDER_MISMATCH", maskedFolder, folderFix},
+		{[]string{"folder@#&/index.ts"}, "FUNCTION_FOLDER_MISMATCH", maskedFolder, folderFix},
+		{[]string{"untrusted\n<script>/index.ts"}, "FUNCTION_FOLDER_MISMATCH", maskedFolder, folderFix},
+		{[]string{"index.ts", "orders/helper.ts"}, "FUNCTION_MIXED_LAYOUT", mixedReason, mixedFix},
+		{[]string{"orders/index.ts", "helper.ts"}, "FUNCTION_MIXED_LAYOUT", mixedReason, mixedFix},
+		{[]string{"orders/", "orders/helper.ts", "index.ts"}, "FUNCTION_MIXED_LAYOUT", mixedReason, mixedFix},
+		{[]string{"index.ts", "orders/"}, "FUNCTION_MIXED_LAYOUT", mixedReason, mixedFix},
+		{[]string{"index.ts", "orders/helper.ts", "helper.ts"}, "FUNCTION_DUPLICATE_MODULE", `Duplicate module "helper.ts"`, "Keep one copy"},
 		{[]string{"index.ts", "lib/helper.ts"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/helper.ts"`, "Put index.ts and all helpers together"},
 		{[]string{"lib/helper.ts", "index.ts"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/helper.ts"`, "Put index.ts and all helpers together"},
 		{[]string{"other/index.ts", "other/lib/helper.ts"}, "FUNCTION_NESTED_DIRECTORY", "Nested path", "Put index.ts and all helpers together"},
@@ -169,6 +183,7 @@ func TestWorkerArchiveRejections(t *testing.T) {
 		}
 		if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Error.Code != tc.code ||
 			!strings.Contains(reply.Error.Message, tc.reason) || !strings.Contains(reply.Error.Message, tc.fix) ||
+			(tc.code == "FUNCTION_FOLDER_MISMATCH" && reply.Error.Message != tc.reason+" "+tc.fix) ||
 			strings.Contains(reply.Error.Message, "untrusted") {
 			t.Fatalf("wrong archive diagnostic for %q: %s", tc.paths, w.Body.String())
 		}

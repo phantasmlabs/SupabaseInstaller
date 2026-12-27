@@ -25,6 +25,8 @@ func TestClusterProjectUpload(t *testing.T) {
 		valid bool
 	}{
 		{[]string{"index.ts"}, true}, {[]string{"hello/index.ts", "hello/util.ts"}, true},
+		{[]string{"index.ts", "util.ts"}, true}, {[]string{"index.ts", "hello/util.ts"}, false},
+		{[]string{"hello/index.ts", "util.ts"}, false},
 		{[]string{"index.ts", "../lib.ts"}, false}, {[]string{"index.ts", "hello/index.ts"}, false}, {[]string{"lib.ts"}, false},
 	} {
 		var body bytes.Buffer
