@@ -17,6 +17,8 @@ from compute import require, unique
 import core_pg
 import elastic_pg
 import release
+import runtime_image
+from runtime_image import local_cri as _local_cri
 import topology
 import v3_archive
 import v3_docker_channel as wire
@@ -32,33 +34,9 @@ BINDING = ("operation","identity","target","point","sha256","limits","functionsS
 BACKEND = "docker-v1"
 
 
-def _local_cri(*args):
-    # Resolve the exact running container on this host. No remote endpoint,
-    # shell, pulls, retagging or CRI diagnostics in logs.
-    return subprocess.run(["k3s",*args],check=True,timeout=15,stdin=subprocess.DEVNULL,
-                          env={"PATH":"/usr/local/bin:/usr/bin:/bin","LC_ALL":"C"},
-                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL).stdout
-
-
 def converted_manifest(pod, status, image, pin):
-    cid = status["containerID"].removeprefix("containerd://")
-    require(status["containerID"]=="containerd://"+cid and re.fullmatch("[0-9a-f]{64}",cid)
-            and status["imageID"]==runtime.IMAGES["postgres"].split("@")[0]+"@"+image,
-            "expected local containerd writer")
-    def inspect():
-        state = json.loads(_local_cri("crictl","inspect",cid),object_pairs_hook=unique)["status"]
-        require(state["id"]==cid and state["state"]=="CONTAINER_RUNNING"
-                and state["metadata"]["name"]=="postgres" and state["imageRef"]==status["imageID"]
-                and state["labels"]["io.kubernetes.pod.uid"]==pod["metadata"]["uid"]
-                and state["image"]["image"]==elastic_pg.IMAGE,"foreign container or image")
-        return state["startedAt"]
-    started = inspect()
-    info = json.loads(_local_cri("crictl","inspecti",status["imageID"]),object_pairs_hook=unique)["status"]
-    require(info["id"]==pin["config"] and status["imageID"] in info["repoDigests"],
-            "containerd PostgreSQL configuration conflict")
-    raw = _local_cri("ctr","content","get",image)
-    require(inspect()==started,"writer restarted during image verification")
-    return raw.decode("ascii")
+    with runtime_image.local_manifest(pod,status,image,pin,"postgres",(elastic_pg.IMAGE,),_local_cri) as raw:
+        return raw
 
 
 def version(call, live):

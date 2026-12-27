@@ -22,6 +22,7 @@ if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 import runtime_catalog
+import runtime_image
 import business_signals
 import capacity
 import checkpoint
@@ -156,6 +157,29 @@ def owned(call,r,kind):
     return obj
 
 
+def verify_image(r,dep,node,pod,tag,lock,status):
+    # A config ID alone cannot identify the ordered compressed layers.
+    require(status["imageID"].removeprefix("docker-pullable://")!=lock["config"],
+            "Realtime requires a manifest or index digest")
+    if runtime_catalog.matches_image(lock,tag,status):
+        return
+    # Older offline installations imported a Docker schema-2 manifest. Only
+    # the registered local singleton may use this proof, never a second peer.
+    seat = r["identity"]["db"]
+    require(not r.get("realtimePair") and dep["spec"]["replicas"]==1 and
+            pod["spec"]["nodeName"]==node["metadata"]["name"]==seat["name"] and
+            node["metadata"]["uid"]==seat["uid"] and not node["metadata"].get("deletionTimestamp") and
+            topology._ready(node) and status["ready"] and status["name"]=="realtime" and
+            tag.startswith("supabase/realtime:"),"unbound Realtime image conversion")
+    image = status["imageID"].split("@")[-1]
+    tags = (tag,runtime_catalog.canonical(tag))
+    with runtime_image.local_manifest(pod,status,image,lock,"realtime",tags,runtime_image.local_cri) as raw:
+        descriptors = runtime_image.verify_conversion(lock,image,raw)
+        deadline = time.monotonic()+30
+        for entry in descriptors:
+            runtime_image.verify_blob(entry,deadline)
+
+
 def pods(call,r,dep,ready=True):
     ref=r["name"]+"-realtime"
     selector="sbi-v3-app="+ref
@@ -183,7 +207,7 @@ def pods(call,r,dep,ready=True):
         status,=item["status"]["containerStatuses"]
         require(status["name"]=="realtime" and status["containerID"] and "running" in status["state"],
                 "Realtime container is not running")
-        runtime_catalog.verify_image(lock,app["image"],status)
+        verify_image(r,dep,node,item,app["image"],lock,status)
         ip=ipaddress.IPv4Address(item["status"]["podIP"])
         require(ip.is_private and not ip.is_loopback and not ip.is_link_local and
                 ip in ipaddress.IPv4Network(node["spec"]["podCIDR"]),"unexpected Realtime address")

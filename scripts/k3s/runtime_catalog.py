@@ -89,13 +89,16 @@ def evidence(nodes, groups):
     return dict(catalog=checksum,nodes=proof)
 
 
-def verify_image(lock, tag, status):
+def matches_image(lock, tag, status):
     prefix = canonical(tag).rsplit(":",1)[0]+"@"
     ident = status["imageID"].removeprefix("docker-pullable://")
-    require(ident in (lock["config"],prefix+lock["manifest"],prefix+lock["index"],
-                      prefix.removeprefix("docker.io/")+lock["index"],
-                      prefix.removeprefix("docker.io/")+lock["manifest"]),
-            "Unexpected running image identity for "+tag)
+    return ident in (lock["config"],prefix+lock["manifest"],prefix+lock["index"],
+                     prefix.removeprefix("docker.io/")+lock["index"],
+                     prefix.removeprefix("docker.io/")+lock["manifest"])
+
+
+def verify_image(lock, tag, status):
+    require(matches_image(lock,tag,status), "Unexpected running image identity for "+tag)
 
 
 def running(proof, obj, pods):

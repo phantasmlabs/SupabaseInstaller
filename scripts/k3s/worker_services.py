@@ -313,7 +313,8 @@ def inspect(call,r,dep,role,after=None):
     if role!="realtime":
         return route,drain(call,r,dep,role) if after is not None else None,None
     pins = realtime_pair.pods(call,r,dep)
-    realtime_pair.endpoints(call,r,realtime_pair.owned(call,r,"service"),pins)
+    need(realtime_pair.endpoints(call,r,realtime_pair.owned(call,r,"service"),pins),
+         "Realtime endpoints changed during inspection")
     realtime_pair.check_wal(realtime_pair.slot_sample(call,r,pins,False))
     pin, = pins.values()
     row = tenant(call,r)

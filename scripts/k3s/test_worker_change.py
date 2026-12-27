@@ -409,6 +409,14 @@ class Changes(unittest.TestCase):
         self.bind(svc.realtime_pair,"sql",side_effect=sql)
         return svc,row,seed,clients
 
+    def test_realtime_changed_endpoint_blocks_before_cache_or_write(self):
+        svc,_,_,_ = self.realtime()
+        svc.realtime_pair.endpoints.return_value = False
+        with self.assertRaisesRegex(host.Stop,"endpoints"):
+            self.plan("service",svc.RT,value="100")
+        svc.cache.assert_not_called()
+        self.assertEqual(self.writes,[])
+
     def test_realtime_cas_and_tenant_replacement(self):
         svc,row,_,clients = self.realtime()
         original = copy.deepcopy(self.services["realtime"]["spec"])

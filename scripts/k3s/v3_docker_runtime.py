@@ -12,6 +12,7 @@ import time
 from compute import require, unique
 import elastic_pg
 import runtime_catalog
+import runtime_image
 import v3_archive
 import v3_backup
 from v3_docker_channel import digest, exact, sha
@@ -43,26 +44,7 @@ def verify_postgres(source, image, manifest=None):
     if image in (pin["index"],pin["manifest"]):
         require(manifest is None,"unexpected image conversion")
         return
-    # Some offline Docker imports rewrite just the media types and JSON
-    # whitespace. Reject any lossy conversion, including extra descriptors.
-    require(isinstance(manifest,str) and 0<len(manifest)<=65536 and manifest.isascii()
-            and "sha256:"+sha(manifest.encode())==image,"missing or foreign image manifest")
-    doc = json.loads(manifest,object_pairs_hook=unique)
-    require(list(doc)==["schemaVersion","mediaType","config","layers"] and doc["schemaVersion"]==2
-            and doc["mediaType"]=="application/vnd.docker.distribution.manifest.v2+json"
-            and doc["config"]["digest"]==pin["config"] and type(doc["layers"]) is list and doc["layers"]
-            and json.dumps(doc,separators=(",",":"))==manifest,"unexpected Docker manifest")
-    doc["mediaType"] = "application/vnd.oci.image.manifest.v1+json"
-    def convert(entry, docker, oci):
-        require(list(entry)==["mediaType","digest","size"] and entry["mediaType"]=="application/vnd.docker."+docker
-                and re.fullmatch("sha256:[a-f0-9]{64}",entry["digest"]) and type(entry["size"]) is int
-                and entry["size"]>0,"unsupported Docker descriptor")
-        entry["mediaType"] = "application/vnd.oci.image."+oci
-    convert(doc["config"],"container.image.v1+json","config.v1+json")
-    for layer in doc["layers"]:
-        convert(layer,"image.rootfs.diff.tar.gzip","layer.v1.tar+gzip")
-    require("sha256:"+sha(json.dumps(doc,indent=2).encode())==pin["manifest"],
-            "PostgreSQL layers or configuration differ from official image")
+    runtime_image.verify_conversion(pin,image,manifest)
 
 
 def platform(version):
