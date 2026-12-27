@@ -78,6 +78,25 @@ class RealtimeImage(unittest.TestCase):
                 self.check()
             cri.assert_not_called()
 
+    def test_storage_and_functions_share_only_the_bound_offline_proof(self):
+        import worker_services
+        import worker_change
+        self.node["status"]["nodeInfo"] = dict(operatingSystem="linux",architecture="amd64")
+        for role,tag in (("storage","supabase/storage-api:v1.60.4"),("functions","supabase/edge-runtime:v1.74.0")):
+            ref = runtime_catalog.canonical(tag).split(":")[0]+"@"+digest(self.raw)
+            status = dict(self.status,name=role,imageID=ref)
+            state = dict(self.state,metadata=dict(name=role),image=dict(image=tag),imageRef=ref)
+            def response(value):
+                return json.dumps(dict(status=value)).encode()
+            replies = [response(state),response(dict(self.info,repoDigests=[ref])),self.raw,response(state)]
+            with patch.object(runtime_catalog,"pin",return_value=self.lock),patch.object(image,"local_cri",side_effect=replies), \
+                 patch.object(pair.topology,"_items",return_value=[self.node]),patch.object(image,"verify_blob") as read:
+                if role=="storage":
+                    worker_services.image_check(tag,self.node,status,self.r,self.dep,self.pod)
+                else:
+                    worker_change.functions_image(None,self.r,self.dep,self.pod,tag,status)
+                self.assertEqual(read.call_count,3)
+
     def test_conflicts_stop_before_acceptance(self):
         for index,old,new in [(0,b'"pod"',b'"other"'),(0,b"v2.102.3",b"v2.120.3"),
                               (0,b"realtime",b"other"),(1,self.lock["config"].encode(),b"bad"),

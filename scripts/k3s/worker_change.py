@@ -370,6 +370,19 @@ def surge(call,r,dep):
     return [node,live["uid"],requests]
 
 
+def functions_image(call,r,dep,pod,tag,status):
+    import runtime_catalog
+    import runtime_image
+    import topology
+    node, = [obj for obj in topology._items(call,"nodes") if obj["metadata"]["name"]==pod["spec"]["nodeName"]]
+    info = node["status"]["nodeInfo"]
+    lock = runtime_catalog.pin(runtime_catalog.catalog()[0],info["operatingSystem"]+"/"+info["architecture"],tag)
+    need(tag==workloads.FUNCTIONS_IMAGE and status["name"]=="functions" and
+         status["imageID"].removeprefix("docker-pullable://")!=lock["config"],"unverified Edge runtime")
+    if not runtime_catalog.matches_image(lock,tag,status):
+        runtime_image.verify_singleton(r,dep,node,pod,tag,lock,status,"functions")
+
+
 def route(call,r,dep,port=9000):
     import standard_gateway
     import topology
@@ -402,6 +415,9 @@ def route(call,r,dep,port=9000):
              all(actual.get(k)==expected.get(k) for k in
                  ("name","image","args","command","env","envFrom","resources","volumeMounts","securityContext"))
              and p.get("volumes",[])==want.get("volumes",[]),"unverified function replica")
+        if port==9000:
+            need(actual["name"]=="functions","foreign Functions container")
+            functions_image(call,r,dep,obj,actual["image"],status)
         pods[m["uid"]] = [obj["status"]["podIP"],status["imageID"]]
     endpoints = set()
     for obj in topology._items(call,"endpointslices.discovery.k8s.io","-l","kubernetes.io/service-name="+name):

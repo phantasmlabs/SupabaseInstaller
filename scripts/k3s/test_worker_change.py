@@ -16,6 +16,7 @@ import checkpoint
 import installer_host as host
 import installer_worker as installer
 import mixed_capacity
+import runtime_catalog
 from test_installer_worker import OP, BINDING
 import v3_joint_assets
 import v3_recovery
@@ -65,6 +66,8 @@ class Changes(unittest.TestCase):
         self.bind(writer.standard_gateway,"upstreams",return_value=dict(auth="10.1.0.1:9999",storage="10.1.0.2:5000"))
         self.bind(mixed_capacity,"read",return_value=(2,.25,1536))
         self.probes = self.bind(change,"probes")
+        pin = runtime_catalog.pin(runtime_catalog.catalog()[0],"linux/amd64",workloads.FUNCTIONS_IMAGE)
+        self.image = "docker.io/supabase/edge-runtime@"+pin["manifest"]
         self.load()
 
     def bind(self,obj,attr,**kw):
@@ -214,7 +217,7 @@ class Changes(unittest.TestCase):
         elif ref=="pods":
             items = [dict(metadata=child("pod","one","ReplicaSet","rs","set"),spec=dep["spec"]["template"]["spec"],
                           status=dict(conditions=ready,phase="Running",podIP="10.1.3.4",
-                                      containerStatuses=[dict(ready=True,imageID="sha256:fixture")]))]
+                                      containerStatuses=[dict(name="functions",ready=True,imageID=self.image,containerID="containerd://"+"a"*64)]))]
         elif ref=="endpointslices.discovery.k8s.io":
             items = [dict(metadata=child("end","e","Service","shop-functions","functions-svc"),
                           endpoints=[dict(conditions=dict(ready=True),addresses=["10.1.3.4"],
@@ -222,7 +225,7 @@ class Changes(unittest.TestCase):
         elif ref=="nodes":
             items = [dict(metadata=dict(name="node1",uid="node1-uid",
                           labels={"kubernetes.io/os":"linux","kubernetes.io/hostname":"node1"}),
-                          status=dict(conditions=ready,addresses=[dict(type="InternalIP",address="10.1.0.1")],
+                          status=dict(conditions=ready,nodeInfo=dict(operatingSystem="linux",architecture="amd64"),addresses=[dict(type="InternalIP",address="10.1.0.1")],
                                       allocatable=dict(cpu="2",memory="2Gi",pods="100")))]
         elif ref=="horizontalpodautoscalers.autoscaling":
             items = self.hpa
@@ -333,6 +336,12 @@ class Changes(unittest.TestCase):
         self.assertNotIn("private",str(rows))
         with self.assertRaises(host.Stop):
             self.plan("delete","billing")
+
+    def test_unbound_edge_image_stops_before_write(self):
+        self.image = "docker.io/foreign/edge-runtime@sha256:"+"a"*64
+        with self.assertRaises((ValueError,host.Stop)):
+            change.route(self.call,self.r,self.dep)
+        self.assertEqual(self.writes,[])
 
     def prepare_services(self):
         import worker_services as services

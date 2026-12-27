@@ -16,6 +16,7 @@ from installer_host import decode, digest, encode, need
 import project_starter
 import realtime_pair
 import runtime_catalog
+import runtime_image
 import standard_images
 import topology
 import v3_apps
@@ -235,7 +236,8 @@ def deployment(call,r,role):
     return obj
 
 
-def image_check(tag,info,status):
+def image_check(tag,node,status,r,dep,member):
+    info = node["status"]["nodeInfo"]
     platform = info["operatingSystem"]+"/"+info["architecture"]
     if tag==elastic_services.IMAGES["auth"] and tag not in standard_images.SERVICE_PAIRS["auth"]:
         # The earliest single-seat GoTrue build predates the release matrix.
@@ -248,7 +250,11 @@ def image_check(tag,info,status):
         need(re.fullmatch("sha256:"+change.HEX,index) and platform in ("linux/amd64","linux/arm64")
              and image in (expected,expected.removeprefix("docker.io/")),"unregistered legacy application image")
     else:
-        runtime_catalog.verify_image(runtime_catalog.pin(runtime_catalog.catalog()[0],platform,tag),tag,status)
+        lock = runtime_catalog.pin(runtime_catalog.catalog()[0],platform,tag)
+        if status["name"]=="storage" and not runtime_catalog.matches_image(lock,tag,status):
+            runtime_image.verify_singleton(r,dep,node,member,tag,lock,status,"storage")
+        else:
+            runtime_catalog.verify_image(lock,tag,status)
 
 
 def drain(call,r,dep,role):
@@ -259,13 +265,12 @@ def drain(call,r,dep,role):
          ("/health" if role=="auth" else "/status") and not c.get("lifecycle"),"unverified drain conditions")
     host = pod["nodeName"]
     node, = [n for n in topology._items(call,"nodes") if n["metadata"]["name"]==host]
-    info = node["status"]["nodeInfo"]
     member, = [p for p in topology._items(call,"pods","-l","sbi-v3-app="+dep["metadata"]["name"])
                if not p["metadata"].get("deletionTimestamp")]
     status, = member["status"]["containerStatuses"]
     need(member["metadata"]["namespace"]==r["namespace"] and member["spec"]["nodeName"]==host and
          member["spec"]["containers"]==[c] and status["name"]==role and status["ready"],"unbound surge source")
-    image_check(c["image"],info,status)
+    image_check(c["image"],node,status,r,dep,member)
     raw = call("exec","pod/"+member["metadata"]["name"],"-c",role,"--","cat","/proc/net/tcp","/proc/net/tcp6",timeout=6)
     listening = False
     for line in raw.decode().splitlines():

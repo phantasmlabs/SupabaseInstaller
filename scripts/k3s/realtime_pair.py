@@ -165,19 +165,8 @@ def verify_image(r,dep,node,pod,tag,lock,status):
         return
     # Older offline installations imported a Docker schema-2 manifest. Only
     # the registered local singleton may use this proof, never a second peer.
-    seat = r["identity"]["db"]
-    require(not r.get("realtimePair") and dep["spec"]["replicas"]==1 and
-            pod["spec"]["nodeName"]==node["metadata"]["name"]==seat["name"] and
-            node["metadata"]["uid"]==seat["uid"] and not node["metadata"].get("deletionTimestamp") and
-            topology._ready(node) and status["ready"] and status["name"]=="realtime" and
-            tag.startswith("supabase/realtime:"),"unbound Realtime image conversion")
-    image = status["imageID"].split("@")[-1]
-    tags = (tag,runtime_catalog.canonical(tag))
-    with runtime_image.local_manifest(pod,status,image,lock,"realtime",tags,runtime_image.local_cri) as raw:
-        descriptors = runtime_image.verify_conversion(lock,image,raw)
-        deadline = time.monotonic()+30
-        for entry in descriptors:
-            runtime_image.verify_blob(entry,deadline)
+    require(not r.get("realtimePair"),"Realtime peer conversion is unsupported")
+    runtime_image.verify_singleton(r,dep,node,pod,tag,lock,status,"realtime")
 
 
 def pods(call,r,dep,ready=True):

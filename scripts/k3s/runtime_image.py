@@ -97,3 +97,20 @@ def verify_blob(entry, deadline):
         finally:
             if proc.poll() is None:
                 proc.kill()
+
+
+def verify_singleton(r, dep, node, pod, tag, lock, status, role):
+    import topology
+    repos = {"realtime":"supabase/realtime","storage":"supabase/storage-api","functions":"supabase/edge-runtime"}
+    seat = r["identity"]["db"]
+    require(role in repos and tag.rsplit(":",1)[0]==repos[role] and dep["spec"]["replicas"]==1 and
+            pod["spec"]["nodeName"]==node["metadata"]["name"]==seat["name"] and
+            node["metadata"]["uid"]==seat["uid"] and not node["metadata"].get("deletionTimestamp") and
+            topology._ready(node) and status["ready"] and status["name"]==role and pod["metadata"]["uid"],
+            "unbound local image conversion")
+    image = status["imageID"].split("@")[-1]
+    with local_manifest(pod,status,image,lock,role,(tag,runtime_catalog.canonical(tag)),local_cri) as raw:
+        descriptors = verify_conversion(lock,image,raw)
+        deadline = time.monotonic()+30
+        for entry in descriptors:
+            verify_blob(entry,deadline)
