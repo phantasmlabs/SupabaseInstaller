@@ -178,6 +178,31 @@ func clusterArchive(w http.ResponseWriter, r *http.Request, name string) (map[st
 	return readFunctionZip(raw, name, 16, contracts.MaxHAFunctionSourceBytes, func(files map[string]string) bool { _, err := packProjectFunction(files); return err == nil })
 }
 
+// Only classify an already rejected path. An enclosing folder may have no
+// explicit ZIP entry, and a root file may appear after a nested helper.
+func singleZipFolder(files []*zip.File, folder string) bool {
+	prefix := folder + "/"
+	directory, hasFile := false, false
+	for _, f := range files {
+		child, ok := strings.CutPrefix(f.Name, prefix)
+		if !ok || f.Flags&1 != 0 || f.Method != zip.Store && f.Method != zip.Deflate {
+			return false
+		}
+		if child == "" {
+			if directory || f.Mode().Type() != os.ModeDir || f.UncompressedSize64 != 0 {
+				return false
+			}
+			directory = true
+			continue
+		}
+		if !f.Mode().IsRegular() || strings.ContainsAny(child, "/\\") || !fs.ValidPath(f.Name) {
+			return false
+		}
+		hasFile = true
+	}
+	return hasFile
+}
+
 func readFunctionZip(raw []byte, name string, count, limit int, validate func(map[string]string) bool) (map[string]string, error) {
 	invalid := errors.New("invalid cluster archive")
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -207,6 +232,10 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 			// Never normalize traversal or absolute paths into valid module names.
 			if !fs.ValidPath(strings.TrimSuffix(key, "/")) {
 				return nil, invalid
+			}
+			if folder, _, ok := strings.Cut(f.Name, "/"); ok && folder != name && singleZipFolder(archive.File, folder) {
+				return nil, &functionArchiveError{"FUNCTION_FOLDER_MISMATCH", fmt.Sprintf(
+					"Folder name %s does not match function name %q. Rename the folder to %q or move index.ts and all helpers to the ZIP root.", zipEntryLabel(i, folder), name, name)}
 			}
 			return nil, &functionArchiveError{"FUNCTION_NESTED_DIRECTORY", fmt.Sprintf(
 				"Nested path %s is not allowed. Put index.ts and all helpers together at the ZIP root or in one folder named after the function.", zipEntryLabel(i, key))}

@@ -126,7 +126,8 @@ Manager 核对身份、授权和修订号后，在预检时检查 ZIP 目录。�
 | `FUNCTION_MISSING_INDEX` | 添加入口文件 `index.ts`，大小写必须完全一致。 |
 | `FUNCTION_DUPLICATE_MODULE` | 移除同名副本，或重命名并更新导入。去掉可选外层目录后仍须唯一。 |
 | `FUNCTION_INVALID_MODULE_NAME` | 使用小写扩展名 `.ts`，文件主体为 1 至 63 个英文字母、数字、下划线或连字符，首字符不能是连字符。 |
-| `FUNCTION_NESTED_DIRECTORY` | 把入口和辅助模块放在 ZIP 根目录，或一起放进与函数同名的单层目录。 |
+| `FUNCTION_FOLDER_MISMATCH` | 所有文件都在同一个单层目录，目录名与函数名不一致。按提示把目录改为与函数名完全一致的名称，或把全部文件移到 ZIP 根目录。 |
+| `FUNCTION_NESTED_DIRECTORY` | 移除子目录，把入口和辅助模块放在 ZIP 根目录，或一起放进与函数同名的单层目录。 |
 
 辅助模块数不包含 `index.ts` 和可选的同名外层目录。超过 64 个时，后台显示实际数量和上限，接口返回 HTTP 413 和 `FUNCTION_TOO_MANY_MODULES`，字段为 `actualModules` 和 `limitModules`。超限包不会解压，也不会生成批准凭据。
 

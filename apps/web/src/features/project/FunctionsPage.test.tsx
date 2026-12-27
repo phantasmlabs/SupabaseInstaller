@@ -255,6 +255,7 @@ it('blocks oversized ZIPs locally and shows archive errors and limits without an
     [400, 'FUNCTION_MISSING_INDEX', 'The ZIP is missing index.ts. Add a file named exactly index.ts at the ZIP root or in one folder named after the function.'],
     [400, 'FUNCTION_DUPLICATE_MODULE', 'Duplicate module "helper.ts". Keep one copy or rename the duplicate and update its imports.'],
     [400, 'FUNCTION_INVALID_MODULE_NAME', 'Invalid module name "bad name.ts". Use 1 to 63 ASCII letters, digits, underscores or hyphens followed by .ts. Do not start with a hyphen.'],
+    [400, 'FUNCTION_FOLDER_MISMATCH', 'Folder name "other" does not match function name "orders". Rename the folder to "orders" or move index.ts and all helpers to the ZIP root.'],
     [400, 'FUNCTION_NESTED_DIRECTORY', 'Nested path "lib/helper.ts" is not allowed. Put index.ts and all helpers together at the ZIP root or in one folder named after the function.'],
     [413, 'FUNCTION_TOO_MANY_MODULES', 'The function ZIP contains 65 helper modules. The limit is 64 helper modules, excluding index.ts.'],
     [413, 'FUNCTION_SOURCE_TOO_LARGE', 'The uncompressed source for this function (including module names and separators) is 262145 bytes. The limit is 256 KiB (262144 bytes).'],

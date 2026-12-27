@@ -130,7 +130,13 @@ func TestWorkerArchiveRejections(t *testing.T) {
 		{[]string{"helper.ts"}, "FUNCTION_MISSING_INDEX", "missing index.ts", "Add a file named exactly index.ts"},
 		{[]string{"index.ts", "helper.ts", "helper.ts"}, "FUNCTION_DUPLICATE_MODULE", `Duplicate module "helper.ts"`, "Keep one copy"},
 		{[]string{"index.ts", "bad name.ts"}, "FUNCTION_INVALID_MODULE_NAME", `Invalid module name "bad name.ts"`, "1 to 63 ASCII"},
+		{[]string{"other/", "other/index.ts", "other/helper.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name "other" does not match function name "orders".`, `Rename the folder to "orders" or move index.ts and all helpers to the ZIP root.`},
+		{[]string{"Orders/helper.ts", "Orders/index.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name "Orders" does not match function name "orders".`, `Rename the folder to "orders"`},
+		{[]string{"untrusted\n<script>/index.ts"}, "FUNCTION_FOLDER_MISMATCH", `Folder name at ZIP entry 1 does not match function name "orders".`, `Rename the folder to "orders"`},
 		{[]string{"index.ts", "lib/helper.ts"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/helper.ts"`, "Put index.ts and all helpers together"},
+		{[]string{"lib/helper.ts", "index.ts"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/helper.ts"`, "Put index.ts and all helpers together"},
+		{[]string{"other/index.ts", "other/lib/helper.ts"}, "FUNCTION_NESTED_DIRECTORY", "Nested path", "Put index.ts and all helpers together"},
+		{[]string{"other/index.ts", "lib/helper.ts"}, "FUNCTION_NESTED_DIRECTORY", "Nested path", "Put index.ts and all helpers together"},
 		{[]string{"orders/index.ts", "orders/lib/"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/"`, "Put index.ts and all helpers together"},
 		{[]string{"index.ts", "untrusted\n<script>.ts"}, "FUNCTION_INVALID_MODULE_NAME", "at ZIP entry 2", "1 to 63 ASCII"},
 	} {
