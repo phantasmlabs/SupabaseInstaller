@@ -191,6 +191,9 @@ def verify_kit(kit, expected):
         seen.add(name)
     need(seen == entries.keys(), "kit member missing")
     doc = decode((kit/"release.json").read_bytes())
+    if "realtimeRecovery" in doc:
+        need(doc["realtimeRecovery"]==1 and doc.get("controlledServices")==1 and
+             "scripts/k3s/worker_realtime.py" in seen,"missing Realtime recovery worker")
     if "controlledServices" in doc:
         need(doc["controlledServices"]==1 and doc.get("inventoryProtocol")==2 and
              {"scripts/k3s/worker_services.py","scripts/k3s/standard_airgap/sources.lock"} <= seen,

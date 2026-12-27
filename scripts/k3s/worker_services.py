@@ -24,6 +24,7 @@ import v3_recovery
 import v3_pool
 import worker_change as change
 import worker_ledger as ledger
+import worker_realtime as recovery
 
 HISTORY = "sbi.local/worker-settings"
 RT = "realtime.maxConcurrentUsers"
@@ -63,12 +64,17 @@ def tenant(call,r):
 
 def cache(call,pin,row,*,invalidate=False):
     # Constant expressions only. No operator-controlled text enters RPC.
-    expr = (INVALIDATE+"; " if invalidate else "")+"t = "+CACHE+'; IO.write(t.id <> ":" <> Integer.to_string(t.max_concurrent_users))'
+    expr = (INVALIDATE+"; " if invalidate else "")+"t = "+CACHE+""";
+true = Realtime.Crypto.decrypt!(t.jwt_secret) == System.fetch_env!("API_JWT_SECRET")
+limit = Application.fetch_env!(:realtime, :tenant_max_concurrent_users)
+IO.write(t.id <> ":" <> Integer.to_string(t.max_concurrent_users) <> ":" <> Integer.to_string(limit))"""
     raw = call("exec","pod/"+pin["name"],"-c","realtime","--",*business_signals.realtime_rpc(expr,False),timeout=8)
-    need(raw.strip()==(row["id"]+":"+row["value"]).encode(),"Realtime cache or tenant changed")
+    ident,limit,default = raw.decode().strip().split(":")
+    need(ident==row["id"] and limit==row["value"] and valid(RT,default),"Realtime cache or tenant changed")
+    return default
 
 
-def set_limit(call,r,pin,prior,value):
+def set_limit(call,r,pin,prior,value,seed):
     # Read and validate again here, even if the caller already did so.
     row = tenant(call,r)
     need(row==prior and valid(RT,value) and row["value"]!=value,"concurrent tenant change")
@@ -81,9 +87,12 @@ def set_limit(call,r,pin,prior,value):
         {identity}
         \gset
         \if :accepted
+        LOCK TABLE _realtime.tenants IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+        LOCK TABLE _realtime.extensions IN SHARE MODE NOWAIT;
         UPDATE _realtime.tenants t SET max_concurrent_users={int(value)},updated_at=timezone('utc',now())
         WHERE {TENANT} AND id='{row["id"]}'::uuid AND xmin::text='{row["version"]}'
           AND max_concurrent_users={int(row["value"])} AND {FINGERPRINT}='{row["fingerprint"]}'
+          AND {recovery.condition(seed)}
         RETURNING id::text;
         \else
         SELECT 1/0;
@@ -157,15 +166,20 @@ def describe(call,r,allow):
 def proposal(dep,req,row,revision,release):
     name = req["name"]
     role = name.split(".")[0]
-    saved = check_history(dep,role,row)
+    recovering = req["kind"]==recovery.KIND
+    saved = history(dep["metadata"],role) if recovering else check_history(dep,role,row)
     before,explicit = value_of(dep,name,row)
     if req["kind"]=="serviceRollback":
         need(name in saved,"no reviewed rollback for this field")
         after,present = saved[name]["previous"],saved[name]["explicit"]
     else:
         after,present = req["value"],True
-    need(valid(name,after) and before!=after,"invalid or unchanged service setting")
-    record = dict(current=after,previous=before,explicit=explicit)
+    need(valid(name,after) and (before!=after or recovering),"invalid or unchanged service setting")
+    if recovering:
+        need(name==RT and saved[name]["current"]==after,"unregistered recovery limit")
+        record = saved[name]
+    else:
+        record = dict(current=after,previous=before,explicit=explicit)
     if name==RT:
         record["tenant"] = digest([row["id"],row["fingerprint"]])
     saved[name] = record
@@ -303,7 +317,7 @@ def inspect(call,r,dep,role,after=None):
     realtime_pair.check_wal(realtime_pair.slot_sample(call,r,pins,False))
     pin, = pins.values()
     row = tenant(call,r)
-    cache(call,pin,row)
+    pin = dict(pin,default=cache(call,pin,row))
     if after is not None:
         clients = realtime_pair.clients(call,pins)
         if int(after)<int(row["value"]):
@@ -352,8 +366,12 @@ def verify(scope,call,r,state,capture,review,saved,check):
     row = None
     if role=="realtime":
         _,pin,row = inspect(call,r,dep,role)
-        need(digest(row)==saved["tenant"] and pin==review["seat"] and row["version"]!=review["row"]["version"] and
+        rewritten = review["before"]!=review["after"]
+        need(digest(row)==saved["tenant"] and pin==review["seat"] and
+             (row["version"]!=review["row"]["version"])==rewritten and
              row==dict(review["row"],version=row["version"],value=review["after"]),"unverified tenant update")
+        need(recovery.proof(call,r,dep,pin,route,row,recovering=False)==review["seed"],
+             "Realtime seed changed during verification")
         v3_apps.wait_tenant(call,r["name"])
     else:
         writer_check(call,r)
@@ -375,13 +393,18 @@ def verify(scope,call,r,state,capture,review,saved,check):
     return state,evidence
 
 
-def execute(files,scope,args,call,root,r,state,capture,req,event,log,check):
+def execute(files,scope,args,call,root,r,state,capture,req,event,log,check,*,restore_row=None):
     import worker_executor as writer
     role = req["name"].split(".")[0]
     dep = deployment(call,r,role)
     m = dep["metadata"]
     stable = unchanged(capture,dep,role)
     row = tenant(call,r) if role=="realtime" else None
+    recovering = req["kind"]==recovery.KIND
+    need(recovering==(restore_row is not None) and
+         (not recovering or req["name"]==RT and row==restore_row and RT in event["allow"] and
+          (req["action"]=="plan" or req["approval"] or recovery.AUTO in event["allow"])),
+         "unapproved tenant restoration")
     plan = proposal(dep,req,row,state["revision"]+1,capture["release"])
     change.probes(call,r,scope["target"])
     change.patch(call,dep,plan,dry=True)
@@ -402,6 +425,15 @@ def execute(files,scope,args,call,root,r,state,capture,req,event,log,check):
                   source=capture["source"],references={k:digest(v) for k,(v,_) in capture["maps"].items()},
                   temporary=change.signature(plan["want"]),target=change.signature(target),
                   restoreStrategy=restore,revision=state["revision"]+1)
+    if role=="realtime":
+        review["seed"] = recovery.proof(call,r,dep,seat,route,row,recovering=recovering)
+        if recovering:
+            need(req["expectedBoot"] is None or review["seed"]["boot"]==req["expectedBoot"],
+                 "Realtime changed during recovery handoff")
+            recovery.authorized(log,history(m,role)[RT],row,review["seed"])
+        elif log.tenant:
+            need(log.tenant==digest(row)==capture.get("tenant") and
+                 log.realtime and log.realtime.get("seed")==review["seed"],"registered tenant or CDC extension changed")
     proof,expires = ledger.approval(log.secret,review,req["approval"] or None)
     reply = dict(binding=scope["binding"],head=log.head,action=req["action"],kind=req["kind"],name=req["name"],
                  before=review["before"],after=review["after"],revision=review["revision"])
@@ -409,7 +441,10 @@ def execute(files,scope,args,call,root,r,state,capture,req,event,log,check):
     if req["action"]=="plan":
         return dict(reply,approval=proof,expires=expires)
 
-    call,r,latest,again = writer.revalidate(scope,args,check)
+    call,r,latest,again = writer.revalidate(scope,args,check,tenant_before=restore_row)
+    if role=="realtime":
+        need(recovery.proof(call,r,dep,seat,route,row,recovering=recovering)==review["seed"],
+             "Realtime startup evidence changed before authorization")
     need(latest==state and again.get("tenant")==capture.get("tenant") and again["upstreams"]==review["upstreams"] and
          inspect(call,r,dep,role,plan["after"])==(route,seat,row) and deployment(call,r,role)==dep and
          checkpoint.snapshot(project_starter._state(args))==root,"service review expired")
@@ -432,7 +467,9 @@ def execute(files,scope,args,call,root,r,state,capture,req,event,log,check):
             need(inspect(call,r,live,role,plan["after"])==(route,seat,row) and
                  deployment(call,r,role)==live,"Realtime writer, sessions or tenant changed")
             check()
-            updated = set_limit(call,r,seat,row,plan["after"])
+            need(recovery.proof(call,r,live,seat,route,row,recovering=recovering)==review["seed"],
+                 "Realtime startup evidence changed before restoration")
+            updated = row if plan["after"]==row["value"] else set_limit(call,r,seat,row,plan["after"],review["seed"])
             log.prepare(capture["maps"][capture["source"]][0],tenant=digest(updated))
         else:
             # Restore Recreate only after the new replica serves healthy

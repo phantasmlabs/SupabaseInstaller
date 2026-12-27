@@ -69,7 +69,7 @@ supabase_sql.read()
     for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
-    for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_executor"):
+    for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_realtime","worker_executor"):
         name = "scripts/k3s/"+module+".py"
         files[name] = source/name
     lock = "scripts/k3s/standard_airgap/sources.lock"
@@ -112,7 +112,7 @@ def build(arch, output):
             rel="docs/operations/"+guide+".md"
             files[rel] = source / rel
         metadata = dict(commit=commit, platform="linux/" + arch, catalogSHA256=digest,
-                        selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False, inventoryProtocol=2, controlledServices=1,
+                        selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False, inventoryProtocol=2, controlledServices=1, realtimeRecovery=1,
                         adapterSHA256=full.bundle.transfer(files["metrics-adapter/adapter"]))
         files["release.json"] = work / "release.json"
         files["release.json"].write_bytes(full.bundle.encode(metadata))
@@ -144,7 +144,7 @@ sys.path.insert(0, "scripts/k3s")
 import project_worker, project_servers, project_services, project_health, project_node_guard
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import installer_source, installer_recovery, installer_history, installer_worker, worker_guard, worker_inventory
-import worker_ledger, worker_change, worker_services, worker_executor
+import worker_ledger, worker_change, worker_services, worker_realtime, worker_executor
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
 import v3_docker_drill, v3_docker_runtime, v3_docker_channel
 import standard_envoy, supabase_sql

@@ -145,7 +145,9 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
       <DialogHeader>
         <DialogTitle>{labels[kind]}{name ? ' · ' + target : ''}</DialogTitle>
         <DialogDescription>{service
-          ? key === 'realtime.maxConcurrentUsers' ? 'Updates the active Realtime tenant without restarting it. A tenant reseed invalidates this setting and blocks further changes.'
+          ? key === 'realtime.maxConcurrentUsers' ? (allowed.includes('realtimeRecover')
+            ? 'The limit changes without a restart. The Worker restores it automatically after a verified tenant rebuild. Conflicts block recovery.'
+            : 'The limit changes without a restart. Restoring it after a tenant rebuild requires host approval.')
             : 'Only this service will roll. The current replica stays available until its replacement is ready.'
           : 'Only the user Functions deployment will roll.'} Project revision {head.revision}.</DialogDescription>
       </DialogHeader>

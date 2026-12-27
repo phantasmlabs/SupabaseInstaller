@@ -69,6 +69,10 @@ export function WorkerAccessPanel({ access, refresh, checking }: Props) {
       <div><dt className="text-muted-foreground">Configuration</dt><dd>{access.runtimeWrite ?
         fields.join(', ') + (access.settingsRollback ? ' · Restore Worker limits' : '') +
           (allowed.includes('serviceRollback') ? ' · Restore service values' : '') : 'Read-only'}</dd></div>
+      {allowed.includes('realtime.maxConcurrentUsers') && <div>
+        <dt className="text-muted-foreground">Realtime limit recovery</dt>
+        <dd>{allowed.includes('realtimeRecover') ? 'Automatic after a verified tenant rebuild' : 'Host approval required'}</dd>
+      </div>}
       <div><dt className="text-muted-foreground">Functions runtime</dt><dd>{access.runtime === 'ready' ? 'Ready' : 'Not checked'}</dd></div>
       <div><dt className="text-muted-foreground">Function inventory</dt>
         <dd>{access.versions ? 'Names and release details' : access.list ? 'Names only' : 'No access'}</dd></div>

@@ -381,18 +381,38 @@ class Changes(unittest.TestCase):
             with self.assertRaises(host.Stop):
                 self.plan("service",name,value=value)
 
-    def test_realtime_cas_and_tenant_replacement(self):
+    def realtime(self):
+        self.scope["realtimeRecovery"] = 1
         svc = self.prepare_services()
         self.event.update(allow=[svc.RT,"serviceRollback"])
-        original = copy.deepcopy(self.services["realtime"]["spec"])
         row = dict(id="a"*8+"-1234-1234-1234-"+"f"*12,version="8",fingerprint="a"*64,value="200")
-        self.bind(svc.realtime_pair,"sql",side_effect=lambda *a:host.encode(list(row[k] for k in ("id","version","value","fingerprint"))))
         self.bind(svc.realtime_pair,"pods",return_value={"node1":{"name":"rt","uid":"bound"}})
         for name in ("endpoints","owned","check_wal","slot_sample"):
             self.bind(svc.realtime_pair,name)
-        self.bind(svc,"cache")
+        self.bind(svc,"cache",return_value="200")
+        seed = dict(attributes="c"*64,extension="c"*8+"-1234-1234-1234-"+"d"*12,version="7",
+                    default="200",binding="d"*64,boot="a"*64,start=100,created=101)
+        self.bind(svc.recovery,"proof",side_effect=lambda *a,**kw:dict(seed))
         self.bind(svc.v3_apps,"wait_tenant")
-        clients = self.bind(svc.realtime_pair,"clients",return_value=180)
+        clients = self.bind(svc.realtime_pair,"clients",return_value=10)
+        def sql(call,r,query):
+            if "UPDATE _realtime.tenants" in query:
+                self.assertIn("SELECT true AS accepted\n        \\gset\n        \\if :accepted",query)
+                self.assertIn("xmin::text='"+row["version"]+"'",query)
+                self.assertIn("id='"+row["id"]+"'",query)
+                self.assertIn("e.xmin::text='"+seed["version"]+"'",query)
+                self.assertIn("e.id::text='"+seed["extension"]+"'",query)
+                self.assertIn("LOCK TABLE _realtime.extensions IN SHARE MODE NOWAIT",query)
+                row.update(value="100" if row["value"]=="200" else "200",version=str(int(row["version"])+1))
+                return row["id"]
+            return host.encode([row[k] for k in ("id","version","value","fingerprint")])
+        self.bind(svc.realtime_pair,"sql",side_effect=sql)
+        return svc,row,seed,clients
+
+    def test_realtime_cas_and_tenant_replacement(self):
+        svc,row,_,clients = self.realtime()
+        original = copy.deepcopy(self.services["realtime"]["spec"])
+        clients.return_value = 180
         with self.assertRaises(host.Stop):
             self.plan("service",svc.RT,value="100")
         clients.return_value = 10
@@ -401,15 +421,6 @@ class Changes(unittest.TestCase):
         with self.assertRaises(host.Stop):
             self.execute(first)
         self.assertEqual(self.writes,[])
-        def sql(call,r,query):
-            if "UPDATE _realtime.tenants" in query:
-                self.assertIn("SELECT true AS accepted\n        \\gset\n        \\if :accepted",query)
-                self.assertIn("xmin::text='"+row["version"]+"'",query)
-                self.assertIn("id='"+row["id"]+"'",query)
-                row.update(value="100" if row["value"]=="200" else "200",version=str(int(row["version"])+1))
-                return row["id"]
-            return host.encode([row[k] for k in ("id","version","value","fingerprint")])
-        svc.realtime_pair.sql.side_effect = sql
         self.execute(self.plan("service",svc.RT,value="100"))
         self.assertEqual(row["value"],"100")
         self.execute(self.plan("serviceRollback",svc.RT))
@@ -419,6 +430,78 @@ class Changes(unittest.TestCase):
         with self.assertRaises(host.Stop):
             self.plan("service",svc.RT,value="100")
         self.assertEqual(self.writes,["patch","patch"])
+
+    def test_realtime_startup_evidence(self):
+        import worker_realtime as recovery
+        line = b"2026-12-27T09:33:36.827463208Z 09:33:36.827 [info] Tenant set-up successfully\n"
+        t = recovery.timestamp("2026-12-27T09:33:36Z")
+        evidence = dict(created=t-10,modified=t-3)
+        recovery.startup(line,t-20,evidence)
+        for raw,start,modified in ((b"",t-20,t-3),(line*2,t-20,t-3),
+                                   (line.replace(b"[info]",b"[info] user:"),t-20,t-3),
+                                   (line,t-181,t-3),(line,t-9,t-3),(line,t-20,t+1)):
+            with self.assertRaises(host.Stop):
+                recovery.startup(raw,start,dict(evidence,modified=modified))
+
+    def test_realtime_seed_authority_conflicts_history_and_rollback(self):
+        svc,row,seed,clients = self.realtime()
+        def restore(**kw):
+            log = ledger.Ledger(self.files,self.scope)
+            if kw.get("automatic"):
+                kw.setdefault("expected_boot",seed["boot"])
+            return svc.recovery.recover(self.files,self.scope,self.event,log,lambda:None,**kw)
+        with self.assertRaises(host.Stop):
+            self.plan("recoverRealtime",svc.RT,value="100")
+        with self.assertRaises(host.Stop):
+            restore()
+        self.execute(self.plan("service",svc.RT,value="100"))
+        self.assertEqual(restore()["state"],"current")
+        # A valid field grant alone does not allow automatic recovery.
+        with self.assertRaises(host.Stop):
+            restore(automatic=True)
+        row.update(value="200",version="11")
+        with self.assertRaises(host.Stop):
+            restore()
+        row.update(id="b"+row["id"][1:],fingerprint="e"*64)
+        old = dict(seed)
+        now = ledger.Ledger(self.files,self.scope).realtime_at
+        seed.update(boot="b"*64,start=now+1,created=now+2,extension="e"+old["extension"][1:],version="10")
+        for field in ("attributes","binding","default","boot","start","created","extension"):
+            current = seed[field]
+            seed[field] = "f"*64 if field in ("attributes","binding") else "300" if field=="default" else old[field]
+            with self.subTest(field=field), self.assertRaises(host.Stop):
+                restore()
+            seed[field] = current
+        clients.return_value = 100
+        with self.assertRaises(host.Stop):
+            restore()
+        clients.return_value = 2
+        plan = restore()
+        self.assertEqual((plan["before"],plan["after"]),("200","100"))
+        self.assertEqual(self.writes,["patch"])
+        row["version"] = "12"
+        with self.assertRaises(host.Stop):
+            restore(approval=plan["approval"])
+        self.assertEqual(self.writes,["patch"])
+        self.assertTrue(restore(approval=restore()["approval"])["verified"])
+        self.assertEqual(row["value"],"100")
+        self.event["allow"].insert(1,"realtimeRecover")
+        self.assertEqual(restore()["state"],"current")
+        self.execute(self.plan("serviceRollback",svc.RT))
+        self.assertEqual(row["value"],"200")
+        # Approved default already matches. Only rebind the signed identity,
+        # preserving the rollback target without a gratuitous SQL write.
+        row.update(id="c"+row["id"][1:],fingerprint="f"*64,version="16")
+        seed.update(boot="c"*64,start=now+10,created=now+11,extension="f"+old["extension"][1:],version="15")
+        with self.assertRaises(host.Stop):
+            restore(automatic=True,expected_boot="d"*64)
+        self.assertTrue(restore(automatic=True)["verified"])
+        self.assertEqual(row["version"],"16")
+        self.assertEqual(self.writes,["patch"]*4)
+        self.assertEqual(self.execute(self.plan("serviceRollback",svc.RT))["after"],"100")
+        seed["version"] = "17"
+        with self.assertRaises(host.Stop):
+            self.plan("serviceRollback",svc.RT)
 
     def test_undo_only_last_first_release(self):
         before = copy.deepcopy(self.dep["spec"])

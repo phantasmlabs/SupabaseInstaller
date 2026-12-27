@@ -70,6 +70,8 @@ class Ledger:
         self.last = None
         self.sources = {}
         self.tenant = None
+        self.realtime = None
+        self.realtime_at = None
         names = set(os.listdir(self.path))
         while names:
             n = str(self.sequence+1)
@@ -101,6 +103,8 @@ class Ledger:
             if self.last.get("role")=="realtime":
                 need(record["evidence"]["tenant"]==saved["tenant"],"unconfirmed tenant revision")
                 self.tenant = saved["tenant"]
+                self.realtime = self.last
+                self.realtime_at = record["at"]
             for k,v in [*self.last["references"].items(),(self.last["source"],saved["source"])]:
                 need(self.sources.setdefault(k,v)==v,"immutable source identity changed")
             self.current,self.head = record["after"],digest(record)

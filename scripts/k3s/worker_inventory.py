@@ -10,7 +10,7 @@ FIELDS = ("memoryLimitMb","workerTimeoutMs")
 SERVICES = ("auth.emailRate","auth.rateLimits.tokenRefresh","storage.fileLimit","realtime.maxConcurrentUsers")
 VARIABLES = ("setVariable","removeVariable","rollbackVariable")
 EDGE = ("delete","restore","enableDispatcher","restoreDispatcher","logs",*VARIABLES)
-WRITES = ("deploy","rollback","undoFirstDeploy","settingsRollback",*FIELDS,*SERVICES,"serviceRollback",*EDGE)
+WRITES = ("deploy","rollback","undoFirstDeploy","settingsRollback",*FIELDS,*SERVICES,"serviceRollback","realtimeRecover",*EDGE)
 
 
 def grants(access,allow=None,budget=None):
@@ -20,6 +20,8 @@ def grants(access,allow=None,budget=None):
         fields = set(allow).intersection(FIELDS)
         need(fields or "settingsRollback" not in allow,"configuration rollback needs a field")
         need(set(allow).intersection(SERVICES) or "serviceRollback" not in allow,"service rollback needs a field")
+        need("realtimeRecover" not in allow or "realtime.maxConcurrentUsers" in allow,
+             "automatic recovery requires the Realtime field grant")
         need("undoFirstDeploy" not in allow or "rollback" in allow,"withdrawal needs rollback permission")
         if fields:
             check_budget(budget)

@@ -123,6 +123,28 @@ func TestWorkerChangeSession(t *testing.T) {
 	check(false)
 }
 
+func TestWorkerRealtimeRecoveryIsHostOnly(t *testing.T) {
+	h := strings.Repeat("b", 64)
+	const field = "realtime.maxConcurrentUsers"
+	inv := inventoryReply{Access: "grant", Revision: 4, Change: &workerHead{Head: h, Revision: 9,
+		Values: map[string]int{"workerTimeoutMs": 60000, "memoryLimitMb": 150}, Previous: []string{}},
+		Permissions: []string{"functions.list", "functions.versions", "realtimeRecover"}}
+	if validGrant(inv) {
+		t.Fatal("automatic recovery without Realtime access")
+	}
+	inv.Permissions = []string{"functions.list", "functions.versions", field, "realtimeRecover"}
+	inv.Change.Services = map[string]string{field: "240"}
+	if !validGrant(inv) {
+		t.Fatal("missing recovery permission")
+	}
+	for _, kind := range []string{"realtimeRecover", "recoverRealtime", "serviceRollback"} {
+		in := changeInput{Revision: 4, Head: h, Kind: kind, Name: field}
+		if _, err := in.intent("plan", h, inv); err == nil {
+			t.Fatal("Manager cannot invoke recovery or inherit rollback")
+		}
+	}
+}
+
 func TestWorkerServiceAndEdgeScopes(t *testing.T) {
 	h := strings.Repeat("b", 64)
 	inv := inventoryReply{Access: "grant", Revision: 4, Binding: inventoryBinding{Project: "ha.k3s-" + strings.Repeat("a", 32)},

@@ -68,6 +68,7 @@ def result(files,event):
     allowed = set(event["permissions"])
     return dict(project="ha.k3s-"+files.op,revision=event["revision"],state=event["action"],
                 permissions=event["permissions"],runtimeWrite=bool(allowed.intersection((*FIELDS,*SERVICES))),
+                realtimeRecovery="realtimeRecover" in allowed,
                 functionWrite=bool(allowed.intersection(("deploy","rollback",*EDGE))-{"logs"}),budget=event.get("budget"))
 
 
@@ -95,6 +96,8 @@ def authorize(files, manifest, action, approval,allow=None,budget=None,gateway=N
                 need(allow!=event.get("allow") or budget!=event.get("budget") or gateway!=event.get("gateway"),
                      "unchanged grant")
                 grants(action,allow,budget)
+                need("realtimeRecover" not in allow or scope.get("realtimeRecovery")==1,
+                     "this Worker has no registered Realtime recovery timer")
                 check_gateway(dict(budget=budget,gateway=gateway))
                 from worker_executor import check_grant
                 evidence["writer"] = check_grant(scope,current,budget,allow)
@@ -169,7 +172,7 @@ def make_scope(files,host,old,new,runtime,manifest):
     checks = {str(p):file_sha(trusted(p)) for p in paths}
     checks[str(old.services[MANAGER].path)] = sha(override(new))
     return dict(kit=str(KIT),manifest=manifest,machine=file_sha(Path("/etc/machine-id")),
-                protocol=2,assets=runtime["assets"],baseRuntime=runtime,
+                protocol=2,realtimeRecovery=1,assets=runtime["assets"],baseRuntime=runtime,
                 target=host.target,binding=old.worker_binding,view=old.view,server=old.args.server,
                 control=str(old.layout.control),gate=host.journal["pin"],unitFiles=definitions,
                 gid=old.gid,starter=str(old.layout.starter),inputs=checks,binary=file_sha(KIT/"bin/manager"),
@@ -185,7 +188,9 @@ def check_paths(files):
          absent(SYSTEM/"sockets.target.wants"/files.listener),"Worker installation already exists")
     need(absent(files.writer_socket) and absent(SYSTEM/"sockets.target.wants"/(files.writer+".socket")),
          "existing Worker executor")
-    for unit in (files.listener,files.service,files.writer+".socket",files.writer+"@.service"):
+    need(absent(SYSTEM/"timers.target.wants"/(files.recovery+".timer")),"existing recovery timer")
+    for unit in (files.listener,files.service,files.writer+".socket",files.writer+"@.service",
+                 files.recovery+".timer",files.recovery+".service"):
         need(absent(SYSTEM/unit) and absent(SYSTEM/(unit+".d")) and
              units.prop(unit,"LoadState")=="not-found" and not units.prop(unit,"DropInPaths"),
              "existing or conflicting Worker unit")
@@ -275,7 +280,7 @@ def install(files,host,manifest,approval):
     for unit in definitions:
         need(units.files(unit)==[SYSTEM/unit] and trusted(SYSTEM/unit).read_bytes()==definitions[unit],
              "unexpected Worker unit or override")
-    system("enable","--now",*files.listeners(scope))
+    system("enable","--now",*files.listeners(scope),*files.timers(scope))
     files.verify_files(scope)
     marker = files.socket.with_suffix(".enrolling")
     publish(marker,pin.encode())
@@ -411,10 +416,12 @@ def restore(files,host,manifest,approval):
         need(active==dict(prior,services=dict(prior["services"],**{MANAGER:active["services"][MANAGER]}))
              and files.read_scope(pin)==scope,"return service mismatch")
         files.verify_files(scope)
-        system("disable","--now",*files.listeners(scope))
+        triggers = files.listeners(scope)+files.timers(scope)
+        system("disable","--now",*triggers)
         need(absent(files.socket) and absent(files.writer_socket) and
-             all(units.prop(unit,"ActiveState")=="inactive" for unit in files.listeners(scope)),
-             "Worker socket still active")
+             all(units.prop(unit,"ActiveState")=="inactive" for unit in triggers) and
+             (not files.timers(scope) or units.prop(files.recovery+".service","ActiveState") in ("inactive","failed")),
+             "Worker socket or recovery task still active")
         for unit,data in files.definitions(scope).items():
             units.remove(SYSTEM/unit,data)
         system("daemon-reload")
@@ -498,6 +505,10 @@ def execute(args):
         return install(files,host,args.manifest,args.approve)
     need(not (args.installed_kit or args.installed_manifest or args.profile) and
          (not args.approve or args.action!="status"),"unexpected Worker arguments")
+    if args.action=="recover-realtime":
+        import worker_realtime
+        return worker_realtime.run(files,file_sha(trusted(files.scope,private=True)),
+                                   manifest=args.manifest,approval=args.approve)
     if args.action=="reconcile":
         return reconcile(files,args.manifest,args.approve)
     return authorize(files,args.manifest,args.action,args.approve,sorted(args.allow) if args.allow else None,budget,gateway)
@@ -505,7 +516,7 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("install","names","versions","grant","revoke","status","verify","restore","reconcile"))
+    parser.add_argument("action",choices=("install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
     parser.add_argument("--allow",action="append",choices=WRITES)
     parser.add_argument("--parallelism",type=int)
     parser.add_argument("--total-ms",type=int)

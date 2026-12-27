@@ -6,7 +6,7 @@
 
 ## 预检和安装
 
-在 Manager 所在的 Linux 主机以 root 执行。使用 Python 3.10 以上版本。按升级手册独立校验原包和新包，将新包解到单独的、仅 root 可写且允许服务用户遍历的 /opt 子目录。新包的 release.json 应有 `inventoryProtocol=2`。保留原包、原升级目录及其 profile，勿重写原回执或调整控制套接字。已安装协议 1 的项目先用原来的协议 1 工具撤销授权、恢复并复验原 Manager，再单独接入协议 2。禁止复用旧授权或覆盖原目录。
+在 Manager 所在的 Linux 主机以 root 执行。使用 Python 3.10 以上版本。按升级手册独立校验原包和新包，将新包解到单独的、仅 root 可写且允许服务用户遍历的 /opt 子目录。新包的 release.json 应有 `inventoryProtocol=2`。使用 Realtime 重建恢复还须有 `controlledServices=1` 和 `realtimeRecovery=1`。保留原包、原升级目录及其 profile，勿重写原回执或调整控制套接字。已安装协议 1 的项目先用原来的协议 1 工具撤销授权、恢复并复验原 Manager，再单独接入协议 2。禁止复用旧授权或覆盖原目录。
 
 协议 2 分离本机清单和变更套接字，分别使用 `/run/sbi-inventory-<OP>.sock` 和 `/run/sbi-changes-<OP>.sock`。两者均校验 Manager 的进程、可执行文件、服务定义、项目绑定和凭据投影。变更还须匹配接入时的 Manager 服务实例。请求由独立低权限进程解析。固定执行程序只接收限定字段，按登记范围自行构造变更。Manager 无需 kubeconfig 或集群管理权限。不要将这些套接字转发到网络。
 
@@ -27,7 +27,7 @@ project_worker_release() {
 }
 ```
 
-先运行 `project_worker_release install`。核对返回的项目、动作、范围摘要、权限和到期时间。每项变更均需两次调用，第一次仅输出计划，第二次必须使用同一动作本次计划的 `approval`，有效期 10 分钟。计划只用于确认本次操作，授权持续到显式降级或撤销。不得自动把计划输出传给执行命令。
+先运行 `project_worker_release install`。核对返回的项目、动作、范围摘要、权限和到期时间。主机接入和授权均需两次调用，第一次仅输出计划，第二次必须使用同一动作本次计划的 `approval`，有效期 10 分钟。计划只用于确认本次操作，授权持续到显式降级或撤销。不得自动把计划输出传给执行命令。
 
 ```sh
 project_worker_release install --approve "$INSTALL_APPROVAL"
@@ -103,6 +103,7 @@ project_worker_access grant --allow storage.fileLimit --allow serviceRollback --
 | `--allow auth.rateLimits.tokenRefresh` | General 中的令牌刷新速率，1 至 1000000 |
 | `--allow storage.fileLimit` | Storage 中的上传上限，1 至 50 MiB |
 | `--allow realtime.maxConcurrentUsers` | Realtime 当前租户的在线并发上限，1 至 100000。降低前须有连接余量 |
+| `--allow realtimeRecover` | 同时需要 `realtime.maxConcurrentUsers`。仅允许主机在确认官方重建后自动重应用已签名的并发上限。默认关闭 |
 | `--allow serviceRollback` | 同时需要相应服务字段授权。只恢复该字段的上一值，原先未显式设置时还原为使用服务默认值 |
 | `--allow enableDispatcher`、`--allow restoreDispatcher` | 分别启用受管入口、恢复原入口，保留原验签实现。恢复前须移除受管变量 |
 | `--allow setVariable`、`--allow removeVariable`、`--allow rollbackVariable` | 分别设置、移除、恢复受管变量。首次设置的上一状态为空。没有明文读取权限 |
@@ -110,9 +111,33 @@ project_worker_access grant --allow storage.fileLimit --allow serviceRollback --
 | `--allow delete`、`--allow restore` | 分别停用并归档、恢复单个用户函数。保留当前和上版不可变源码。归档名不可直接重新发布 |
 
 - Auth 和 Storage 仅支持原应用节点固定的健康单副本。检查已登记镜像、TLS 连接、应用连接池、数据库余量、存储任务、监听端口和活动请求。确认能容纳额外副本后才允许临时使用零不可用、最多增加一个 Pod 的滚动策略。新副本至少就绪 10 秒，检查服务端点和健康探针后按原值恢复部署策略及最短就绪时间。切换期间可能有新请求到达，应选择业务低峰，避免长上传。检查不通过就停止，禁止强制重启。
-- Realtime 必须为原节点上的单实例和唯一启用的 `realtime-dev` 租户。仅更新 `_realtime.tenants.max_concurrent_users` 及更新时间。在同一事务复验数据库身份，并对租户 ID、行版本、原值和其余字段摘要做条件更新。复核运行中实例的缓存、连接、复制槽和健康状态。不会重启 Realtime 或创建第二个复制消费者。开启 `SEED_SELF_HOST` 的版本在重启时可能重新创建租户，在线上限会失效。发现租户重建、其他写入或缓存不一致时停止，重新核对登记基线，禁止套用旧回执。
+- Realtime 必须为原节点上的单实例和唯一启用的 `realtime-dev` 租户。仅更新 `_realtime.tenants.max_concurrent_users` 及更新时间。在同一事务复验数据库身份，并对租户 ID、行版本、原值和其余字段摘要做条件更新。复核运行中实例的缓存、连接、复制槽和健康状态。不会重启 Realtime 或创建第二个复制消费者。首次成功修改后，主机签名回执与 Deployment 注解共同记录目标上限和回退关系。普通配置写入和回退遇到租户更换仍会停止。
 - 修改变量和查看调用记录需要受管入口。先单独授权并在后台批准启用。全部用户函数共享变量，能发布代码的人也可能通过函数读取这些值，请按此信任边界分配权限。仅允许大写英文字母开头、由大写字母、数字和下划线组成的非保留名称，最多 63 个字符。值为 1 至 4096 字节的 UTF-8 文本。使用独立不可变 Kubernetes Secret，保留回退引用。检查集群 Secret 读取权限、静态加密和联合备份保管。旧变量仍按原入口处理。
 - 删除与恢复均须独立预检。删除函数、移除或恢复变量时，还须输入完整名称。删除只撤下路由和挂载，不清理历史对象。当前支持最多 32 个归档函数和 32 个已登记变量名称。日志来自入口的调用标记，不能用作独立的安全审计证据。
+
+## Realtime 租户重建恢复
+
+官方 `SEED_SELF_HOST` 启动流程可能删除并重建 `realtime-dev`。新租户在恢复完成前使用镜像默认值。需要持续执行已批准上限时，在版本查看通过后，单独审核下面的授权。每次 grant 会替换原有权限，示例只保留 Realtime 修改、自动恢复和服务回退。自动恢复无需服务回退权限。
+
+```sh
+project_worker_access grant --allow realtime.maxConcurrentUsers --allow realtimeRecover --allow serviceRollback
+project_worker_access grant --allow realtime.maxConcurrentUsers --allow realtimeRecover --allow serviceRollback --approve "$RT_GRANT_APPROVAL"
+```
+
+在后台批准一次并发上限修改。新包接入时安装 `sbi-realtime-<OP>.timer`，约每分钟检查一次。没有单独授权或没有已复验的目标值时不执行恢复。实例未变化时只读进程信息，不访问数据库。撤销写入授权也会撤销自动恢复。Manager 无权触发恢复、指定新租户或提供恢复值。
+
+若只授权了 `realtime.maxConcurrentUsers`，可在原主机运行以下两步。第一次只读预检和 Kubernetes 服务端试运行，已匹配时返回 `state=current`。需要恢复时，核对项目、旧值、目标值和修订号，在 5 分钟内批准同一计划。
+
+```sh
+project_worker_access recover-realtime
+project_worker_access recover-realtime --approve "$RT_RECOVERY_APPROVAL"
+```
+
+两条路径都核对原 Manager 服务实例、项目锁、回执链、数据库身份、双节点仲裁、一条 TLS 同步流、禁用自动接管、网关和函数源。必须是同一 Deployment、ReplicaSet、镜像和服务路由下的新进程，且租户与唯一 CDC 扩展在该次官方初始化期间重建。核对启动完成日志、凭据、租户及扩展属性、默认上限、缓存、复制槽和连接余量。不会主动重启 Pod、创建租户、修改启动脚本或开启接管。
+
+租户被原地修改、上限偏离默认值、其他属性漂移、日志已轮转、无法证明启动顺序、身份或授权冲突时停止。旧版回执缺少重建证据时不自动认领。先查阅 `journalctl -u "sbi-realtime-$OP.service"` 和原回执，勿手改注解、凭据或租户表。已有未完成意图时按下方回执流程处理。
+
+成功后修订号前进一次，回退目标保持不变。目标已等于默认值时仅重新登记身份，不更新租户行。完成后用 `project_worker_release verify` 核验，并为新的修订制作联合恢复点。主机签名回执和签发密钥必须单独安全保留。
 
 ## 在后台预检和执行
 

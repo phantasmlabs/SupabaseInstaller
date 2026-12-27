@@ -96,6 +96,26 @@ class Worker(unittest.TestCase):
             self.assertNotIn(b"testserver",units[files.service])
             self.assertNotEqual(files.socket,guard.Files("a"*32).socket)
 
+    def test_realtime_timer_is_bound_and_separately_authorized(self):
+        with patch.object(guard,"HERE",Path("/opt/kit/scripts/k3s")):
+            files = guard.Files(OP)
+            old = dict(gid=556,protocol=2)
+            self.assertFalse(files.timers(old))
+            self.assertEqual(len(files.definitions(old)),4)
+            scope = dict(old,realtimeRecovery=1)
+            units = files.definitions(scope)
+            timer, = files.timers(scope)
+            self.assertIn(b"OnUnitInactiveSec=60s",units[timer])
+            service = units[files.recovery+".service"]
+            self.assertIn(("worker_realtime.py "+OP+" "+host.digest(scope)).encode(),service)
+            self.assertIn(("ReadWritePaths="+str(files.home)+"/changes").encode(),service)
+            self.assertNotIn(b"StandardInput=socket",service)
+        with self.assertRaises(host.Stop):
+            view.grants("grant",["realtimeRecover"])
+        permissions = view.grants("grant",["realtime.maxConcurrentUsers","realtimeRecover"])
+        self.assertNotIn("serviceRollback",permissions)
+        self.assertNotIn("realtimeRecover",view.grants("grant",["realtime.maxConcurrentUsers"]))
+
     def test_only_manager_is_switched_and_revalidated(self):
         manager = installer.MANAGER
         installed = dict(source={"files":"bound"},candidate=True,records={},

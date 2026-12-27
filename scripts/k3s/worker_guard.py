@@ -49,9 +49,13 @@ class Files:
         self.writer = "sbi-changes-"+operation
         self.writer_socket = Path("/run")/(self.writer+".sock")
         self.writer_user = "sbc-"+self.user[4:]
+        self.recovery = "sbi-realtime-"+operation
 
     def listeners(self,scope):
         return [self.listener]+([self.writer+".socket"] if scope.get("protocol")==2 else [])
+
+    def timers(self,scope):
+        return [self.recovery+".timer"] if scope.get("realtimeRecovery")==1 else []
 
     def lock(self, exclusive):
         trusted(self.home,directory=True,private=True)
@@ -143,6 +147,34 @@ RuntimeMaxSec=60
                 self.user.encode(),self.writer_user.encode()).replace(b"worker_guard.py",b"worker_executor.py").replace(
                 b"Verified project inventory",b"Controlled project change").replace(b"RuntimeMaxSec=60",
                 f"ReadWritePaths={self.home}/changes\nRuntimeMaxSec=240".encode())
+        if self.timers(scope):
+            need(scope.get("protocol")==2,"unsupported Realtime recovery protocol")
+            definitions[self.recovery+".timer"] = b"""[Unit]
+Description=Check the registered Realtime process
+[Timer]
+OnActiveSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+"""
+            definitions[self.recovery+".service"] = f"""[Unit]
+Description=Verify and restore a registered Realtime limit
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B {HERE}/worker_realtime.py {self.op} {pin}
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/tmp
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths={self.home}/changes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+TimeoutStartSec=240
+""".encode()
         return definitions
 
     def verify_files(self,scope):
@@ -150,6 +182,9 @@ RuntimeMaxSec=60
             path = Path("/etc/systemd/system")/unit
             need(trusted(path).read_bytes()==data and units.files(unit)==[path] and
                  units.prop(unit,"NeedDaemonReload")=="no","Worker unit or drop-in changed")
+        for timer in self.timers(scope):
+            need(units.prop(timer,"ActiveState")=="active" and
+                 units.prop(timer,"UnitFileState")=="enabled","Worker recovery timer changed")
         for listener in self.listeners(scope):
             socket_path = self.socket if listener==self.listener else self.writer_socket
             info = socket_path.lstat()

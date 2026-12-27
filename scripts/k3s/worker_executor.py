@@ -104,7 +104,7 @@ def check_grant(scope,current,budget,allow=None):
                                     profile["values"] or {"workerTimeoutMs":"60000"})
         import worker_services
         fields = worker_services.describe(call,r,allow or [])
-        mutations = set(allow or [])-set(change.view.SERVICES)-{"logs","serviceRollback"}
+        mutations = set(allow or [])-set(change.view.SERVICES)-{"logs","serviceRollback","realtimeRecover"}
         seat = change.capacity_check(call,r,dep,dep) if mutations or allow is None else None
         route = change.route(call,r,dep)
         change.probes(call,r,scope["target"])

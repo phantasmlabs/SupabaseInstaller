@@ -34,7 +34,7 @@ func variableChange(k string) bool {
 
 func extendedPermission(k string) bool {
 	switch k {
-	case "serviceRollback", "delete", "restore", "logs", "enableDispatcher", "restoreDispatcher":
+	case "realtimeRecover", "serviceRollback", "delete", "restore", "logs", "enableDispatcher", "restoreDispatcher":
 		return true
 	}
 	return variableChange(k) || serviceField(k)
@@ -67,7 +67,8 @@ func hasFunction(inv inventoryReply, name string) bool {
 func validExtendedGrant(inv inventoryReply, allow []string) bool {
 	h := inv.Change
 	has := func(k string) bool { return slices.Contains(allow, k) }
-	if has("serviceRollback") && len(h.Services) == 0 || len(h.ServicePrevious) > 0 && !has("serviceRollback") ||
+	if has("realtimeRecover") && !has("realtime.maxConcurrentUsers") ||
+		has("serviceRollback") && len(h.Services) == 0 || len(h.ServicePrevious) > 0 && !has("serviceRollback") ||
 		len(h.Variables) > 0 && (!h.Managed || !slices.ContainsFunc(allow, variableChange)) ||
 		len(h.VariableHistory) > 0 && !has("rollbackVariable") || len(h.Deleted) > 0 && !has("restore") && !has("deploy") {
 		return false

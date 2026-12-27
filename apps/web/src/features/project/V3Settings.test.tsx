@@ -90,14 +90,15 @@ it('shows only controlled Worker fields granted for this service', async () => {
     if (path.endsWith('/runtime-settings')) return Response.json({ revision: 5, applied: 5, secrets: [],
       values: { apiOrigin: 'https://shop.test', configurationReadOnly: 'true', fileLimit: '50' } })
     return Response.json({ state: 'grant', revision: 3, list: true, versions: true, runtime: 'ready',
-      allowed: ['auth.emailRate','serviceRollback','storage.fileLimit'], writableFields: [], runtimeWrite: true,
+      allowed: ['auth.emailRate','realtime.maxConcurrentUsers','realtimeRecover','serviceRollback','storage.fileLimit'], writableFields: [], runtimeWrite: true,
       change: { head: 'reviewed', revision: 5, servicePrevious: ['auth.emailRate'],
-        services: { 'auth.emailRate': '2', 'storage.fileLimit': '50' } } })
+        services: { 'auth.emailRate': '2', 'realtime.maxConcurrentUsers': '240', 'storage.fileLimit': '50' } } })
   }))
   render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/projects/'+id+'/configuration?section=storage']}>
     <Routes><Route path="/projects/:projectId/configuration" element={<ConfigurationPage />} /></Routes>
   </MemoryRouter></QueryClientProvider>)
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Edit' }))
+  expect(screen.getByText('Automatic after a verified tenant rebuild')).toBeInTheDocument()
   expect(screen.getByRole('spinbutton')).toHaveValue(50)
   expect(screen.queryByRole('button', { name: 'Restore value' })).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Auth emails per hour')).not.toBeInTheDocument()
