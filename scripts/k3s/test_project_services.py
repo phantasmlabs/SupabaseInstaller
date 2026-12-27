@@ -116,7 +116,8 @@ class ServiceRelease(unittest.TestCase):
                 live["metadata"][field] = value
                 get.return_value = live
                 with self.assertRaises(ValueError):
-                    release.undo(None,dict(identity={},operation="x"),before,[("auth",after)],dict(singleBinding={}))
+                    release.undo(None,dict(identity={},operation="x"),before,
+                                 [("auth",before["auth"],after)],dict(singleBinding={}))
             write.assert_not_called()
 
     def test_wrong_identity_never_proceeds_to_backup(self):
@@ -125,6 +126,48 @@ class ServiceRelease(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.verify_db(None,r)
             sql.assert_not_called()
+
+    def test_writer_only_and_reverse_hold_realtime_until_both_acks(self):
+        for change_realtime in (True,False):
+            start={k:deployment(k) for k in ("postgres","realtime")}
+            next_version={"postgres":deployment("postgres",1)}
+            if change_realtime:
+                next_version["realtime"]=deployment("realtime",1)
+            live=copy.deepcopy(start)
+            acknowledgements=[]
+
+            def patch_spec(call,obj,ops):
+                key=obj["metadata"]["name"]
+                self.assertEqual(obj,live[key])
+                if key=="postgres":
+                    self.assertEqual(live["realtime"]["spec"]["replicas"],0)
+                result=copy.deepcopy(obj)
+                for op in ops:
+                    part=result
+                    *keys,last=op["path"].strip("/").split("/")
+                    for k in keys:
+                        part=part[int(k) if isinstance(part,list) else k]
+                    part[int(last) if isinstance(part,list) else last]=op["value"]
+                result["metadata"]["generation"]+=1
+                result["metadata"]["resourceVersion"]=str(result["metadata"]["generation"])
+                live[key]=result
+                return result
+            for key,wanted in release.sequence(start,next_version):
+                before=live[key]
+                after=patch_spec(None,before,release.workload_edits(before,key,wanted))
+                self.assertEqual(release.signature(after),release.signature(wanted))
+                acknowledgements.append((key,before,after))
+            self.assertEqual([k for k,_,_ in acknowledgements],["realtime","postgres","realtime"])
+            with patch.object(release,"verify_db"), patch.object(release,"voters"), \
+                 patch.object(release.v3_evolve,"source_binding",return_value={}), \
+                 patch.object(release.v3_evolve,"_get",side_effect=lambda c,r,n:live[n.split("/")[1]]), \
+                 patch.object(release.life,"_patch",side_effect=patch_spec), \
+                 patch("realtime_pair.before_writer_restart") as drain, patch("realtime_pair.empty") as empty:
+                release.undo(Mock(),{},start,acknowledgements,dict(singleBinding={}))
+                drain.assert_called_once()
+                self.assertEqual(empty.call_count,3)
+            self.assertEqual(live["realtime"]["metadata"]["generation"],5)
+            self.assertEqual({k:o["spec"] for k,o in start.items()},{k:o["spec"] for k,o in live.items()})
 
     def test_realtime_restart_invalidates_health_window(self):
         app = deployment("realtime")
@@ -151,6 +194,8 @@ class ReleaseFailureBoundaries(unittest.TestCase):
         journal.read.return_value = state
         call = Mock()
         def patch_image(call,obj,ops,dry=False):
+            if dry and ops==[dict(op="replace",path="/spec/replicas",value=0)]:
+                return dict(obj,spec=dict(obj["spec"],replicas=0))
             result = deployment(obj["metadata"]["name"],1)
             result["metadata"]["generation"] = 2
             if not dry:
@@ -164,6 +209,7 @@ class ReleaseFailureBoundaries(unittest.TestCase):
             stub(release,"fingerprint",return_value="before")
             stub(release,"available",return_value=dict(catalog="reviewed"))
             stub(release,"running",return_value={})
+            stack.enter_context(patch("realtime_pair.before_writer_restart"))
             stub(release.life,"_patch",side_effect=patch_image)
             stub(release.life,"_current",side_effect=lambda c,o:o)
             stub(release.topology,"_items",return_value=[])
@@ -450,6 +496,8 @@ class PromotedRuntime(unittest.TestCase):
         def change(call,obj,ops,dry=False):
             key=names[obj["metadata"]["name"]]
             self.assertEqual(obj,objects[key])
+            if not dry and key=="postgres":
+                self.assertEqual(objects["realtime"]["spec"]["replicas"],0)
             result=copy.deepcopy(obj)
             for op in ops:
                 part=result
@@ -504,9 +552,15 @@ class PromotedRuntime(unittest.TestCase):
                                                                 for k,revision in items.items()})
             stub(release,"verify_db")
             stub(release,"stable_tenant")
+            stack.enter_context(patch("realtime_pair.before_writer_restart"))
+            stack.enter_context(patch("realtime_pair.empty"))
             stub(release,"controllers",return_value={})
             backup=stub(release.v3_backup,"backup",return_value={"sha256":"backup"})
             for op,sequence in (("services",order),("rollback",order[::-1])):
+                sequence=sequence.copy()
+                sequence.remove("realtime")
+                index=sequence.index("postgres")
+                sequence[index:index+1]=["realtime","postgres","realtime"]
                 writes.clear()
                 plan=run(op)
                 self.assertEqual(writes,[])

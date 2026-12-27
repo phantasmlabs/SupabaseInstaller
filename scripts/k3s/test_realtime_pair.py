@@ -78,6 +78,51 @@ class RealtimeTransitions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pair.transition(phase,action)
 
+    def test_writer_restart_needs_idle_verified_singleton_and_same_container(self):
+        dep=dict(spec=deepcopy(self.single))
+        dep["spec"]["template"]["spec"]["nodeName"]="peer"
+        pins={"peer":self.pins["peer"]}
+        moved={"peer":dict(self.pins["peer"],container="replacement")}
+        with patch.object(pair,"identified_pods",return_value=pins) as identities, \
+             patch.object(pair,"clients",return_value=1) as clients, \
+             patch.object(pair,"slot_sample",return_value=dict(lag=0,retained=0)) as sample:
+            with self.assertRaisesRegex(ValueError,"sessions"):
+                pair.before_writer_restart(None,self.r,dep)
+            sample.assert_not_called()
+            clients.return_value=0
+            identities.side_effect=[pins,moved]
+            with self.assertRaisesRegex(ValueError,"changed"):
+                pair.before_writer_restart(None,self.r,dep)
+            identities.side_effect=None
+            pair.before_writer_restart(None,self.r,dep)
+            sample.return_value=dict(lag=1024*1024,retained=0)
+            with self.assertRaisesRegex(ValueError,"WAL"):
+                pair.before_writer_restart(None,self.r,dep)
+            dep["spec"]["replicas"]=2
+            with self.assertRaisesRegex(ValueError,"singleton"):
+                pair.before_writer_restart(None,self.r,dep)
+
+    def test_demand_start_checks_both_slots_and_never_repeats_an_unknown_rpc(self):
+        both=[dict(name=n,plugin=p,owner=self.pins["worker"]["ip"],database="postgres",
+                   active=True,temporary=True,tls=True,status="reserved",lag=0,retained=512)
+              for n,p in pair.SLOTS.items()]
+        call=Mock(return_value=b"[warning] Starting distributed postgres extension\nsbi_cdc_ab:starting\n")
+        with patch.object(pair.secrets,"token_hex",return_value="ab"), \
+             patch.object(pair,"sql",side_effect=["[]",json.dumps(both),json.dumps(both)]):
+            pair.start_cdc(call,self.r,self.pins)
+        call.assert_called_once()
+        with patch.object(pair,"sql",return_value=json.dumps(both)):
+            pair.start_cdc(call,self.r,self.pins)
+        for change in (dict(owner="10.42.2.99"),dict(tls=False),dict(lag=1048576)):
+            with patch.object(pair,"sql",return_value=json.dumps([dict(both[0],**change)])), self.assertRaises(ValueError):
+                pair.start_cdc(call,self.r,self.pins)
+        call.assert_called_once()
+        call.reset_mock()
+        call.side_effect=TimeoutError()
+        with patch.object(pair,"sql",return_value="[]"), self.assertRaises(TimeoutError):
+            pair.start_cdc(call,self.r,self.pins)
+        call.assert_called_once()
+
     def test_recover_only_the_same_pod_at_the_closed_gate(self):
         state=dict(dual=dict(replicas=2),members=self.pins)
         current=deepcopy(self.pins)

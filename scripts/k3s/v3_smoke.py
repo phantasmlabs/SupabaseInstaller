@@ -23,9 +23,12 @@ import v3_pool
 import v3_metrics
 import workloads
 
-def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False,after_evolution=None,meter_images=()):
+def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False,after_evolution=None,meter_images=(),
+        bind_images=False,extra_data_images=(),after_install=None,reader_cooldown=2):
     if after_evolution is not None and not evolving:
         raise ValueError("expected an evolving lab")
+    if after_install is not None and (evolving or not ha_verify):
+        raise ValueError("expected a native HA lab")
     prefix="sbi-v3-"+secrets.token_hex(4)
     db,app=prefix+"-db",prefix+"-app"
     server=app if ha_verify and not evolving else db
@@ -94,7 +97,7 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
                 net.extend(["--ip", endpoint])
             # Empty host maps need the private subnet, not a bind mount of
             # multi-GB image archives. Stream those archives into containerd.
-            if ssh_hosts:
+            if ssh_hosts or bind_images:
                 net.extend(["-v",str(root.resolve())+":/lab-images:ro"])
             cid=lab.docker("run",*env,"-d","--pull=never",*net,"--name",node,
                 "--privileged","--cpus",str(witness_cpus if starter and node==peers[1] else 2),"--memory",limit,"--memory-swap",limit,"--tmpfs","/run","--tmpfs","/var/run",
@@ -113,7 +116,7 @@ while true; do
 done
 """)
             def load(archive):
-                if ssh_hosts:
+                if ssh_hosts or bind_images:
                     lab.docker("exec",cid,"ctr","images","import","/lab-images/"+archive.name,timeout=300)
                 else:
                     with archive.open("rb") as f:
@@ -144,7 +147,8 @@ done
             lab.docker("save","-o",str(archive),"rancher/mirrored-pause:3.6",*images,timeout=300)
             return archive
         with ThreadPoolExecutor(4+len(peers)+len(extra)) as workers:
-            database=workers.submit(save_images,"data",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,*([workloads.REST_IMAGE] if readers else []))
+            database=workers.submit(save_images,"data",elastic_pg.IMAGE,v3_pool.IMAGE,v3_metrics.IMAGE,
+                                    *extra_data_images,*([workloads.REST_IMAGE] if readers else []))
             applications=workers.submit(save_images,"apps",elastic_services.SOCIAL_AUTH,elastic_services.IMAGES["storage"],
                 elastic_services.IMAGES["realtime"],workloads.REST_IMAGE,workloads.FUNCTIONS_IMAGE,v3_metrics.PROMETHEUS,*extra_images)
             if mixed_mib:
@@ -180,7 +184,7 @@ done
             args.restore_node=extra[-1]
         if readers:
             args.reader_node=extra[:readers]
-            args.read_policy=dict(eventualTables=['catalog_items'],upRps=3,downRps=1,upSamples=2,downSamples=3,cooldown=2,maxLagBytes=65536)
+            args.read_policy=dict(eventualTables=['catalog_items'],upRps=3,downRps=1,upSamples=2,downSamples=3,cooldown=reader_cooldown,maxLagBytes=65536)
         if install_single:
             assert evolving
             install_single(call,args,db,certs/"journal")
@@ -219,7 +223,9 @@ done
                                 call("wait","node/"+n,"--for=condition=Ready","--timeout=90s")
                                 import cluster_join
                                 ip=lab.docker("inspect","-f","{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",n)
-                                cluster_join._admit(call,n,ip,guard,journal.read()["operation"],role)
+                                # The Manager can add the witness after the installation
+                                # writer has handed off its lock to the release guard.
+                                cluster_join._admit(call,n,ip,guard,checkpoint.snapshot(journal.path)["operation"],role)
                                 print("admitted",role,flush=True)
                             return
                         with ThreadPoolExecutor(3+readers) as pool:
@@ -235,6 +241,8 @@ done
                     v3.install(call,args,journal,lab_aliases=True)
                     print("all deployments ready",flush=True)
                     (ha_verify or app_verify or verify)(call,args,journal)
+                    if after_install is not None:
+                        installed=journal.read()
             except Exception:
                 if ssh_hosts is not None:
                     for node in [server, *peers]:
@@ -259,10 +267,11 @@ done
 
         # Finish the installation writer before starting independent Manager
         # processes. Never share a writer descriptor with a backup reader.
-        if after_evolution is not None:
+        handed_off=after_evolution or after_install
+        if handed_off is not None:
             if checkpoint.snapshot(journal.path)!=installed:
                 raise ValueError("lab installation changed before handoff")
-            return after_evolution(call,args,journal.path,installed)
+            return handed_off(call,args,journal.path,installed)
 
 
 def verify(call,args,journal):

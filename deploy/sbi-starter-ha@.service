@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 EnvironmentFile=/etc/sbi/manager/join.env
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-Environment=HOME=/var/lib/sbi/v3/%i
+Environment=HOME=/tmp
 WorkingDirectory=/opt/sbi/scripts/k3s
 ExecStart=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/v3.py watch --state /var/lib/sbi/v3/%i --authorize-cluster ${SBI_JOIN_CLUSTER} --kubeconfig /etc/rancher/k3s/k3s.yaml
 Restart=on-failure

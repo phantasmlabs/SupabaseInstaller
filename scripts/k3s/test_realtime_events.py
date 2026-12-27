@@ -23,6 +23,7 @@ CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
   $$SELECT current_setting('request.jwt.claim.sub',true)::uuid$$;
 GRANT USAGE ON SCHEMA auth TO authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO postgres,anon,authenticated,service_role;
 BEGIN;
 SET LOCAL search_path=pg_catalog;
 {events.DDL.read_text()}
@@ -51,6 +52,10 @@ DO $$BEGIN
 EXCEPTION WHEN invalid_parameter_value THEN NULL; END$$;
 SET ROLE supabase_admin;
 BEGIN;
+GRANT EXECUTE ON FUNCTION public.sbi_read_events(uuid,text,uuid,integer) TO postgres;
+SELECT {events.access_sql()};
+ROLLBACK;
+BEGIN;
 GRANT EXECUTE ON FUNCTION public.sbi_publish_event(uuid,uuid,text,jsonb) TO authenticated;
 SELECT {events.access_sql()};
 ROLLBACK;
@@ -70,7 +75,7 @@ psql -XAtq -h /tmp -v ON_ERROR_STOP=1 postgres
             "-ec",script],input=sql,text=True,capture_output=True,timeout=40)
         self.assertEqual(result.returncode,0,result.stderr[-600:])
         rows=result.stdout.splitlines()
-        self.assertEqual(rows[:-2],["t","1","1","1","17","1","0","f"])
+        self.assertEqual(rows[:-2],["t","1","1","1","17","1","0","f","f"])
         self.assertEqual(rows[-1],"f")
         inventory=json.loads(rows[-2])
         self.assertEqual(inventory["events"],2)

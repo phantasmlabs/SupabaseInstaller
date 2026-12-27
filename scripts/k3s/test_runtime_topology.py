@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -11,6 +12,7 @@ import elastic_pg
 import project_services
 import runtime_topology as runtime
 import runtime_baseline
+import v3
 import v3_reads
 
 
@@ -41,6 +43,76 @@ def target(call,r,ref):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_controller_cache_is_isolated_and_legacy_cache_is_never_consumed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"project"
+            record=moved()
+            with checkpoint.locked(path) as j:
+                j.write(record)
+            with patch.dict(os.environ,HOME=str(path)):
+                with v3.controller_home(path):
+                    home=Path(os.environ["HOME"])
+                    self.assertNotEqual(path,home)
+                    self.assertEqual(home.stat().st_mode & 0o777,0o700)
+                self.assertFalse(home.exists())
+                self.assertEqual(os.environ["HOME"],str(path))
+            with checkpoint.controller(path) as ctrl:
+                cache=path/".kube"
+                discovery=cache/"cache/discovery/127.0.0.1_6443/apps/v1"
+                discovery.mkdir(parents=True)
+                http=cache/"cache/http"
+                temporary=http/".diskv-temp"
+                temporary.mkdir(parents=True)
+                for d in (cache,*[p for p in cache.rglob("*") if p.is_dir()]):
+                    d.chmod(0o700)
+                for entry in (discovery/"serverresources.json",http/("a"*64)):
+                    entry.write_bytes(b"opaque")
+                    entry.chmod(0o660)
+                with checkpoint.runtime_transaction(path) as j:
+                    j.acquire()
+                    self.assertEqual(j.controller_pin(),ctrl.epoch.decode())
+                    self.assertEqual(j.read(),record)
+                self.assertEqual(entry.read_bytes(),b"opaque")
+                def refuses():
+                    with self.assertRaises(ValueError),checkpoint.runtime_transaction(path) as j:
+                        j.acquire()
+                for item in (cache/"config",http/"unknown",temporary/"pending",discovery/"extra.json",path/"other"):
+                    item.write_bytes(b"foreign")
+                    item.chmod(0o600)
+                    refuses()
+                    item.unlink()
+                link=cache/"linked"
+                link.symlink_to(http)
+                refuses()
+                link.unlink()
+                os.link(entry,path.parent/"alias")
+                refuses()
+                (path.parent/"alias").unlink()
+                entry.chmod(0o666)
+                refuses()
+
+    def test_controller_authorizes_native_and_completed_single_evolution_only(self):
+        live=moved()
+        runtime.controller_source(live,"k")
+        root=copy.deepcopy(live)
+        del root["cluster"],root["identity"]["replicas"]
+        root["identity"]["single"]=True
+        root["evolution"]=dict(phase="complete",ha=live)
+        runtime.controller_source(root,"k")
+        for row,changes in (
+                (root,dict(cluster="other",keysUID="other",operation="other",runtimeMaintenance=True)),
+                (root["identity"],dict(cluster="other",namespaceUID="other",db={},single=False)),
+                (root["evolution"],dict(phase="backup")),
+                (live,dict(cluster="other",namespace="other",installed=False)),
+                (live["identity"],dict(cluster="other",namespaceUID="other",replicas=[]))):
+            for key,value in changes.items():
+                with self.subTest(key=key),patch.dict(row,{key:value}),self.assertRaises(ValueError):
+                    runtime.controller_source(root,"k")
+        del live["cluster"]
+        for record in (live,root):
+            with self.assertRaises(ValueError):
+                runtime.controller_source(record,"k")
+
     def test_controller_exclusion_epoch_and_read_only_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"project"

@@ -177,6 +177,7 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
           {plan.count===0 && <span>No changes requested.</span>}
         </div> : <p role="status">{plan.count ? plan.count + (operation === 'clean' ? ' terminated pods' : ' application deployments') : 'No changes needed.'}</p>}
         {plan.realtimeMaintenance && <p>Both Realtime members will drain. Traffic stays closed until membership and CDC ownership are verified.</p>}
+        {plan.updates?.postgres && <p>Disconnect Realtime clients first. Realtime will stop before PostgreSQL restarts and return after database verification.</p>}
         {changesJournal && plan.count>0 && <p className="text-sm text-muted-foreground">Verify the latest joint recovery point before applying. A Worker bound to the previous project revision will need fresh authorization.</p>}
         {Object.entries(plan.updates ?? {}).map(([role,image])=><code className="break-all" key={role}>{role} → {image}</code>)}
         {reauth && plan.count>0 && <label>Administrator password<Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>}

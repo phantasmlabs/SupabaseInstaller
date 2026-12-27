@@ -5,6 +5,8 @@ No production data, Docker socket, systemd credentials or kubeconfig required.
 """
 import base64
 from contextlib import closing, contextmanager
+import fcntl
+import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -124,7 +127,7 @@ def exercise(mode, previous, current, root, env):
             capture_output=True,timeout=20)
         assert (proc.returncode == 0) == accepted and not proc.stdout, proc.stderr[-210:]
 
-    def gated_boot(path):
+    def gated_boot(path, *, project=False):
         pin = secrets.token_hex(32)
         wait = path.parent/("upgrade-"+pin+".waiting")
         allow = path.parent/("upgrade-"+pin+".release")
@@ -134,6 +137,9 @@ def exercise(mode, previous, current, root, env):
         origin = "http://127.0.0.1:"+str(address[1])
         opts = dict(env, MANAGER_DATABASE_PATH=str(path), MANAGER_LISTEN_ADDR=origin[7:],
                     PUBLIC_ORIGIN=origin, SBI_UPGRADE_GATE=pin, SBI_EXPECT_EXISTING_MANAGER="1")
+        if project:
+            binding = json.loads(Path(env["CLUSTER_PROJECT_BINDING_FILE"]).read_bytes())
+            opts["SBI_PROJECT_INVENTORY"] = binding["operation"]
         worker = subprocess.Popen([current], env=opts, cwd=root, stdout=subprocess.DEVNULL)
         try:
             for _ in range(120):
@@ -159,6 +165,27 @@ def exercise(mode, previous, current, root, env):
                     time.sleep(.05)
             else:
                 raise AssertionError("gated service did not open")
+            if project:
+                # Run the real HTTP middleware against the exact file held by
+                # the Installer. A busy guard must not replay a request on unlock.
+                client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                    urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                request = urllib.request.Request(origin + "/api/session", data=json.dumps(login).encode(),
+                    headers={"Origin":origin, "Content-Type":"application/json"})
+                with client.open(request,timeout=6) as response:
+                    assert json.load(response)["username"] == login["username"]
+                url = origin+"/api/projects/ha.k3s-"+binding["operation"]+"/servers"
+                with allow.open("rb") as receipt:
+                    fcntl.flock(receipt, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    try:
+                        client.open(url,timeout=6)
+                    except urllib.error.HTTPError as err:
+                        assert err.code == 409 and b"INSTALLER_MAINTENANCE" in err.read()
+                    else:
+                        raise AssertionError("project request escaped Installer maintenance")
+                with client.open(url,timeout=6) as response:
+                    assert response.status == 200 and json.load(response)["cluster"] == binding["cluster"]
+                print("Admitted Manager verified project lock and release on the same process",flush=True)
         finally:
             worker.terminate()
             worker.wait(timeout=15)
@@ -231,6 +258,11 @@ def exercise(mode, previous, current, root, env):
                                   env=env,input=master,timeout=25,capture_output=True)
             assert (result.returncode==0)==valid
         stage(isolated/"manager.db", root/"unsafe-isolated",source,reject=True)
+    if mode == "cluster":
+        # A successful GET /servers persists a health observation. Exercise
+        # the reader in its own staged catalog, never erase it for rollback.
+        stage(source,root / "project-reader")
+        gated_boot(root / "project-reader/manager.db",project=True)
     gated_boot(trial)
     check_login(current, trial)
     old = subprocess.run([previous], cwd=root, env=dict(env, MANAGER_DATABASE_PATH=str(trial),

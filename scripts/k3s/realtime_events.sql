@@ -48,7 +48,9 @@ BEGIN
     RETURN cursor_value::text;
 END;
 $emit$;
-REVOKE ALL ON FUNCTION public.sbi_publish_event(uuid,uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+-- The Supabase image grants postgres EXECUTE by default in public. Restrict
+-- only these new RPCs, in the same transaction, before checking their ACLs.
+REVOKE ALL ON FUNCTION public.sbi_publish_event(uuid,uuid,text,jsonb) FROM PUBLIC,postgres,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.sbi_publish_event(uuid,uuid,text,jsonb) TO service_role;
 
 CREATE FUNCTION public.sbi_read_events(p_recipient uuid,p_after text DEFAULT '0',p_previous uuid DEFAULT NULL,p_limit integer DEFAULT 100)
@@ -69,6 +71,6 @@ BEGIN
       ORDER BY e.position LIMIT p_limit;
 END;
 $read$;
-REVOKE ALL ON FUNCTION public.sbi_read_events(uuid,text,uuid,integer) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.sbi_read_events(uuid,text,uuid,integer) FROM PUBLIC,postgres,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.sbi_read_events(uuid,text,uuid,integer) TO authenticated;
 NOTIFY pgrst, 'reload schema';

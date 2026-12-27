@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import secrets
 import time
@@ -42,6 +43,47 @@ def _private_file(info):
     if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
             or info.st_nlink != 1 or info.st_uid != os.geteuid()):
         raise ValueError("expected an owner-only 0600 checkpoint file")
+
+
+def _controller_cache(state):
+    """Recognize only kubectl discovery metadata left by the old V3 controller HOME.
+
+    Never load, move or delete anything in this tree. In particular, a kubeconfig,
+    plugin, link or unexpected file must still fail the dedicated-directory check.
+    """
+    root=state.read()
+    if not root or not root.get("installed"):
+        return False
+    target=root.get("evolution",{}).get("ha",root)
+    if not (target.get("installed") and target.get("identity",{}).get("replicas")
+            and target.get("cluster") and target["cluster"]==root["identity"]["cluster"]
+            and target["operation"]==root["operation"]):
+        return False
+    def fail(error):
+        raise error
+    cache=r"\.kube/cache/"
+    discovery=cache+r"discovery/[a-zA-Z0-9_\-.]+"
+    group=r"/[a-z0-9][a-z0-9.\-]*"
+    directory=rf"\.kube|\.kube/cache|{cache}(http|http/\.diskv-temp|discovery)|{discovery}({group}){{0,2}}"
+    leaf=rf"{cache}http/[0-9a-f]{{64}}|{discovery}/servergroups\.json|{discovery}({group}){{1,2}}/serverresources\.json"
+    device=os.fstat(state.fd).st_dev
+    found=False
+    for name,dirs,files,fd in os.fwalk(".kube",dir_fd=state.fd,follow_symlinks=False,onerror=fail):
+        info=os.fstat(fd)
+        if (not re.fullmatch(directory,name) or info.st_dev!=device or info.st_uid!=os.geteuid()
+                or stat.S_IMODE(info.st_mode)!=0o700):
+            return False
+        for child in dirs:
+            if not stat.S_ISDIR(os.stat(child,dir_fd=fd,follow_symlinks=False).st_mode):
+                return False
+        for child in files:
+            info=os.stat(child,dir_fd=fd,follow_symlinks=False)
+            if (not re.fullmatch(leaf,name+"/"+child) or not stat.S_ISREG(info.st_mode)
+                    or info.st_dev!=device or info.st_uid!=os.geteuid() or info.st_nlink!=1
+                    or stat.S_IMODE(info.st_mode) not in (0o600,0o660) or not 0<info.st_size<=_LIMIT):
+                return False
+            found=True
+    return found
 
 
 class _Journal:
@@ -163,6 +205,8 @@ def locked(path, *, blocking=False, reader_journal=False, runtime=False):
             child=os.stat("readers",dir_fd=fd,follow_symlinks=False)
             if stat.S_ISDIR(child.st_mode) and child.st_uid==os.geteuid() and stat.S_IMODE(child.st_mode)==0o700:
                 names.remove("readers")
+        if reader_journal and ".kube" in names and _controller_cache(state):
+            names.remove(".kube")
         if names - {_RECORD, _PENDING}:
             raise ValueError("use a dedicated directory for each operation")
         # A process may have died after flushing but before atomic replacement.

@@ -121,6 +121,12 @@ class MeteringIsolation(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter.network_plan(call,args,pair)
 
+    def test_lab_exec_preserves_file_contents(self):
+        import v3_isolation_smoke as lab
+        data=b"local replication postgres peer\n"
+        with patch.object(lab.subprocess,"run",return_value=Mock(returncode=0,stdout=data)):
+            self.assertEqual(lab.request("node",("exec","pod/pg","--","cat","/tmp/v3-hba"),None,10),data)
+
     def test_lab_transport_never_replays_writes_or_conflicts(self):
         import v3_isolation_smoke as lab
         from types import SimpleNamespace

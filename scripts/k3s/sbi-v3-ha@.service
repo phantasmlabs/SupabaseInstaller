@@ -18,7 +18,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-Environment=HOME=/var/lib/sbi/v3/%i
+Environment=HOME=/tmp
 
 [Install]
 WantedBy=multi-user.target

@@ -2,6 +2,7 @@
 from pathlib import Path
 import fcntl
 import os
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -296,6 +297,35 @@ class AtomicSwitch(unittest.TestCase):
             activate.assert_not_called()
             publish.assert_not_called()
         self.assertTrue(os.path.samestat(before,marker.stat()))
+
+    def test_supervisor_finishes_the_signed_release_after_child_exit(self):
+        marker=self.interrupt_at("held")
+        pid=os.getpid()
+        def child():
+            if os.getpid()==pid:
+                raise AssertionError("expected the Installer child")
+            save=self.h.save
+            def publish_then_exit(phase,**fields):
+                save(phase,**fields)
+                if phase=="released":
+                    os.kill(os.getpid(),signal.SIGKILL)
+            with patch.object(self.h,"save",side_effect=publish_then_exit):
+                return upgrade.finish_candidate(self.h,self.s,self.approval)
+        def recover():
+            self.h.journal=self.h.read()
+            self.assertEqual(self.h.journal["phase"],"released")
+            before=marker.stat()
+            with patch.object(upgrade,"publish") as publish:
+                result=upgrade.finish_candidate(self.h,self.s,self.approval)
+                publish.assert_not_called()
+            self.assertTrue(os.path.samestat(before,marker.stat()))
+            return result
+        with patch.object(self.s,"activate") as activate, patch.object(self.s,"stop") as stop:
+            result=upgrade.supervised_switch(child,recover)
+        activate.assert_not_called()
+        stop.assert_not_called()
+        self.assertEqual(result["phase"],"ready")
+        self.assertEqual(self.h.read()["phase"],"ready")
 
     def test_conflict_before_stop_or_on_hold(self):
         self.s.identity="foreign"

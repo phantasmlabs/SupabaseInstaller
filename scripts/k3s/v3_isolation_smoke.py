@@ -27,7 +27,9 @@ def request(server,args,body,timeout):
     for attempt in range(2):
         result = subprocess.run(command,input=body,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
         if not result.returncode:
-            return result.stdout.strip()
+            # An exec may return an exact file or binary payload. Match the
+            # production kubectl adapter for byte-for-byte HBA verification.
+            return result.stdout if args[0]=="exec" else result.stdout.strip()
         # Never disclose raw admission errors, command payloads or secrets.
         reason = next((s for s in ("Conflict","Forbidden","NotFound","AlreadyExists","Invalid","Unauthorized","ServiceUnavailable",
                        "connection refused","unexpected EOF","connection reset","error from daemon","Cannot connect to the Docker daemon",

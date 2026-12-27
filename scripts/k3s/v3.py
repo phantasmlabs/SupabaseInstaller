@@ -1,6 +1,7 @@
 """Opt-in V3 deployment and synchronous failover. Install an isolated Supabase database and application tier on existing K3s nodes."""
 import argparse
 import base64
+from contextlib import contextmanager
 import ipaddress
 import json
 import os
@@ -366,6 +367,22 @@ def readers_tick(call,record,readers):
     return v3_reads.tick(call,record,readers)
 
 
+@contextmanager
+def controller_home(state):
+    """Keep client-go discovery data out of the journal, including on older units."""
+    previous=os.environ.get("HOME")
+    if not previous or Path(previous).resolve()!=state.resolve():
+        yield
+        return
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="sbi-watch-") as home:
+        os.environ["HOME"]=home
+        try:
+            yield
+        finally:
+            os.environ["HOME"]=previous
+
+
 def watch(argv):
     import core_fence,core_failover,time
     p=argparse.ArgumentParser(description="Run one V3 HA controller per journal",allow_abbrev=False)
@@ -379,16 +396,14 @@ def watch(argv):
     transport=core_fence.management(args.management) if args.management else None
     def authorized(root):
         import runtime_topology
-        require(root and root.get("installed") and root.get("cluster")==args.authorize_cluster
-                and not checkpoint.unresolved(root),"wrong cluster or incomplete operation")
-        live=runtime_topology.active(root)
-        require(live.get("installed") and live.get("cluster")==args.authorize_cluster
-                and live["identity"].get("replicas"),"unverified HA journal")
+        runtime_topology.controller_source(root,args.authorize_cluster)
     lease=(checkpoint.locked(args.state,reader_journal=True) if args.initialize_pair
            else checkpoint.controller(args.state,validate=authorized))
-    with lease as journal:
+    with controller_home(args.state),lease as journal:
         import v3_evolve
         root=journal
+        if args.initialize_pair:
+            authorized(root.read())
         journal=v3_evolve.active(root)
         record=journal.read()
         require(record and record.get("installed") and record.get("cluster")==args.authorize_cluster

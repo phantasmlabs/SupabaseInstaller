@@ -71,10 +71,22 @@ SLOTS={"supabase_realtime_messages_replication_slot_":"pgoutput","supabase_realt
 SLOT_QUERY="""SELECT coalesce(json_agg(json_build_object('name',s.slot_name,'plugin',s.plugin,
  'temporary',s.temporary,'active',s.active,'database',s.database,'owner',host(a.client_addr),
  'tls',x.ssl,'retained',pg_wal_lsn_diff(pg_current_wal_lsn(),s.restart_lsn),
- 'lag',pg_wal_lsn_diff(pg_current_wal_lsn(),s.confirmed_flush_lsn),
+ 'lag',pg_wal_lsn_diff(pg_current_wal_lsn(),CASE
+   -- Realtime.Tenants.ReplicationConnection acknowledges keepalives with
+   -- wal_end + 1. Only the reviewed driver's exact, three-way acknowledged
+   -- offset can represent the end of the WAL actually sent. Never clamp lag.
+   WHEN s.confirmed_flush_lsn>w.sent_lsn THEN CASE WHEN
+     s.slot_name='supabase_realtime_messages_replication_slot_' AND s.plugin='pgoutput'
+     AND a.application_name='realtime_replication_connection' AND a.backend_type='walsender'
+     AND w.state='streaming' AND s.confirmed_flush_lsn=w.sent_lsn+1
+     AND w.write_lsn=s.confirmed_flush_lsn AND w.flush_lsn=s.confirmed_flush_lsn
+     AND w.replay_lsn=s.confirmed_flush_lsn THEN w.sent_lsn END
+   ELSE s.confirmed_flush_lsn END),
  'status',s.wal_status) ORDER BY s.slot_name),'[]')
  FROM pg_replication_slots s LEFT JOIN pg_stat_activity a ON a.pid=s.active_pid
- LEFT JOIN pg_stat_ssl x ON x.pid=s.active_pid WHERE s.slot_type='logical' HAVING NOT pg_is_in_recovery()"""
+ LEFT JOIN pg_stat_ssl x ON x.pid=s.active_pid
+ LEFT JOIN pg_stat_replication w ON w.pid=s.active_pid
+ WHERE s.slot_type='logical' HAVING NOT pg_is_in_recovery()"""
 
 
 def digest(value):
@@ -169,7 +181,7 @@ def verify_image(r,dep,node,pod,tag,lock,status):
     runtime_image.verify_singleton(r,dep,node,pod,tag,lock,status,"realtime")
 
 
-def pods(call,r,dep,ready=True):
+def identified_pods(call,r,dep,ready=True):
     ref=r["name"]+"-realtime"
     selector="sbi-v3-app="+ref
     rs={o["metadata"]["uid"] for o in topology._items(call,"replicasets","-l",selector)
@@ -202,11 +214,33 @@ def pods(call,r,dep,ready=True):
                 ip in ipaddress.IPv4Network(node["spec"]["podCIDR"]),"unexpected Realtime address")
         result[host]=dict(name=m["name"],uid=m["uid"],ip=str(ip),container=status["containerID"])
     require(len(result)==dep["spec"]["replicas"]==len({v["ip"] for v in result.values()}),"missing Realtime replica")
+    return result
+
+
+def pods(call,r,dep,ready=True):
+    result=identified_pods(call,r,dep,ready)
     if len(result)==2:
         require(set(result)==set(v3_dual._nodes(r)),"Realtime peers must occupy distinct registered hosts")
     if len(result)==1:
         require(set(result)=={r["identity"]["db"]["name"]},"unregistered Realtime singleton")
     return result
+
+
+def before_writer_restart(call,r,dep):
+    """A singleton can exit when PostgreSQL disconnects. Drain before the writer changes."""
+    spec=dep["spec"]
+    require(spec["replicas"]==1 and spec["strategy"]["type"]=="Recreate"
+            and spec["selector"]==dict(matchLabels={"sbi-v3-app":r["name"]+"-realtime"})
+            and PAIR not in spec["template"]["metadata"].get("annotations",{}),
+            "expected the registered Realtime singleton")
+    # A promoted writer can have a different Realtime host. Use the reviewed
+    # Deployment placement, never transplant the original pair's host rule.
+    pins=identified_pods(call,r,dep)
+    seats=runtime_catalog.seats(spec["template"]["spec"])
+    require(len(pins)==1 and (seats==[None] or set(pins)<=set(seats))
+            and clients(call,pins)==0,"drain Realtime sessions before restarting PostgreSQL")
+    check_wal(slot_sample(call,r,pins,False))
+    require(identified_pods(call,r,dep)==pins,"Realtime singleton changed before drain")
 
 
 def slot_sample(call,r,peers,pair):
@@ -226,7 +260,7 @@ def membership(call,pins):
     return ips
 
 
-def evidence(call,r,pins):
+def verify_pools(call,r,pins):
     ips=membership(call,pins)
     raw=sql(call,r,"""SELECT json_build_array(
         (SELECT array_agg(external_id) FROM _realtime.tenants),
@@ -236,9 +270,57 @@ def evidence(call,r,pins):
     tenants,discovery,connections,secure=json.loads(raw)
     require(tenants==["realtime-dev"] and discovery==2 and secure is True and
             connections==sorted(ips*3),"Realtime tenant, discovery or pool conflict")
+
+
+def evidence(call,r,pins):
+    verify_pools(call,r,pins)
     slots=slot_sample(call,r,pins,True)
     check_wal(slots)
     return slots
+
+
+# Both reviewed Realtime versions start the tenant connection and the CDC
+# driver on demand. The closed Service cannot receive a WebSocket join.
+# Use the same tenant APIs locally, without creating a subscription, changing
+# a publication, passing a JWT, or exposing tenant settings in the reply.
+START_CDC = """
+id = "realtime-dev"
+tenant = Realtime.Tenants.Cache.get_tenant_by_external_id(id)
+with %{external_id: ^id, postgres_cdc_default: "postgres_cdc_rls"} <- tenant,
+     {:ok, Extensions.PostgresCdcRls} <- Realtime.PostgresCdc.driver(tenant.postgres_cdc_default),
+     %{"region" => "us-east-1"} <- Realtime.PostgresCdc.filter_settings(tenant.postgres_cdc_default, tenant.extensions),
+     {:ok, _} <- Realtime.Tenants.Connect.lookup_or_start_connection(id) do
+  case Realtime.PostgresCdc.connect(Extensions.PostgresCdcRls, %{"region" => "us-east-1", "id" => id}) do
+    {:ok, _} -> IO.puts("SBI_CDC_RESPONSE:ready")
+    nil -> IO.puts("SBI_CDC_RESPONSE:starting")
+    _ -> IO.puts("SBI_CDC_RESPONSE:blocked")
+  end
+else
+  _ -> IO.puts("SBI_CDC_RESPONSE:blocked")
+end
+"""
+
+
+def start_cdc(call,r,pins):
+    """An approved transition may start missing temporary slots. Never reset an existing slot."""
+    def ready():
+        sample=slot_sample(call,r,pins,False)
+        check_wal(sample)
+        return sample["slots"]==len(SLOTS)
+    if not ready():
+        member=pins[sorted(pins)[0]]
+        # Elixir can also log a warning on stdout during first connection.
+        # Correlate the single reply and still require independent SQL proof.
+        marker="sbi_cdc_"+secrets.token_hex(16)
+        result=call("exec","pod/"+member["name"],"-c","realtime","--",
+                    *business_signals.realtime_rpc(START_CDC.replace("SBI_CDC_RESPONSE",marker),True),timeout=30)
+        replies=[line for line in result.splitlines() if line.startswith(marker.encode())]
+        require(replies in ([(marker+":ready").encode()],[(marker+":starting").encode()]),
+                "Realtime CDC startup rejected")
+        # The driver may have started asynchronously. Only wait for SQL
+        # evidence, never replay the RPC on an unknown result.
+        core_pg.wait(ready)
+    check_wal(slot_sample(call,r,pins,True))
 
 
 def observation(call,r,dep,members,service,endpoints):
@@ -827,6 +909,11 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
     if enable:
         core_pg.wait(lambda:sql(call,r,"""SELECT count(DISTINCT application_name) FROM pg_stat_activity
             WHERE application_name LIKE 'cluster_node_%'""")=="2")
+        verify_pools(call,r,live)
+        require(pods(call,r,dep)==pins and endpoints(call,r,svc,{}) and
+                hba(call,r)==base64.b64decode(state["rules"],validate=True),
+                "Realtime members or route changed before CDC startup")
+        start_cdc(call,r,live)
         evidence(call,r,live)
     else:
         check_wal(slot_sample(call,r,live,False))

@@ -76,6 +76,38 @@ def signature(obj):
                    {k:v for k,v in m["annotations"].items() if k != "deployment.kubernetes.io/revision"}])
 
 
+def workload_edits(obj,key,wanted):
+    ops=edits(obj,key,image(wanted)) if image(obj)!=image(wanted) else []
+    before,after=obj["spec"]["replicas"],wanted["spec"]["replicas"]
+    if before!=after:
+        require(key=="realtime" and {before,after}=={0,1},"invalid release scale transition")
+        ops.append(dict(op="replace",path="/spec/replicas",value=after))
+    require(ops,"missing release operation")
+    return ops
+
+
+def sequence(objects,planned):
+    """Keep the writer change inside an acknowledged Realtime outage in either direction."""
+    for key,wanted in planned.items():
+        if key=="realtime" and "postgres" in planned:
+            continue
+        if key=="postgres":
+            original=objects["realtime"]
+            require(original["spec"]["replicas"]==1,"expected a single Realtime VM")
+            yield "realtime",dict(original,spec=dict(original["spec"],replicas=0))
+        yield key,wanted
+        if key=="postgres":
+            yield "realtime",planned.get("realtime",original)
+
+
+def before_patch(call,r,key,live,wanted):
+    import realtime_pair
+    if key=="realtime" and not wanted["spec"]["replicas"]:
+        realtime_pair.before_writer_restart(call,r,live)
+    if key=="postgres" or (key=="realtime" and not live["spec"]["replicas"]):
+        realtime_pair.empty(call,r)
+
+
 def revision(obj):
     m=obj["metadata"]
     require(not m.get("deletionTimestamp") and not m.get("ownerReferences"),"unmanaged workload")
@@ -523,6 +555,15 @@ def guard(args,call,identity,req,journal,*,lease=None):
         else:
             require(signature(life._patch(call,obj,ops,dry=True)) == signature(expected))
         planned[k] = expected
+    if "postgres" in targets:
+        obj=objects["realtime"]
+        offline=dict(obj,spec=dict(obj["spec"],replicas=0))
+        if bridge:
+            realtime_pair.change(call,r,"deployment",physical["realtime"],offline["spec"],dry=True)
+        else:
+            realtime_pair.before_writer_restart(call,r,obj)
+            require(signature(life._patch(call,obj,workload_edits(obj,"realtime",offline),dry=True))
+                    ==signature(offline),"Realtime drain admission changed")
     result = dict(operation=op,updates=targets,count=len(targets),previous={k:current[k] for k in targets})
     if bridge:
         result["realtimeMaintenance"]=True
@@ -589,8 +630,7 @@ def guard(args,call,identity,req,journal,*,lease=None):
     live_objects=dict(objects)
     def save():
         journal.write(root)
-    def step(key,before,after,reverse=False):
-        expected=objects[key] if reverse else planned[key]
+    def step(key,before,after,expected,reverse=False):
         receipt(record,key,before,after,expected,reverse,save)
         if after is not None:
             live_objects[key]=after
@@ -630,19 +670,21 @@ def guard(args,call,identity,req,journal,*,lease=None):
             confirm(objects)
         if readers:
             routes(True)
-        for k,v in targets.items():
-            recheck()
-            pinned_revisions(call,r,live_objects)
-            unchanged_instances(call,live_objects,evidence,instances)
-            obj = objects[k]
+        for k,wanted in sequence(objects,planned):
+            verify_live()
+            obj = live_objects[k]
+            before_patch(call,r,k,obj,wanted)
+            if k in ("postgres","realtime"):
+                verify_live()
             live = life._current(call,obj)
-            step(k,live,None)
-            after = life._patch(call,live,edits(obj,k,v))
-            step(k,live,after)
-            applied.append((k,after))
+            ops=workload_edits(obj,k,wanted)
+            step(k,live,None,wanted)
+            after = life._patch(call,live,ops)
+            step(k,live,after,wanted)
+            applied.append((k,live,after))
             if lease and role(k)=="postgres" and not reader(k):
                 lease.restarted.add(obj["metadata"]["name"])
-            rollout(call,r,k,obj)
+            rollout(call,r,k,after)
             confirmed(k,after)
         stable_tenant(call,r)
         verify_live()
@@ -657,10 +699,10 @@ def guard(args,call,identity,req,journal,*,lease=None):
             raise ReleaseFailure("blocked")
         try:
             recheck()
-            def reverse(key,before,after):
+            def reverse(key,before,after,wanted):
                 if after is None:
                     unchanged_instances(call,live_objects,evidence,instances,exclude=key)
-                step(key,before,after,True)
+                step(key,before,after,wanted,True)
             undo(call,r,objects,applied,root,recheck,reverse,confirmed)
             unchanged_instances(call,live_objects,evidence,instances)
             stable_tenant(call,r)
@@ -697,23 +739,26 @@ def undo(call,r,objects,applied,root,recheck=None,reverse=None,confirmed=None):
     verify_db(call,r)
     voters(call,r)
     require(v3_evolve.source_binding(call,r) == root["singleBinding"])
-    expected = dict(objects,**dict(applied))
+    expected = dict(objects,**{key:after for key,_,after in applied})
     pinned_revisions(call,r,expected)
-    for key,after in reversed(applied):
+    for key,obj,after in reversed(applied):
         if recheck:
             recheck()
         pinned_revisions(call,r,expected)
-        obj = objects[key]
+        # The same Realtime Deployment appears twice. Only our own ACK can
+        # advance the expected generation when unwinding the second step.
+        require(signature(expected[key])==signature(after),"different compensation generation")
+        before_patch(call,r,key,expected[key],obj)
         live = v3_evolve._get(call,r,"deployment/"+after["metadata"]["name"])
-        require(revision(live)==revision(after),"compensation target changed")
+        require(revision(live)==revision(expected[key]),"compensation target changed")
         if reverse:
-            reverse(key,live,None)
-        restored = life._patch(call,live,edits(live,key,image(obj)))
+            reverse(key,live,None,obj)
+        restored = life._patch(call,live,workload_edits(live,key,obj))
         if reverse:
-            reverse(key,live,restored)
+            reverse(key,live,restored,obj)
         require(signature(restored) == signature(obj))
         expected[key]=restored
-        rollout(call,r,key,obj)
+        rollout(call,r,key,restored)
         if confirmed:
             confirmed(key,restored)
 
@@ -745,6 +790,10 @@ def stable_tenant(call,r):
 
 
 def rollout(call,r,k,obj):
+    if k=="realtime" and not obj["spec"]["replicas"]:
+        import realtime_pair
+        realtime_pair.empty(call,r)
+        return
     call("rollout","status","deployment/"+obj["metadata"]["name"],"--timeout=120s")
     if role(k) == "postgres" and not reader(k):
         verify_db(call,r)

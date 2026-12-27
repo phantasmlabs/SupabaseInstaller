@@ -21,6 +21,26 @@ def active(root):
     return root["evolution"]["ha"] if root.get("evolution",{}).get("phase")=="complete" else root
 
 
+def controller_source(root,cluster):
+    """Authorize both the installation and the active HA record before taking the lease."""
+    require(root and root.get("installed") and not checkpoint.unresolved(root)
+            and root["identity"]["cluster"]==cluster
+            and ("cluster" not in root or root["cluster"]==cluster),
+            "wrong cluster or incomplete operation")
+    live=active(root)
+    require(live.get("installed") and live.get("cluster")==cluster
+            and live["identity"]["cluster"]==cluster and live["identity"].get("replicas")
+            and not live["identity"].get("single"),"unverified HA journal")
+    if live is not root:
+        # V3 single stores the cluster in identity only. An evolution adds
+        # the HA cluster field to the target, never to the source journal.
+        require(root["identity"].get("single") and v3_recovery.bind(root)==v3_recovery.bind(live)
+                and root["identity"]["db"]==live["identity"]["db"],
+                "evolved controller identity changed")
+    else:
+        require(not root.get("evolution"),"incomplete controller evolution")
+
+
 def same_observation(previous,current):
     """Read-side comparison only. A healthy watch can advance WAL while we probe."""
     if checkpoint._encode(previous)==checkpoint._encode(current):

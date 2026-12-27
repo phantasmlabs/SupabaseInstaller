@@ -23,6 +23,16 @@ import v3_smoke
 from realtime_pair import issue, TLS
 
 
+SEED_EVENTS = """CREATE TABLE public.stage5_events(id integer primary key);
+        ALTER TABLE public.stage5_events ENABLE ROW LEVEL SECURITY;
+        GRANT INSERT,SELECT ON public.stage5_events TO authenticated;
+        CREATE POLICY own ON public.stage5_events TO authenticated USING (auth.uid() IS NOT NULL);
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.stage5_events;
+        CREATE POLICY members ON realtime.messages TO authenticated
+          USING (realtime.topic()='members') WITH CHECK (realtime.topic()='members');
+        NOTIFY pgrst,'reload schema';"""
+
+
 class Experiment:
     def __init__(self,call,args,record):
         a,b=args.database_node,args.replica_node[0]
@@ -116,14 +126,7 @@ exec /usr/bin/tini -s -g -- /app/bin/server''']
         print("Two PostgreSQL discovery sessions ready",flush=True)
 
     def seed(self):
-        self.sql("""CREATE TABLE public.stage5_events(id integer primary key);
-        ALTER TABLE public.stage5_events ENABLE ROW LEVEL SECURITY;
-        GRANT INSERT,SELECT ON public.stage5_events TO authenticated;
-        CREATE POLICY own ON public.stage5_events TO authenticated USING (auth.uid() IS NOT NULL);
-        ALTER PUBLICATION supabase_realtime ADD TABLE public.stage5_events;
-        CREATE POLICY members ON realtime.messages TO authenticated
-          USING (realtime.topic()='members') WITH CHECK (realtime.topic()='members');
-        NOTIFY pgrst,'reload schema';""")
+        self.sql(SEED_EVENTS)
 
         self.call("rollout","restart","deployment/shop-rest")
         self.call("rollout","status","deployment/shop-rest","--timeout=90s")
