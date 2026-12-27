@@ -88,6 +88,32 @@ project_worker_access grant --allow memoryLimitMb --allow settingsRollback \
 
 首次覆盖限制会同时启用所批准的并发上限。最后一个覆盖项恢复到原始状态时，恢复原启动参数。内存限制乘以并发数再加 96 MiB 须在容器可用预算内。没有硬限制时使用内存请求量。Worker 生命周期必须短于两个网关超时，并在 Pod 终止宽限期内留出至少 5 秒。配置仍有覆盖时不能更换并发或超时预算。未验证网关配置时不要开放这两项。JWT 校验、系统函数、认证策略、密钥轮换、存储后端、桶、租户路径、数据库配置和接管策略均不可通过此入口修改。
 
+### 双节点主机 Nginx 的 Functions 预算
+
+仅适用于已接入协议 2、单个公网 IPv4 直达本机 Nginx、原有 TLS 站点直接代理到登记的 Functions ClusterIP 的部署。先在主机上私下审核完整路由和运行中的 Nginx，再独立确认公网地址、转发层、连接超时和请求时限。存在 CDN、共享 TLS 票据、其他代理、更短的总时限或无法确认的链路时停止。不要复制或上传 `nginx -T` 的输出，里面可能含密钥。
+
+从已审核的接入记录取得 `SCOPE`，从原始站点和完整 `nginx -T` 标准输出分别核对 `SITE_SHA` 和 `NGINX_SHA`。保留三项原始摘要用于复验和回退。`GATEWAY_TOOL` 使用包内的 `scripts/k3s/worker_gateway.py`，已接入的旧协议 2 包也可使用单独校验过的同一脚本。将独立脚本放在仅 root 可写的目录，不能写入原包。
+
+```sh
+project_functions_gateway() {
+  python3 -IB "$GATEWAY_TOOL" --kit "$KIT" --operation "$OP" --manifest "$MANIFEST" \
+    --scope "$SCOPE" --site-sha256 "$SITE_SHA" --nginx-sha256 "$NGINX_SHA" \
+    --public-ip "$PUBLIC_IP" "$@"
+}
+project_functions_gateway prepare
+# 审核项目、原始和候选摘要、现有授权修订、资源上限和服务实例后，十分钟内执行
+project_functions_gateway prepare --approve "$GATEWAY_APPROVAL"
+project_functions_gateway verify
+```
+
+仅在 `/functions/v1/` 设定 `proxy_read_timeout`、`proxy_send_timeout` 和 `send_timeout` 各 75 秒。工具先让 Nginx 试加载全套候选配置，逐字比对其他输入，再原子交换并平滑重载同一主进程。原文件保留在加载目录外的 `/etc/nginx/.sbi-functions-$OP-$SITE_SHA`。重载也会更新同一进程的其他站点工作进程。任一步失败都应停止，核对磁盘、备份和实际运行状态。不要强制重载或覆盖并发修改。
+
+复验包括本机与公网 TLS 会话续用、66 秒空闲连接复用、未认证请求返回 401 和项目匿名密钥健康请求返回 200。连接复用只验证公网连接，不能证明上游执行时长。[Nginx 代理超时](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_read_timeout)限制相邻读写的间隔。只有在已独立确认直连链路没有更短的总时限且复验成功时，才采用 65000 毫秒的总时长和空闲预算、并发 1。以 256 MiB 内存请求、无硬限制和 65 秒终止宽限期为例，允许上限是 160 MiB 和 60000 毫秒。
+
+使用 `verify` 返回的 `gateway.file` 和 `gateway.sha256`，在完整的原授权清单上追加 `--allow memoryLimitMb --allow workerTimeoutMs --allow settingsRollback` 及上述预算参数，重新审核并批准 grant。再运行 `project_worker_access status`。网关和授权步骤都不会自动覆盖 Worker 参数、启用受管入口或发布函数。入口需要在 Manager 中单独预检并确认，变更后须为新修订另做联合恢复点。
+
+回退网关前，先在 Manager 中逐项恢复 Worker 默认值，重新批准不含限制字段、配置回退及预算的原授权。核对 `project_functions_gateway restore` 的计划，再执行 `project_functions_gateway restore --approve "$RESTORE_APPROVAL"`。复核原摘要和公网认证。不要将网关回退当成函数、变量或 Worker 授权的回退。
+
 ## 单项授权和适用条件
 
 新版离线包的 `release.json` 同时包含 `inventoryProtocol=2` 和 `controlledServices=1`。每次 grant 都应列出希望保留的全部能力。例如，以下两次调用仅授权修改 Storage 上传上限和恢复该字段。

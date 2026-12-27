@@ -69,7 +69,7 @@ supabase_sql.read()
     for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
-    for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_realtime","worker_executor"):
+    for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_realtime","worker_executor","worker_gateway"):
         name = "scripts/k3s/"+module+".py"
         files[name] = source/name
     lock = "scripts/k3s/standard_airgap/sources.lock"
@@ -144,14 +144,14 @@ sys.path.insert(0, "scripts/k3s")
 import project_worker, project_servers, project_services, project_health, project_node_guard
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import installer_source, installer_recovery, installer_history, installer_worker, worker_guard, worker_inventory
-import worker_ledger, worker_change, worker_services, worker_realtime, worker_executor
+import worker_ledger, worker_change, worker_services, worker_realtime, worker_executor, worker_gateway
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
 import v3_docker_drill, v3_docker_runtime, v3_docker_channel
 import standard_envoy, supabase_sql
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=directory, check=True)
-    for script in ("installer_upgrade", "installer_worker", "demand_adapter", "demand_upgrade", "realtime_pair", "realtime_events",
+    for script in ("installer_upgrade", "installer_worker", "worker_gateway", "demand_adapter", "demand_upgrade", "realtime_pair", "realtime_events",
                    "manager_watch", "mixed_capacity", "v3_isolation", "standard_envoy"):
         subprocess.run([sys.executable, "-IB", f"scripts/k3s/{script}.py", "--help"],
                        cwd=directory, check=True, stdout=subprocess.DEVNULL)
