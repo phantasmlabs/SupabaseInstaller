@@ -502,6 +502,8 @@ def execute(args):
         budget = dict(zip(("parallelism","totalMs","idleMs"),values))
         gateway = dict(file=args.gateway_file,sha256=args.gateway_sha256)
     files = Files(args.operation)
+    need(args.action=="resume-upgrade" or not any(getattr(args,k,None) for k in
+         ("attest_invocation","interrupted_kit","interrupted_manifest")),"unexpected continuation arguments")
     if args.action in ("upgrade","resume-upgrade"):
         import worker_release
         return worker_release.run(args)
@@ -542,6 +544,9 @@ def main():
     parser.add_argument("--gateway-sha256")
     parser.add_argument("--operation",required=True)
     parser.add_argument("--manifest",required=True,help="Trusted SHA256 of this kit's SHA256SUMS")
+    parser.add_argument("--attest-invocation",help="Re-attest this exact first Manager invocation using PID 1 evidence")
+    parser.add_argument("--interrupted-kit",type=Path)
+    parser.add_argument("--interrupted-manifest")
     parser.add_argument("--current-kit",type=Path)
     parser.add_argument("--current-manifest")
     parser.add_argument("--current-scope")

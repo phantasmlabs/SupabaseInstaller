@@ -76,11 +76,49 @@ class Release(unittest.TestCase):
             with patch.object(release,"show",side_effect=steps),self.assertRaises(ih.Stop):
                 release.inactive(files,scope,10)
 
+    def test_switched_timer_needs_fresh_exit_under_our_lock(self):
+        old = dict(ActiveState="failed",Result="exit-code",ExecMainStatus="1",
+                   ExecMainStartTimestampMonotonic="9")
+        fresh = dict(old,ActiveState="inactive",Result="success",ExecMainStatus="0",
+                     ExecMainStartTimestampMonotonic="12")
+        with patch.object(release,"show",side_effect=[old,fresh,old]), \
+             patch.object(release.time,"monotonic",side_effect=[1,80]),patch.object(release.time,"sleep"), \
+             patch.object(release,"listeners",return_value={}),patch.object(release,"inactive",return_value={}), \
+             patch.object(units,"prop",return_value="success"):
+            files = guard.Files("1"*32)
+            release.wait_for_tick(files,{}, {},10)
+            with self.assertRaisesRegex(ih.Stop,"missing fresh"):
+                release.wait_for_tick(files,{}, {},10)
+
+    def test_wait_for_exec_but_never_retry_a_conflicting_peer(self):
+        first = dict(ActiveState="active",SubState="running",Result="success",
+                     MainPID="42",Job="",InvocationID="f"*32)
+        peer = ("42",998,"f"*32)
+        scope = dict(kit="/opt/new")
+        with patch.object(release,"manager_state",return_value=first) as state, \
+             patch.object(release,"trusted",side_effect=lambda p:p), \
+             patch.object(Path,"stat",return_value=Mock()),patch.object(release.time,"sleep"), \
+             patch.object(os.path,"samestat",side_effect=[False,True,True]) as same, \
+             patch.object(guard,"manager_peer",return_value=peer) as check:
+            self.assertEqual(release.launched_peer(scope),peer)
+            check.assert_called_once_with(scope)
+            same.side_effect = [False,True]
+            state.side_effect = [first,dict(first,MainPID="9")]
+            with self.assertRaisesRegex(ih.Stop,"launcher"):
+                release.launched_peer(scope)
+            check.assert_called_once()
+            state.side_effect = None
+            same.side_effect = [True]
+            check.side_effect = ih.Stop("wrong binary")
+            with self.assertRaisesRegex(ih.Stop,"wrong binary"):
+                release.launched_peer(scope)
+            self.assertEqual(check.call_count,2)
+
     def test_resume_interrupted_stop_with_fresh_approval(self):
         self.exercise("stopped")
 
     def test_resume_switched_and_started(self):
-        for phase in ("switched","started"):
+        for phase in ("switched","started","attest"):
             with self.subTest(phase=phase):
                 self.exercise(phase)
 
@@ -169,7 +207,7 @@ class Release(unittest.TestCase):
                     raise ih.Stop("wrong identity")
                 return s.describe(),runtime
             replace(worker,"check_ready",side_effect=check_ready)
-            replace(guard,"manager_peer",side_effect=lambda s:("1",202,
+            replace(guard,"manager_peer",side_effect=lambda s:("24",202,
                     (target if s["kit"]==str(new.kit) else source).describe()["services"][units.MANAGER]))
             replace(guard,"check_inputs")
             replace(guard,"observe")
@@ -182,6 +220,18 @@ class Release(unittest.TestCase):
             replace(release,"manager_state",side_effect=lambda:state.copy())
             sockets = {"id":["listener",1]}
             replace(release,"inactive",side_effect=lambda *_:sockets.copy())
+            replace(release,"listeners",side_effect=lambda *_:sockets.copy())
+            replace(release,"wait_for_tick")
+            replace(release,"launched_peer",side_effect=lambda binding:guard.manager_peer(binding))
+            jobs = [dict(_BOOT_ID="machineboot",_PID="1",_UID="0",_COMM="systemd",UNIT=units.MANAGER,
+                         INVOCATION_ID=inv,JOB_RESULT="done",JOB_TYPE=action,JOB_ID=str(i),
+                         __MONOTONIC_TIMESTAMP=str(124+i))
+                    for i,(inv,action) in enumerate((("a"*32,"stop"),("c"*32,"start")))]
+            def journal(*args,**kw):
+                return b"\n".join(ih.encode(job) for job in jobs)
+            replace(release,"command",side_effect=journal)
+            launch = dict(ExecMainPID="24",ExecMainStartTimestampMonotonic="125",NRestarts="0")
+            replace(release,"show",return_value=launch)
             replace(units,"idle_guard")
             interrupted = False
             def control(action,*args):
@@ -206,6 +256,8 @@ class Release(unittest.TestCase):
                                  SubState="running",MainPID="24")
             system = replace(units,"system",side_effect=control)
             def crash(saved,data,*args):
+                if phase=="attest" and saved.name=="started.json":
+                    raise KeyboardInterrupt
                 ih.publish(saved,data,*args)
                 if saved.name==phase+".json":
                     raise KeyboardInterrupt
@@ -253,14 +305,35 @@ class Release(unittest.TestCase):
                 with self.assertRaisesRegex(ih.Stop,"existing handoff"):
                     release.handoff(h,old,new,args)
                 args.action = "resume-upgrade"
+                if phase=="attest":
+                    args.attest_invocation = "b"*32
+                    with self.assertRaisesRegex(ih.Stop,"wrong interrupted"):
+                        release.handoff(h,old,new,args)
+                    args.attest_invocation = "c"*32
+                    jobs.append(jobs[-1])
+                    with self.assertRaisesRegex(ih.Stop,"ambiguous"):
+                        release.handoff(h,old,new,args)
+                    jobs.pop()
+                    launch["NRestarts"] = "1"
+                    with self.assertRaisesRegex(ih.Stop,"different Manager start"):
+                        release.handoff(h,old,new,args)
+                    launch["NRestarts"] = "0"
+                    self.assertFalse((folder/"started.json").exists())
                 with self.assertRaisesRegex(ih.Stop,"expired plan"):
                     release.handoff(h,old,new,args)
                 args.approve = None
                 fresh = release.handoff(h,old,new,args)
                 self.assertEqual(fresh["unitsSwitched"],phase!="stopped")
-                self.assertEqual(fresh["managerRunning"],phase=="started")
+                self.assertEqual(fresh["managerRunning"],phase in ("attest","started"))
                 args.approve = fresh["approval"]
                 calls = system.call_count
+                if phase=="attest":
+                    self.assertEqual(fresh["invocation"],"c"*32)
+                    jobs[-1]["JOB_ID"] = "9"
+                    with self.assertRaisesRegex(ih.Stop,"expired plan"):
+                        release.handoff(h,old,new,args)
+                    jobs[-1]["JOB_ID"] = "1"
+                    self.assertFalse((folder/"started.json").exists())
                 sockets["id"] = ["listener",2]
                 with self.assertRaisesRegex(ih.Stop,"listener"):
                     release.handoff(h,old,new,args)
@@ -271,7 +344,7 @@ class Release(unittest.TestCase):
                         release.handoff(h,old,new,args)
                     db.write_bytes(b"same catalog")
                 writer.return_value = "drift"
-                message = "different stopped handoff" if phase=="started" else "evidence changed"
+                message = "different stopped handoff" if phase in ("attest","started") else "evidence changed"
                 with self.assertRaisesRegex(ih.Stop,message):
                     release.handoff(h,old,new,args)
                 writer.return_value = "evidence"

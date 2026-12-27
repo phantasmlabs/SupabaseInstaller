@@ -74,6 +74,12 @@ project_worker_resume --approve "$RESUME_APPROVAL"
 project_worker_release verify
 ```
 
+对于 `Type=simple`，systemd 在子进程执行 Manager 文件前就可能返回成功。切换会等同一实例、同一 PID 的 systemd 启动进程完成执行，再核对二进制和凭据。遇到其他程序或身份冲突立即停止。
+
+若新 Manager 已启动，签名的 `handoff.json` 和 `stopped.json` 完整，但还未写入 `started.json`，需单独复核 PID 1 的停机、启动事件和当前 InvocationID。确定属于本次交接后，在上述两次续办命令中都追加 `--attest-invocation "$INVOCATION_ID"`。计划会绑定事件摘要和实际进程。只接受原停机实例和紧随其后的唯一启动实例，要求零重启、停机时间、数据库卷和独占租约完全一致。定时器必须在续办独占锁内完成新一轮检查。审批前不写启动回执，已有回执不能覆盖。
+
+若中断版本本身缺少此校验能力，可用已验证的新工具包执行上述续办并同时提供 `--interrupted-kit "$TARGET_KIT" --interrupted-manifest "$TARGET_MANIFEST"`，指向当时获批的目标包。新工具包只可复验正在运行的目标，不会替换程序或重启进程。完成后用实际运行包核验。
+
 已完成新范围发布时直接用新包 `verify`。文件混用、遗留待交换文件、部分发布、旧格式中断回执、进程或数据库证据冲突均须停下人工核查。旧格式已完成的交接仍可验证。
 
 后台复核同一项目、授权和修订时保留弹窗中的本地草稿，暂停提交。切换项目、权限撤销、复核失败或修订变化会清除草稿。草稿和变量值不会写入浏览器持久存储。上述上传限额仅适用于受控的集群 Worker，原生 HA 和单机沿用各自的规则。
