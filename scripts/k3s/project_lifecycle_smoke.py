@@ -4,15 +4,15 @@ import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import core_apps_smoke
 import core_pg
-import project_lifecycle as lifecycle
+import project_services as services
+import runtime_topology
 import v3_smoke
 import workloads
 
-TARGET = dict(rest="postgrest/postgrest:v14.18", functions="supabase/edge-runtime:v1.79.2")
+TARGET = {key:pair[1] for key,pair in workloads.APP_PAIRS.items()}
 
 
 class AcceptanceFailure(Exception):
@@ -82,25 +82,32 @@ def verify(call, args, journal):
             raise AcceptanceFailure()
         return result
 
-    def upgrade(execute):
-        plan = lifecycle.guard(bound,call,identity,dict(action="lifecycleCheck",operation="update"))
-        assert plan["updates"] == TARGET
-        lifecycle.guard(bound,execute,identity,dict(action="lifecycleDeploy",operation="update",proof=plan["proof"]))
+    def upgrade(execute,op="update"):
+        def run(current,**fields):
+            lease=runtime_topology.Lease(current,journal,journal.read())
+            try:
+                return services.update_apps(bound,current,identity,dict(operation=op,**fields),journal,lease=lease)
+            finally:
+                if not journal.read().get("runtimeScaling"):
+                    lease.finish()
+        plan=run(call,action="lifecycleCheck")
+        assert plan["updates"]=={key:pair[1 if op=="update" else 0] for key,pair in workloads.APP_PAIRS.items()}
+        run(execute,action="lifecycleDeploy",proof=plan["proof"])
 
-    with patch.multiple(workloads,REST_IMAGE=TARGET["rest"],FUNCTIONS_IMAGE=TARGET["functions"]):
-        try:
-            upgrade(reject)
-        except AcceptanceFailure:
-            for role in TARGET:
-                call("rollout","status","deployment/shop-"+role,"--timeout=90s")
-        else:
-            raise AssertionError("failure not injected")
-        check(False,2)
-        print("rollback verified",flush=True)
-        upgrade(call)
-        sql("INSERT INTO orders VALUES (3)")
-        check(True,3)
-        print("upgrade verified",flush=True)
+    try:
+        upgrade(reject)
+    except services.ReleaseFailure as error:
+        assert error.compensation=="verified" and isinstance(error.__context__,AcceptanceFailure)
+    else:
+        raise AssertionError("failure not injected")
+    check(False,2)
+    print("rollback verified",flush=True)
+    upgrade(call)
+    sql("INSERT INTO orders VALUES (3)")
+    check(True,3)
+    upgrade(call,"appsRollback")
+    check(False,3)
+    print("upgrade and reviewed rollback verified",flush=True)
 
 
 if __name__ == "__main__":
@@ -108,4 +115,4 @@ if __name__ == "__main__":
         fn = Path(root)/"customer"
         fn.mkdir()
         (fn/"index.ts").write_text('Deno.serve(() => new Response("customer-ok"))')
-        v3_smoke.run(app_verify=verify, extra_images=tuple(TARGET.values()), functions_dir=root)
+        v3_smoke.run(app_verify=verify, register_images=True, extra_images=tuple(TARGET.values()), functions_dir=root)

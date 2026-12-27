@@ -90,14 +90,15 @@ class Member:
 
     def _commit(self):
         require(self.state['holder']==self.holder, 'controller not elected')
-        self._replace()
+        self._replace(heartbeat=True)
 
-    def _replace(self):
+    def _replace(self,*,heartbeat=False):
         self.obj['data'] = _payload(self.state)
         self.obj['metadata']['resourceVersion'] = self.rv
         # A renewal must change the object even if no sample has changed.
-        self.obj['metadata']['annotations'][KEY+'-beat'] = secrets.token_hex(8)
-        self.obj['metadata']['annotations'][KEY+'-observed'] = str(int(time.time()))
+        if heartbeat:
+            self.obj['metadata']['annotations'][KEY+'-beat'] = secrets.token_hex(8)
+            self.obj['metadata']['annotations'][KEY+'-observed'] = str(int(time.time()))
         self.rv = self.call('replace','-f','-','-o','jsonpath={.metadata.resourceVersion}',
                             body=checkpoint._encode(self.obj)).decode().strip()
         require(self.rv,'controller commit not confirmed')

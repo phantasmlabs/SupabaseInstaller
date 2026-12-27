@@ -63,6 +63,7 @@ def inputs(source):
 import sys
 sys.path.insert(0, "scripts/k3s")
 import standard_envoy, supabase_sql
+import envoy_release, project_runtime, runtime_topology, runtime_baseline
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)

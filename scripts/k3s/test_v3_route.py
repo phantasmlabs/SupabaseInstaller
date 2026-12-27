@@ -68,7 +68,7 @@ class ReadRoute(unittest.TestCase):
         def call(verb,*args,**kwargs):
             if args[0]=="deployment/shop-read":
                 container=dict(command=["node","-e",route.PROXY],env=[dict(name="EVENTUAL_TABLES",value='["catalog_items"]')])
-                return json.dumps(dict(metadata=dict(name="shop-read",namespace="lab",generation=1,
+                return json.dumps(dict(metadata=dict(name="shop-read",namespace="lab",generation=1,uid="router",
                     annotations={route.elastic_host.OWNER:"owner"}),status=dict(observedGeneration=1,replicas=1,
                     readyReplicas=1,updatedReplicas=1),spec=dict(replicas=1,template=dict(spec=dict(containers=[container])))))
             if verb=="get":
@@ -83,6 +83,12 @@ class ReadRoute(unittest.TestCase):
         self.assertEqual(run([self.reader])["routes"],[dict(name=self.reader,ip="10.0.1.2",uid="read-1")])
         pod["status"]["conditions"]=[]
         self.assertEqual(run([self.reader])["routes"],[])
+        with self.assertRaisesRegex(ValueError,"revision changed"):
+            route.sample(call,self.record,{},expected_route=("other",1))
+        sql.side_effect=[json.dumps(self.writer)]
+        with self.assertRaisesRegex(ValueError,"membership changed"):
+            route.sample(call,self.record,{self.reader:"read-1"},expected_route=("router",1))
+        self.assertEqual(route.sample(call,self.record,{},expected_route=("router",1))["routes"],[])
         self.assertEqual(run([])["retain"],[])
         self.record["database"]["failover"]["phase"]="elect"
         sql.reset_mock()

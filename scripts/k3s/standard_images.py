@@ -1,5 +1,6 @@
 """Image names are Docker archive tags, matching worker_bundle's exact selection."""
 import elastic_pg
+from runtime_catalog import SERVICE_PAIRS
 import elastic_services
 import standard_cache
 import standard_havip
@@ -9,15 +10,7 @@ import v3_pool
 import workloads
 
 
-# Compatibility matrix, not arbitrary semver ranges. Both Postgres builds run 17.6.
-SERVICE_PAIRS = {
-    "postgres": ("supabase/postgres:17.6.1.136", "public.ecr.aws/supabase/postgres:17.6.1.156"),
-    "auth": ("public.ecr.aws/supabase/gotrue:v2.194.0", "supabase/gotrue:v2.199.0"),
-    "storage": ("supabase/storage-api:v1.60.4", "public.ecr.aws/supabase/storage-api:v1.67.20"),
-    "realtime": ("supabase/realtime:v2.102.3", "supabase/realtime:v2.120.3"),
-}
 SERVICE_BUILDS = frozenset(tag for pair in SERVICE_PAIRS.values() for tag in pair)
-SERVICE_TARGETS = frozenset(pair[1] for pair in SERVICE_PAIRS.values())
 
 
 def entry_images(config, role):

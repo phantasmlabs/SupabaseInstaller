@@ -377,8 +377,15 @@ def watch(argv):
     args=p.parse_args(argv)
     require(args.state.is_absolute(),"absolute --state directory required")
     transport=core_fence.management(args.management) if args.management else None
+    def authorized(root):
+        import runtime_topology
+        require(root and root.get("installed") and root.get("cluster")==args.authorize_cluster
+                and not checkpoint.unresolved(root),"wrong cluster or incomplete operation")
+        live=runtime_topology.active(root)
+        require(live.get("installed") and live.get("cluster")==args.authorize_cluster
+                and live["identity"].get("replicas"),"unverified HA journal")
     lease=(checkpoint.locked(args.state,reader_journal=True) if args.initialize_pair
-           else checkpoint.controller(args.state))
+           else checkpoint.controller(args.state,validate=authorized))
     with lease as journal:
         import v3_evolve
         root=journal

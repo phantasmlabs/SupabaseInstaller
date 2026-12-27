@@ -154,14 +154,22 @@ class RuntimeTests(unittest.TestCase):
         readers.expected={"one":{},"two":{}}
         readers.admitted={"one":"pod1","two":"pod2"}
         readers.call,readers.r,readers.settings=Mock(),moved(),dict(maxLagBytes=128)
+        readers.r["readRouteUID"]="router"
+        readers.pin={"route":4}
         readers.objects=Mock()
+        validate=Mock()
         with patch("v3_route.sample",side_effect=[dict(healthy=[]),dict(healthy=["one"]),
                                                   dict(healthy=["one","two"])]) as route:
-            readers.drain()
+            readers.drain(validate)
             self.assertEqual(route.call_args.args[2],{})
+            self.assertEqual(route.call_args.kwargs["expected_route"],("router",4))
+            with self.assertRaisesRegex(ValueError,"revision"):
+                readers.resume(Mock(side_effect=ValueError("revision")))
+            self.assertEqual(route.call_count,1)
             with self.assertRaises(ValueError):
-                readers.resume()
+                readers.resume(validate)
             self.assertTrue(readers.withdrawn)
-            readers.resume()
+            readers.resume(validate)
             self.assertFalse(readers.withdrawn)
+            self.assertEqual(validate.call_count,3)
             self.assertEqual(route.call_args.args[2:],(readers.admitted,128))

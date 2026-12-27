@@ -305,7 +305,8 @@ def managed_variant(current,host,slot,keys,addresses):
     raise ValueError("Unrecognized managed gateway configuration")
 
 
-def deploy(call, record, *, api_host, preview=False, cache=None):
+def sources(call, record, api_host, cache):
+    """Resolve the managed ingress once for both initial install and release."""
     layout = record['evolution']['ha']['identity']
     require(record['evolution']['phase']=='complete' and layout['starterRole']=='mixed'
             and len(layout['replicas'])==1 and layout['witness'])
@@ -333,9 +334,17 @@ def deploy(call, record, *, api_host, preview=False, cache=None):
             variants.add(managed_variant(current,api_host,slot,keys,addresses))
     require(len(variants)<=1)
     tus = next(iter(variants),True)
+    values = {slot:{'tls.crt':chain,'tls.key':key,'opaque.conf':rules,
+                    'nginx.conf':configuration(api_host,slot,keys,addresses,cache,tus=tus)}
+              for slot in observed}
+    return dict(keys=keys,addresses=addresses,sidecar=sidecar,observed=observed,values=values)
+
+
+def deploy(call, record, *, api_host, preview=False, cache=None):
+    layout = record['evolution']['ha']['identity']
+    source = sources(call,record,api_host,cache)
     plans = []
     for slot,node in [('b',layout['replicas'][0]),('a',layout['db'])]:
-        values = {'tls.crt':chain,'tls.key':key,'opaque.conf':rules,
-                  'nginx.conf':configuration(api_host,slot,keys,addresses,cache,tus=tus)}
-        plans.append(plan(call,record,slot,node,values,sidecar,observed=observed[slot]))
+        plans.append(plan(call,record,slot,node,source['values'][slot],source['sidecar'],
+                          observed=source['observed'][slot]))
     return apply(call,plans,preview)

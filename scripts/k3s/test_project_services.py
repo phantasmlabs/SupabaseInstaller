@@ -15,10 +15,10 @@ def deployment(key, version=0):
     pod = dict(containers=[app])
     if key == "realtime":
         app.update(command=["sh","-ec",release.BOOT[version]],env=[dict(name="DB_SSL",value="true")])
-    if key == "standby":
+    if name == "postgres" and key != "postgres":
         pod.update(initContainers=[dict(name="prepare",image=image,imagePullPolicy="Never")])
-    return dict(metadata=dict(name=key,uid=key,namespace="shop",annotations={},generation=1),
-                spec=dict(strategy=dict(type="Recreate"),replicas=1,template=dict(spec=pod)))
+    return dict(metadata=dict(name=key,uid=key,namespace="shop",annotations={},generation=1,resourceVersion="1"),
+                spec=dict(strategy=dict(type="Recreate"),replicas=1,template=dict(metadata={},spec=pod)))
 
 
 class ServiceRelease(unittest.TestCase):
@@ -82,9 +82,9 @@ class ServiceRelease(unittest.TestCase):
                 self.fail()
 
     def test_standard_mixed_bundle_includes_only_available_upgrade_images(self):
-        tags = standard_images.required_images({}) | standard_images.SERVICE_TARGETS
-        self.assertTrue(standard_images.SERVICE_TARGETS <= worker_bundle.select("mixed",tags))
-        self.assertFalse(standard_images.SERVICE_TARGETS & worker_bundle.select("witness",tags))
+        tags = standard_images.required_images({}) | standard_images.SERVICE_BUILDS
+        self.assertTrue(standard_images.SERVICE_BUILDS <= worker_bundle.select("mixed",tags))
+        self.assertFalse(standard_images.SERVICE_BUILDS & worker_bundle.select("witness",tags))
         old = standard_images.required_images({})
         self.assertEqual(old,worker_bundle.select("mixed",old))
 
@@ -188,6 +188,8 @@ class ReleaseFailureBoundaries(unittest.TestCase):
             self.assertEqual(failure.exception.compensation,"blocked")
             self.assertEqual(state["runtimeRelease"]["phase"],"blocked")
             self.assertEqual(state["runtimeRelease"]["steps"],[])
+            self.assertEqual(state["runtimeRelease"]["sending"]["uid"],"standby")
+            self.assertEqual(state["runtimeRelease"]["sending"]["resourceVersion"],"1")
             self.assertEqual(release.image(objects["standby"]),release.PAIRS["postgres"][1])
             backup.assert_called_once()
 
@@ -282,13 +284,34 @@ class ScalingRelease(unittest.TestCase):
                 rule["selectPolicy"]="Max"
             pair[name]=ref
         original=copy.deepcopy(pair)
-        fn=fixture.apps["deployment/shop-functions"]["spec"]["template"]["spec"]["containers"][0]
-        fn["image"]=release.life.workloads.FUNCTIONS_IMAGE
-        rest=fixture.apps["deployment/shop-rest"]["spec"]["template"]["spec"]["containers"][0]
-        rest["image"]="postgrest/postgrest:v14.1"
-        fixture.items["nodes"]=[dict(spec={},status=dict(images=[dict(names=[release.life.workloads.REST_IMAGE])]))]
+        images=release.runtime_catalog.catalog()[0]["platforms"]["linux/arm64"]
+        builds=release.life.workloads.APP_PAIRS
+        tags=[tag for versions in builds.values() for tag in versions]
+        def row(tag):
+            name=release.runtime_catalog.canonical(tag)
+            return dict(names=[name,name.rsplit(":",1)[0]+"@"+images[tag]["manifest"]])
+        for role,versions in builds.items():
+            dep=fixture.apps["deployment/shop-"+role]
+            dep["spec"]["selector"]=dict(matchLabels={"app":role})
+            release.pod(dep)["nodeName"]="node"
+            release.pod(dep)["containers"][0].update(image=versions[0],imagePullPolicy="Never")
+        rest=copy.deepcopy(release.pod(fixture.apps["deployment/shop-rest"])["containers"][0])
+        fixture.items["nodes"]=[dict(metadata=dict(name="node",uid="host"),spec={},status=dict(
+            nodeInfo=dict(operatingSystem="linux",architecture="arm64"),
+            conditions=[dict(type="Ready",status="True")],images=[row(t) for t in tags]))]
+        def pods():
+            for role in builds:
+                dep=fixture.apps["deployment/shop-"+role]
+                tag=release.image(dep)
+                for i in range(2):
+                    yield dict(metadata=dict(labels={"app":role},uid=role+str(i)),
+                        spec=release.pod(dep),status=dict(conditions=[dict(type="Ready",status="True")],
+                        containerStatuses=[dict(name=role,containerID=role+str(i),restartCount=0,
+                            imageID=row(tag)["names"][1])]))
         def call(verb,ref,*args,body=None):
             if verb=="get":
+                if ref=="pods":
+                    return json.dumps(dict(items=list(pods())))
                 if ref=="horizontalpodautoscalers.autoscaling":
                     return json.dumps(dict(items=list(pair.values())))
                 return fixture.call(verb,ref,*args)
@@ -311,17 +334,41 @@ class ScalingRelease(unittest.TestCase):
             if "--dry-run=server" not in args:
                 self.assertTrue(all(rule["selectPolicy"]=="Disabled" for h in pair.values()
                                     for rule in h["spec"]["behavior"].values()))
+                after["metadata"]["generation"]+=1
+                after["metadata"]["resourceVersion"]=str(after["metadata"]["generation"])
+                after["status"]["observedGeneration"]=after["metadata"]["generation"]
                 fixture.apps[ref]=after
             return json.dumps(after)
         state={"installed":True,"identity":{"single":True}}
-        journal=SimpleNamespace(read=lambda:copy.deepcopy(state),write=Mock())
-        def invoke(action,**kw):
+        def save(record):
+            state.clear()
+            state.update(copy.deepcopy(record))
+        journal=SimpleNamespace(read=lambda:copy.deepcopy(state),write=Mock(side_effect=save))
+        lease=Mock(pin={"epoch":"epoch"})
+        def invoke(action,operation="update",**kw):
             return release.update_apps(fixture.args,call,fixture.identity,
-                                       dict(action=action,operation="update",**kw),journal)
-        with patch.object(release.scaling,"stable_writer"):
+                                       dict(action=action,operation=operation,**kw),journal,lease=lease)
+        with patch.object(release,"app_binding",return_value="binding"):
             plan=invoke("lifecycleCheck")
             journal.write.assert_not_called()
+            missing=fixture.items["nodes"][0]["status"]["images"].pop()
+            with self.assertRaises(ValueError):
+                invoke("lifecycleDeploy",proof=plan["proof"])
+            journal.write.assert_not_called()
+            fixture.items["nodes"][0]["status"]["images"].append(missing)
             invoke("lifecycleDeploy",proof=plan["proof"])
+            self.assertEqual(state["runtimeApps"]["phase"],"complete")
+            rollback=invoke("lifecycleCheck","appsRollback")
+            self.assertEqual(list(rollback["updates"]),["functions","rest"])
+            env=release.pod(fixture.apps["deployment/shop-rest"])["containers"][0]["env"]
+            env.append(dict(name="FOREIGN",value="edit"))
+            with self.assertRaises(ValueError):
+                invoke("lifecycleDeploy","appsRollback",proof=rollback["proof"])
+            env.pop()
+            invoke("lifecycleDeploy","appsRollback",proof=rollback["proof"])
+            self.assertEqual(state["runtimeApps"]["phase"],"reverted")
+            for role,versions in builds.items():
+                self.assertEqual(release.image(fixture.apps["deployment/shop-"+role]),versions[0])
         for name,h in pair.items():
             self.assertEqual(h["metadata"]["uid"],original[name]["metadata"]["uid"])
             self.assertEqual(h["spec"],original[name]["spec"])
@@ -360,3 +407,118 @@ class ScalingRelease(unittest.TestCase):
                     journal.write(dict(root,runtimeScaling=dict(phase="applying")))
                 with self.assertRaisesRegex(ValueError,"reconciliation"), checkpoint.runtime_reader(path):
                     self.fail()
+
+class PromotedRuntime(unittest.TestCase):
+    def test_release_and_backout_pin_promoted_writer_and_dormant_reader(self):
+        import checkpoint
+        from contextlib import ExitStack
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from test_runtime_topology import moved, target
+        root=moved()
+        root["identity"]["readers"]=[{"name":"d"},{"name":"e"}]
+        root["singleBinding"]={"deployment/shop-pg":"origin"}
+        s=root["database"]["failover"]
+        order=["standby","standby2","reader1","reader2",*release.PAIRS]
+        objects={k:deployment(k) for k in order}
+        for key,name in zip(order,s["receiverNames"]):
+            obj=objects[key]
+            live=target(None,root,"deployment/"+name)
+            obj["metadata"].update(name=name,uid=live["metadata"]["uid"])
+            obj["spec"]["selector"]=live["spec"]["selector"]
+            release.pod(obj).update(live["spec"]["template"]["spec"])
+        writer=objects["postgres"]
+        writer["metadata"].update(name=s["primary"],uid=s["uid"])
+        writer["spec"]["selector"]=dict(matchLabels=s["selector"])
+        release.pod(writer).update(initContainers=copy.deepcopy(release.pod(objects["standby"])["initContainers"]),
+            nodeName=s["anchor"]["name"],volumes=[dict(hostPath=dict(path=s["path"]))])
+        objects["reader2"]["spec"]["replicas"]=0
+        release.pod(objects["auth"])["containers"][0]["env"]=[dict(name="CUSTOM",value="preserve")]
+        original=copy.deepcopy(objects)
+        names={o["metadata"]["name"]:k for k,o in objects.items()}
+        def get(call,r,ref):
+            if ref=="secret/shop-pg-stream":
+                return target(call,r,ref)
+            if ref=="service/shop-pg":
+                return dict(metadata=dict(uid="svc"),spec=dict(selector=s["selector"]))
+            return copy.deepcopy(objects[names[ref.split("/")[1]]])
+        reader=Mock(pin={"slots":["reader1","reader2"]})
+        reader.inventory.return_value=reader.pin
+        reader.objects.side_effect=lambda:copy.deepcopy({k:v for k,v in objects.items() if release.reader(k)})
+        writes=[]
+        def change(call,obj,ops,dry=False):
+            key=names[obj["metadata"]["name"]]
+            self.assertEqual(obj,objects[key])
+            result=copy.deepcopy(obj)
+            for op in ops:
+                part=result
+                *keys,last=op["path"].strip("/").split("/")
+                for k in keys:
+                    part=part[int(k) if isinstance(part,list) else k]
+                part[int(last) if isinstance(part,list) else last]=op["value"]
+            if not dry:
+                intent=checkpoint.snapshot(path)["runtimeRelease"]["sending"]
+                self.assertEqual(intent["key"],key)
+                self.assertEqual(intent["uid"],obj["metadata"]["uid"])
+                meta=result["metadata"]
+                meta["generation"]+=1
+                meta["resourceVersion"]=str(meta["generation"])
+                objects[key]=result
+                writes.append(key)
+            return result
+        args=SimpleNamespace(namespace_uid="ns",operation="o",project="shop",namespace="demo",cluster="k")
+        def run(op,proof=None):
+            context=checkpoint.runtime_transaction if proof else checkpoint.runtime_preview
+            req=dict(action="lifecycleCheck",operation=op)
+            if proof:
+                req.update(action="lifecycleDeploy",proof=proof)
+            with context(path) as journal:
+                lease=release.runtime.Lease(call,journal,journal.read())
+                result=release.guard(args,call,("ns","origin","o"),req,journal,lease=lease)
+                if proof:
+                    self.assertEqual(lease.restarted,{s["primary"],*s["receiverNames"]})
+                lease.finish()
+                return result
+        call=Mock(return_value=b"ok")
+        with ExitStack() as stack:
+            path=Path(stack.enter_context(TemporaryDirectory()))/"project"
+            with checkpoint.locked(path) as j:
+                j.write(root)
+            stack.enter_context(checkpoint.controller(path))
+            def stub(module,name,**kwargs):
+                return stack.enter_context(patch.object(module,name,**kwargs))
+            stub(release.v3_evolve,"_get",side_effect=get)
+            stub(release.v3_evolve,"source_binding",return_value=root["singleBinding"])
+            stub(release.runtime,"Readers",return_value=reader)
+            stub(release.runtime,"observe",return_value=s["armed"])
+            stub(release.v3_recovery,"source")
+            stub(release.v3_recovery,"verify_bound_writer")
+            stub(release.life,"inventory",side_effect=lambda *_:(copy.deepcopy({k:objects[k] for k in
+                ("auth","storage","realtime")}),"running"))
+            stub(release.life,"_patch",side_effect=change)
+            stub(release.life,"_current",side_effect=lambda c,obj:get(c,None,"deployment/"+obj["metadata"]["name"]))
+            stub(release.life,"_healthy",return_value=True)
+            stub(release,"available",return_value=dict(catalog="reviewed"))
+            stub(release,"running",side_effect=lambda c,items,p:{k:revision["metadata"]["generation"]
+                                                                for k,revision in items.items()})
+            stub(release,"verify_db")
+            stub(release,"stable_tenant")
+            stub(release,"controllers",return_value={})
+            backup=stub(release.v3_backup,"backup",return_value={"sha256":"backup"})
+            for op,sequence in (("services",order),("rollback",order[::-1])):
+                writes.clear()
+                plan=run(op)
+                self.assertEqual(writes,[])
+                run(op,plan["proof"])
+                self.assertEqual(writes,sequence)
+                record=checkpoint.snapshot(path)
+                self.assertNotIn("runtimeMaintenance",record)
+                self.assertNotIn("sending",record["runtimeRelease"])
+                self.assertEqual([x["key"] for x in record["runtimeRelease"]["steps"]],sequence)
+                self.assertEqual(record["database"]["failover"],s)
+            self.assertEqual(reader.drain.call_count,2)
+            self.assertEqual(reader.resume.call_count,2)
+            self.assertEqual(backup.call_count,2)
+        for key,obj in objects.items():
+            self.assertEqual(obj["spec"],original[key]["spec"])

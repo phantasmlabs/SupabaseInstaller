@@ -99,7 +99,7 @@ def _pool_change(obj, project, policy):
     spec, meta = obj["spec"], obj["metadata"]
     app, = spec["template"]["spec"]["containers"]
     env = {e["name"]: e for e in app["env"]}
-    if (app.get("image") != workloads.REST_IMAGE or app["name"] != "rest"
+    if (app.get("image") not in workloads.APP_PAIRS["rest"] or app["name"] != "rest"
             or env.get("PGRST_DB_URI") != workloads._secret_env(project+"-api", "PGRST_DB_URI")
             or any(env.get(key, {}).get("value") != "false"
                    for key in ("PGRST_DB_PREPARED_STATEMENTS", "PGRST_DB_CHANNEL_ENABLED"))):
@@ -170,6 +170,9 @@ def _bound(args, call, nodes, policy, changes=None, workloads_by_role=None):
                 and not meta.get("ownerReferences") and topology.AUTOSCALE not in annotations, "Application is not managed by this project")
         if policy["enabled"]:
             pod = spec["template"]["spec"]
+            if any(c.get("image")==workloads.APP_PAIRS[role][1] for c in pod["containers"]):
+                import runtime_catalog
+                runtime_catalog.application(call,obj,role)
             require(spec["replicas"] > 0 and not spec.get("paused")
                     and all(c["resources"]["requests"]["cpu"] not in ("0", "0m", "") for c in pod["containers"]),
                     "Application stopped or CPU requests missing")

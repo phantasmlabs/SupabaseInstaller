@@ -3,7 +3,7 @@
 The digest detects corruption, not authorization. Always compare the recorded
 identity to the live cluster and request before performing any side effects.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import json
@@ -179,9 +179,11 @@ def locked(path, *, blocking=False, reader_journal=False, runtime=False):
 
 
 @contextmanager
-def controller(path):
+def controller(path,*,validate=None):
     """Keep the leadership lock for life. Hold the directory lease only during a tick."""
     with locked(path, reader_journal=True) as state:
+        if validate:
+            validate(state.read())
         if state.leader_fd is None:
             state.leader_fd = os.open(_LEADER, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                       0o600, dir_fd=state.fd)
@@ -269,6 +271,50 @@ def runtime_preview(path):
             os.close(fd)
 
 
+class _Release:
+    """Keep elections live while doing image checks, backups are taken only under EX."""
+    def __init__(self,path,stack):
+        self.path=Path(path)
+        self.stack=stack
+        self.current=stack.enter_context(runtime_preview(path))
+        self.epoch=self.current.controller_pin()
+        self.writer=False
+
+    def read(self):
+        record=self.current.read()
+        if self.writer and _encode(record)!=self.confirmed:
+            raise ValueError("release checkpoint changed outside the transaction")
+        return record
+
+    def write(self,record):
+        if not self.writer:
+            raise ValueError("release has not acquired the writer lease")
+        self.read()
+        self.current.write(record)
+        self.confirmed=_encode(record)
+
+    def controller_pin(self):
+        return self.current.controller_pin()
+
+    def acquire(self):
+        if self.writer:
+            raise ValueError("duplicate release acquisition")
+        self.stack.close()
+        self.current=self.stack.enter_context(locked(self.path,reader_journal=True,runtime=True))
+        if self.controller_pin()!=self.epoch:
+            raise ValueError("controller changed while acquiring release lease")
+        self.confirmed=_encode(self.current.read())
+        self.writer=True
+
+
+@contextmanager
+def runtime_transaction(path):
+    # flock upgrades are not atomic. The caller compares every checkpoint field
+    # again after acquisition, before writing intent or touching a workload.
+    with ExitStack() as stack:
+        yield _Release(path,stack)
+
+
 @contextmanager
 def runtime_reader(path):
     """Backup and placement hold a shared lease against the upgrade writer."""
@@ -284,7 +330,8 @@ def runtime_reader(path):
         ha = root.get("evolution", {}).get("ha", root)
         if unresolved(root):
             raise ValueError("runtime state needs reconciliation")
-        if "realtimePair" in ha and ha["realtimePair"]["phase"] not in ("maintenance","paired"):
+        if "realtimePair" in ha and (ha["realtimePair"]["phase"] not in ("maintenance","paired")
+                                     or ha["realtimePair"].get("parked")):
             raise ValueError("Realtime handoff needs reconciliation")
         yield
     finally:

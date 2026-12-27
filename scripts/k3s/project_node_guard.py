@@ -16,6 +16,7 @@ def handle(args, req):
     call, nodes, identity = join._cluster(args)
     if req.get("action") in ("lifecycleStatus", "lifecycleCheck", "lifecycleDeploy"):
         import project_lifecycle
+        import project_runtime
         # A fenced mixed pair needs a live Realtime singleton during election
         # (v3_relocate.realtime). Do not disable its failover prerequisites.
         if req.get("operation") in ("stop", "delete") and any(n.get("role") == "witness" for n in nodes):
@@ -23,6 +24,8 @@ def handle(args, req):
         # A change of member or role invalidates the reviewed scope even when
         # the database UID and the Deployment revisions have not changed.
         members = sorted((n["name"], n["uid"], n.get("role",""), n["ready"]) for n in nodes)
+        if req.get("operation") in project_runtime.ACTIONS:
+            return project_runtime.handle(args,call,(*identity,members),req)
         if req.get("operation") in ("stop","restart","delete"):
             import checkpoint
             import project_starter
@@ -33,7 +36,7 @@ def handle(args, req):
                     raise ValueError("Return Realtime to the registered singleton before lifecycle changes")
                 project_scaling.stable_writer(args,call,root)
                 return project_lifecycle.guard(args, call, (*identity, members), req)
-        if req.get("operation") in ("update","services","rollback"):
+        if req.get("operation") in ("update","appsRollback","services","rollback"):
             import checkpoint
             import project_services
             import project_starter
@@ -41,12 +44,12 @@ def handle(args, req):
             if not path.is_dir() or path.resolve() != path or not os.access(path,os.W_OK):
                 raise ValueError("A writable, bound project journal is required")
             scope=(checkpoint.runtime_preview(path) if req["action"]=="lifecycleCheck" else
-                   checkpoint.locked(path,reader_journal=True,runtime=True))
+                   checkpoint.runtime_transaction(path))
             with scope as journal:
                 root=journal.read()
                 project_scaling.stable_writer(args,call,root)
                 lease=project_services.runtime.Lease(call,journal,root)
-                run=project_services.update_apps if req["operation"]=="update" else project_services.guard
+                run=project_services.update_apps if req["operation"] in ("update","appsRollback") else project_services.guard
                 try:
                     result=run(args,call,(*identity,members),req,journal,lease=lease)
                 except project_services.ReleaseFailure as error:
@@ -75,8 +78,8 @@ def handle(args, req):
             return project_starter.status(args,call,nodes)
         return project_starter.start(args,call,nodes,req)
     if req.get("action")=="entryDeploy":
-        import project_starter
-        return project_starter.entry_deploy(args,call,nodes,req)
+        import envoy_release
+        return envoy_release.deploy_entry(args,call,nodes,req)
     operations = {"drainCheck":project_drain.preflight, "drainMove":project_drain.drain,
                   "drainRollback":project_drain.rollback, "drainFinish":project_drain.finish}
     if req.get("action") in operations and set(req)=={"action","worker"}:

@@ -162,7 +162,7 @@ def eligible(row, writer, name, ip, budget):
             and db_promote._lsn(writer["flush"])-db_promote._lsn(row["replay"])<=budget)
 
 
-def sample(call,record,readers,max_lag_bytes=1048576,*,publish=True):
+def sample(call,record,readers,max_lag_bytes=1048576,*,publish=True,expected_route=None):
     start=time.monotonic()
     state=record["database"]["failover"]
     import v3_reads
@@ -175,9 +175,12 @@ def sample(call,record,readers,max_lag_bytes=1048576,*,publish=True):
             and not meta.get("deletionTimestamp") and dep["spec"]["replicas"]==1,
             "read proxy ownership conflict")
     route,=dep["spec"]["template"]["spec"]["containers"]
-    if readers:
-        require(tables and route["command"]==["node","-e",PROXY]
-                and [item.get("value") for item in route["env"] if item["name"]=="EVENTUAL_TABLES"]==[json.dumps(tables)]
+    if expected_route is not None:
+        require((meta["uid"],meta["generation"])==expected_route,"read proxy revision changed")
+    if readers or expected_route is not None:
+        expected_tables=[json.dumps(tables)] if tables else []
+        require((tables or not readers) and route["command"]==["node","-e",PROXY]
+                and [item.get("value") for item in route["env"] if item["name"]=="EVENTUAL_TABLES"]==expected_tables
                 and dep["status"]["observedGeneration"]==meta["generation"]
                 and all(dep["status"].get(k)==1 for k in ("replicas","readyReplicas","updatedReplicas")),
                 "read proxy policy changed or rollout incomplete")
@@ -215,6 +218,15 @@ def sample(call,record,readers,max_lag_bytes=1048576,*,publish=True):
         ttl=1
     if not publish:
         return dict(healthy=[route["name"] for route in routes])
+    if expected_route is not None:
+        require(stable and {route["name"] for route in routes}==set(readers),
+                "read membership changed during release")
+        # SQL sampling can take seconds. Do not publish to a replacement router.
+        latest=json.loads(call("get",ref,"-o","json",timeout=4))
+        require((latest["metadata"]["uid"],latest["metadata"]["generation"])==expected_route
+                and not latest["metadata"].get("deletionTimestamp")
+                and latest["metadata"]["annotations"][elastic_host.OWNER]==record["operation"]
+                and latest["spec"]==dep["spec"],"read proxy changed during release")
     payload=dict(routes=routes,retain=list(readers),ttl=ttl,failover=not stable)
     return json.loads(call("exec","-i","deployment/"+record["name"]+"-read","-c","route","--","node","-e",PUBLISH,
                            body=json.dumps(payload).encode(),timeout=25))

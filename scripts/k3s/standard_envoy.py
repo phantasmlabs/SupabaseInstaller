@@ -1,4 +1,4 @@
-"""Offline, isolated TLS candidate. Never switch a live VIP from this renderer."""
+"""Official Envoy configuration renderer shared by offline review and managed release."""
 import hashlib
 import hmac
 import ipaddress
@@ -13,6 +13,7 @@ if __name__ == "__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 import bundle
+import metrics
 import runtime_catalog
 import standard_gateway as gateway
 from standard_entry import require, dns
@@ -22,7 +23,7 @@ BASE = Path(__file__).with_name("supabase-envoy.json")
 # SHA-256 of canonical JSON from the reviewed official YAML files. Do not
 # promote a new listener/filter chain without rechecking the route contract.
 REVIEWED = {"self-hosted/v0.8.7":"32a735939bd6681c2e7e50601d9b7cb944409e5f3875ff381ed318202464ce0c"}
-IMAGE = "envoyproxy/envoy:v1.39.6"
+IMAGE = metrics.ENVOY
 PUBLIC = ("verify","callback","authorize")
 
 
@@ -179,8 +180,14 @@ end
 """)
 
 
-def configuration(host,slot,keys,addresses,opaque=None,cache=None,base=BASE):
+def budget(total=410,idle=160):
+    require(type(total) is int and type(idle) is int and 410<=total<=3600 and 160<=idle<=total)
+    return dict(total=total,idle=idle)
+
+
+def configuration(host,slot,keys,addresses,opaque=None,cache=None,base=BASE,*,settings=None):
     contract(host,addresses,cache)
+    limits=budget(**(settings if settings is not None else {}))
     require(slot in ("a","b") and len(keys)==2)
     docs = official(base)
     bootstrap = docs["envoy.yaml"]
@@ -219,7 +226,7 @@ def configuration(host,slot,keys,addresses,opaque=None,cache=None,base=BASE):
         route(prefix,role,src["prefix_rewrite"])
         if role=="functions":
             require(src["timeout"]=="410s" and src["idle_timeout"]=="160s")
-            routes[-1]["route"].update(timeout=src["timeout"],idle_timeout=src["idle_timeout"])
+            routes[-1]["route"].update(timeout=str(limits["total"])+"s",idle_timeout=str(limits["idle"])+"s")
         if role=="realtime":
             routes[-1]["route"]["host_rewrite_literal"]=realtime
             routes[-1]["typed_per_filter_config"]={"envoy.filters.http.buffer":{
@@ -289,64 +296,38 @@ def audit(args,*,directory=None,confirm=None):
     import base64
     import checkpoint
     import cluster_join
+    import envoy_release as release
+    import project_lifecycle
     import project_starter
-    import standard_entry
-    import starter_evolve
+    import runtime_topology
     import v3_recovery
     require((directory is None)==(confirm is None))
-    call,nodes,_ = cluster_join._cluster(args)
-    root = checkpoint.snapshot(project_starter._state(args))
-    host,_,table,_ = project_starter.entry_binding(args,root)
-    layout = root["evolution"]["ha"]["identity"]
-    require(standard_entry.managed(call,root) and root["evolution"]["phase"]=="complete")
-    starter_evolve.guard(call,layout,args.operation)
-    starter_evolve.live_witness(call,layout)
-    state = project_starter.status(args,call,nodes)
+    call,nodes,_=cluster_join._cluster(args)
+    path=project_starter._state(args)
+    root=checkpoint.snapshot(path)
+    state=project_starter.status(args,call,nodes)
     require(state["phase"]=="protected" and state["automatic"] and state["synchronous"])
-    source=v3_recovery.source(call,root["evolution"]["ha"])
-    require(v3_recovery.bind(source)==v3_recovery.bind(root))
-    v3_recovery.verify_bound_writer(call,source)
-    addresses = gateway.upstreams(call,root)
-    keys = gateway.legacy_keys(call,root)
-    cache = dict(table=table) if table else None
-    if cache:
-        import standard_redis
-        cache["redis"] = standard_redis.deploy(call,root,preview=True)
-        require(not cache["redis"]["changed"])
+    election=release.controller(call,args,root)
+    values=release.inputs(args,call,root)
+    host,addresses,cache=values["host"],values["addresses"],values["cache"]
     require(not gateway.deploy(call,root,api_host=host,preview=True,cache=cache)["changed"])
-    rules = v3_auth_gateway.include_path(root)
-    opaque = v3_auth_gateway.rules(None)
-    if rules.exists():
-        v3_auth_gateway.check(rules)
-        opaque = rules.read_bytes()
-    mapped=opaque_keys(opaque)
-    configs,pins={},{}
-    def pin(kind,name):
-        obj=gateway.owned(call,root,kind,name)
+    _,_,files=release.candidate(values,budget())
+    configs={slot:base64.b64decode(data["envoy.json"],validate=True) for slot,data in files.items()}
+    def pin(ref):
+        obj=gateway.owned(call,root,*ref.split("/"))
         meta=obj["metadata"]
         require(meta["uid"] and meta["resourceVersion"] and not meta.get("ownerReferences"))
         return [meta["uid"],meta["resourceVersion"]],obj
-    for role in addresses:
-        name=root["name"]+"-"+("sys-bgsgs" if role=="system-bgsgs" else role)
-        pins["service/"+name],_=pin("service",name)
-    for slot in ("a","b"):
-        name = root["name"]+"-gateway-"+slot
-        pins["secret/"+name],secret=pin("secret",name)
-        data=secret["data"]
-        pins["deployment/"+name],deploy=pin("deployment",name)
-        template = deploy["spec"]["template"]
-        require(template["metadata"]["annotations"][gateway.REV]==hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest())
-        status = deploy["status"]
-        require(status["observedGeneration"]==deploy["metadata"]["generation"]
-                and all(status.get(field)==1 for field in ("updatedReplicas","readyReplicas","replicas","availableReplicas")))
-        require(base64.b64decode(data["nginx.conf"],validate=True) in
-                (gateway.configuration(host,slot,keys,addresses,cache,tus=enabled) for enabled in (True,False)))
-        require(base64.b64decode(data["opaque.conf"],validate=True)==opaque)
-        gateway.verify_tls(host,base64.b64decode(data["tls.crt"],validate=True),base64.b64decode(data["tls.key"],validate=True))
-        configs[slot]=configuration(host,slot,keys,addresses,mapped,cache)
-    require(gateway.upstreams(call,root)==addresses and gateway.legacy_keys(call,root)==keys)
-    require(all(pin(*name.split("/"))[0]==value for name,value in pins.items()))
-    require(checkpoint.snapshot(project_starter._state(args))==root)
+    pins={ref:pin(ref)[0] for ref in values["pins"] if ref.startswith(("service/","secret/"))}
+    for slot in release.SLOTS:
+        name="deployment/"+root["name"]+"-gateway-"+slot
+        pins[name],dep=pin(name)
+        require(dep["spec"]["template"]["metadata"]["annotations"][gateway.REV]==
+                release.revision(values["sources"][slot]) and project_lifecycle._healthy(dep)
+                and dep["status"]["observedGeneration"]==dep["metadata"]["generation"])
+    require(release.inputs(args,call,root)==values and all(pin(ref)[0]==p for ref,p in pins.items()))
+    live=checkpoint.snapshot(path)
+    require(runtime_topology.same_observation(root,live) and release.controller(call,args,live)==election)
     plan=dict(release=runtime_catalog.catalog()[0]["selected"],current="nginx",candidate=IMAGE,
               contract=contract(host,addresses,cache),trafficSwitch=False,binding=v3_recovery.bind(root),
               resources=pins,configs={k:hashlib.sha256(data).hexdigest() for k,data in configs.items()})

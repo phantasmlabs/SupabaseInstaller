@@ -104,3 +104,89 @@ class RealtimeTransitions(unittest.TestCase):
             self.assertEqual(changes[-2]["value"],current["spec"])
             return json.dumps(dict(metadata=m,spec=changes[-1]["value"]))
         self.assertEqual(pair.change(update,self.r,"service",current,desired)["spec"],desired)
+
+    def test_repair_requires_missing_old_peer_closed_replacement_and_no_clients(self):
+        members=deepcopy(self.pins)
+        current=deepcopy(members)
+        current["peer"].update(name="new-peer",uid="new-uid",container="new-id",ip="10.42.2.7")
+        state=dict(members=members)
+        pair.transition("paired","repair")
+        pair.transition("paired","renew")
+        with patch.object(pair,"sql",return_value="t") as sql, \
+             patch.object(pair,"slot_sample",return_value=dict(retained=7,lag=1)) as slots:
+            def repair(*responses):
+                call=Mock(side_effect=responses)
+                return pair.replacement(call,self.r,current,state)
+            self.assertEqual(repair(b"",b"gated",b"0"),{"worker":members["worker"]})
+            self.assertEqual(slots.call_args.args[2:],({"worker":members["worker"]},True))
+            for bad in ((b"old-alive",),(b"",b"started"),(b"",b"gated",b"1")):
+                with self.assertRaises(ValueError):
+                    repair(*bad)
+            sql.return_value="f"
+            with self.assertRaisesRegex(ValueError,"still connected"):
+                repair(b"",b"gated")
+            sql.return_value="t"
+            current["peer"]=dict(members["peer"],container="restarted")
+            self.assertEqual(repair(b"gated",b"0"),{"worker":members["worker"]})
+            current["peer"]["ip"]="10.42.2.99"
+            with self.assertRaises(ValueError):
+                repair()
+
+    def test_release_parks_route_and_rejects_member_drift_before_any_write(self):
+        bridge=pair.RuntimePair.__new__(pair.RuntimePair)
+        bridge.single=self.single
+        bridge.call=Mock()
+        bridge.cluster="east"
+        original=dict(evolution=dict(phase="complete",ha=self.r))
+        bridge.source=pair.digest(original)
+        bridge.pin="review"
+        receipt={"name":"runtime-1"}
+        root=dict(original,runtimeBackups=[receipt])
+        journal=Mock()
+        journal.read.return_value=root
+        with patch.object(bridge,"review",return_value=("approval","changed")) as review, \
+             patch.object(pair,"execute") as execute, patch.object(pair,"operation",return_value=self.r), \
+             patch.object(pair,"owned",return_value={"spec":self.single}),patch.object(pair,"maintenance"):
+            with self.assertRaisesRegex(ValueError,"peers changed"):
+                bridge.park(journal,root,receipt)
+            review.return_value=("approval","review")
+            root["unrelated"]="changed"
+            with self.assertRaisesRegex(ValueError,"project changed"):
+                bridge.park(journal,root,receipt)
+            execute.assert_not_called()
+            del root["unrelated"]
+            execute.return_value=dict(phase="maintenance",parked=True)
+            bridge.park(journal,root,receipt)
+            execute.assert_called_once_with(bridge.call,journal,"east","maintenance","approval",park=True)
+            with self.assertRaisesRegex(ValueError,"backup changed"):
+                bridge.park(journal,root,{"name":"other"})
+
+    def test_closed_maintenance_never_routes_traffic_until_resume(self):
+        import base64
+        dep=dict(metadata=dict(uid="deploy"),spec=self.single)
+        before=b"original-rules"
+        state=dict(phase="maintenance",parked=True,single=self.single,route=dict(selector={"app":"realtime"}),
+                   closed=dict(selector={"app":"realtime",pair.DRAIN:"hold"}),before=base64.b64encode(before).decode(),
+                   proof=dict(identity="id",primary="primary",uid="deploy",serviceUID="route"))
+        self.r.update(realtimePair=state,database=dict(failover=dict(uid="primary")))
+        svc=dict(metadata=dict(uid="route"),spec=state["closed"])
+        with patch.object(pair.v3_recovery,"bind",return_value="id"),patch.object(pair,"hba",return_value=before), \
+             patch.object(pair,"owned",return_value=svc),patch.object(pair,"endpoints",return_value=True) as check:
+            pair.maintenance(None,self.r,dep)
+            check.return_value=False
+            with self.assertRaisesRegex(ValueError,"still has endpoints"):
+                pair.maintenance(None,self.r,dep)
+            svc["spec"]=state["route"]
+            with self.assertRaisesRegex(ValueError,"service changed"):
+                pair.maintenance(None,self.r,dep)
+
+    def test_no_registration_during_election_or_on_an_unknown_host(self):
+        state=dict(phase="watch",primary="shop-pg",generation=0)
+        self.r["database"]=dict(failover=state)
+        pair.supported(self.r)
+        for change in (dict(armed={"floor":"0/1"}),dict(generation=1),dict(phase="fence"),dict(failures=1)):
+            with self.assertRaises(ValueError):
+                pair.supported(dict(self.r,database=dict(failover=dict(state,**change))))
+        for change in (dict(witness={"name":"w"}),dict(replicas=[]),dict(readers=[{}])):
+            with self.assertRaises(ValueError):
+                pair.supported(dict(self.r,identity=dict(self.r["identity"],**change)))

@@ -94,6 +94,7 @@ def _validate_hpa(args,meta,hpa):
 
 
 def _inspect(args, withdrawing=None):
+    import runtime_catalog
     if getattr(args, 'ess_call', None):
         call = args.ess_call
         nodes = compute_nodes.discover(call)
@@ -112,7 +113,7 @@ def _inspect(args, withdrawing=None):
         selector = {topology.INSTANCE:args.project, topology.COMPONENT:role, topology.MANAGER:'supabase-manager'}
         rolling = spec['strategy'].get('rollingUpdate', {})
         require(_healthy(obj) and not spec.get('paused') and topology.PLACEMENT not in ann
-                and topology.AUTOSCALE not in ann and app['name'] == role and app['image'] == compute_nodes.ROLES[role]
+                and topology.AUTOSCALE not in ann and app['name'] == role and app['image'] == runtime_catalog.application(call,obj,role)
                 and spec['selector'] == dict(matchLabels=selector) and svc['selector'] == selector
                 and svc['type'] == 'ClusterIP' and svc.get('internalTrafficPolicy','Cluster') == 'Cluster'
                 and not svc.get('publishNotReadyAddresses') and not pod.get('nodeSelector')

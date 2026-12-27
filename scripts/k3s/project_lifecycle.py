@@ -14,7 +14,7 @@ from ssh_deploy import require
 MARK = "supabase-manager.io/suspended"
 RESTART = "supabase-manager.io/restart"
 ROLES = ("auth", "storage", "realtime", "rest", "functions")
-ALLOWED = {"running": ("stop", "restart", "update", "clean", "delete"),
+ALLOWED = {"running": ("stop", "restart", "clean", "delete"),
            "stopped": ("start", "clean", "delete"), "deleted": ("restore", "clean")}
 
 
@@ -23,11 +23,13 @@ def request(console, req):
     args = console.args
     op = req["operation"]
     if req["action"] == "lifecyclePlan":
-        require(set(req) == {"action", "operation"})
+        fields={"envoyTotal","envoyIdle"} if op=="envoyConfigure" else set()
+        require(set(req) == {"action", "operation"}|fields)
+        options={k:req[k] for k in fields}
         console.lifecycle_plan = None
-        result = cluster_join._guard(args, "lifecycleCheck", operation=op)
+        result = cluster_join._guard(args, "lifecycleCheck", operation=op,**options)
         token = secrets.token_hex(32)
-        console.lifecycle_plan = (op, token, time.monotonic()+120, result.pop("proof"))
+        console.lifecycle_plan = (op, token, time.monotonic()+120, result.pop("proof"),options)
         return dict(result, approval=token)
     require(req["action"] == "lifecycleApply" and
             set(req) == ({"action", "operation", "approval", "confirmation"} if op == "delete"
@@ -38,7 +40,7 @@ def request(console, req):
     require(plan and plan[0] == op and time.monotonic() < plan[2]
             and secrets.compare_digest(plan[1], req["approval"]))
     console.lifecycle_plan = None
-    return cluster_join._guard(args, "lifecycleDeploy", operation=op, proof=plan[3])
+    return cluster_join._guard(args, "lifecycleDeploy", operation=op, proof=plan[3],**plan[4])
 
 
 def inventory(args, call):
@@ -91,24 +93,23 @@ def _artifacts(args, call, apps):
     return targets
 
 
-def _updates(call, apps):
-    # Only the offline release's stateless images. Schema-migrating services need a DB upgrade plan.
-    changes = {}
-    for role, target in (("rest", workloads.REST_IMAGE), ("functions", workloads.FUNCTIONS_IMAGE)):
-        pod = apps[role]["spec"]["template"]["spec"]
-        current = pod["containers"][0]["image"]
-        if current == target:
-            continue
-        repo, tag = target.split(":v")
-        match = re.fullmatch(re.escape(repo)+r":v(\d+\.\d+(?:\.\d+)?)", current)
-        require(match and tuple(map(int, match[1].split("."))) < tuple(map(int, tag.split("."))))
-        seats = [n for n in topology._items(call, "nodes") if
-                 (n["metadata"]["name"] == pod["nodeName"] if pod.get("nodeName")
-                  else not n["spec"].get("unschedulable"))]
-        require(seats and all(any(target in img["names"] or "docker.io/"+target in img["names"]
-                                  for img in n["status"]["images"]) for n in seats))
-        changes[role] = target
-    return changes
+def _updates(apps, previous=None):
+    """Only a catalogued pair, or the original images of the last verified update."""
+    current={}
+    for role,pair in workloads.APP_PAIRS.items():
+        spec=apps[role]["spec"]["template"]["spec"]
+        app,=spec["containers"]
+        require(app["name"]==role and app["image"] in pair and app["imagePullPolicy"]=="Never"
+                and not spec.get("initContainers") and not spec.get("ephemeralContainers"),
+                "unsupported application runtime")
+        current[role]=app["image"]
+    if previous is not None:
+        require(previous["phase"]=="complete" and current==previous["to"] and current.keys()==previous["from"].keys(),
+                "no matching application revision")
+        wanted=previous["from"]
+        require(all(wanted[k] in workloads.APP_PAIRS[k] for k in current),"unknown rollback image")
+        return {k:wanted[k] for k in reversed(current) if wanted[k]!=current[k]}
+    return {k:pair[1] for k,pair in workloads.APP_PAIRS.items() if current[k]!=pair[1]}
 
 
 def _patch(call, obj, ops, dry=False):
@@ -149,15 +150,22 @@ def _current(call, expected):
     return obj
 
 
-def _roll(call, changes, *, recheck=None):
+def _roll(call, changes, *, recheck=None,receipt=None,verify=None):
     applied = []
     try:
         for obj, ops in changes:
             if recheck:
                 recheck()
-            after = _patch(call, _current(call, obj), ops)
+            current=_current(call,obj)
+            if receipt:
+                receipt(current,None,False)
+            after = _patch(call, current, ops)
+            if receipt:
+                receipt(current,after,False)
             applied.append((obj, after))
             call("rollout", "status", "deployment/"+obj["metadata"]["name"], "--timeout=90s")
+            if verify:
+                verify(after)
     except Exception:
         # Roll back only our own revision, never overwrite a concurrent edit.
         for before, after in reversed(applied):
@@ -169,6 +177,9 @@ def _roll(call, changes, *, recheck=None):
                 return {k:v for k,v in obj["metadata"]["annotations"].items()
                         if k != "deployment.kubernetes.io/revision"}
             require(live["metadata"]["uid"] == after["metadata"]["uid"]
+                    and live["metadata"]["generation"]==after["metadata"]["generation"]
+                    and live["metadata"].get("labels")==after["metadata"].get("labels")
+                    and live["metadata"].get("ownerReferences")==after["metadata"].get("ownerReferences")
                     and not live["metadata"].get("deletionTimestamp")
                     and annotations(live) == annotations(after) and live["spec"] == after["spec"])
             undo = [dict(op="replace", path="/spec", value=before["spec"])]
@@ -176,9 +187,15 @@ def _roll(call, changes, *, recheck=None):
                 key = "/metadata/annotations/"+MARK.replace("/", "~1")
                 undo.append(dict(op="add", path=key, value=annotations(before)[MARK])
                             if MARK in annotations(before) else dict(op="remove", path=key))
-            _patch(call, live, undo)
+            if receipt:
+                receipt(live,None,True)
+            restored=_patch(call, live, undo)
+            if receipt:
+                receipt(live,restored,True)
             if recheck:
                 call("rollout","status","deployment/"+name,"--timeout=90s")
+            if verify:
+                verify(restored)
         raise
 
 
@@ -202,14 +219,12 @@ def guard(args, call, identity, req):
         require(all(_healthy(o) if state == "running" else not o.get("status",{}).get("replicas")
                     for o in apps.values()))
     pods = _artifacts(args, call, apps) if op == "clean" else {}
-    updates = _updates(call, apps) if op == "update" else {}
     pins = {role:_revision(o) for role,o in apps.items()}
-    proof = hashlib.sha256(json.dumps([args.cluster, args.project, identity, op, pins, pods, updates],
+    proof = hashlib.sha256(json.dumps([args.cluster, args.project, identity, op, pins, pods],
                                       sort_keys=True).encode()).hexdigest()
     if deploy:
         require(secrets.compare_digest(req["proof"], proof))
-    changes = [(obj, _changes(obj, op, updates.get(role), proof)) for role,obj in apps.items()
-               if op != "clean" and (op != "update" or role in updates)]
+    changes = [] if op=="clean" else [(obj,_changes(obj,op,None,proof)) for obj in apps.values()]
     for obj, ops in changes:
         _patch(call, _current(call, obj), ops, dry=True)
     if deploy:
@@ -217,9 +232,7 @@ def guard(args, call, identity, req):
             path = "/api/v1/namespaces/"+args.namespace+"/pods/"+name
             options = dict(apiVersion="v1", kind="DeleteOptions", preconditions=pins)
             call("delete", "--raw", path, "-f", "-", body=json.dumps(options).encode())
-    result = dict(operation=op, count=len(pods)+len(changes), updates=updates)
-    if updates:
-        result["previous"]={role:apps[role]["spec"]["template"]["spec"]["containers"][0]["image"] for role in updates}
+    result = dict(operation=op, count=len(pods)+len(changes))
     if not deploy:
         return dict(result, proof=proof)
     _roll(call, changes)

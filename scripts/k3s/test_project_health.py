@@ -57,3 +57,24 @@ class Health(TestCase):
         self.assertEqual(rest_window([good,bad+b"invalid"],now),{})
         self.assertEqual(rest_window([b"",b""],now),{})
         self.assertEqual(rest_window([(good+b"\n")*10001],now),{})
+
+
+class LiveWatch(TestCase):
+    def test_only_monotonic_wal_progress_is_a_stable_observation(self):
+        from copy import deepcopy
+        from runtime_topology import same_observation
+        armed=dict(floor="0/FF",system="37",timeline=2,container="abc",uids={"peer":"uid"},started={"peer":"t1"})
+        old=dict(database=dict(failover=dict(phase="watch",armed=armed)))
+        root=dict(evolution=dict(phase="complete",ha=old))
+        def changed(**updates):
+            candidate=deepcopy(root)
+            candidate["evolution"]["ha"]["database"]["failover"]["armed"].update(updates)
+            return candidate
+        self.assertTrue(same_observation(root,changed(floor="1/1")))
+        for change in (dict(floor="0/FE"),dict(timeline=3),dict(system="99"),dict(container="b"),
+                       dict(uids={"peer":"changed"}),dict(started={"peer":"t2"})):
+            self.assertFalse(same_observation(root,changed(**change)))
+        self.assertFalse(same_observation(root,dict(changed(floor="1/1"),operation="other")))
+        old["database"]["failover"]["failures"]=1
+        self.assertFalse(same_observation(root,changed(floor="1/1")))
+        self.assertEqual(armed["floor"],"0/FF")

@@ -1,6 +1,8 @@
 """Reviewed V3 runtime targets and the interlock with writer elections / reader placement."""
 import copy
+import hashlib
 import json
+import re
 import secrets
 import time
 
@@ -17,6 +19,21 @@ from compute import require
 
 def active(root):
     return root["evolution"]["ha"] if root.get("evolution",{}).get("phase")=="complete" else root
+
+
+def same_observation(previous,current):
+    """Read-side comparison only. A healthy watch can advance WAL while we probe."""
+    if checkpoint._encode(previous)==checkpoint._encode(current):
+        return True
+    old=active(previous).get("database",{}).get("failover",{})
+    if old.get("phase")!="watch" or old.get("failures") or old.get("suspected") or not old.get("armed"):
+        return False
+    candidate=copy.deepcopy(current)
+    armed=active(candidate).get("database",{}).get("failover",{}).get("armed")
+    if not armed or db_promote._lsn(armed["floor"])<db_promote._lsn(old["armed"]["floor"]):
+        return False
+    armed["floor"]=old["armed"]["floor"]
+    return checkpoint._encode(candidate)==checkpoint._encode(previous)
 
 
 def term(r):
@@ -87,16 +104,7 @@ def barrier(call,r):
     s=r["database"]["failover"]
     sql=lambda query:core_pg.sql(call,s["primary"],"supabase_admin",query)
     system=r["database"]["replication"]["identity"]["system"]
-    floor=sql("SELECT pg_current_wal_flush_lsn()")
-    db_promote._lsn(floor)
-    def ready():
-        return core_pg.verify_receivers(call,sql,s["primary"],s["followers"],True,
-                                        receivers=s["receiverNames"]) and all(
-            core_pg.sql(call,ref,"supabase_admin",f"""SELECT pg_is_in_recovery()
-                AND current_setting('fsync')='on' AND NOT pg_is_wal_replay_paused()
-                AND system_identifier={system} AND pg_last_wal_replay_lsn()>='{floor}'
-                FROM pg_control_system()""")=="t" for ref in s["receiverNames"])
-    core_pg.wait(ready)
+    core_pg.wait_replay(call,sql,s["primary"],s["followers"],s["receiverNames"],system,True)
     v3_recovery.check_streams(call,r,sql)
 
 
@@ -128,6 +136,26 @@ def observe(call,r,*,restarted=()):
     return new
 
 
+def controller_scope(member):
+    """Only a live leader may advance its own heartbeat before a reservation."""
+    obj=copy.deepcopy(member.obj)
+    state=member.state
+    meta=obj["metadata"]
+    annotations=meta["annotations"]
+    beat=annotations.pop(starter_controller.KEY+"-beat")
+    heartbeat=annotations.pop(starter_controller.KEY+"-observed")
+    hosts=state["record"]["identity"]
+    holder,nonce=state["holder"].split("/")
+    require(holder in (hosts["db"]["name"],hosts["replicas"][0]["name"])
+            and re.fullmatch("[a-f0-9]{32}",nonce) and state["term"]>0 and not state["busy"]
+            and "maintenance" not in state and re.fullmatch("[a-f0-9]{16}",beat)
+            and re.fullmatch("[0-9]{1,11}",heartbeat) and -5<=time.time()-int(heartbeat)<=60
+            and meta.pop("resourceVersion")==member.rv and member.rv and set(obj.pop("data"))=={"journal"},
+            "unconfirmed paired controller")
+    fields={k:v for k,v in state.items() if k!="record"}
+    return hashlib.sha256(checkpoint._encode([fields,obj])).hexdigest(),int(heartbeat)
+
+
 class Lease:
     """The caller owns the directory lease, never a transferable cluster credential."""
     def __init__(self,call,journal,root):
@@ -151,18 +179,26 @@ class Lease:
             pair=self.pair=starter_controller.Member(call,root["pairedController"],r["identity"]["db"]["name"])
             pair._load()
             state=pair.state
-            heartbeat=int(pair.obj["metadata"]["annotations"][starter_controller.KEY+"-observed"])
-            require(state["record"]==r and state["holder"] and state["term"]>0 and not state["busy"]
-                    and "maintenance" not in state and -5<=time.time()-heartbeat<=60,
-                    "controller changed or unavailable")
-            self.pin.update(controller=root["pairedController"],holder=state["holder"],election=state["term"])
+            scope,self.heartbeat=controller_scope(pair)
+            require(same_observation(r,state["record"]),"controller journal changed")
+            self.pin.update(controller=root["pairedController"],holder=state["holder"],
+                            election=state["term"],scope=scope)
 
-    def begin(self,root):
-        require(not self.intent and not checkpoint.unresolved(root) and self.journal.read()==root,
-                "concurrent runtime change")
+    def begin(self,root,validate=None):
+        require(not self.intent and not checkpoint.unresolved(root),"concurrent runtime change")
+        if isinstance(self.journal,checkpoint._Release):
+            self.journal.acquire()
+        latest=self.journal.read()
+        require(same_observation(root,latest),"project changed before maintenance")
+        if validate:
+            validate()
+            require(self.journal.read()==latest,"project changed while confirming maintenance")
         self.check()
         if not self.armed:
             return
+        sample=(self.pair.state["record"] if self.pair else active(latest))
+        require(same_observation(active(latest),sample),"controller record regressed")
+        active(root)["database"]["failover"]["armed"]["floor"]=sample["database"]["failover"]["armed"]["floor"]
         self.intent=dict(nonce=secrets.token_hex(16),binding=self.pin)
         root["runtimeMaintenance"]=self.intent
         self.journal.write(root)
@@ -179,7 +215,15 @@ class Lease:
             member=self.pair
             old,rv=member.state,member.rv
             member._load()
-            require(member.rv==rv and old==member.state,"controller CAS conflict")
+            if self.intent:
+                require(member.rv==rv and old==member.state,"controller CAS conflict")
+            else:
+                scope,at=controller_scope(member)
+                require(scope==self.pin["scope"] and at>=self.heartbeat and
+                        same_observation(old["record"],member.state["record"]) and
+                        same_observation(active(current),member.state["record"]),
+                        "controller term or failover evidence changed")
+                self.heartbeat=at
 
     def finish(self):
         if not self.intent:
@@ -284,16 +328,18 @@ class Readers:
         self.admitted=admitted
         return result
 
-    def drain(self):
+    def drain(self,validate):
         import v3_route
-        self.objects()
-        reply=v3_route.sample(self.call,self.r,{})
+        validate(self.objects())
+        reply=v3_route.sample(self.call,self.r,{},expected_route=(self.r["readRouteUID"],self.pin["route"]))
         require(reply["healthy"]==[],"failed to drain read routes")
         self.withdrawn=True
 
-    def resume(self):
+    def resume(self,validate):
         import v3_route
-        self.objects()
-        reply=v3_route.sample(self.call,self.r,self.admitted,self.settings["maxLagBytes"])
+        require(self.withdrawn,"read routes were not drained")
+        validate(self.objects())
+        reply=v3_route.sample(self.call,self.r,self.admitted,self.settings["maxLagBytes"],
+                              expected_route=(self.r["readRouteUID"],self.pin["route"]))
         require(set(reply["healthy"])==set(self.expected),"failed to restore verified read routes")
         self.withdrawn=False

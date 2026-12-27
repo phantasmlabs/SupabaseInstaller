@@ -10,6 +10,7 @@ from compute import require
 import compute_nodes
 import core_pg
 import project_starter
+import runtime_topology
 import standard_entry
 import starter_controller
 import v3_evolve
@@ -66,12 +67,21 @@ def controller(call,root,r,out):
     state = member.state
     current = state["record"]
     require(checkpoint._binding(current)==checkpoint._binding(r) and current["keysUID"]==r["keysUID"]
-            and current["database"]["failover"]==r["database"]["failover"], "controller journal conflict")
+            and runtime_topology.same_observation(r,current), "controller journal conflict")
     if not state["holder"]:
         require(state["term"]==0 and not state["busy"], "missing controller holder")
         out["controller"] = "vacant"
         return
-    holder, nonce = state["holder"].split("/")
+    owner=state["holder"]
+    if "maintenance" in state:
+        pin=state["maintenance"]
+        receipt=root["runtimeMaintenance"]
+        require(state["busy"] and owner=="maintenance/"+receipt["nonce"]
+                and pin==dict(holder=receipt["binding"]["holder"],nonce=receipt["nonce"])
+                and receipt["binding"]["controller"]==binding and state["term"]==receipt["binding"]["election"],
+                "foreign maintenance holder")
+        owner=pin["holder"]
+    holder, nonce = owner.split("/")
     require(holder in (layout["db"]["name"],layout["replicas"][0]["name"])
             and re.fullmatch("[a-f0-9]{32}",nonce) and state["term"]>0, "foreign controller")
     observed=member.obj["metadata"]["annotations"].get(starter_controller.KEY+"-observed")
@@ -79,6 +89,9 @@ def controller(call,root,r,out):
         require(re.fullmatch("[0-9]{1,11}",observed),"invalid controller timestamp")
         out["heartbeat"]=int(observed)
     out.update(controller="busy" if state["busy"] else "recorded",holder=holder,term=state["term"])
+    # Only the redacted fields in out are exposed by the health API. Release
+    # callers also bind the exact holder instance and immutable Secret scope.
+    return member
 
 
 def writer(call,r,state,system):
@@ -180,7 +193,7 @@ def observe(args,call):
             out["operations"]=telemetry(call,root)
         except (KeyError,TypeError,ValueError,RuntimeError,OSError,IndexError):
             out["inventoryUnavailable"]=True
-        if checkpoint.snapshot(path)!=root:
+        if not runtime_topology.same_observation(root,checkpoint.snapshot(path)):
             return dict(at=out["at"],blocked="identity")
     except (KeyError,TypeError,ValueError,RuntimeError,OSError,IndexError):
         # Stop at the first failed boundary. Never convert partial results to

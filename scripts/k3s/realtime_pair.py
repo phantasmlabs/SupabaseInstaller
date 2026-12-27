@@ -1,4 +1,4 @@
-"""Operator-managed Realtime peers. No automatic enrollment or election.
+"""Managed Realtime peers. Never enroll an unreviewed Pod during an election.
 
 The normal installer always creates the writer-bound singleton. A reviewed
 pair uses its own closed-service bootstrap, per-Pod TLS and a journaled,
@@ -396,12 +396,18 @@ def clients(call,members):
     return total
 
 
-def base_proof(call,r):
-    import project_scaling
+def supported(r):
     state=r["database"]["failover"]
     require(r["identity"].get("starterRole")=="mixed" and r["identity"].get("witness") is None and
-            not state.get("armed") and state["generation"]==0 and state["primary"]==r["name"]+"-pg"
+            len(r["identity"]["replicas"])==1 and state["phase"]=="watch" and not state.get("failures")
+            and not state.get("armed") and state["generation"]==0 and state["primary"]==r["name"]+"-pg"
             and not r.get("migration") and not r["identity"].get("readers"),"pair and takeover modes are exclusive")
+
+
+def base_proof(call,r):
+    import project_scaling
+    supported(r)
+    state=r["database"]["failover"]
     v3_recovery.source(call,r)
     v3_recovery.verify_bound_writer(call,r)
     v3_dual._writer(call,r)
@@ -493,8 +499,11 @@ def maintenance(call,r,dep):
             and hba(call,r)==base64.b64decode(state["before"],validate=True),
             "Realtime maintenance binding changed")
     svc=owned(call,r,"service")
-    require(svc["spec"]==state["route"] and svc["metadata"]["uid"]==state["proof"]["serviceUID"],
+    require(svc["spec"]==state["closed" if state.get("parked") else "route"]
+            and svc["metadata"]["uid"]==state["proof"]["serviceUID"],
             "Realtime service changed in maintenance")
+    if state.get("parked"):
+        require(endpoints(call,r,svc,{}),"parked Realtime service still has endpoints")
 
 
 def running_pods(call,r,dep):
@@ -568,8 +577,7 @@ def stopped(call,r,dep,state,pins):
 def operation(root,cluster):
     require(root and root["installed"] and root["identity"]["cluster"]==cluster and
             root.get("evolution",{}).get("phase")=="complete" and "pairedController" not in root
-            and not root.get("migration") and not root.get("runtimeScaling")
-            and root.get("runtimeRelease",{}).get("phase") in (None,"complete","reverted"),
+            and not root.get("migration") and not checkpoint.unresolved(root),
             "unbound or busy project")
     r=root["evolution"]["ha"]
     require(r["installed"] and v3_recovery.bind(r)==v3_recovery.bind(root) and
@@ -577,10 +585,44 @@ def operation(root,cluster):
     return r
 
 
+def replacement(call,r,pins,state):
+    """A replacement can only be stopped, never admitted into the old trust group."""
+    members=state["members"]
+    require(set(pins)==set(members)==set(v3_dual._nodes(r)) and len(pins)==2,
+            "missing Realtime member")
+    survivors={}
+    for host,pin in pins.items():
+        old=members[host]
+        if old==pin:
+            survivors[host]=pin
+            continue
+        require(pin["container"]!=old["container"] and
+                (same_pod(old,pin) or old["uid"]!=pin["uid"] and old["name"]!=pin["name"] and
+                 not call("get","pod/"+old["name"],"--ignore-not-found","-o","name").strip()),
+                "prior Realtime Pod is not confirmed absent")
+        require(call("exec","pod/"+pin["name"],"-c","realtime","--","sh","-ec",
+                     "test -d /tmp/rt && test ! -L /tmp/rt && test -z \"$(ls -A /tmp/rt)\" && echo gated",
+                     timeout=6).strip()==b"gated","replacement has existing credentials")
+        address=str(ipaddress.IPv4Address(old["ip"]))
+        require(sql(call,r,"SELECT NOT EXISTS (SELECT FROM pg_stat_activity "
+                    f"WHERE client_addr='{address}'::inet)")=="t","prior member still connected")
+    require(len(survivors)<2,"no failed Realtime member")
+    for pin in survivors.values():
+        require(call("exec","pod/"+pin["name"],"-c","realtime","--",
+                     *business_signals.realtime_rpc(business_signals.CONNECTIONS,True),timeout=6).strip()==b"0",
+                "drain active Realtime clients first")
+    slots=slot_sample(call,r,survivors,bool(survivors))
+    check_wal(slots)
+    return survivors
+
+
 def safe_to_stop(call,r,dep,pins,previous,action):
     if dep["spec"]["replicas"]==0:
         require(not pins and json.loads(sql(call,r,SLOT_QUERY))==[],"live logical slots while stopped")
         return
+    if action=="repair" or (action=="recover" and previous.get("repairing") and dep["spec"]==previous["dual"]):
+        require(action=="repair" or previous["repairing"]==pins,"changed replacement set")
+        return replacement(call,r,pins,previous)
     if action=="recover" and dep["spec"]==previous["dual"]:
         # Only already pinned, closed-gate containers may lack an RPC
         # endpoint. Never infer a failed peer from missing telemetry.
@@ -609,7 +651,7 @@ def same_pod(a,b):
 
 
 def transition(phase,action):
-    permitted={"single":{"pair","inspect"},"paired":{"single","maintenance","inspect"},
+    permitted={"single":{"pair","inspect"},"paired":{"single","maintenance","inspect","repair","renew"},
                "maintenance":{"resume","single","inspect"}}
     for step in ("closing","draining","stopping","offline","provisioning","starting","restoring","opening"):
         permitted[step]={"recover","inspect"}
@@ -630,10 +672,15 @@ def prepare(call,root,cluster,action):
     baseline=("\n".join(expected)+"\n").encode()
     if phase in ("single","maintenance"):
         maintenance(call,r,dep)
-        require(svc["spec"]["selector"]==dep["spec"]["selector"]["matchLabels"],"Realtime route changed")
+        parked=bool(old and old.get("parked"))
+        require((not parked and svc["spec"]["selector"]==dep["spec"]["selector"]["matchLabels"])
+                or (parked and action in ("inspect","resume") and svc["spec"]==old["closed"]
+                    and old["route"]["selector"]==dep["spec"]["selector"]["matchLabels"]),
+                "Realtime route changed")
         if old:
             require(dict(proof,images=None)==dict(old["proof"],images=None),"maintenance identity changed")
-        state=dict(proof=proof,single=dep["spec"],dual=paired_template(r,dep["spec"]),route=svc["spec"],
+        state=dict(proof=proof,single=dep["spec"],dual=paired_template(r,dep["spec"]),
+                   route=old["route"] if parked else svc["spec"],
                    before=base64.b64encode(original).decode())
         state["closed"]=dict(state["route"],selector={**state["route"]["selector"],DRAIN:r["operation"]})
         require(original==baseline,"unknown HBA rules")
@@ -651,22 +698,28 @@ def prepare(call,root,cluster,action):
         if "rules" in state:
             rules=pin_hba(r,baseline,[p["ip"] for p in state["members"].values()])
             require(state["rules"]==base64.b64encode(rules).decode(),"Realtime peer ACL changed")
-        if phase=="paired":
+        if phase=="paired" and action!="repair":
             verify_active(call,r)
-    pins=pods(call,r,dep,ready=phase in ("single","paired","maintenance"))
+    pins=pods(call,r,dep,ready=phase in ("single","paired","maintenance") and action!="repair")
     if dep["spec"]==state["dual"] and state.get("members"):
         # Following an interrupted drain, a kubelet restart can only return to
         # the closed credential gate. The original Pod UID, address, image and
         # peer configuration must still match. Recovery never reissues keys.
-        require(pins==state["members"] or (action=="recover" and svc["spec"]==state["closed"]
+        require(action=="repair" or pins==state["members"] or
+                (action=="recover" and svc["spec"]==state["closed"] and pins==state.get("repairing")) or
+                (action=="recover" and svc["spec"]==state["closed"]
                 and pins.keys()==state["members"].keys()
                 and all(same_pod(pin,state["members"][k]) for k,pin in pins.items())),
                 "different peer generation")
-    if svc["spec"]==state["route"]:
-        require(endpoints(call,r,svc,pins),"incomplete Realtime endpoints")
+    if action=="repair":
+        require(dep["spec"]==state["dual"] and svc["spec"]==state["route"] and
+                original==base64.b64decode(state["rules"],validate=True),"unverified Realtime repair state")
+    serving=pins
     if action!="inspect" and not (action=="single" and phase=="maintenance"):
-        safe_to_stop(call,r,dep,pins,state,action)
-        if action in ("pair","resume"):
+        verified=safe_to_stop(call,r,dep,pins,state,action)
+        if verified is not None:
+            serving=verified
+        if action in ("pair","resume","repair","renew"):
             check_capacity(call,r)
             require(realtime_events.present(call,r),"register the event replay log first")
             change(call,r,"deployment",dep,state["dual"],dry=True)
@@ -674,6 +727,8 @@ def prepare(call,root,cluster,action):
             change(call,r,"deployment",dep,dict(dep["spec"],replicas=0),dry=True)
         change(call,r,"service",svc,state["closed"],dry=True)
         change(call,r,"deployment",dep,state["single"],dry=True)
+    if svc["spec"]==state["route"]:
+        require(endpoints(call,r,svc,serving),"incomplete Realtime endpoints")
     plan=dict(action=action,phase=phase,identity=proof["identity"],writer=proof["primary"],
               members=pins,expires=state.get("expires"),service=proof["serviceUID"],
               deployment=proof["uid"],revision=digest([root,dep["spec"],svc["spec"],state,
@@ -682,7 +737,7 @@ def prepare(call,root,cluster,action):
     return plan,state,dep,svc,original
 
 
-def execute(call,journal,cluster,action,approved=None):
+def execute(call,journal,cluster,action,approved=None,*,park=False):
     root=journal.read()
     plan,state,dep,svc,original=prepare(call,root,cluster,action)
     token=digest(plan)
@@ -691,7 +746,8 @@ def execute(call,journal,cluster,action,approved=None):
     require(action!="inspect" and secrets.compare_digest(approved,token) and journal.read()==root,
             "Realtime plan changed")
     r=operation(root,cluster)
-    enable=action in ("pair","resume")
+    require(not park or action=="maintenance","only runtime maintenance can park Realtime")
+    enable=action in ("pair","resume","repair","renew")
     if action=="single" and plan["phase"]=="maintenance":
         del r["realtimePair"]
         journal.write(root)
@@ -712,6 +768,8 @@ def execute(call,journal,cluster,action,approved=None):
 
     # Persist intent first. A failed write, API timeout or mismatched identity
     # never authorizes an automatic second patch or a new key enrollment.
+    if action=="repair":
+        state["repairing"]=plan["members"]
     record("closing")
     if svc["spec"]==state["route"]:
         svc=change(call,r,"service",svc,state["closed"])
@@ -720,13 +778,21 @@ def execute(call,journal,cluster,action,approved=None):
     require(dep_now["spec"]==dep["spec"] and pods(call,r,dep_now,False)==plan["members"] and
             hba(call,r)==original,"Realtime inputs changed during drain")
     safe_to_stop(call,r,dep_now,plan["members"],state,action)
-    record("draining" if plan["phase"]=="paired" else "stopping")
+    record("draining" if plan["phase"]=="paired" and action!="repair" else "stopping")
     stopped(call,r,dep_now,state,plan["members"])
     record("offline")
     dep,svc=recheck()
     require(dep["spec"]["replicas"]==0 and hba(call,r)==original,"Realtime shutdown not verified")
 
     if enable:
+        if action in ("repair","renew"):
+            before=base64.b64decode(state["before"],validate=True)
+            require(original==base64.b64decode(state["rules"],validate=True),"unexpected peer ACL")
+            replace_hba(call,r,original,before)
+            original=before
+            for key in ("members","expires","rules","repairing"):
+                state.pop(key,None)
+            record("offline")
         check_capacity(call,r)
         dep=change(call,r,"deployment",dep,state["dual"])
         pins=running_pods(call,r,dep)
@@ -768,6 +834,12 @@ def execute(call,journal,cluster,action,approved=None):
     dep,svc=recheck()
     require(pods(call,r,dep)==live and hba(call,r)==base64.b64decode(state["rules" if enable else "before"],validate=True)
             and endpoints(call,r,svc,{}),"Realtime changed before routing")
+    if park:
+        for k in ("members","expires","rules"):
+            state.pop(k,None)
+        state["parked"]=True
+        record("maintenance")
+        return dict(phase="maintenance",parked=True)
     svc=change(call,r,"service",svc,state["route"])
     core_pg.wait(lambda:endpoints(call,r,svc,live))
     v3_apps.wait_tenant(call,r["name"])
@@ -788,13 +860,70 @@ def execute(call,journal,cluster,action,approved=None):
     return dict(phase="single")
 
 
+class RuntimePair:
+    """A reviewed change spans pair -> closed singleton -> pair, including rollback."""
+    def __init__(self,call,root,cluster):
+        self.cluster=cluster
+        self.call=call
+        r=operation(root,cluster)
+        require(realtime_events.present(call,r),"Realtime event binding missing")
+        check_capacity(call,r)
+        _,self.pin=self.review(root)
+        self.single=deepcopy(r["realtimePair"]["single"])
+        self.source=digest(root)
+
+    def review(self,root):
+        plan,state,dep,svc,rules=prepare(self.call,root,self.cluster,"maintenance")
+        # The database backup receipt is appended before draining. Every
+        # other input, including resource versions and Pod identities, is pinned.
+        body={k:v for k,v in plan.items() if k!="revision"}
+        return digest(plan),digest([body,state,dep["metadata"]["resourceVersion"],
+                                    svc["metadata"]["resourceVersion"],hashlib.sha256(rules).hexdigest()])
+
+    def virtual(self,dep):
+        return dict(dep,spec=deepcopy(self.single))
+
+    def dry(self,r,dep,wanted):
+        change(self.call,r,"deployment",dep,wanted["spec"],dry=True)
+        change(self.call,r,"deployment",dep,paired_template(r,wanted["spec"]),dry=True)
+
+    def park(self,journal,root,backup):
+        require(journal.read()==root and root["runtimeBackups"][-1]==backup,"backup changed before drain")
+        original=deepcopy(root)
+        original["runtimeBackups"].pop()
+        if not original["runtimeBackups"] and digest(original)!=self.source:
+            del original["runtimeBackups"]
+        require(digest(original)==self.source,"project changed before Realtime maintenance")
+        approval,pin=self.review(root)
+        require(pin==self.pin,"Realtime peers changed before maintenance")
+        result=execute(self.call,journal,self.cluster,"maintenance",approval,park=True)
+        require(result==dict(phase="maintenance",parked=True),"Realtime drain not confirmed")
+        r=operation(journal.read(),self.cluster)
+        dep=owned(self.call,r,"deployment")
+        maintenance(self.call,r,dep)
+        require(dep["spec"]==self.single,"unexpected maintenance image")
+        return dep
+
+    def resume(self,journal,spec):
+        root=journal.read()
+        r=operation(root,self.cluster)
+        require(r["realtimePair"].get("parked"),"missing Realtime release hold")
+        plan,state,dep,_,_=prepare(self.call,root,self.cluster,"resume")
+        require(dep["spec"]==spec and state["dual"]==paired_template(r,spec),
+                "Realtime version changed before resume")
+        execute(self.call,journal,self.cluster,"resume",digest(plan))
+        restored=operation(journal.read(),self.cluster)
+        require(restored["realtimePair"]["single"]==spec,"Realtime resumed a different version")
+        verify_active(self.call,restored)
+
+
 if __name__=="__main__":
     import release
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("--state",type=Path,required=True)
     parser.add_argument("--authorize-cluster",required=True)
     parser.add_argument("--kubeconfig",required=True)
-    parser.add_argument("--action",choices=("inspect","pair","maintenance","resume","single","recover"),
+    parser.add_argument("--action",choices=("inspect","pair","maintenance","resume","single","recover","renew","repair"),
                         default="inspect")
     parser.add_argument("--apply",metavar="PREVIEW_SHA256")
     args=parser.parse_args()

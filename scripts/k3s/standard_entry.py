@@ -159,6 +159,21 @@ def _stalled(obj):
     return (datetime.now(timezone.utc)-datetime.fromisoformat(stamp.replace('Z','+00:00'))).total_seconds()>=120
 
 
+def verify_object(old,obj):
+    require(old['metadata']['annotations'].get(HASH)==obj['metadata']['annotations'][HASH])
+    require(_matches(old,obj))
+    if obj['kind']=='ConfigMap':
+        require(old['data']==obj['data'])
+    elif obj['kind']=='Service':
+        require(old['spec']['selector']==obj['spec']['selector'] and old['spec']['type']=='ClusterIP'
+                and not old['spec'].get('externalIPs'))
+    else:
+        spec = old['spec']['template']['spec']
+        require(not any(spec.get(k) for k in ('initContainers','hostNetwork','hostPID','hostIPC'))
+                and not any(spec['containers'][0].get(k) for k in ('args','env','envFrom','lifecycle'))
+                and not spec['containers'][0]['securityContext'].get('privileged'))
+
+
 def deploy(call, record, *, image, api_host, preview=False, port=443):
     name, ns, op = binding(record)
     todo, restart = [], []
@@ -166,18 +181,8 @@ def deploy(call, record, *, image, api_host, preview=False, port=443):
         ref = obj['kind'].lower()+'/'+obj['metadata']['name']
         old = fetch(call, ref, ns, op)
         if old:
-            require(old['metadata']['annotations'].get(HASH)==obj['metadata']['annotations'][HASH])
-            require(_matches(old,obj))
-            if obj['kind']=='ConfigMap':
-                require(old['data']==obj['data'])
-            elif obj['kind']=='Service':
-                require(old['spec']['selector']==obj['spec']['selector'] and old['spec']['type']=='ClusterIP'
-                        and not old['spec'].get('externalIPs'))
-            else:
-                spec = old['spec']['template']['spec']
-                require(not any(spec.get(k) for k in ('initContainers','hostNetwork','hostPID','hostIPC'))
-                        and not any(spec['containers'][0].get(k) for k in ('args','env','envFrom','lifecycle'))
-                        and not spec['containers'][0]['securityContext'].get('privileged'))
+            verify_object(old,obj)
+            if obj['kind']=='Deployment':
                 if _stalled(old):
                     restart.append((ref,old['metadata']['resourceVersion']))
         else:

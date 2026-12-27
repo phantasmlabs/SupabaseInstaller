@@ -76,6 +76,39 @@ def signature(obj):
                    {k:v for k,v in m["annotations"].items() if k != "deployment.kubernetes.io/revision"}])
 
 
+def revision(obj):
+    m=obj["metadata"]
+    require(not m.get("deletionTimestamp") and not m.get("ownerReferences"),"unmanaged workload")
+    return dict(signature=signature(obj),generation=m["generation"])
+
+
+def receipt(record,key,before,after,expected,undo,save):
+    """Persist the CAS before sending it. Never infer acknowledgement from the live image."""
+    intent=dict(key=key,undo=undo,**life._pins(before["metadata"]),before=revision(before),target=signature(expected))
+    if after is None:
+        require("sending" not in record,"unresolved workload write")
+        record["sending"]=intent
+    else:
+        require(record["sending"]==intent and revision(after)==dict(signature=intent["target"],
+                generation=before["metadata"]["generation"]+1) and
+                after["metadata"]["resourceVersion"] and after["metadata"]["resourceVersion"]!=intent["resourceVersion"],
+                "workload admission changed")
+        record["steps"].append(dict(record.pop("sending"),**revision(after),ack=after["metadata"]["resourceVersion"]))
+    save()
+
+
+def pinned_revisions(call,r,expected):
+    for obj in expected.values():
+        current=v3_evolve._get(call,r,"deployment/"+obj["metadata"]["name"])
+        require(revision(current)==revision(obj),"workload revision changed")
+
+
+def unchanged_instances(call,pinned,evidence,instances,*,exclude=None):
+    others={k:v for k,v in pinned.items() if k!=exclude}
+    require(running(call,others,evidence)=={k:v for k,v in instances.items() if k!=exclude},
+            "unapproved runtime restart")
+
+
 def verify_db(call, r):
     state = r["database"]["failover"]
     writer = state["primary"]
@@ -111,7 +144,7 @@ def voters(call,r):
     v3_recovery.registered_receivers(r)
 
 
-def inspect(args,call,identity,root,*,readers=None):
+def inspect(args,call,identity,root,*,readers=None,paired=False):
     require(root["installed"] and root["operation"] == args.operation == identity[2]
             and root["name"] == args.project and root["namespace"] == args.namespace
             and root["identity"]["cluster"] == args.cluster
@@ -156,6 +189,9 @@ def inspect(args,call,identity,root,*,readers=None):
                 and topology.AUTOSCALE not in obj["metadata"]["annotations"])
     verify_db(call,r)
     import realtime_pair
+    if paired:
+        realtime_pair.verify_active(call,r)
+        return r,objects
     realtime_pair.maintenance(call,r,apps["realtime"])
     if r.get("realtimePair"):
         import realtime_events
@@ -172,7 +208,7 @@ def available(call,objects,targets):
         tags = {c["image"] for kind in ("containers","initContainers") for c in spec.get(kind,[])}
         if key in targets:
             tags.add(targets[key])
-        groups.append((spec.get("nodeName"),tags))
+        groups.extend((seat,tags) for seat in runtime_catalog.seats(spec))
     return runtime_catalog.evidence(topology._items(call,"nodes"),groups)
 
 
@@ -275,16 +311,31 @@ def scaling_receipt(original):
                    specHash=digest(h["spec"])) for k,h in original.items()}
 
 
-def update_apps(args,call,identity,req,journal,*,lease=None):
-    """REST and Edge share the same release interlock with or without an HPA."""
-    root=journal.read()
+def app_binding(args,call,identity,root):
     r=runtime.active(root)
-    if not lease:
-        require(root["identity"].get("single") and not r.get("database") and "pairedController" not in root)
-        scaling.stable_writer(args,call,root)
+    require(identity[0]==args.namespace_uid and identity[2]==args.operation and
+            v3_recovery.bind(r)==v3_recovery.bind(root) and
+            v3_evolve.source_binding(call,r)==root["singleBinding"] and
+            root["singleBinding"]["deployment/"+args.project+"-pg"]==identity[1],
+            "application release identity conflict")
+    live=v3_recovery.source(call,r)
+    v3_recovery.verify_bound_writer(call,live)
     if r.get("realtimePair"):
         import realtime_pair
         realtime_pair.verify_active(call,r)
+    return digest([v3_recovery.bind(live),root["singleBinding"],live["database"]["replication"]["identity"],
+                   runtime.term(r)])
+
+
+def update_apps(args,call,identity,req,journal,*,lease):
+    """REST and Edge share one reviewed image and autoscaler path on all V3 topologies."""
+    op=req["operation"]
+    deploy=req["action"]=="lifecycleDeploy"
+    require(op in ("update","appsRollback") and req["action"] in ("lifecycleCheck","lifecycleDeploy")
+            and set(req)==({"action","operation","proof"} if deploy else {"action","operation"}))
+    root=journal.read()
+    r=runtime.active(root)
+    binding=app_binding(args,call,identity,root)
     objects,state=life.inventory(args,call)
     require(state=="running" and all(life._healthy(o) and topology.AUTOSCALE not in o["metadata"]["annotations"]
                                      for o in objects.values()))
@@ -292,12 +343,21 @@ def update_apps(args,call,identity,req,journal,*,lease=None):
     active=dict(original)
     for h in original.values():
         set_behavior(call,h,paused(h),dry=True)
-    updates=life._updates(call,objects)
-    proof=digest([identity,"update",updates,hpa_proof(original),{k:life._revision(v) for k,v in objects.items()},
-                  lease.pin if lease else None])
-    deploy=req["action"]=="lifecycleDeploy"
-    require(req["operation"]=="update" and req["action"] in ("lifecycleCheck","lifecycleDeploy")
-            and set(req)==({"action","operation","proof"} if deploy else {"action","operation"}))
+    apps={k:objects[k] for k in life.workloads.APP_PAIRS}
+    def revisions(items):
+        return {k:revision(items[k]) for k in apps}
+    previous=r.get("runtimeApps")
+    reverse=op=="appsRollback"
+    if reverse:
+        require(previous and previous["binding"]==binding and previous["after"]==revisions(apps)
+                and previous["autoscalerProof"]==digest(hpa_proof(original)),"application rollback scope changed")
+    updates=life._updates(apps,previous if reverse else None)
+    evidence=available(call,apps,updates)
+    if reverse:
+        require(previous["catalog"]==evidence["catalog"],"application release catalog changed")
+    instances=running(call,apps,evidence)
+    proof=digest([identity,op,updates,hpa_proof(original),{k:life._revision(v) for k,v in objects.items()},
+                  lease.pin,binding,previous,evidence,instances])
     if deploy:
         require(updates and secrets.compare_digest(req["proof"],proof))
     changes=[]
@@ -310,38 +370,67 @@ def update_apps(args,call,identity,req,journal,*,lease=None):
         require(signature(life._patch(call,life._current(call,obj),ops,dry=True))==signature(desired))
         changes.append((obj,ops))
         expected[role]=desired
-    result=dict(operation="update",count=len(changes),updates=updates,previous={k:image(objects[k]) for k in updates})
+    result=dict(operation=op,count=len(changes),updates=updates,previous={k:image(objects[k]) for k in updates})
     if not deploy:
         return dict(result,proof=proof)
 
-    def recheck():
-        if lease:
-            lease.check()
-        latest=controllers(call,objects)
-        require(hpa_proof(latest)==hpa_proof(active),"Autoscaler changed during update")
-        return latest
-
-    def verified(wanted):
-        live,status=life.inventory(args,call)
-        require(status=="running" and all(life._healthy(v) and signature(v)==signature(wanted[k])
-                                         for k,v in live.items()),"Unexpected runtime revision")
-        if lease:
-            lease.check()
-            v3_recovery.verify_bound_writer(call,v3_recovery.source(call,r))
-        else:
-            scaling.stable_writer(args,call,root)
-        return live
-
-    record=dict(phase="applying",autoscalers=scaling_receipt(original),updates=updates,previous=result["previous"])
+    record=dict(phase="applying",operation=op,steps=[],autoscalers=scaling_receipt(original),updates=updates,
+                previous=result["previous"],catalog=evidence["catalog"],binding=binding)
+    pinned=dict(apps)
     def save():
         journal.write(dict(root,runtimeScaling=record))
+
+    def recheck():
+        lease.check()
+        require(record["phase"]=="applying" and "sending" not in record,"unknown application write result")
+        latest=controllers(call,objects)
+        require(hpa_proof(latest)==hpa_proof(active) and available(call,apps,updates)==evidence,
+                "autoscaler or platform changed during release")
+        return latest
+
+    def pin_apps(exclude=None):
+        live,status=life.inventory(args,call)
+        require(status=="running" and revisions(live)==revisions(pinned) and
+                all(revision(v)==revision(objects[k]) for k,v in live.items() if k not in apps),
+                "application revision changed")
+        unchanged_instances(call,pinned,evidence,instances,exclude=exclude)
+        require(app_binding(args,call,identity,root)==binding,"writer or application binding changed")
+
+    def app_receipt(before,after,undo):
+        key,=[k for k,v in apps.items() if v["metadata"]["name"]==before["metadata"]["name"]]
+        if after is None:
+            pin_apps(key if undo else None)
+            require(revision(pinned[key])==revision(before),"application revision changed")
+        receipt(record,key,before,after,(objects if undo else expected)[key],undo,save)
+        if after is not None:
+            pinned[key]=after
+
+    def verify_step(after):
+        try:
+            recheck()
+            key,=[k for k,v in apps.items() if v["metadata"]["name"]==after["metadata"]["name"]]
+            instances.update(running(call,{key:after},evidence))
+            pin_apps()
+        except Exception:
+            record["phase"]="blocked"
+            save()
+            raise
+
+    def verified(wanted):
+        recheck()
+        live,status=life.inventory(args,call)
+        require(status=="running" and revisions(live)==revisions(pinned)
+                and all(life._healthy(v) and signature(v)==signature(wanted[k]) for k,v in live.items())
+                and running(call,pinned,evidence)==instances and app_binding(args,call,identity,root)==binding,
+                "unexpected runtime revision")
+        return live
+
     recheck()
-    if lease:
-        lease.begin(root)
+    lease.begin(root,validate=pin_apps)
     save()
     change_scaling(call,objects,original,active,record,True,recheck,save)
     try:
-        life._roll(call,changes,recheck=recheck)
+        life._roll(call,changes,recheck=recheck,receipt=app_receipt,verify=verify_step)
         live=verified(expected)
     except Exception:
         try:
@@ -354,6 +443,9 @@ def update_apps(args,call,identity,req,journal,*,lease=None):
         journal.write(root)
         raise ReleaseFailure("verified")
     change_scaling(call,live,original,active,record,False,recheck,save)
+    r["runtimeApps"]=dict(phase="reverted" if reverse else "complete",after=revisions(live),
+        binding=binding,catalog=evidence["catalog"],autoscalerProof=digest(hpa_proof(active)),
+        **{"from":{k:image(apps[k]) for k in apps},"to":{k:image(live[k]) for k in apps}})
     journal.write(root)
     return result
 
@@ -370,17 +462,26 @@ def guard(args,call,identity,req,journal,*,lease=None):
         readers=runtime.Readers(call,journal,live)
     if readers or live.get("database",{}).get("failover",{}).get("armed") or "pairedController" in root:
         require(lease,"controller and reader lease required")
-    r,objects = inspect(args,call,identity,root,readers=readers)
+    import realtime_pair
+    require(not live.get("realtimePair",{}).get("parked"),"finish Realtime recovery first")
+    bridge=(realtime_pair.RuntimePair(call,root,args.cluster)
+            if live.get("realtimePair",{}).get("phase")=="paired" else None)
+    r,physical = inspect(args,call,identity,root,readers=readers,paired=bool(bridge))
+    objects=dict(physical)
+    if bridge:
+        objects["realtime"]=bridge.virtual(physical["realtime"])
     previous = root.get("runtimeRelease")
     before = fingerprint(r,objects)
     receivers = [k for k in objects if k in ("standby","standby2") or reader(k)]
     current = {k:image(objects[k]) for k in (*receivers,*PAIRS)}
     require(all(current[k] == current["postgres"] for k in receivers))
+    require(r.get("runtimePostgres",current["postgres"])==current["postgres"],"registered writer build changed")
     for k,v in current.items():
         edits(objects[k],k,v)
     if op == "rollback":
         require(previous and previous["phase"] == "complete" and previous["after"] == before
-                and previous["operation"] == "services" and previous["to"] == current)
+                and previous["operation"] == "services" and previous["to"] == current
+                and previous.get("realtimeMaintenance",False) is bool(bridge))
         desired = previous["from"]
         require(set(desired)==set(current) and all(desired[k]==desired["postgres"] for k in receivers))
     else:
@@ -397,12 +498,13 @@ def guard(args,call,identity,req,journal,*,lease=None):
     active = dict(original)
     for h in original.values():
         set_behavior(call,h,paused(h),dry=True)
-    evidence = available(call,objects,targets)
+    evidence = available(call,physical,targets)
     if op=="rollback" and "catalog" in previous:
         require(previous["catalog"]==evidence["catalog"],"Release catalog changed; review rollback")
-    instances = running(call,objects,evidence)
+    instances = running(call,physical,evidence)
     proof = digest([identity,op,before,generations,targets,previous,evidence,instances,hpa_proof(original),r["identity"],
-                    lease.pin if lease else None,readers.pin if readers else None])
+                    lease.pin if lease else None,readers.pin if readers else None,
+                    [bridge.source,bridge.pin] if bridge else None])
     if deploy:
         require(targets and secrets.compare_digest(req["proof"],proof))
     planned = {}
@@ -416,9 +518,14 @@ def guard(args,call,identity,req,journal,*,lease=None):
             for name in path:
                 part = part[int(name) if isinstance(part,list) else name]
             part[int(field) if isinstance(part,list) else field] = edit["value"]
-        require(signature(life._patch(call,obj,ops,dry=True)) == signature(expected))
+        if k=="realtime" and bridge:
+            bridge.dry(r,physical[k],expected)
+        else:
+            require(signature(life._patch(call,obj,ops,dry=True)) == signature(expected))
         planned[k] = expected
     result = dict(operation=op,updates=targets,count=len(targets),previous={k:current[k] for k in targets})
+    if bridge:
+        result["realtimeMaintenance"]=True
     if not deploy:
         return dict(result,proof=proof)
     # The snapshot shares the writer volume. Reserve space for WAL and ongoing writes.
@@ -426,11 +533,29 @@ def guard(args,call,identity,req,journal,*,lease=None):
     call("exec","deployment/"+writer,"-c","postgres","--","sh","-ec",
          'cd /store; set -- $(du -sk data); size=$1; set -- $(df -Pk . | tail -1); '
          'test "$size" -gt 0 && test "$4" -gt "$((2 * size + 1048576))"')
+    def validate():
+        pinned_revisions(call,r,physical)
+        unchanged_instances(call,physical,evidence,instances)
+        require(hpa_proof(controllers(call,physical))==hpa_proof(original) and
+                available(call,physical,targets)==evidence,"runtime scope changed before maintenance")
+        verify_db(call,r)
+        voters(call,r)
+        require(v3_evolve.source_binding(call,r)==root["singleBinding"],"release source changed")
+        if readers:
+            require(readers.inventory()==readers.pin,"reader journal changed before maintenance")
     if lease:
-        lease.begin(root)
-    backup = v3_backup.backup(call,r,"runtime-"+secrets.token_hex(8))
+        lease.begin(root,validate=validate)
+    else:
+        validate()
+    backup = v3_backup.backup(call,dict(r,runtimePostgres=current["postgres"]),"runtime-"+secrets.token_hex(8))
     root.setdefault("runtimeBackups", []).append(backup)
     journal.write(root)
+    if bridge:
+        require(running(call,physical,evidence)==instances,"runtime changed before Realtime maintenance")
+        objects["realtime"]=bridge.park(journal,root,backup)
+        root=journal.read()
+        r=runtime.active(root)
+        instances.update(running(call,{"realtime":objects["realtime"]},evidence))
 
     def confirm(expected):
         live = inspect(args,call,identity,root,readers=readers)[1]
@@ -441,7 +566,7 @@ def guard(args,call,identity,req,journal,*,lease=None):
     def recheck():
         if lease:
             lease.check()
-        require(available(call,objects,targets)==evidence,"Release scope changed")
+        require(available(call,physical,targets)==evidence,"Release scope changed")
         if r["identity"].get("witness"):
             voters(call,r)
         latest = controllers(call,objects)
@@ -450,6 +575,8 @@ def guard(args,call,identity,req,journal,*,lease=None):
     recheck()
     require(running(call,objects,evidence)==instances,"Runtime restarted after preview")
     record = dict(catalog=evidence["catalog"],steps=[],phase="applying",operation=op,backup=backup,before=before,**{"from":current},to=desired)
+    if bridge:
+        record["realtimeMaintenance"]=True
     if original:
         record["autoscalers"] = scaling_receipt(original)
     root["runtimeRelease"] = record
@@ -460,53 +587,87 @@ def guard(args,call,identity,req,journal,*,lease=None):
     transition(True)
     applied = []
     live_objects=dict(objects)
+    def save():
+        journal.write(root)
+    def step(key,before,after,reverse=False):
+        expected=objects[key] if reverse else planned[key]
+        receipt(record,key,before,after,expected,reverse,save)
+        if after is not None:
+            live_objects[key]=after
+    def verify_live():
+        try:
+            recheck()
+            pinned_revisions(call,r,live_objects)
+            unchanged_instances(call,live_objects,evidence,instances)
+        except Exception:
+            record["phase"]="blocked"
+            save()
+            raise
+    def confirmed(key,after):
+        try:
+            instances.update(running(call,{key:after},evidence))
+        except Exception:
+            record["phase"]="blocked"
+            save()
+            raise
+        verify_live()
+    def routes(withdraw):
+        def validate(found):
+            require({k:revision(v) for k,v in found.items()}==
+                    {k:revision(v) for k,v in live_objects.items() if reader(k)},"read slot changed")
+            verify_live()
+        record["routeIntent"]="drain" if withdraw else "resume"
+        save()
+        if withdraw:
+            readers.drain(validate)
+        else:
+            readers.resume(validate)
+        del record["routeIntent"]
+        save()
+
     try:
         if active:
             confirm(objects)
         if readers:
-            readers.drain()
+            routes(True)
         for k,v in targets.items():
             recheck()
-            require(running(call,live_objects,evidence)==instances,"runtime changed during rollout")
+            pinned_revisions(call,r,live_objects)
+            unchanged_instances(call,live_objects,evidence,instances)
             obj = objects[k]
             live = life._current(call,obj)
+            step(k,live,None)
             after = life._patch(call,live,edits(obj,k,v))
-            require(signature(after) == signature(planned[k]))
+            step(k,live,after)
             applied.append((k,after))
             if lease and role(k)=="postgres" and not reader(k):
                 lease.restarted.add(obj["metadata"]["name"])
             rollout(call,r,k,obj)
-            try:
-                live_objects[k]=after
-                instances.update(running(call,{k:after},evidence))
-            except Exception:
-                record["phase"] = "blocked"
-                journal.write(root)
-                raise
-            record["steps"].append(dict(key=k,signature=signature(after),generation=after["metadata"]["generation"]))
-            journal.write(root)
+            confirmed(k,after)
         stable_tenant(call,r)
-        recheck()
-        try:
-            require(running(call,dict(objects,**planned),evidence)==instances,"unplanned restart")
-        except Exception:
-            record["phase"] = "blocked"
-            journal.write(root)
-            raise
+        verify_live()
         after = confirm(dict(objects,**planned))
         if readers:
-            readers.resume()
+            routes(False)
+        verify_live()
     except Exception:
-        if record["phase"]=="blocked":
+        if "sending" in record or "routeIntent" in record or record["phase"]=="blocked":
+            record["phase"]="blocked"
+            save()
             raise ReleaseFailure("blocked")
         try:
             recheck()
-            undo(call,r,objects,applied,root,recheck)
-            running(call,objects,evidence)
+            def reverse(key,before,after):
+                if after is None:
+                    unchanged_instances(call,live_objects,evidence,instances,exclude=key)
+                step(key,before,after,True)
+            undo(call,r,objects,applied,root,recheck,reverse,confirmed)
+            unchanged_instances(call,live_objects,evidence,instances)
             stable_tenant(call,r)
             confirm(objects)
-            if readers:
-                readers.resume()
+            if readers and readers.withdrawn:
+                routes(False)
+            verify_live()
         except Exception:
             record["phase"] = "blocked"
             record["blockedAt"] = "compensation"
@@ -518,37 +679,43 @@ def guard(args,call,identity,req,journal,*,lease=None):
         else:
             del root["runtimeRelease"]
         journal.write(root)
+        if bridge:
+            bridge.resume(journal,objects["realtime"]["spec"])
         raise ReleaseFailure("verified")
     transition(False)
     record["autoscalerProof"] = digest(hpa_proof(active))
-    if not r["identity"].get("single"):
-        runtime.active(root)["runtimePostgres"]=desired["postgres"]
+    runtime.active(root)["runtimePostgres"]=desired["postgres"]
     record.update(phase="complete" if op=="services" else "reverted",after=after)
     journal.write(root)
+    if bridge:
+        bridge.resume(journal,planned.get("realtime",objects["realtime"])["spec"])
     return result
 
 
-def undo(call,r,objects,applied,root,recheck=None):
+def undo(call,r,objects,applied,root,recheck=None,reverse=None,confirmed=None):
     # An unacknowledged PATCH or an external edit must stop compensation.
     verify_db(call,r)
     voters(call,r)
     require(v3_evolve.source_binding(call,r) == root["singleBinding"])
     expected = dict(objects,**dict(applied))
-    def pinned(obj):
-        live = v3_evolve._get(call,r,"deployment/"+obj["metadata"]["name"])
-        require(signature(live) == signature(obj) and
-                live["metadata"]["generation"] == obj["metadata"]["generation"])
-        return live
-    for obj in expected.values():
-        pinned(obj)
+    pinned_revisions(call,r,expected)
     for key,after in reversed(applied):
         if recheck:
             recheck()
+        pinned_revisions(call,r,expected)
         obj = objects[key]
-        live = pinned(after)
+        live = v3_evolve._get(call,r,"deployment/"+after["metadata"]["name"])
+        require(revision(live)==revision(after),"compensation target changed")
+        if reverse:
+            reverse(key,live,None)
         restored = life._patch(call,live,edits(live,key,image(obj)))
+        if reverse:
+            reverse(key,live,restored)
         require(signature(restored) == signature(obj))
+        expected[key]=restored
         rollout(call,r,key,obj)
+        if confirmed:
+            confirmed(key,restored)
 
 
 def stable_tenant(call,r):
@@ -556,9 +723,15 @@ def stable_tenant(call,r):
     # Require a sustained healthy interval with the same running container.
     name = r["name"]
     def sample():
-        v3_apps.wait_tenant(call,name)
         app = v3_evolve._get(call,r,"deployment/"+name+"-realtime")
         require(life._healthy(app))
+        if r.get("realtimePair",{}).get("parked"):
+            import realtime_pair
+            realtime_pair.maintenance(call,r,app)
+            peer,=realtime_pair.pods(call,r,app).values()
+            v3_apps.wait_peer(call,name,peer["ip"])
+        else:
+            v3_apps.wait_tenant(call,name)
         labels = app["spec"]["selector"]["matchLabels"]
         selector = ",".join(k+"="+v for k,v in sorted(labels.items()))
         pods = topology._items(call,"pods","-l",selector)

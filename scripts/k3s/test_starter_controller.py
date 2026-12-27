@@ -84,6 +84,59 @@ class PairTest(unittest.TestCase):
         self.assertTrue(self.a.elect())
         self.assertEqual(self.a.state["term"],1)
 
+    def test_live_preflight_renews_before_cas_then_pins_every_write(self):
+        from pathlib import Path
+        import tempfile
+        import checkpoint
+        import runtime_topology as runtime
+        from test_runtime_topology import moved
+        r=self.record
+        r["database"]=moved()["database"]
+        self.obj=None
+        binding=pair.bootstrap(self.call,r)
+        leader=pair.Member(self.call,binding,"b")
+        self.assertTrue(leader.elect())
+        root=dict(operation=r["operation"],pairedController=binding,evolution=dict(phase="complete",ha=r))
+        with tempfile.TemporaryDirectory() as tmp,patch.object(runtime,"observe"), \
+             patch.object(runtime.v3_recovery,"source"),patch.object(runtime.v3_recovery,"verify_bound_writer"):
+            path=Path(tmp)/"state"
+            with checkpoint.locked(path) as journal:
+                journal.write(root)
+            with checkpoint.controller(path) as watch,checkpoint.runtime_transaction(path) as j:
+                scope=j.read()
+                lease=runtime.Lease(self.call,j,scope)
+                with self.assertRaises(ValueError):
+                    j.write(scope)
+                with checkpoint.controller_tick(watch):
+                    self.assertTrue(leader.elect())
+                    newer=leader.read()
+                    newer["database"]["failover"]["armed"]["floor"]="0/B"
+                    leader.write(newer)
+                    root["evolution"]["ha"]=newer
+                    watch.write(root)
+                stamp=self.obj["metadata"]["annotations"][pair.KEY+"-beat"]
+                lease.begin(scope)
+                self.assertEqual(runtime.active(scope)["database"]["failover"]["armed"]["floor"],"0/B")
+                self.assertFalse(leader.elect())
+                with self.assertRaises(checkpoint.RuntimeBusy),checkpoint.controller_tick(watch):
+                    self.fail()
+                self.assertEqual(stamp,self.obj["metadata"]["annotations"][pair.KEY+"-beat"])
+                self.obj["metadata"]["resourceVersion"]="555"
+                with self.assertRaisesRegex(ValueError,"CAS conflict"):
+                    lease.finish()
+                self.assertIn("runtimeMaintenance",j.read())
+
+    def test_observation_ignores_only_leader_heartbeats(self):
+        import runtime_topology as runtime
+        self.assertTrue(self.a.elect())
+        self.a._load()
+        scope,_=runtime.controller_scope(self.a)
+        self.assertTrue(self.a.elect())
+        self.a._load()
+        self.assertEqual(runtime.controller_scope(self.a)[0],scope)
+        self.a.obj["metadata"]["labels"]={"foreign":"value"}
+        self.assertNotEqual(runtime.controller_scope(self.a)[0],scope)
+
     def test_peer_pending_until_pair_activation_and_idempotent_restart(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

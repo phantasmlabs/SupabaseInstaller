@@ -456,7 +456,11 @@ def functions_image(call,r,dep,pod,tag,status):
     node, = [obj for obj in topology._items(call,"nodes") if obj["metadata"]["name"]==pod["spec"]["nodeName"]]
     info = node["status"]["nodeInfo"]
     lock = runtime_catalog.pin(runtime_catalog.catalog()[0],info["operatingSystem"]+"/"+info["architecture"],tag)
-    need(tag==workloads.FUNCTIONS_IMAGE and status["name"]=="functions" and
+    receipt=r.get("runtimeApps")
+    expected=receipt["to"]["functions"] if receipt else workloads.FUNCTIONS_IMAGE
+    need(tag==expected and tag in workloads.APP_PAIRS["functions"] and
+         (not receipt or receipt["phase"] in ("complete","reverted") and
+          receipt["catalog"]==runtime_catalog.catalog()[1]) and status["name"]=="functions" and
          status["imageID"].removeprefix("docker-pullable://")!=lock["config"],"unverified Edge runtime")
     if not runtime_catalog.matches_image(lock,tag,status):
         runtime_image.verify_singleton(r,dep,node,pod,tag,lock,status,"functions")

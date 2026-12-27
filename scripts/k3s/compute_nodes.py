@@ -151,6 +151,7 @@ def _inspect(call, namespace, app, obj):
     node = obj["metadata"]["name"]
     _storage(call, obj)
     deployments = {}
+    images = dict(ROLES)
     stable = True
     for role in ROLES:
         dep = json.loads(call("get", "deployment/" + app + "-" + role, "-o", "json"))
@@ -167,6 +168,10 @@ def _inspect(call, namespace, app, obj):
                    all(status.get(k) == spec["replicas"] for k in
                        ("replicas", "readyReplicas", "availableReplicas", "updatedReplicas")))
         deployments[role] = meta
+        template=spec.get("template",{}).get("spec",{}).get("containers",[])
+        if template and template[0].get("image")!=ROLES[role]:
+            import runtime_catalog
+            images[role]=runtime_catalog.application(call,dep,role)
     pods = topology._items(call, "pods", "--all-namespaces", "--field-selector", "spec.nodeName=" + node)
     for pod in pods:
         meta, spec = pod["metadata"], pod["spec"]
@@ -176,7 +181,7 @@ def _inspect(call, namespace, app, obj):
                  and labels.get(topology.MANAGER) == "supabase-manager" and labels.get(topology.INSTANCE) == app,
                  "worker hosts other workloads")
         containers = spec["containers"]
-        _require(len(containers) == 1 and containers[0]["name"] == role and containers[0]["image"] == ROLES[role]
+        _require(len(containers) == 1 and containers[0]["name"] == role and containers[0]["image"] == images[role]
                  and not spec.get("initContainers") and not spec.get("ephemeralContainers")
                  and all(("configMap" in vol or "secret" in vol or
                           vol.get("emptyDir", {}).get("medium") == "Memory") for vol in spec.get("volumes", [])),
@@ -209,6 +214,11 @@ def idle(call, item):
     """Conservatively count established sockets, including idle keep-alives."""
     role = item["metadata"]["labels"][topology.COMPONENT]
     port = {"rest":"0BB8", "functions":"2328"}[role]
+    return listener_idle(call,item,role,port)
+
+
+def listener_idle(call,item,role,port):
+    """Read both address families and require a live listener, including during drain."""
     raw = call("exec","pod/"+item["metadata"]["name"],"-c",role,"--","cat",
                "/proc/net/tcp","/proc/net/tcp6").decode()
     headers = 0
@@ -317,13 +327,13 @@ def prefer_removal(call, namespace, app, worker_names):
                 or meta["labels"].get(topology.INSTANCE) != app
                 or meta["labels"].get(topology.MANAGER) != "supabase-manager"
                 or len(spec.get("containers", [])) != 1 or spec["containers"][0]["name"] != role
-                or spec["containers"][0]["image"] != ROLES[role]):
+                or spec["containers"][0]["image"] not in workloads.APP_PAIRS[role]):
             continue
         try:
             rs = _owner(pod, "ReplicaSet")
         except ValueError:
             continue
-        candidates.append((role, meta, rs))
+        candidates.append((role, meta, rs, spec["containers"][0]["image"]))
     if not candidates:
         return 0
     owners = {}
@@ -335,7 +345,11 @@ def prefer_removal(call, namespace, app, worker_names):
         _require(meta["namespace"] == namespace and meta["name"] == name and not meta.get("deletionTimestamp")
                  and labels.items() <= meta["labels"].items() and dep["spec"]["selector"] == {"matchLabels": labels},
                  "unexpected elastic deployment")
-        owners[(name, meta["uid"])] = role
+        tag=ROLES[role]
+        if any(k==role and image!=tag for k,_,_,image in candidates):
+            import runtime_catalog
+            tag=runtime_catalog.application(call,dep,role)
+        owners[(name, meta["uid"])] = role,tag
     controlled = {}
     for rs in topology._items(call, "replicasets", "-l", selector):
         meta = rs["metadata"]
@@ -347,8 +361,8 @@ def prefer_removal(call, namespace, app, worker_names):
             continue
         controlled[(meta["name"], meta["uid"])] = owners.get((dep["name"], dep["uid"]))
     marked = 0
-    for role, meta, rs in candidates:
-        if controlled.get((rs["name"], rs["uid"])) != role:
+    for role, meta, rs, image in candidates:
+        if controlled.get((rs["name"], rs["uid"])) != (role,image):
             continue
         ops = [{"op": "test", "path": "/metadata/" + k, "value": meta[k]}
                for k in ("uid", "resourceVersion")]

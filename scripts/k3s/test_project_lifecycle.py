@@ -69,18 +69,19 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(opts["preconditions"],dict(uid="old",resourceVersion="9"))
 
     def test_approved_images_only(self):
-        rest = self.apps["deployment/shop-rest"]["spec"]["template"]["spec"]["containers"][0]
-        rest["image"] = "postgrest/postgrest:v14.1"
-        fn = self.apps["deployment/shop-functions"]["spec"]["template"]["spec"]["containers"][0]
-        fn["image"] = lifecycle.workloads.FUNCTIONS_IMAGE
+        apps=lifecycle.inventory(self.args,self.call)[0]
+        for role,pair in lifecycle.workloads.APP_PAIRS.items():
+            app=apps[role]["spec"]["template"]["spec"]["containers"][0]
+            app.update(image=pair[0],imagePullPolicy="Never")
         with self.assertRaises(ValueError):
-            self.plan("update")
-        self.items["nodes"] = [dict(spec={},status=dict(images=[dict(names=[lifecycle.workloads.REST_IMAGE])]))]
-        self.assertEqual(self.plan("update")["updates"], dict(rest=lifecycle.workloads.REST_IMAGE))
-        for image in ("postgrest/postgrest:v999.1", "custom/rest:v14.1"):
-            rest["image"] = image
+            self.plan("update")  # old lifecycle fallback cannot bypass the release lease
+        expected={k:v[1] for k,v in lifecycle.workloads.APP_PAIRS.items()}
+        self.assertEqual(lifecycle._updates(apps),expected)
+        rest=apps["rest"]["spec"]["template"]["spec"]["containers"][0]
+        for image in ("postgrest/postgrest:v14.1","postgrest/postgrest:v999.1","custom/rest:v14.1"):
+            rest["image"]=image
             with self.assertRaises(ValueError):
-                self.plan("update")
+                lifecycle._updates(apps)
         self.assertFalse(self.writes)
 
     def test_witness_requires_live_services(self):
