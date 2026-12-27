@@ -248,19 +248,23 @@ it('keeps the ZIP draft through a permission check and drops approval on a diffe
   expect(posts).toEqual(['/api/projects/'+id+'/worker-changes/plan'])
 })
 
-it('blocks oversized ZIPs locally and shows module, source and project limits without an approval', async () => {
+it('blocks oversized ZIPs locally and shows archive errors and limits without an approval', async () => {
   const id = 'ha.k3s-' + 'a'.repeat(32)
   const posts: string[] = []
-  const errors = [
-    ['FUNCTION_TOO_MANY_MODULES', 'The function ZIP contains 65 helper modules. The limit is 64 helper modules, excluding index.ts.'],
-    ['FUNCTION_SOURCE_TOO_LARGE', 'The uncompressed source for this function (including module names and separators) is 262145 bytes. The limit is 256 KiB (262144 bytes).'],
-    ['PROJECT_FUNCTIONS_TOO_LARGE', 'The combined source for all active functions after this change is 786433 bytes. The limit is 768 KiB (786432 bytes).'],
+  const errors: [number, string, string][] = [
+    [400, 'FUNCTION_MISSING_INDEX', 'The ZIP is missing index.ts. Add a file named exactly index.ts at the ZIP root or in one folder named after the function.'],
+    [400, 'FUNCTION_DUPLICATE_MODULE', 'Duplicate module "helper.ts". Keep one copy or rename the duplicate and update its imports.'],
+    [400, 'FUNCTION_INVALID_MODULE_NAME', 'Invalid module name "bad name.ts". Use 1 to 63 ASCII letters, digits, underscores or hyphens followed by .ts. Do not start with a hyphen.'],
+    [400, 'FUNCTION_NESTED_DIRECTORY', 'Nested path "lib/helper.ts" is not allowed. Put index.ts and all helpers together at the ZIP root or in one folder named after the function.'],
+    [413, 'FUNCTION_TOO_MANY_MODULES', 'The function ZIP contains 65 helper modules. The limit is 64 helper modules, excluding index.ts.'],
+    [413, 'FUNCTION_SOURCE_TOO_LARGE', 'The uncompressed source for this function (including module names and separators) is 262145 bytes. The limit is 256 KiB (262144 bytes).'],
+    [413, 'PROJECT_FUNCTIONS_TOO_LARGE', 'The combined source for all active functions after this change is 786433 bytes. The limit is 768 KiB (786432 bytes).'],
   ]
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
-      const [code, message] = errors[posts.length]
+      const [status, code, message] = errors[posts.length]
       posts.push(path)
-      return Response.json({error: {code, message}}, {status: 413})
+      return Response.json({error: {code, message}}, {status})
     }
     return Response.json({ functions: [], access: {state: 'grant', revision: 4, list: true, deploy: true,
       writableFields: [], allowed: ['deploy'], change: {head: 'a'.repeat(64), revision: 2}} })
@@ -278,13 +282,14 @@ it('blocks oversized ZIPs locally and shows module, source and project limits wi
   expect(screen.getByText(/function ZIP is 524289 bytes.*512 KiB \(524288 bytes\)/)).toBeVisible()
   expect(review).toBeDisabled()
   expect(posts).toEqual([])
-  for (const [index, [, message]] of errors.entries()) {
+  for (const [index, [, , message]] of errors.entries()) {
     await upload(524288 - index)
-    expect(screen.queryByText(/The limit is/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await user.click(review)
     expect(await screen.findByText(message)).toBeVisible()
     expect(screen.getByLabelText('Function name')).toHaveValue('orders')
     expect(screen.queryByLabelText('Administrator password')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', {name:'Confirm and apply'})).not.toBeInTheDocument()
   }
   expect(posts).toEqual(Array(errors.length).fill('/api/projects/'+id+'/worker-changes/plan'))
 })

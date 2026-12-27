@@ -15,6 +15,11 @@ const bundlePrefix = "\x00ha1\x00"
 var moduleName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}\.ts$`)
 var errBundle = errors.New("invalid function modules")
 
+// ValidFunctionModuleName checks a single filename, without a directory prefix.
+func ValidFunctionModuleName(name string) bool {
+	return moduleName.MatchString(name)
+}
+
 // The socket-activated K3s Worker has its own bounded transport and storage.
 // Native HA Agents still enforce the original bundle format and limits.
 const (
@@ -35,7 +40,7 @@ func DeclaredFunctionBytes(sizes map[string]uint64) (uint64, error) {
 		total = uint64(len(bundlePrefix))
 	}
 	for name, size := range sizes {
-		if !moduleName.MatchString(name) || size == 0 {
+		if !ValidFunctionModuleName(name) || size == 0 {
 			return 0, errBundle
 		}
 		if len(sizes) > 1 {
@@ -73,7 +78,7 @@ func packModules(files map[string]string, count, limit int) ([]byte, error) {
 	src := []byte(bundlePrefix)
 	for _, name := range names {
 		data := []byte(files[name])
-		if !moduleName.MatchString(name) || !validModuleSource(data, limit) || len(src)+len(name)+len(data)+2 > limit {
+		if !ValidFunctionModuleName(name) || !validModuleSource(data, limit) || len(src)+len(name)+len(data)+2 > limit {
 			return nil, errBundle
 		}
 		src = append(src, name...)

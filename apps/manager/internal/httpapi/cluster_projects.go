@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -186,19 +188,42 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 	// modules, excluding the optional enclosing directory and entry point.
 	sizes := map[string]uint64{}
 	directory := false
-	for _, f := range archive.File {
+	for i, f := range archive.File {
 		if f.Flags&1 != 0 || f.Method != zip.Store && f.Method != zip.Deflate {
 			return nil, invalid
 		}
-		if f.Name == name+"/" && f.Mode().Type() == os.ModeDir && !directory && f.UncompressedSize64 == 0 {
+		if f.Name == name+"/" {
+			if f.Mode().Type() != os.ModeDir || directory || f.UncompressedSize64 != 0 {
+				return nil, invalid
+			}
 			directory = true
 			continue
 		}
 		key := strings.TrimPrefix(f.Name, name+"/")
-		if _, exists := sizes[key]; exists || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
+		if strings.Contains(key, "\\") || !f.Mode().IsRegular() && !f.Mode().IsDir() {
 			return nil, invalid
 		}
+		if strings.Contains(key, "/") || f.Mode().IsDir() {
+			// Never normalize traversal or absolute paths into valid module names.
+			if !fs.ValidPath(strings.TrimSuffix(key, "/")) {
+				return nil, invalid
+			}
+			return nil, &functionArchiveError{"FUNCTION_NESTED_DIRECTORY", fmt.Sprintf(
+				"Nested path %s is not allowed. Put index.ts and all helpers together at the ZIP root or in one folder named after the function.", zipEntryLabel(i, key))}
+		}
+		if !contracts.ValidFunctionModuleName(key) {
+			return nil, &functionArchiveError{"FUNCTION_INVALID_MODULE_NAME", fmt.Sprintf(
+				"Invalid module name %s. Use 1 to 63 ASCII letters, digits, underscores or hyphens followed by .ts. Do not start with a hyphen.", zipEntryLabel(i, key))}
+		}
+		if _, exists := sizes[key]; exists {
+			return nil, &functionArchiveError{"FUNCTION_DUPLICATE_MODULE", fmt.Sprintf(
+				"Duplicate module %q. Keep one copy or rename the duplicate and update its imports.", key)}
+		}
 		sizes[key] = f.UncompressedSize64
+	}
+	if _, ok := sizes["index.ts"]; !ok {
+		return nil, &functionArchiveError{"FUNCTION_MISSING_INDEX",
+			"The ZIP is missing index.ts. Add a file named exactly index.ts at the ZIP root or in one folder named after the function."}
 	}
 	declared, err := contracts.DeclaredFunctionBytes(sizes)
 	if err != nil {

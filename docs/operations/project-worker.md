@@ -119,7 +119,16 @@ project_worker_access status
 | `--allow memoryLimitMb` 或 `--allow workerTimeoutMs` | 修改指定的用户 Worker 内存或生命周期。生效范围是项目内全部用户函数 |
 | `--allow settingsRollback` | 另须相应字段授权。只恢复该字段的上一值，保留其他设置 |
 
-预检时，Manager 先校验 ZIP 目录。辅助模块数不包含 `index.ts` 和可选的同名外层目录。超过 64 个时，后台显示实际数量和上限，接口返回 HTTP 413 和 `FUNCTION_TOO_MANY_MODULES`，字段为 `actualModules` 和 `limitModules`。条目重名、路径非法或缺少入口时仍按无效归档拒绝。超限包不会解压，也不会生成批准凭据。
+Manager 核对身份、授权和修订号后，在预检时检查 ZIP 目录。下列错误返回 HTTP 400，不解压文件，也不生成批准凭据。提示仅展示受限的短文件名或路径，其他名称使用从 1 开始的 ZIP 条目序号。路径穿越、特殊文件、加密或损坏的归档仍按无效归档拒绝。
+
+| 预检错误 | 修正方法 |
+|---|---|
+| `FUNCTION_MISSING_INDEX` | 添加入口文件 `index.ts`，大小写必须完全一致。 |
+| `FUNCTION_DUPLICATE_MODULE` | 移除同名副本，或重命名并更新导入。去掉可选外层目录后仍须唯一。 |
+| `FUNCTION_INVALID_MODULE_NAME` | 使用小写扩展名 `.ts`，文件主体为 1 至 63 个英文字母、数字、下划线或连字符，首字符不能是连字符。 |
+| `FUNCTION_NESTED_DIRECTORY` | 把入口和辅助模块放在 ZIP 根目录，或一起放进与函数同名的单层目录。 |
+
+辅助模块数不包含 `index.ts` 和可选的同名外层目录。超过 64 个时，后台显示实际数量和上限，接口返回 HTTP 413 和 `FUNCTION_TOO_MANY_MODULES`，字段为 `actualModules` 和 `limitModules`。超限包不会解压，也不会生成批准凭据。
 
 上传大小超限时，后台分别显示本次大小和上限，按字节精确比较。浏览器在选中大于 512 KiB 的 ZIP 时直接禁用预检。Manager 在解压前按 ZIP 目录声明的原始大小计算单函数用量，多个模块还计入 5 字节头、每个模块名及其两个分隔字节。通过目录检查后仍须通过受限解压和内容校验。Worker 按变更后的活跃用户函数计算 768 KiB 总量，同名更新只计算新版本，历史版本和内置入口不计入。三类大小超限分别返回 HTTP 413 和 `FUNCTION_ZIP_TOO_LARGE`、`FUNCTION_SOURCE_TOO_LARGE`、`PROJECT_FUNCTIONS_TOO_LARGE`，错误字段 `actualBytes` 和 `limitBytes` 均为十进制字节数。超限不生成批准凭据。
 

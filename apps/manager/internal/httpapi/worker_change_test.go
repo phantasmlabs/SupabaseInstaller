@@ -85,21 +85,26 @@ func TestWorkerZipLimits(t *testing.T) {
 	checkModules(wrapped, 65)
 	wrapped["orders/another.ts"] = "x"
 	checkModules(wrapped, 66)
-	for _, bad := range []string{"index.ts", "orders/../escape.ts", "orders/invalid.js"} {
+	for bad, code := range map[string]string{"index.ts": "FUNCTION_DUPLICATE_MODULE", "orders/invalid.js": "FUNCTION_INVALID_MODULE_NAME"} {
 		wrapped[bad] = "x"
-		if check(wrapped, false) != invalidInventory {
+		if problem, ok := check(wrapped, false).(*functionArchiveError); !ok || problem.code != code {
 			t.Fatalf("invalid archive reported as a module limit: %s", bad)
 		}
 		delete(wrapped, bad)
 	}
-	delete(wrapped, "orders/index.ts")
+	wrapped["orders/../escape.ts"] = "x"
 	if check(wrapped, false) != invalidInventory {
+		t.Fatal("traversal must still fail as an unsafe archive")
+	}
+	delete(wrapped, "orders/../escape.ts")
+	delete(wrapped, "orders/index.ts")
+	if problem, ok := check(wrapped, false).(*functionArchiveError); !ok || problem.code != "FUNCTION_MISSING_INDEX" {
 		t.Fatal("missing entry point reported as a module limit")
 	}
 	for _, s := range []string{"", " ", "\x00", "\xff"} {
 		check(map[string]string{"index.ts": s}, false)
 	}
-	if err := check(map[string]string{"index.ts": single, "orders/index.ts": "b"}, false); err != invalidInventory {
+	if e, ok := check(map[string]string{"index.ts": single, "orders/index.ts": "b"}, false).(*functionArchiveError); !ok || e.code != "FUNCTION_DUPLICATE_MODULE" {
 		t.Fatal("duplicate entries must not be reported as a size limit")
 	}
 	in := changeInput{Revision: 4, Head: h, Kind: "deploy", Name: "orders", Archive: make([]byte, 524289)}
@@ -111,6 +116,65 @@ func TestWorkerZipLimits(t *testing.T) {
 	in.Revision--
 	if _, err := in.intent("plan", h, inv); err != invalidInventory {
 		t.Fatal("size error concealed a stale grant")
+	}
+}
+
+func TestWorkerArchiveRejections(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	inv := inventoryReply{Access: "grant", Revision: 4, Permissions: []string{"functions.list", "functions.versions", "deploy"},
+		Change: &workerHead{Head: h, Revision: 2, Values: map[string]int{"workerTimeoutMs": 60000, "memoryLimitMb": 150}, Previous: []string{}}}
+	for _, tc := range []struct {
+		paths             []string
+		code, reason, fix string
+	}{
+		{[]string{"helper.ts"}, "FUNCTION_MISSING_INDEX", "missing index.ts", "Add a file named exactly index.ts"},
+		{[]string{"index.ts", "helper.ts", "helper.ts"}, "FUNCTION_DUPLICATE_MODULE", `Duplicate module "helper.ts"`, "Keep one copy"},
+		{[]string{"index.ts", "bad name.ts"}, "FUNCTION_INVALID_MODULE_NAME", `Invalid module name "bad name.ts"`, "1 to 63 ASCII"},
+		{[]string{"index.ts", "lib/helper.ts"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/helper.ts"`, "Put index.ts and all helpers together"},
+		{[]string{"orders/index.ts", "orders/lib/"}, "FUNCTION_NESTED_DIRECTORY", `Nested path "lib/"`, "Put index.ts and all helpers together"},
+		{[]string{"index.ts", "untrusted\n<script>.ts"}, "FUNCTION_INVALID_MODULE_NAME", "at ZIP entry 2", "1 to 63 ASCII"},
+	} {
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		for _, path := range tc.paths {
+			f, err := z.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(path, "/") {
+				if _, err = f.Write([]byte("export const x = 1")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		input := changeInput{Revision: 4, Head: h, Kind: "deploy", Name: "orders", Archive: buf.Bytes()}
+		intent, err := input.intent("plan", h, inv)
+		problem, ok := err.(*functionArchiveError)
+		if !ok || intent.Files != nil || intent.Approval != "" {
+			t.Fatalf("expected archive rejection for %q, got %v", tc.paths, err)
+		}
+		w := httptest.NewRecorder()
+		problem.write(w)
+		var reply struct {
+			Error struct{ Code, Message string }
+		}
+		if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Error.Code != tc.code ||
+			!strings.Contains(reply.Error.Message, tc.reason) || !strings.Contains(reply.Error.Message, tc.fix) ||
+			strings.Contains(reply.Error.Message, "untrusted") {
+			t.Fatalf("wrong archive diagnostic for %q: %s", tc.paths, w.Body.String())
+		}
+		input.Revision--
+		if _, err := input.intent("plan", h, inv); err != invalidInventory {
+			t.Fatal("archive diagnostics concealed a stale grant")
+		}
+		input.Revision = inv.Revision
+		input.Approval, input.Password = "1234567890."+h, "example"
+		if _, err := input.intent("apply", h, inv); err != invalidInventory {
+			t.Fatal("invalid ZIP reached apply or exposed review-only diagnostics")
+		}
 	}
 }
 

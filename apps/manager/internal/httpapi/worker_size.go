@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 
 	"supabase-manager/internal/contracts"
@@ -17,6 +18,32 @@ const (
 	sourceLimit  = "FUNCTION_SOURCE_TOO_LARGE"
 	projectLimit = "PROJECT_FUNCTIONS_TOO_LARGE"
 )
+
+// Only these local archive diagnostics may be surfaced during an authorized
+// review. Never return raw ZIP parser errors or untrusted paths to the browser.
+type functionUploadError interface {
+	error
+	write(http.ResponseWriter)
+}
+
+type functionArchiveError struct {
+	code, message string
+}
+
+func (e *functionArchiveError) Error() string { return e.message }
+
+func (e *functionArchiveError) write(w http.ResponseWriter) {
+	writeError(w, http.StatusBadRequest, e.code, e.message)
+}
+
+var printableZipEntry = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_. /-]{0,79}$`)
+
+func zipEntryLabel(index int, name string) string {
+	if printableZipEntry.MatchString(name) {
+		return strconv.Quote(name)
+	}
+	return fmt.Sprintf("at ZIP entry %d", index+1)
+}
 
 type functionLimitError struct {
 	code   string
