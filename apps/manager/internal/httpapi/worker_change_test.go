@@ -46,7 +46,7 @@ func TestWorkerZipLimits(t *testing.T) {
 	check(map[string]string{"index.ts": single}, true)
 	checkSize := func(err error) {
 		t.Helper()
-		if e, ok := err.(*functionSizeError); !ok || *e != (functionSizeError{sourceLimit, 262145, 262144}) {
+		if e, ok := err.(*functionLimitError); !ok || *e != (functionLimitError{sourceLimit, 262145, 262144}) {
 			t.Fatalf("wrong UTF-8 or bundle size: %v", err)
 		}
 	}
@@ -66,8 +66,36 @@ func TestWorkerZipLimits(t *testing.T) {
 	files["index.ts"] += "x"
 	checkSize(check(files, false))
 	files["index.ts"] = "x"
+	checkModules := func(files map[string]string, actual uint64) {
+		t.Helper()
+		err := check(files, false)
+		e, ok := err.(*functionLimitError)
+		if !ok || *e != (functionLimitError{moduleLimit, actual, 64}) {
+			t.Fatalf("wrong helper count: %v", err)
+		}
+	}
+	wrapped := map[string]string{"orders/": ""}
+	for name, content := range files {
+		wrapped["orders/"+name] = content
+	}
+	check(wrapped, true)
 	files["extra.ts"] = "x"
-	check(files, false)
+	checkModules(files, 65)
+	wrapped["orders/extra.ts"] = "x"
+	checkModules(wrapped, 65)
+	wrapped["orders/another.ts"] = "x"
+	checkModules(wrapped, 66)
+	for _, bad := range []string{"index.ts", "orders/../escape.ts", "orders/invalid.js"} {
+		wrapped[bad] = "x"
+		if check(wrapped, false) != invalidInventory {
+			t.Fatalf("invalid archive reported as a module limit: %s", bad)
+		}
+		delete(wrapped, bad)
+	}
+	delete(wrapped, "orders/index.ts")
+	if check(wrapped, false) != invalidInventory {
+		t.Fatal("missing entry point reported as a module limit")
+	}
 	for _, s := range []string{"", " ", "\x00", "\xff"} {
 		check(map[string]string{"index.ts": s}, false)
 	}
@@ -77,7 +105,7 @@ func TestWorkerZipLimits(t *testing.T) {
 	in := changeInput{Revision: 4, Head: h, Kind: "deploy", Name: "orders", Archive: make([]byte, 524289)}
 	if _, err := in.intent("plan", h, inv); err == nil {
 		t.Fatal("accepted oversized ZIP")
-	} else if e, ok := err.(*functionSizeError); !ok || *e != (functionSizeError{zipLimit, 524289, 524288}) {
+	} else if e, ok := err.(*functionLimitError); !ok || *e != (functionLimitError{zipLimit, 524289, 524288}) {
 		t.Fatalf("wrong ZIP size: %v", err)
 	}
 	in.Revision--
@@ -86,8 +114,25 @@ func TestWorkerZipLimits(t *testing.T) {
 	}
 }
 
+func TestWorkerModuleLimitResponse(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&functionLimitError{moduleLimit, 65, 64}).write(w)
+	var reply struct {
+		Error struct {
+			Code, Message string
+			Fields        map[string]string
+		}
+	}
+	if w.Code != 413 || json.Unmarshal(w.Body.Bytes(), &reply) != nil ||
+		reply.Error.Code != "FUNCTION_TOO_MANY_MODULES" || len(reply.Error.Fields) != 2 ||
+		reply.Error.Fields["actualModules"] != "65" || reply.Error.Fields["limitModules"] != "64" ||
+		reply.Error.Message != "The function ZIP contains 65 helper modules. The limit is 64 helper modules, excluding index.ts." {
+		t.Fatalf("incorrect module rejection: %s", w.Body.String())
+	}
+}
+
 func TestWorkerSizeResponses(t *testing.T) {
-	for _, e := range []functionSizeError{{zipLimit, 524289, 524288}, {sourceLimit, 262145, 262144}, {projectLimit, 786433, 786432}} {
+	for _, e := range []functionLimitError{{zipLimit, 524289, 524288}, {sourceLimit, 262145, 262144}, {projectLimit, 786433, 786432}} {
 		w := httptest.NewRecorder()
 		e.write(w)
 		var reply struct {

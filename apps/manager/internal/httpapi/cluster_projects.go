@@ -179,10 +179,11 @@ func clusterArchive(w http.ResponseWriter, r *http.Request, name string) (map[st
 func readFunctionZip(raw []byte, name string, count, limit int, validate func(map[string]string) bool) (map[string]string, error) {
 	invalid := errors.New("invalid cluster archive")
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
-	if err != nil || len(archive.File) > count+1 {
+	if err != nil {
 		return nil, invalid
 	}
-	entries := map[string]*zip.File{}
+	// The ZIP byte cap bounds this metadata pass. Count only distinct, valid
+	// modules, excluding the optional enclosing directory and entry point.
 	sizes := map[string]uint64{}
 	directory := false
 	for _, f := range archive.File {
@@ -194,23 +195,29 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 			continue
 		}
 		key := strings.TrimPrefix(f.Name, name+"/")
-		if _, exists := entries[key]; exists || len(entries) >= count || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
+		if _, exists := sizes[key]; exists || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
 			return nil, invalid
 		}
-		entries[key], sizes[key] = f, f.UncompressedSize64
+		sizes[key] = f.UncompressedSize64
 	}
 	declared, err := contracts.DeclaredFunctionBytes(sizes)
 	if err != nil {
 		return nil, invalid
 	}
+	if len(sizes) > count {
+		return nil, &functionLimitError{moduleLimit, uint64(len(sizes) - 1), count - 1}
+	}
 	if declared > uint64(limit) {
-		return nil, &functionSizeError{sourceLimit, declared, limit}
+		return nil, &functionLimitError{sourceLimit, declared, limit}
 	}
 	// Keep the independent read cap, CRC and content checks even when the
 	// central directory advertises a small bundle.
 	files := map[string]string{}
 	remaining := limit
-	for key, f := range entries {
+	for _, f := range archive.File {
+		if f.Name == name+"/" {
+			continue
+		}
 		if f.UncompressedSize64 > uint64(remaining) {
 			return nil, invalid
 		}
@@ -224,7 +231,7 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 			return nil, invalid
 		}
 		remaining -= len(data)
-		files[key] = string(data)
+		files[strings.TrimPrefix(f.Name, name+"/")] = string(data)
 	}
 	if !validate(files) {
 		return nil, invalid

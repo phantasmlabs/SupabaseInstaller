@@ -13,19 +13,22 @@ import (
 
 const (
 	zipLimit     = "FUNCTION_ZIP_TOO_LARGE"
+	moduleLimit  = "FUNCTION_TOO_MANY_MODULES"
 	sourceLimit  = "FUNCTION_SOURCE_TOO_LARGE"
 	projectLimit = "PROJECT_FUNCTIONS_TOO_LARGE"
 )
 
-type functionSizeError struct {
+type functionLimitError struct {
 	code   string
 	actual uint64
 	limit  int
 }
 
-func (e *functionSizeError) Error() string {
+func (e *functionLimitError) Error() string {
 	subject := "The function ZIP"
 	switch e.code {
+	case moduleLimit:
+		return fmt.Sprintf("The function ZIP contains %d helper modules. The limit is %d helper modules, excluding index.ts.", e.actual, e.limit)
 	case sourceLimit:
 		subject = "The uncompressed source for this function (including module names and separators)"
 	case projectLimit:
@@ -34,16 +37,20 @@ func (e *functionSizeError) Error() string {
 	return fmt.Sprintf("%s is %d bytes. The limit is %d KiB (%d bytes).", subject, e.actual, e.limit/1024, e.limit)
 }
 
-func (e *functionSizeError) write(w http.ResponseWriter) {
+func (e *functionLimitError) write(w http.ResponseWriter) {
+	actual, limit := "actualBytes", "limitBytes"
+	if e.code == moduleLimit {
+		actual, limit = "actualModules", "limitModules"
+	}
 	writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": map[string]any{
 		"code": e.code, "message": e.Error(),
-		"fields": map[string]string{"actualBytes": strconv.FormatUint(e.actual, 10), "limitBytes": strconv.Itoa(e.limit)},
+		"fields": map[string]string{actual: strconv.FormatUint(e.actual, 10), limit: strconv.Itoa(e.limit)},
 	}})
 }
 
 // Only the Worker can count the proposed active set, including replacements
 // and archived restores. A rejection is never parsed as an approval.
-func projectSizeRejection(raw []byte, req changeIntent, revision int) *functionSizeError {
+func projectSizeRejection(raw []byte, req changeIntent, revision int) *functionLimitError {
 	if req.Action != "plan" || (req.Kind != "deploy" && req.Kind != "restore" && req.Kind != "rollback") {
 		return nil
 	}
@@ -65,5 +72,5 @@ func projectSizeRejection(raw []byte, req changeIntent, revision int) *functionS
 		out.Actual <= contracts.MaxWorkerProjectBytes || out.Actual > 8*contracts.MaxWorkerFunctionBytes {
 		return nil
 	}
-	return &functionSizeError{projectLimit, out.Actual, out.Limit}
+	return &functionLimitError{projectLimit, out.Actual, out.Limit}
 }

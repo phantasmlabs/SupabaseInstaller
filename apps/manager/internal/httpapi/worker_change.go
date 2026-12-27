@@ -164,13 +164,13 @@ func (i changeInput) intent(action, actor string, inv inventoryReply) (changeInt
 				return bad()
 			}
 			if len(i.Archive) > contracts.MaxWorkerZipBytes {
-				return changeIntent{}, &functionSizeError{zipLimit, uint64(len(i.Archive)), contracts.MaxWorkerZipBytes}
+				return changeIntent{}, &functionLimitError{zipLimit, uint64(len(i.Archive)), contracts.MaxWorkerZipBytes}
 			}
 			var err error
 			files, err = readFunctionZip(i.Archive, i.Name, contracts.MaxWorkerFunctionFiles, contracts.MaxWorkerFunctionBytes, contracts.ValidWorkerModules)
 			if err != nil {
-				if size, ok := err.(*functionSizeError); ok {
-					return changeIntent{}, size
+				if limit, ok := err.(*functionLimitError); ok {
+					return changeIntent{}, limit
 				}
 				return bad()
 			}
@@ -279,8 +279,8 @@ func serveWorkerChange(w http.ResponseWriter, r *http.Request, o RouterOptions, 
 	actor := sha256.Sum256([]byte(user.AdminID + "\x00" + token))
 	request, err := input.intent(action, hex.EncodeToString(actor[:]), inv)
 	if err != nil {
-		if size, ok := err.(*functionSizeError); ok && action == "plan" {
-			size.write(w)
+		if limit, ok := err.(*functionLimitError); ok && action == "plan" {
+			limit.write(w)
 			return
 		}
 		writeError(w, 409, "INVALID_WORKER_CHANGE", "Check the grant, revision, field, archive or rollback version. Refresh before reviewing a new change.")

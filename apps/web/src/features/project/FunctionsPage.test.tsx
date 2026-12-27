@@ -219,7 +219,7 @@ it('keeps the ZIP draft through a permission check and drops approval on a diffe
   </MemoryRouter></QueryClientProvider>)
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', {name:'Deploy function'}))
-  expect(screen.getByText(/64 sibling.*256 KiB.*768 KiB/)).toBeVisible()
+  expect(screen.getByText(/64 helper.*256 KiB.*768 KiB/)).toBeVisible()
   await user.type(screen.getByLabelText('Function name'), 'orders')
   const zip = new File(['test'], 'orders.zip', {type:'application/zip'})
   await user.upload(screen.getByLabelText('Function ZIP'), zip)
@@ -248,10 +248,11 @@ it('keeps the ZIP draft through a permission check and drops approval on a diffe
   expect(posts).toEqual(['/api/projects/'+id+'/worker-changes/plan'])
 })
 
-it('blocks oversized ZIPs locally and shows distinct source and project limits without an approval', async () => {
+it('blocks oversized ZIPs locally and shows module, source and project limits without an approval', async () => {
   const id = 'ha.k3s-' + 'a'.repeat(32)
   const posts: string[] = []
   const errors = [
+    ['FUNCTION_TOO_MANY_MODULES', 'The function ZIP contains 65 helper modules. The limit is 64 helper modules, excluding index.ts.'],
     ['FUNCTION_SOURCE_TOO_LARGE', 'The uncompressed source for this function (including module names and separators) is 262145 bytes. The limit is 256 KiB (262144 bytes).'],
     ['PROJECT_FUNCTIONS_TOO_LARGE', 'The combined source for all active functions after this change is 786433 bytes. The limit is 768 KiB (786432 bytes).'],
   ]
@@ -285,7 +286,7 @@ it('blocks oversized ZIPs locally and shows distinct source and project limits w
     expect(screen.getByLabelText('Function name')).toHaveValue('orders')
     expect(screen.queryByLabelText('Administrator password')).not.toBeInTheDocument()
   }
-  expect(posts).toEqual(Array(2).fill('/api/projects/'+id+'/worker-changes/plan'))
+  expect(posts).toEqual(Array(errors.length).fill('/api/projects/'+id+'/worker-changes/plan'))
 })
 
 it('reviews a controlled Worker rollback and sends the approval only after password confirmation', async () => {

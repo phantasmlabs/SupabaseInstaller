@@ -205,7 +205,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
             setArchive(event.target.files?.[0])
             setError('')
           }} /></label>
-        <p>ZIP up to {zipLimitKiB} KiB. Include index.ts and up to 64 sibling .ts modules. Allow 256 KiB per function including module names and separators, and 768 KiB across active user functions. A matching name updates the active function.</p>
+        <p>ZIP up to {zipLimitKiB} KiB. Include index.ts and up to 64 helper .ts modules in the same directory. Allow 256 KiB per function including module names and separators, and 768 KiB across active user functions. A matching name updates the active function.</p>
       </div> : kind === 'setVariable' ? <div className="grid gap-4 text-sm">
         <label>Variable name<Input value={filename} autoComplete="off" maxLength={63} placeholder="APP_TOKEN" disabled={busy}
           onChange={e => setFilename(e.target.value)} /></label>
