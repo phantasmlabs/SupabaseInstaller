@@ -10,6 +10,10 @@ from pathlib import Path
 
 REST_IMAGE = "postgrest/postgrest:v14.12"
 FUNCTIONS_IMAGE = "supabase/edge-runtime:v1.74.0"
+# The base install remains reproducible. Only the release path selects the
+# second build, after proving both platform digests on every candidate host.
+APP_PAIRS = {"rest": (REST_IMAGE, "postgrest/postgrest:v14.18"),
+             "functions": (FUNCTIONS_IMAGE, "supabase/edge-runtime:v1.79.2")}
 LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 MAX_SOURCE = 16 << 10
 # Only the controlled Worker and joint restore use the larger format.

@@ -31,16 +31,23 @@ IMAGES = {
 LABEL = "io.supabase-installer.isolated-drill"
 
 
-def postgres_pin(source):
-    pin = runtime_catalog.pin(runtime_catalog.catalog()[0],source,elastic_pg.IMAGE)
-    require(IMAGES["postgres"]==elastic_pg.IMAGE.rsplit(":",1)[0]+"@"+pin["index"],
-            "Docker and official PostgreSQL catalogs disagree")
+def postgres_pin(source,tag=elastic_pg.IMAGE):
+    require(tag in runtime_catalog.SERVICE_PAIRS["postgres"],"unapproved recovery build")
+    pin = runtime_catalog.pin(runtime_catalog.catalog()[0],source,tag)
+    if tag==elastic_pg.IMAGE:
+        require(IMAGES["postgres"]==tag.rsplit(":",1)[0]+"@"+pin["index"],
+                "Docker and official PostgreSQL catalogs disagree")
     return pin
 
 
-def verify_postgres(source, image, manifest=None):
+def images_for(source,tag):
+    pin=postgres_pin(source,tag)
+    return dict(IMAGES,postgres=tag.rsplit(":",1)[0]+"@"+pin["index"])
+
+
+def verify_postgres(source, image, manifest=None,*,tag=elastic_pg.IMAGE):
     """Prove the exact reviewed OCI bytes, including every compressed layer in order."""
-    pin = postgres_pin(source)
+    pin = postgres_pin(source,tag)
     if image in (pin["index"],pin["manifest"]):
         require(manifest is None,"unexpected image conversion")
         return
@@ -55,9 +62,11 @@ def platform(version):
 
 class Docker:
     def __init__(self, config, source):
-        require(set(config) == {"context","memoryMiB"} and config["context"] in ("desktop-linux","default")
+        require(set(config)-{"runtimePostgres"} == {"context","memoryMiB"} and config["context"] in ("desktop-linux","default")
                 and type(config["memoryMiB"]) is int and 768 <= config["memoryMiB"] <= 65536,
                 "invalid local Docker policy")
+        self.build=elastic_pg.reviewed_image(config)
+        self.images=images_for(source,self.build)
         self.prefix = ["docker","--context",config["context"]]
         endpoint = json.loads(self.run("context","inspect",config["context"]))[0]["Endpoints"]["docker"]["Host"]
         require(endpoint.startswith("unix:///"), "local Docker required")
@@ -65,7 +74,7 @@ class Docker:
         self.memory = config["memoryMiB"]
         self.platforms = {}
         self.digests = {}
-        for role, image in IMAGES.items():
+        for role, image in self.images.items():
             arch = ["--platform",source] if role=="postgres" else []
             item, = json.loads(self.run("image","inspect",*arch,image))
             actual = item["Os"] + "/" + item["Architecture"]
@@ -83,7 +92,7 @@ class Docker:
         info, = json.loads(self.run("inspect","--type=container",cid))
         h, s = info["HostConfig"], info["State"]
         require(info["Id"] == cid and info["Config"]["Labels"].get(LABEL) == self.owner
-                and info["Config"]["Image"] == IMAGES[role] and s["Running"] and not s["Restarting"]
+                and info["Config"]["Image"] == self.images[role] and s["Running"] and not s["Restarting"]
                 and info["RestartCount"] == 0 and (pid is None or pid == s["Pid"])
                 and not h["Privileged"] and not h["PortBindings"] and not h["Binds"]
                 and h["NetworkMode"] == network and h["ReadonlyRootfs"] and "ALL" in h["CapDrop"]
@@ -104,7 +113,7 @@ class Docker:
             cmd += ["--tmpfs",f"{path}:rw,nosuid,nodev,noexec,mode=700,uid={uid},gid={gid},size={size}m"]
         for key in env or {}:
             cmd += ["-e",key]
-        cid = self.run(*cmd,IMAGES[role],*args,env=dict(os.environ,**(env or {}))).decode().strip()
+        cid = self.run(*cmd,self.images[role],*args,env=dict(os.environ,**(env or {}))).decode().strip()
         require(re.fullmatch("[0-9a-f]{64}",cid), "missing Docker target")
         try:
             self.run("start",cid)
@@ -141,14 +150,14 @@ class Docker:
     def postgres(self,task,stream,statement):
         meta = task["meta"]
         spec = v3_restore._manifest(task["identity"],meta,task["target"],"local","docker")["spec"]["containers"][0]
-        require(spec["image"]==elastic_pg.IMAGE and meta["jwtBinding"]==1
+        require(spec["image"]==self.build and task["images"]==self.images and meta["jwtBinding"]==1
                 and task["comparison"]["system"]==meta["system"], "wrong database binding")
         compare = v3_recovery.restored_identity_sql(task["comparison"])
         env = {row["name"]:row["value"] for row in spec["env"]}
         # Preserve image defaults in tmpfs before START projects the disposable sodium file.
         defaults = self.run("run","--rm","--pull=never","--network=none","--read-only","--log-driver=none",
                             "--platform",self.platforms["postgres"],"--user=100:101","--cap-drop=ALL",
-                            "--security-opt=no-new-privileges","--entrypoint=tar",IMAGES["postgres"],
+                            "--security-opt=no-new-privileges","--entrypoint=tar",self.images["postgres"],
                             "-C","/etc/postgresql-custom","-cf","-",".")
         mounts = {"/work":self.memory-320,"/keys":1,"/etc/postgresql-custom":12,"/var/log/postgresql":8}
         with self.container("postgres","sh",["-ec",v3_restore.START],user="100:101",mounts=mounts,env=env) as cid:

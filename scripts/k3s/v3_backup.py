@@ -73,6 +73,10 @@ def backup(call,record,ref,*,before_capture=None):
     require(type(generation) is int and generation>=0 and system.isdigit(),"invalid backup identity")
     dep=json.loads(call("get","deployment/"+writer,"-o","json"))
     spec=dep["spec"]["template"]["spec"]
+    build={}
+    if "runtimePostgres" in record:
+        elastic_pg.verify_build(record,spec)
+        build["runtimePostgres"]=record["runtimePostgres"]
     require(dep["metadata"]["uid"]==state["uid"] and
             dep["metadata"]["annotations"][elastic_pg.OWNER]==record["operation"] and
             spec["nodeName"]==state["anchor"]["name"] and
@@ -99,4 +103,4 @@ def backup(call,record,ref,*,before_capture=None):
             re.fullmatch("[0-9a-f]{64}",digest),"invalid physical backup or WAL range")
     return dict(system=system,timeline=timeline,startLSN=start,endLSN=end,sha256=digest,
                 path=str(PurePosixPath(state["path"])/"backups"/dest),
-                generation=generation,node=spec["nodeName"])
+                generation=generation,node=spec["nodeName"],**build)

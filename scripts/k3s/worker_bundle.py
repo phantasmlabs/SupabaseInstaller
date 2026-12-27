@@ -27,16 +27,18 @@ def images(role):
 def select(role, tags):
     # Strict allowlist for both legacy and standard archives. Do not include
     # unrelated application or monitoring layers on a witness.
+    reviewed={tag for pair in workloads.APP_PAIRS.values() for tag in pair} & tags if role in ("mixed","worker") else set()
     if role=="mixed" and "haproxy:3.0" not in tags:
         import elastic_services
         apps = {elastic_services.SOCIAL_AUTH, *elastic_services.IMAGES.values()}
-        return images(role) | (apps & tags)
+        return images(role) | (apps & tags) | reviewed
     if role not in ("mixed", "witness") or "haproxy:3.0" not in tags:
-        return images(role)
+        return images(role) | reviewed
     import standard_images
+    import metrics
     optional = dict(entryVIP=True, entryHaVip=True, cachePublicTable=True)
-    upgrades = standard_images.SERVICE_BUILDS & tags if role == "mixed" else frozenset()
-    return upgrades | standard_images.required_images({}, role) | (
+    upgrades = (standard_images.SERVICE_BUILDS | {metrics.ENVOY}) & tags if role == "mixed" else frozenset()
+    return upgrades | reviewed | standard_images.required_images({}, role) | (
         standard_images.entry_images(optional, role) & tags)
 
 
@@ -58,7 +60,7 @@ def _filter(source, output, expected, wanted):
                 files.update([image["Config"], *image["Layers"]])
         require(found == wanted and "manifest.json" not in files, "missing worker images")
         descriptors = []
-        if "haproxy:3.0" in wanted and TAGS <= wanted and "oci-layout" in members:
+        if TAGS <= wanted and ("haproxy:3.0" in wanted or wanted-TAGS) and "oci-layout" in members:
             require(members["index.json"].size <= bundle.LIMIT,"oversized image index")
             with src.extractfile(members["index.json"]) as stream_index:
                 index = json.load(stream_index)
@@ -147,7 +149,7 @@ def prepare(source: Path, digest: str, cache: Path, arch="amd64", role="worker")
     wanted = images(role)
     # Standard releases carry ingress images in the pinned workloads archive.
     # Legacy releases (including pause-only witnesses) keep their old layout.
-    if role in ("mixed", "witness"):
+    if role in ("mixed", "witness","worker"):
         wanted = select(role, {tag.removeprefix("docker.io/") for tag in
                                bundle.check_workloads(source / "workloads.tar", arch)})
     key = hashlib.sha256(bundle.encode([2, digest, sorted(wanted)])).hexdigest()

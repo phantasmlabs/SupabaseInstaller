@@ -128,6 +128,9 @@ def joint(host, report, now, fresh, runtime=None):
     need(point and point["phase"]=="sealed" and point["identity"]==t["identity"] and
          all(report[k]==point[k] for k in ("point","sha256","target","objects")) and
          stamp(point["target"])<=stamp(report["verifiedAt"]), "unsealed or foreign joint recovery point")
+    if "docker" in report:
+        need(point.get("runtimePostgres")==report["docker"]["evidence"].get("runtimePostgres"),
+             "signed rehearsal does not match the sealed PostgreSQL build")
     recent(stamp(point["target"]),now,fresh)
     bundle=trusted(r["bundle"],private=True)
     need(bundle.name==point["point"]+".enc" and bundle.stat().st_size>0 and file_sha(bundle)==point["sha256"],

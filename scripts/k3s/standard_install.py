@@ -312,8 +312,11 @@ def execute(args, manager):
     wait_images(expected)
     if not current:
         import runtime_catalog
+        from argparse import Namespace
+        lock=bundle.manifest(Namespace(bundle=directory,digest=args.digest,arch="amd64"))
+        nginx=runtime_catalog.rollback_image(directory/"workloads.tar",lock["files"]["workloads.tar"])
         runtime_catalog.register(lambda *args:subprocess.check_output(["k3s",*args],text=True,timeout=30),
-                                 "linux/amd64")
+                                 "linux/amd64",nginx=nginx)
     record = install_project(call, args, node, state)
     with standard_host.enrollment(CONFIG, SYSTEM):
         control = services(record, directory, args.digest, verify_entry=bool(args.entry_config))

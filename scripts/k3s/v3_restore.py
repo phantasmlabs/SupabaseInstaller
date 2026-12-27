@@ -95,7 +95,7 @@ def _manifest(record,meta,target,node,ref):
             and type(meta["timeline"]) is int and 0<meta["timeline"]<2**32,"invalid backup evidence")
     owner=record["operation"]
     env=dict(SYSTEM_ID=meta["system"],TIMELINE=str(meta["timeline"]),TARGET=timestamp,MANIFEST=meta["sha256"])
-    db=dict(name="postgres",image=pg.IMAGE,imagePullPolicy="Never",command=["sh","-ec",START],
+    db=dict(name="postgres",image=pg.reviewed_image(meta),imagePullPolicy="Never",command=["sh","-ec",START],
             env=[dict(name=k,value=v) for k,v in env.items()],
             securityContext=dict(runAsUser=100,runAsGroup=101,allowPrivilegeEscalation=False,
                                  capabilities={"drop":["ALL"]}),

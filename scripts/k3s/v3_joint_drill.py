@@ -211,6 +211,8 @@ def run(call, policy, record, destinations, limits, *, docker=None):
             report["withinObjectives"] = all(report[k] <= v for k,v in limits.items())
             if docker is not None:
                 v3_docker_drill.verify_report(report,record["database"]["replication"]["identity"]["system"],docker[2])
+                require(report["docker"]["evidence"].get("runtimePostgres")==proof.get("runtimePostgres"),
+                        "signed Docker build does not match the recovery point")
             report["status"] = "VERIFIED"
         except BaseException:
             report.pop("withinObjectives",None)

@@ -18,10 +18,22 @@ ROOT = Path("/var/lib/sbi/elastic-pg")
 
 def reviewed_image(record):
     """New replicas must inherit the committed build, including a reviewed rollback."""
-    from standard_images import SERVICE_PAIRS
+    from runtime_catalog import SERVICE_PAIRS
     tag = record.get("runtimePostgres", IMAGE)
     compute.require(tag in SERVICE_PAIRS["postgres"], "unreviewed database build")
     return tag
+
+
+def verify_build(record,pod):
+    """Older projects lack this receipt. Never substitute the default for an explicit build."""
+    if "runtimePostgres" not in record:
+        return
+    tag=reviewed_image(record)
+    db,=[c for c in pod["containers"] if c["name"]=="postgres"]
+    compute.require(db["image"]==tag and db["imagePullPolicy"]=="Never","registered writer build changed")
+    for init in pod.get("initContainers",[]):
+        if init["name"]=="prepare":
+            compute.require(init["image"]==tag and init["imagePullPolicy"]=="Never","bootstrap build changed")
 
 
 BOOT = r"""

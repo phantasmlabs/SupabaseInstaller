@@ -1,7 +1,6 @@
 """Strict two-copy V3 evolution. Caller holds the original checkpoint.locked lock."""
 from datetime import datetime, timezone
 import json
-import secrets
 
 import compute_nodes
 from compute import require, pin
@@ -118,13 +117,7 @@ def start(call, journal, standby, witness, role="standby", preview=False):
             "SHOW synchronous_standby_names"), "unexpected initial streaming state")
     if preview:
         return dict(stage="preview", target=target, freeze=True)
-    if old and old.get("backup"):
-        r.setdefault("rollbackPoints", []).append(old["backup"])
-    ha = {k: r[k] for k in ("operation", "name", "namespace", "keysUID")}
-    ha.update(identity=target, cluster=target["cluster"])
-    r["evolution"] = dict(ha=ha, phase="backup", id="expand-"+secrets.token_hex(8),
-                          bindings={}, writer=writer)
-    journal.write(r)
+    evolution.begin(journal,r,target,{},writer)
     return evolution.resume(call, journal)
 
 

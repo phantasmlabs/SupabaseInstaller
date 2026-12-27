@@ -35,7 +35,7 @@ class JoinTest(unittest.TestCase):
         self.worker['spec']['taints']=[dict(key=join.GUARD,value='a'*32,effect='NoSchedule')]
         self.patches = []
         for obj, attr, value in [(join.release,'kubectl',self.kube),(join.secrets,'token_hex','a'*32),
-                                  (join,'prepare_worker',SimpleNamespace(digest='d'*64,measurement={})),
+                                  (join,'prepare_worker',SimpleNamespace(digest='d'*64,measurement={},catalog=None)),
                                   (join.ssh,'check_space',{}),(join.ssh,'stage','b'*64)]:
             mock = patch.object(obj,attr,return_value=value)
             mock.start()

@@ -93,6 +93,19 @@ class DockerDrill(unittest.TestCase):
         signed = drill.attest(result,task,{},peer,pin)
         report.update(backend="docker-v1",objects=0,docker=signed,verifiedAt=t,rpoSeconds=0,rtoSeconds=3)
         drill.verify_report(report,"123",pin)
+        # A valid worker signature cannot authorize a different image or trial build.
+        old=runtime.runtime_catalog.SERVICE_PAIRS["postgres"][0]
+        previous=runtime.images_for(task["platform"],old)
+        self.assertNotEqual(previous["postgres"],runtime.IMAGES["postgres"])
+        for images,tag,allowed in [(previous,old,True),(runtime.IMAGES,old,False),
+                                   (previous,runtime.elastic_pg.IMAGE,False),(previous,old+"-custom",False)]:
+            archived=dict(evidence,images=images,runtimePostgres=tag)
+            changed=dict(report,docker=dict(signed,evidence=archived,signature=wire.sign(key,archived)))
+            if allowed:
+                drill.verify_report(changed,"123",pin)
+            else:
+                with self.assertRaises(ValueError):
+                    drill.verify_report(changed,"123",pin)
         # A new drill attests every input, even when the user sources are unchanged.
         current = dict(task,assetsSHA256=wire.digest({"revision":2}))
         with self.assertRaises(ValueError):

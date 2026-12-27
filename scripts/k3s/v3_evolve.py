@@ -238,6 +238,23 @@ def resume(call,journal):
             raise
 
 
+def begin(journal,r,target,bindings,writer):
+    """The two expansion paths inherit the same deployed builds and original rollback points."""
+    old=r.get("evolution")
+    require(not old or old["phase"]=="cancelled","another evolution is already registered")
+    if old and old.get("backup"):
+        r.setdefault("rollbackPoints",[]).append(old["backup"])
+    h={k:r[k] for k in ("operation","name","namespace","keysUID")}
+    if "runtimePostgres" in r:
+        h["runtimePostgres"]=pg.reviewed_image(r)
+    if "runtimeApps" in r:
+        require(r["runtimeApps"]["phase"] in ("complete","reverted"),"application release in progress")
+        h["runtimeApps"]=r["runtimeApps"]
+    h.update(identity=target,cluster=target["cluster"])
+    r["evolution"]=dict(ha=h,phase="backup",id="expand-"+secrets.token_hex(8),bindings=bindings,writer=writer)
+    journal.write(r)
+
+
 def run(call,args,journal,preview=False):
     target=v3.plan(call,args)
     r=journal.read()
@@ -254,12 +271,7 @@ def run(call,args,journal,preview=False):
     bindings=v3_relocate.capture(call,r,target)
     if preview:
         return dict(stage="preview",source=r["identity"]["db"],target=target,freeze=True)
-    if old and old.get("backup"):
-        r.setdefault("rollbackPoints",[]).append(old["backup"])
-    h={k:r[k] for k in ("operation","name","namespace","keysUID")}
-    h.update(identity=target,cluster=target["cluster"])
-    r["evolution"]=dict(ha=h,phase="backup",id="expand-"+secrets.token_hex(8),bindings=bindings,writer=writer)
-    journal.write(r)
+    begin(journal,r,target,bindings,writer)
     return resume(call,journal)
 
 

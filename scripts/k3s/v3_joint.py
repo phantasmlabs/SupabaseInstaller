@@ -211,7 +211,10 @@ def capture(call,a,r,root,keys):
                masterProof=hmac.digest(master,assets.encoded([FORMAT,item["identity"],item["ref"]]),"sha256").hex())
     a.phase = "bundle publication"
     pin = encode(a,root,doc,members,key)
-    return dict(sha256=pin,ref=item["ref"],target=target,objects=len(blobs),phase="sealed")
+    seal=dict(sha256=pin,ref=item["ref"],target=target,objects=len(blobs),phase="sealed")
+    if "runtimePostgres" in meta:
+        seal["runtimePostgres"]=recovery.elastic_pg.reviewed_image(meta)
+    return seal
 
 
 def verify_inputs(call,a,r,snapshot):

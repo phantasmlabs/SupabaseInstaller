@@ -315,6 +315,8 @@ def seal(call,r,root,ref):
     require(state["generation"]==meta["generation"] and name==item["writer"]
             and r["database"]["replication"]["identity"]["system"]==meta["system"],"take a new base after promotion")
     require(meta.get("jwtBinding")==1,"create a new verified base before extending this archive")
+    require(elastic_pg.reviewed_image(meta)==elastic_pg.reviewed_image(r),
+            "create a new base after changing the PostgreSQL build")
     verify_writer(call,r,root,meta["system"])
     # A later committed XID allows recovery_target_time to stop before it,
     # including on quiet clusters. Never advertise wall time after the switch.

@@ -96,7 +96,7 @@ class Policy:
         # receipt, never a digest derived from the transferred file.
         self.unchanged(r)
         seal = json.loads(assets.private(path).read_bytes(),object_pairs_hook=unique)
-        require(set(seal)=={"sha256","phase","target","objects","ref"} and seal["phase"]=="sealed"
+        require(set(seal)-{"runtimePostgres"}=={"sha256","phase","target","objects","ref"} and seal["phase"]=="sealed"
                 and re.fullmatch("[a-f0-9]{64}",seal["sha256"]),"invalid original receipt")
         point = seal["sha256"][:32]
         a = SimpleNamespace(**self.cfg,bundle=self.bundle(point),sha256=seal["sha256"])
@@ -106,6 +106,7 @@ class Policy:
             recovery.verify_writer(call,live,a.repo,live["database"]["replication"]["identity"]["system"])
             doc = joint.preflight(call,a,r,Path(tmp),keys)
             require(doc["target"]==seal["target"] and doc["item"]["ref"]==seal["ref"]
+                    and recovery.elastic_pg.reviewed_image(doc["item"]["meta"])==recovery.elastic_pg.reviewed_image(seal)
                     and len(doc["objects"])==seal["objects"],"original receipt conflict")
             recovery.utc(seal["target"])
             self.unchanged(r)

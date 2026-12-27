@@ -249,6 +249,23 @@ def verify_receivers(call, primary, name, cores, quorum, *, warm=None, receivers
     return not expected
 
 
+def wait_replay(call,primary,name,peers,refs,system,quorum):
+    """Use the same receiver identities and flush boundary for expansion and release."""
+    import db_promote
+    require(len(refs)==len(peers)==len(set(refs)) in (1,2) and all(refs)
+            and re.fullmatch("[1-9][0-9]{0,19}",str(system)), "invalid replay target")
+    floor=primary("SELECT pg_current_wal_flush_lsn()")
+    db_promote._lsn(floor)
+    def ready():
+        return verify_receivers(call,primary,name,peers,quorum,receivers=refs) and all(
+            sql(call,ref,"supabase_admin",f"""SELECT pg_is_in_recovery()
+            AND current_setting('fsync')='on' AND NOT pg_is_wal_replay_paused()
+            AND system_identifier={system} AND pg_last_wal_replay_lsn()>='{floor}'
+            FROM pg_control_system()""")=="t" for ref in refs)
+    wait(ready)
+    return floor
+
+
 def install(pool, record, journal, sync):
     call, data = pool.call, pool.data
     db, owner = record["database"], record["operation"]

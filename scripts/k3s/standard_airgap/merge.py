@@ -3,10 +3,11 @@ import tarfile,hashlib,json,io,re
 import sys
 import runtime_catalog
 catalog = runtime_catalog.catalog()[0]
-import bundle,metrics,keda,standard_images,project_services
+import bundle,metrics,keda,standard_images,workloads
 all_options=dict(cachePublicTable=True,entryHaVip=True,entryVIP=True)
 expected=standard_images.required_images(all_options)|{metrics.ENVOY,metrics.PROMETHEUS,*keda.IMAGES}
 expected |= standard_images.SERVICE_BUILDS
+expected |= {tag for pair in workloads.APP_PAIRS.values() for tag in pair}
 seen=set(); idx=[]; manifests=[]
 sources=sorted(Path('..').glob('*-amd64.tar'))+sorted(Path('images').glob('*.tar'))
 if '--entry' in sys.argv:

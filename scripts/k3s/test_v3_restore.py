@@ -25,6 +25,15 @@ class PITR(TestCase):
             with self.assertRaises(ValueError):
                 restore._manifest(self.r,dict(self.meta,**bad),self.target,"lab-n","check")
 
+    def test_restore_uses_only_reviewed_archive_builds(self):
+        self.assertEqual(self.obj["spec"]["containers"][0]["image"],elastic_pg.IMAGE)
+        old="supabase/postgres:17.6.1.136"
+        def build(tag):
+            return restore._manifest(self.r,dict(self.meta,runtimePostgres=tag),self.target,"lab-n","check")
+        self.assertEqual(build(old)["spec"]["containers"][0]["image"],old)
+        with self.assertRaises(ValueError):
+            build(old+"-other")
+
     def test_no_inplace_or_auto_promotion(self):
         spec=self.obj["spec"]
         self.assertFalse(spec["automountServiceAccountToken"])

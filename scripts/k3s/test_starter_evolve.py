@@ -222,8 +222,12 @@ class Starter(unittest.TestCase):
             self.assertNotIn("single",target)
             self.assertNotIn("evolution",r)
             journal.write.assert_not_called()
+            r["runtimePostgres"]="supabase/postgres:17.6.1.136"
+            r["runtimeApps"]={"phase":"complete","catalog":"original"}
             ev.start(self.call,journal,"b","w","mixed")
             self.assertEqual(r["evolution"]["ha"]["identity"],target)
+            for key in ("runtimePostgres","runtimeApps"):
+                self.assertEqual(r["evolution"]["ha"][key],r[key])
             self.assertEqual(r["evolution"]["phase"],"backup")
             resume.assert_called_once()
             ev.start(self.call,journal,"b","w","mixed")

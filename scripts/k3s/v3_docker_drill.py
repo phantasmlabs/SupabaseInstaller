@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +16,7 @@ from compute import require, unique
 import core_pg
 import elastic_pg
 import release
+import runtime_catalog
 import runtime_image
 from runtime_image import local_cri as _local_cri
 import topology
@@ -34,8 +34,8 @@ BINDING = ("operation","identity","target","point","sha256","limits","functionsS
 BACKEND = "docker-v1"
 
 
-def converted_manifest(pod, status, image, pin):
-    with runtime_image.local_manifest(pod,status,image,pin,"postgres",(elastic_pg.IMAGE,),_local_cri) as raw:
+def converted_manifest(pod, status, image, pin,tag=elastic_pg.IMAGE):
+    with runtime_image.local_manifest(pod,status,image,pin,"postgres",(tag,),_local_cri) as raw:
         return raw
 
 
@@ -43,9 +43,13 @@ def version(call, live):
     writer = live["database"]["failover"]["primary"]
     dep = recovery.v3_evolve._get(call,live,"deployment/"+writer)
     pg, = [c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"]=="postgres"]
+    tag=elastic_pg.reviewed_image(live)
     require(dep["metadata"]["uid"]==live["database"]["failover"]["uid"] and
-            pg["image"] in (elastic_pg.IMAGE,runtime.IMAGES["postgres"],
-                            elastic_pg.IMAGE+"@"+runtime.IMAGES["postgres"].split("@")[1]),
+            dep["spec"]["replicas"]==1 and pg["image"].split("@")[0] in (tag,tag.rsplit(":",1)[0]),
+            "writer binding changed")
+    source = runtime.platform(core_pg.sql(call,writer,"supabase_admin","SELECT version()"))
+    ref=runtime.images_for(source,tag)["postgres"]
+    require(pg["image"] in (tag,ref,tag+"@"+ref.split("@")[1]),
             "unreviewed writer image")
     labels = dep["spec"]["selector"]["matchLabels"]
     require(labels and dep["spec"]["replicas"]==1,"ambiguous writer")
@@ -56,16 +60,15 @@ def version(call, live):
     actual, = [c for c in pod["spec"]["containers"] if c["name"]=="postgres"]
     require(topology._ready(pod) and not pod["metadata"].get("deletionTimestamp") and status["ready"]
             and actual["image"]==pg["image"] and status["containerID"] and pod["metadata"]["uid"]
-            and status["imageID"] in (image,runtime.IMAGES["postgres"].split("@")[0]+"@"+image)
+            and status["imageID"] in (image,runtime_catalog.canonical(tag).rsplit(":",1)[0]+"@"+image)
             and pod["spec"]["nodeName"]==live["database"]["failover"]["anchor"]["name"]
             and re.fullmatch("sha256:[a-f0-9]{64}",image), "writer container changed")
-    source = runtime.platform(core_pg.sql(call,writer,"supabase_admin","SELECT version()"))
-    pin = runtime.postgres_pin(source)
+    pin = runtime.postgres_pin(source,tag)
     manifest = None
     if image not in (pin["manifest"],pin["index"]):
-        manifest = converted_manifest(pod,status,image,pin)
-    runtime.verify_postgres(source,image,manifest)
-    return dict(platform=source,image=image,manifest=manifest,pod=pod["metadata"]["uid"],container=status["containerID"])
+        manifest = converted_manifest(pod,status,image,pin,tag)
+    runtime.verify_postgres(source,image,manifest,tag=tag)
+    return dict(platform=source,build=tag,image=image,manifest=manifest,pod=pod["metadata"]["uid"],container=status["containerID"])
 
 
 def prepare(report, root, doc, secret, r, writer):
@@ -77,9 +80,11 @@ def prepare(report, root, doc, secret, r, writer):
             and recovery.utc(item["start"])<=recovery.utc(doc["target"])<=recovery.utc(item["end"]),
             "unsealed backup window")
     sodium = base64.b64decode(secret["data"]["sodium"],validate=True)
+    tag=elastic_pg.reviewed_image(meta)
+    require(writer["build"]==tag==elastic_pg.reviewed_image(r),"PostgreSQL recovery build changed")
     task = {k:report[k] for k in BINDING}
     task.update(assetsSHA256=wire.digest(doc["assets"]),format=wire.FORMAT,challenge=secrets.token_hex(32),platform=writer["platform"],
-                sourceImage=writer["image"],images=runtime.IMAGES,
+                sourceImage=writer["image"],images=runtime.images_for(writer["platform"],tag),
                 meta={k:meta[k] for k in ("system","timeline","sha256","jwtBinding","endLSN")},
                 base=dict(bytes=(base/"base.tar.gz").stat().st_size,sha256=index["baseSHA256"]),
                 wal=index["wal"],comparison=recovery.identity_parameters(r,secret,meta["system"]),
@@ -87,6 +92,8 @@ def prepare(report, root, doc, secret, r, writer):
                 querySHA256=doc["querySHA256"],events="events" in doc["inventory"],
                 objects=[dict(row,parts=[dict(part,bytes=(root/part["file"]).stat().st_size)
                                          for part in row["parts"]]) for row in doc["objects"]])
+    if "runtimePostgres" in meta:
+        task["meta"]["runtimePostgres"]=tag
     if writer.get("manifest") is not None:
         task["sourceManifest"] = writer["manifest"]
     return task,sodium
@@ -109,6 +116,8 @@ def binding(task):
     # Old drills did not carry a digest of the complete, decrypted snapshot.
     # Keep reading them, but never infer that digest from live resources.
     extra = {}
+    if "runtimePostgres" in task["meta"]:
+        extra["runtimePostgres"]=elastic_pg.reviewed_image(task["meta"])
     if "assetsSHA256" in task:
         require(re.fullmatch("[0-9a-f]{64}",task["assetsSHA256"]), "invalid asset digest")
         extra["assetsSHA256"] = task["assetsSHA256"]
@@ -136,7 +145,8 @@ def verify_report(report,system,pin):
             "unknown drill report")
     wire.verify(signed["certificate"],pin,evidence,signed["signature"])
     require(evidence["format"]==wire.FORMAT and evidence["system"]==system
-            and evidence["images"]==runtime.IMAGES and evidence["platform"] in ("linux/amd64","linux/arm64")
+            and evidence["platform"] in ("linux/amd64","linux/arm64")
+            and evidence["images"]==runtime.images_for(evidence["platform"],elastic_pg.reviewed_image(evidence))
             and all(assets.encoded(evidence[k])==assets.encoded(report[k]) for k in (*BINDING,"objects"))
             and evidence["cleanup"] is True
             and all(re.fullmatch("[0-9a-f]{64}",evidence[k]) for k in
@@ -189,6 +199,7 @@ def execute(call, policy, r, proof, drill, channel):
         keys = assets.keys([a.key,a.control_key,a.master_key])
         doc = joint.preflight(call,a,r,root,keys)
         require(doc["item"]["ref"]==proof["ref"] and doc["item"]["meta"]["system"]==system
+                and doc["item"]["meta"].get("runtimePostgres")==proof.get("runtimePostgres")
                 and doc["target"]==proof["target"] and len(doc["objects"])==proof["objects"],
                 "foreign or incomplete point")
         drill.validate(doc)
@@ -215,7 +226,9 @@ def execute(call, policy, r, proof, drill, channel):
 def work(sock,config):
     task = wire.receive(sock)
     require(task["format"]==wire.FORMAT and task["identity"]==config["identity"]
-            and task["platform"]==config["platform"] and task["images"]==runtime.IMAGES
+            and task["platform"]==config["platform"]
+            and elastic_pg.reviewed_image(task["meta"])==elastic_pg.reviewed_image(config["docker"])
+            and task["images"]==runtime.images_for(task["platform"],elastic_pg.reviewed_image(config["docker"]))
             and task["point"]==config["point"] and task["sha256"]==config["sha256"]
             and re.fullmatch("[a-f0-9]{64}",task["challenge"]) and re.fullmatch("[a-f0-9]{32}",task["operation"])
             and type(task["keyBytes"]) is int and 32<=task["keyBytes"]<=4096, "unapproved Docker job")
@@ -223,9 +236,10 @@ def work(sock,config):
     sql = joint.query(SimpleNamespace(references=Path(config["references"]),
                                       references_sha256=config["references_sha256"]),task["events"])
     require(wire.sha(sql.encode())==task["querySHA256"], "business SQL differs")
-    runtime.verify_postgres(task["platform"],task["sourceImage"],task.get("sourceManifest"))
+    build=elastic_pg.reviewed_image(config["docker"])
+    runtime.verify_postgres(task["platform"],task["sourceImage"],task.get("sourceManifest"),tag=build)
     target = runtime.Docker(config["docker"],task["platform"])
-    pin = runtime.postgres_pin(task["platform"])
+    pin = runtime.postgres_pin(task["platform"],build)
     require(task["sourceImage"]==pin["index"] or target.digests["postgres"]==pin["manifest"],
             "writer and recovery images differ")
     evidence = binding(task)
@@ -278,7 +292,7 @@ def check(config):
         require(recovery.source(call,r)==live and version(call,live)==writer
                 and snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket),"source changed during check")
         return dict(authorized=False,sourceEligible=True,platform=writer["platform"],
-                    image=writer["image"],objects=len(initial["catalog"]["objects"]))
+                    image=writer["image"],runtimePostgres=writer["build"],objects=len(initial["catalog"]["objects"]))
 
 
 def serve(config):

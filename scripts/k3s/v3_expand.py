@@ -36,6 +36,7 @@ def _guard(call, record):
                 "wrong cluster or namespace")
     obj = _owned(call,record,"deployment/"+name)
     pod = obj["spec"]["template"]["spec"]
+    elastic_pg.verify_build(record,pod)
     svc = _owned(call,record,"service/"+name)
     require(svc["spec"]["selector"] == {"sbi-v3-database":record["operation"]} and
             pod["nodeName"] == layout["db"]["name"] and obj["spec"]["replicas"] == 1 and
@@ -61,6 +62,7 @@ def _candidate(call, record, ref, node, optional=False):
         return None
     expected = record["expansion"]["uids"].get(ref)
     pod = obj["spec"]["template"]["spec"]
+    elastic_pg.verify_build(record,pod)
     require((not expected or expected == obj["metadata"]["uid"]) and
             pod["nodeName"] == node["name"] and
             pod["volumes"][0]["hostPath"]["path"] == str(elastic_pg.ROOT/record["operation"]/ref)
@@ -82,16 +84,7 @@ def _barrier(call, record, quorum):
         obj = _candidate(call,record,ref,node)
         require(obj["metadata"]["uid"] == record["expansion"]["uids"][ref],"candidate changed")
     primary = lambda query:_primary(call,name,query)
-    floor = primary("SELECT pg_current_wal_flush_lsn()")
-    db_promote._lsn(floor)
-    def ready():
-        return pg.verify_receivers(call,primary,name,peers,quorum,receivers=refs) and all(
-            pg.sql(call,ref,"supabase_admin",f"""SELECT pg_is_in_recovery()
-            AND current_setting('fsync')='on' AND NOT pg_is_wal_replay_paused()
-            AND system_identifier={system} AND pg_last_wal_replay_lsn()>='{floor}'
-            FROM pg_control_system()""")=="t" for ref in refs)
-    pg.wait(ready)
-    return floor
+    return pg.wait_replay(call,primary,name,peers,refs,system,quorum)
 
 
 def prepare(call,ha_record,journal,data):

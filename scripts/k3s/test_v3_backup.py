@@ -20,6 +20,7 @@ class TestBackup(unittest.TestCase):
     def call(self,*args,**opts):
         if args[0]=="get":
             pod=dict(nodeName="db",volumes=[dict(name="data",hostPath=dict(path="/host/store"))])
+            pod["containers"]=[dict(name="postgres",image="supabase/postgres:17.6.1.136",imagePullPolicy="Never")]
             return json.dumps(dict(metadata=self.meta,spec=dict(template=dict(spec=pod))))
         self.commands.append(args)
         return (json.dumps(self.wal)+"\n"+"a"*64+"\n").encode()
@@ -31,6 +32,17 @@ class TestBackup(unittest.TestCase):
         self.assertIn("pg_verifybackup --exit-on-error",b.SNAPSHOT)
         self.assertIn("-X stream",b.SNAPSHOT)
         self.assertNotIn("--no-parse-wal",b.SNAPSHOT)
+
+    def test_committed_build_tracks_rollback_before_enrollment(self):
+        tag="supabase/postgres:17.6.1.136"
+        enroll=unittest.mock.Mock()
+        with self.assertRaises(ValueError):
+            b.backup(self.call,dict(self.record,runtimePostgres=b.elastic_pg.IMAGE),"capture",before_capture=enroll)
+        enroll.assert_not_called()
+        self.assertFalse(self.commands)
+        meta=b.backup(self.call,dict(self.record,runtimePostgres=tag),"capture",before_capture=enroll)
+        self.assertEqual(meta["runtimePostgres"],tag)
+        enroll.assert_called_once_with("77")
 
     def test_invalid(self):
         for key,value in (("Timeline",3),("End-LSN","2/2"),("Start-LSN","2/1"),("End-LSN","1/100000000")):

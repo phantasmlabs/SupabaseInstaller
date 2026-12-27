@@ -320,8 +320,13 @@ def prepare_worker(args,role="worker"):
             directory = elastic_pg.ROOT / args.operation
             require(directory.resolve()==directory and (directory/'owner').read_text().strip()==args.operation)
             db = int(subprocess.check_output(['du','-sb',str(directory)],timeout=30).split()[0])
-        return Namespace(bundle=path, digest=digest, arch="amd64", worker=True,
-                         role=role,measurement=worker_space.measure(path,database_bytes=db))
+        prepared=Namespace(bundle=path, digest=digest, arch="amd64", worker=True, catalog=None,
+                           role=role,measurement=worker_space.measure(path,database_bytes=db))
+        if role in ("mixed","worker"):
+            tags=bundle.check_workloads(path/"workloads.tar","amd64")
+            if "haproxy:3.0" in tags or (role=="worker" and tags-worker_bundle.TAGS):
+                prepared.catalog=bundle.manifest(prepared)["files"]["workloads.tar"]
+        return prepared
     except (OSError, ValueError) as exc:
         raise ssh.CheckFailure("Cannot prepare the worker images. Check the Manager offline bundle and cache capacity.") from exc
 
@@ -477,10 +482,11 @@ cat > "$token"
 bash scripts/k3s/bootstrap.sh {mode} --bundle /opt/sbi/offline --digest {prepared.digest} --cleanup-worker --parent-digest {args.digest} \
   --server https://{args.server}:6443 --token-file "$token" --join-guard {guard} >/dev/null
 """, data=_token(args) if role=="worker" else _server_token(), timeout=1200)
+        if prepared.catalog:
+            require(role in ("mixed","worker") and bundle.DIGEST.fullmatch(prepared.catalog))
+            run("python3 -IB /opt/sbi/scripts/k3s/runtime_catalog.py --workloads-sha256 "+prepared.catalog,timeout=300)
         if role=='mixed':
             import starter_controller
-            if "haproxy:3.0" in bundle.check_workloads(prepared.bundle/"workloads.tar","amd64"):
-                run("python3 -IB /opt/sbi/scripts/k3s/runtime_catalog.py",timeout=180)
             call, _, current = _cluster(args)
             require(current == identity, 'Project replaced during join')
             binding=starter_controller.stage_peer(call,run,args,hostname)
