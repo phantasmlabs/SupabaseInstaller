@@ -268,8 +268,16 @@ class Changes(unittest.TestCase):
         for name in ("two","three"):
             self.execute(self.plan("deploy",name,{"index.ts":"é"*(128<<10)}))
         before = self.writes[:]
+        over = dict(binding=BINDING,actor="a"*64,action="plan",revision=self.event["revision"],
+                    head=ledger.Ledger(self.files,self.scope).head,kind="deploy",name="four",
+                    files={"index.ts":"x"},value="",approval="")
+        self.assertEqual(self.execute(over),dict(binding=BINDING,head=over["head"],action="plan",
+                         kind="deploy",name="four",revision=5,projectBytes=786433,limitBytes=786432))
         with self.assertRaisesRegex(host.Stop,"project source budget"):
-            self.plan("deploy","four",{"index.ts":"x"})
+            self.execute(dict(over,action="apply",approval="1234567890."+"a"*64))
+        with self.assertRaisesRegex(host.Stop,"stale Worker release"):
+            self.execute(dict(over,head="0"*64))
+        self.plan("deploy","two",{"index.ts":"a"*(256<<10)})
         self.assertEqual(before,self.writes)
         v3_joint_assets.materialize(self.root,self.assets())
         self.assertEqual((self.root/"functions/orders/index.ts").read_text(),files["index.ts"])

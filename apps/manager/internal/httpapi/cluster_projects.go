@@ -182,11 +182,11 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 	if err != nil || len(archive.File) > count+1 {
 		return nil, invalid
 	}
-	files := map[string]string{}
-	remaining := limit
+	entries := map[string]*zip.File{}
+	sizes := map[string]uint64{}
 	directory := false
 	for _, f := range archive.File {
-		if f.Flags&1 != 0 || f.Method != zip.Store && f.Method != zip.Deflate || f.UncompressedSize64 > uint64(remaining) {
+		if f.Flags&1 != 0 || f.Method != zip.Store && f.Method != zip.Deflate {
 			return nil, invalid
 		}
 		if f.Name == name+"/" && f.Mode().Type() == os.ModeDir && !directory && f.UncompressedSize64 == 0 {
@@ -194,7 +194,24 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 			continue
 		}
 		key := strings.TrimPrefix(f.Name, name+"/")
-		if _, exists := files[key]; exists || len(files) >= count || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
+		if _, exists := entries[key]; exists || len(entries) >= count || !f.Mode().IsRegular() || strings.ContainsAny(key, "/\\") {
+			return nil, invalid
+		}
+		entries[key], sizes[key] = f, f.UncompressedSize64
+	}
+	declared, err := contracts.DeclaredFunctionBytes(sizes)
+	if err != nil {
+		return nil, invalid
+	}
+	if declared > uint64(limit) {
+		return nil, &functionSizeError{sourceLimit, declared, limit}
+	}
+	// Keep the independent read cap, CRC and content checks even when the
+	// central directory advertises a small bundle.
+	files := map[string]string{}
+	remaining := limit
+	for key, f := range entries {
+		if f.UncompressedSize64 > uint64(remaining) {
 			return nil, invalid
 		}
 		in, e := f.Open()

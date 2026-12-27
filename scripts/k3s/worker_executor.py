@@ -235,7 +235,15 @@ def execute(files,scope,event,req,check):
         if req["kind"] in ("service","serviceRollback"):
             import worker_services
             return worker_services.execute(files,scope,args,call,root,r,state,capture,req,event,log,check)
-        review,proposal = preview(scope,event,req,call,r,state,capture)
+        try:
+            review,proposal = preview(scope,event,req,call,r,state,capture)
+        except change.ProjectSourceLimit as error:
+            if req["action"]!="plan" or req["kind"] not in ("deploy","restore","rollback"):
+                raise
+            check()
+            return dict(binding=scope["binding"],head=log.head,action="plan",kind=req["kind"],
+                        name=req["name"],revision=capture["revision"],projectBytes=error.actual,
+                        limitBytes=change.workloads.WORKER_PROJECT)
         proof,expires = ledger.approval(log.secret,review,req["approval"] or None)
         reply = dict(binding=scope["binding"],head=log.head,action=req["action"],kind=req["kind"],name=req["name"],before=review["before"],
                      after=review["after"],revision=review["revision"])

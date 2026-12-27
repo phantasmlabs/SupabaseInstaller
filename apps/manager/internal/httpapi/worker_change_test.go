@@ -19,7 +19,7 @@ func TestWorkerZipLimits(t *testing.T) {
 	h := strings.Repeat("a", 64)
 	inv := inventoryReply{Access: "grant", Revision: 4, Permissions: []string{"functions.list", "functions.versions", "deploy"},
 		Change: &workerHead{Head: h, Revision: 2, Values: map[string]int{"workerTimeoutMs": 60000, "memoryLimitMb": 150}, Previous: []string{}}}
-	check := func(files map[string]string, ok bool) {
+	check := func(files map[string]string, ok bool) error {
 		t.Helper()
 		var buf bytes.Buffer
 		z := zip.NewWriter(&buf)
@@ -40,10 +40,17 @@ func TestWorkerZipLimits(t *testing.T) {
 		if (err == nil) != ok {
 			t.Fatalf("files=%d expected accepted=%v got %v", len(files), ok, err)
 		}
+		return err
 	}
 	single := strings.Repeat("é", 128<<10)
 	check(map[string]string{"index.ts": single}, true)
-	check(map[string]string{"index.ts": single + "x"}, false)
+	checkSize := func(err error) {
+		t.Helper()
+		if e, ok := err.(*functionSizeError); !ok || *e != (functionSizeError{sourceLimit, 262145, 262144}) {
+			t.Fatalf("wrong UTF-8 or bundle size: %v", err)
+		}
+	}
+	checkSize(check(map[string]string{"index.ts": single + "x"}, false))
 	files := map[string]string{}
 	remaining := (256 << 10) - 5 - len("index.ts") - 2
 	for n := 0; n < 64; n++ {
@@ -57,14 +64,70 @@ func TestWorkerZipLimits(t *testing.T) {
 		t.Fatal("extended native HA limits")
 	}
 	files["index.ts"] += "x"
-	check(files, false)
+	checkSize(check(files, false))
 	files["index.ts"] = "x"
 	files["extra.ts"] = "x"
 	check(files, false)
 	for _, s := range []string{"", " ", "\x00", "\xff"} {
 		check(map[string]string{"index.ts": s}, false)
 	}
-	check(map[string]string{"index.ts": "a", "orders/index.ts": "b"}, false)
+	if err := check(map[string]string{"index.ts": single, "orders/index.ts": "b"}, false); err != invalidInventory {
+		t.Fatal("duplicate entries must not be reported as a size limit")
+	}
+	in := changeInput{Revision: 4, Head: h, Kind: "deploy", Name: "orders", Archive: make([]byte, 524289)}
+	if _, err := in.intent("plan", h, inv); err == nil {
+		t.Fatal("accepted oversized ZIP")
+	} else if e, ok := err.(*functionSizeError); !ok || *e != (functionSizeError{zipLimit, 524289, 524288}) {
+		t.Fatalf("wrong ZIP size: %v", err)
+	}
+	in.Revision--
+	if _, err := in.intent("plan", h, inv); err != invalidInventory {
+		t.Fatal("size error concealed a stale grant")
+	}
+}
+
+func TestWorkerSizeResponses(t *testing.T) {
+	for _, e := range []functionSizeError{{zipLimit, 524289, 524288}, {sourceLimit, 262145, 262144}, {projectLimit, 786433, 786432}} {
+		w := httptest.NewRecorder()
+		e.write(w)
+		var reply struct {
+			Error struct {
+				Code, Message string
+				Fields        map[string]string
+			}
+		}
+		if w.Code != 413 || json.Unmarshal(w.Body.Bytes(), &reply) != nil ||
+			reply.Error.Code != e.code || reply.Error.Fields["actualBytes"] != fmt.Sprint(e.actual) ||
+			reply.Error.Fields["limitBytes"] != fmt.Sprint(e.limit) ||
+			!strings.Contains(reply.Error.Message, fmt.Sprintf("%d bytes", e.actual)) ||
+			!strings.Contains(reply.Error.Message, fmt.Sprintf("%d KiB (%d bytes)", e.limit/1024, e.limit)) {
+			t.Fatalf("incorrect rejection: %s", w.Body.String())
+		}
+	}
+	req := changeIntent{Binding: inventoryBinding{Project: "shop"}, Head: strings.Repeat("a", 64), Action: "plan", Kind: "deploy", Name: "orders"}
+	rejection := map[string]any{"binding": req.Binding, "head": req.Head, "action": "plan", "kind": "deploy",
+		"name": "orders", "revision": 2, "projectBytes": 786433, "limitBytes": 786432}
+	data, _ := json.Marshal(rejection)
+	if size := projectSizeRejection(data, req, 2); size == nil || size.code != projectLimit || size.actual != 786433 {
+		t.Fatal("missing project limit")
+	}
+	if _, err := changeResponse(data, req, 2); err == nil {
+		t.Fatal("rejection interpreted as approval")
+	}
+	for k, v := range map[string]any{"binding": inventoryBinding{Project: "other"}, "revision": 1, "name": "other",
+		"head": "other", "action": "apply", "kind": "restore", "approval": "unexpected", "limitBytes": 1, "projectBytes": 786432} {
+		old, present := rejection[k]
+		rejection[k] = v
+		bad, _ := json.Marshal(rejection)
+		if projectSizeRejection(bad, req, 2) != nil {
+			t.Fatalf("accepted invalid rejection field %s", k)
+		}
+		if present {
+			rejection[k] = old
+		} else {
+			delete(rejection, k)
+		}
+	}
 }
 
 func TestWorkerChangeGrantAndEnvelope(t *testing.T) {

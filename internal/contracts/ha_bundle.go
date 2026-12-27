@@ -3,6 +3,7 @@ package contracts
 import (
 	"bytes"
 	"errors"
+	"math"
 	"regexp"
 	"slices"
 )
@@ -17,9 +18,36 @@ var errBundle = errors.New("invalid function modules")
 // The socket-activated K3s Worker has its own bounded transport and storage.
 // Native HA Agents still enforce the original bundle format and limits.
 const (
+	MaxWorkerZipBytes      = 512 << 10
 	MaxWorkerFunctionBytes = 256 << 10
 	MaxWorkerFunctionFiles = 65 // index.ts plus 64 siblings
+	MaxWorkerProjectBytes  = 768 << 10
 )
+
+// DeclaredFunctionBytes counts the uncompressed ZIP entries with the same
+// framing as packModules. Metadata can reject a ZIP, never authorize one.
+func DeclaredFunctionBytes(sizes map[string]uint64) (uint64, error) {
+	if _, ok := sizes["index.ts"]; !ok {
+		return 0, errBundle
+	}
+	var total uint64
+	if len(sizes) > 1 {
+		total = uint64(len(bundlePrefix))
+	}
+	for name, size := range sizes {
+		if !moduleName.MatchString(name) || size == 0 {
+			return 0, errBundle
+		}
+		if len(sizes) > 1 {
+			total += uint64(len(name) + 2)
+		}
+		if total > math.MaxInt64 || size > math.MaxInt64-total {
+			return 0, errBundle
+		}
+		total += size
+	}
+	return total, nil
+}
 
 func ValidWorkerModules(files map[string]string) bool {
 	if len(files) == 1 {

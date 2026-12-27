@@ -248,6 +248,46 @@ it('keeps the ZIP draft through a permission check and drops approval on a diffe
   expect(posts).toEqual(['/api/projects/'+id+'/worker-changes/plan'])
 })
 
+it('blocks oversized ZIPs locally and shows distinct source and project limits without an approval', async () => {
+  const id = 'ha.k3s-' + 'a'.repeat(32)
+  const posts: string[] = []
+  const errors = [
+    ['FUNCTION_SOURCE_TOO_LARGE', 'The uncompressed source for this function (including module names and separators) is 262145 bytes. The limit is 256 KiB (262144 bytes).'],
+    ['PROJECT_FUNCTIONS_TOO_LARGE', 'The combined source for all active functions after this change is 786433 bytes. The limit is 768 KiB (786432 bytes).'],
+  ]
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const [code, message] = errors[posts.length]
+      posts.push(path)
+      return Response.json({error: {code, message}}, {status: 413})
+    }
+    return Response.json({ functions: [], access: {state: 'grant', revision: 4, list: true, deploy: true,
+      writableFields: [], allowed: ['deploy'], change: {head: 'a'.repeat(64), revision: 2}} })
+  }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/projects/'+id+'/functions']}>
+    <Routes><Route path="/projects/:projectId/functions" element={<FunctionsPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', {name:'Deploy function'}))
+  await user.type(screen.getByLabelText('Function name'), 'orders')
+  const file = screen.getByLabelText('Function ZIP')
+  const review = screen.getByRole('button', {name:'Review change'})
+  const upload = (bytes: number) => user.upload(file, new File([new Uint8Array(bytes)], 'orders.zip', {type:'application/zip'}))
+  await upload(524289)
+  expect(screen.getByText(/function ZIP is 524289 bytes.*512 KiB \(524288 bytes\)/)).toBeVisible()
+  expect(review).toBeDisabled()
+  expect(posts).toEqual([])
+  for (const [index, [, message]] of errors.entries()) {
+    await upload(524288 - index)
+    expect(screen.queryByText(/The limit is/)).not.toBeInTheDocument()
+    await user.click(review)
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.getByLabelText('Function name')).toHaveValue('orders')
+    expect(screen.queryByLabelText('Administrator password')).not.toBeInTheDocument()
+  }
+  expect(posts).toEqual(Array(2).fill('/api/projects/'+id+'/worker-changes/plan'))
+})
+
 it('reviews a controlled Worker rollback and sends the approval only after password confirmation', async () => {
   const id = 'ha.k3s-' + 'a'.repeat(32)
   const base = '/api/projects/' + id

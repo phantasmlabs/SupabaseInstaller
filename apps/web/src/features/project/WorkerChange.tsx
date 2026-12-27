@@ -41,8 +41,17 @@ const labels = {
   enableDispatcher: 'Enable managed dispatcher', restoreDispatcher: 'Restore original dispatcher',
 }
 
+const zipLimitKiB = 512
+function archiveError(file: File) {
+  const limit = zipLimitKiB * 1024
+  if (!file.size) return 'The function ZIP is empty (0 bytes). Choose a nonempty ZIP.'
+  if (file.size > limit) return `The function ZIP is ${file.size} bytes. The limit is ${zipLimitKiB} KiB (${limit} bytes).`
+  return ''
+}
+
 function archiveData(file: File) {
-  if (!file.size || file.size > 512 * 1024) throw new Error('Choose a nonempty ZIP up to 512 KiB.')
+  const problem = archiveError(file)
+  if (problem) throw new Error(problem)
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result).split(',')[1])
@@ -62,6 +71,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
   const [open, setOpen] = useState(false)
   const [filename, setFilename] = useState('')
   const [archive, setArchive] = useState<File>()
+  const zipError = archive ? archiveError(archive) : ''
   const [value, setValue] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [password, setPassword] = useState('')
@@ -173,7 +183,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         and {head.budget.idleMs} ms idle. Restoring the last override returns to default parallelism.
       </p>}
       {checking && <p role="status">Rechecking Worker access… Changes are paused.</p>}
-      {error && <Alert variant="destructive">{error}</Alert>}
+      {(zipError || error) && <Alert variant="destructive">{zipError || error}</Alert>}
       {review ? <div className="grid gap-4 text-sm">
         <strong>Review change to {target}</strong>
         <dl className="grid gap-1 break-all">
@@ -186,10 +196,16 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
         {!blocked && <label>Administrator password<Input type="password" autoComplete="current-password" disabled={busy}
           value={password} onChange={event => setPassword(event.target.value)} /></label>}
       </div> : kind === 'deploy' ? <div className="grid gap-4 text-sm">
-        <label>Function name<Input value={filename} disabled={busy} onChange={event => setFilename(event.target.value)} /></label>
+        <label>Function name<Input value={filename} disabled={busy} onChange={event => {
+          setFilename(event.target.value)
+          setError('')
+        }} /></label>
         <label>Function ZIP<Input type="file" accept=".zip" disabled={busy}
-          onChange={event => setArchive(event.target.files?.[0])} /></label>
-        <p>ZIP up to 512 KiB. Include index.ts and up to 64 sibling .ts modules. Allow 256 KiB per function including module names and separators, and 768 KiB across active user functions. A matching name updates the active function.</p>
+          onChange={event => {
+            setArchive(event.target.files?.[0])
+            setError('')
+          }} /></label>
+        <p>ZIP up to {zipLimitKiB} KiB. Include index.ts and up to 64 sibling .ts modules. Allow 256 KiB per function including module names and separators, and 768 KiB across active user functions. A matching name updates the active function.</p>
       </div> : kind === 'setVariable' ? <div className="grid gap-4 text-sm">
         <label>Variable name<Input value={filename} autoComplete="off" maxLength={63} placeholder="APP_TOKEN" disabled={busy}
           onChange={e => setFilename(e.target.value)} /></label>
@@ -202,7 +218,7 @@ export function WorkerChange({ projectId, access, kind, name = '' }: Props) {
       <DialogFooter>
         <Button disabled={busy} variant="outline" onClick={() => toggle(false)}>{blocked ? 'Close' : 'Cancel'}</Button>
         {!blocked && <Button disabled={checking || busy || (review ? !password || (typed && confirmation !== target) :
-          !target || (kind === 'deploy' && !archive) || (kind === 'setVariable' && !value) ||
+          !target || (kind === 'deploy' && (!archive || !!zipError)) || (kind === 'setVariable' && !value) ||
           ((kind === 'configure' || kind === 'service') && (!value || value === current)))} onClick={() => void submit()}>
           {busy ? (review ? 'Applying and verifying…' : 'Checking…') : review ? 'Confirm and apply' : 'Review change'}
         </Button>}

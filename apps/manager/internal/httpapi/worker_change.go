@@ -160,12 +160,18 @@ func (i changeInput) intent(action, actor string, inv inventoryReply) (changeInt
 			return bad()
 		}
 		if i.Kind == "deploy" {
-			if slices.Contains(inv.Change.Deleted, i.Name) || len(i.Archive) == 0 || len(i.Archive) > 512<<10 {
+			if slices.Contains(inv.Change.Deleted, i.Name) || len(i.Archive) == 0 {
 				return bad()
+			}
+			if len(i.Archive) > contracts.MaxWorkerZipBytes {
+				return changeIntent{}, &functionSizeError{zipLimit, uint64(len(i.Archive)), contracts.MaxWorkerZipBytes}
 			}
 			var err error
 			files, err = readFunctionZip(i.Archive, i.Name, contracts.MaxWorkerFunctionFiles, contracts.MaxWorkerFunctionBytes, contracts.ValidWorkerModules)
 			if err != nil {
+				if size, ok := err.(*functionSizeError); ok {
+					return changeIntent{}, size
+				}
 				return bad()
 			}
 		} else if i.Kind == "undoFirstDeploy" {
@@ -273,6 +279,10 @@ func serveWorkerChange(w http.ResponseWriter, r *http.Request, o RouterOptions, 
 	actor := sha256.Sum256([]byte(user.AdminID + "\x00" + token))
 	request, err := input.intent(action, hex.EncodeToString(actor[:]), inv)
 	if err != nil {
+		if size, ok := err.(*functionSizeError); ok && action == "plan" {
+			size.write(w)
+			return
+		}
 		writeError(w, 409, "INVALID_WORKER_CHANGE", "Check the grant, revision, field, archive or rollback version. Refresh before reviewing a new change.")
 		return
 	}
@@ -290,6 +300,10 @@ func serveWorkerChange(w http.ResponseWriter, r *http.Request, o RouterOptions, 
 		result, e := changeResponse(raw, request, inv.Change.Revision)
 		if e == nil {
 			writeJSON(w, 200, result)
+			return
+		}
+		if size := projectSizeRejection(raw, request, inv.Change.Revision); size != nil {
+			size.write(w)
 			return
 		}
 	}

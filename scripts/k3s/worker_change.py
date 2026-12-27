@@ -21,6 +21,12 @@ OWNER = settings.OWNER
 HEX = r"[a-f0-9]{64}"
 
 
+class ProjectSourceLimit(Stop):
+    def __init__(self, actual):
+        super().__init__("project source budget exceeded")
+        self.actual = actual
+
+
 def intent(req):
     need(type(req) is dict and set(req)=={"binding","actor","action","revision","head","kind",
          "name","value","files","approval"} and req["action"] in ("plan","apply") and
@@ -200,8 +206,9 @@ def build(capture,event,req):
             values.pop("budget",None)
         annotations[view.SETTINGS] = encode(values).decode()
     # Apply the same budget to replacements, archived restores and rollbacks.
-    need(sum(workloads.bundle_size(files) for files in modules.values())<=workloads.WORKER_PROJECT,
-         "project source budget exceeded")
+    total = sum(workloads.bundle_size(files) for files in modules.values())
+    if total > workloads.WORKER_PROJECT:
+        raise ProjectSourceLimit(total)
     data = {fn+"."+module:text for fn,files in modules.items() for module,text in files.items()}
     data["main.index.ts"] = limits.render(base,values["values"])
     limits.checked(data,values["values"])
