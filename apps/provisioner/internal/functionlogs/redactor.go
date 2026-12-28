@@ -27,7 +27,7 @@ var (
 		"APPLE_SECRET", "AZURE_SECRET", "BITBUCKET_SECRET", "DISCORD_SECRET", "FACEBOOK_SECRET", "FIGMA_SECRET",
 		"GITHUB_SECRET", "GITLAB_SECRET", "GOOGLE_SECRET", "KAKAO_SECRET", "KEYCLOAK_SECRET", "LINKEDIN_OIDC_SECRET",
 		"NOTION_SECRET", "SLACK_OIDC_SECRET", "SNAPCHAT_SECRET", "SPOTIFY_SECRET", "TWITCH_SECRET", "TWITTER_SECRET",
-		"WORKOS_SECRET", "ZOOM_SECRET",
+		"WORKOS_SECRET", "X_SECRET", "ZOOM_SECRET",
 	)
 	messageCredentials = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)(["']?\b(?:api[_-]?key|apikey|password|passwd|pwd|secret|token|access[_-]?key(?:[_-]?id)?|secret[_-]?key|private[_-]?key|client[_-]?secret|jwt[_-]?secret|service[_-]?role[_-]?key|supabase[_-]?secret[_-]?key|postgres[_-]?password|smtp[_-]?password|aws[_-]?secret[_-]?access[_-]?key|vault[_-]?enc[_-]?key|secret[_-]?key[_-]?base)\b["']?\s*(?:=|:)\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)`),

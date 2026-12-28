@@ -31,6 +31,7 @@ export const OAUTH_PROVIDERS = [
   "twitch",
   "twitter",
   "workos",
+  "x",
   "zoom",
 ] as const;
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];

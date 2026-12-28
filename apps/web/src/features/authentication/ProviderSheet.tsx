@@ -13,7 +13,7 @@ import type { AuthenticationWorkspaceContext } from './AuthenticationWorkspace'
 
 type Provider = 'email' | 'phone' | (typeof OAUTH_PROVIDERS)[number]
 type Save = AuthenticationWorkspaceContext['requestSave']
-const labels: Record<string, string> = { apple: 'Apple', azure: 'Azure', bitbucket: 'Bitbucket', discord: 'Discord', facebook: 'Facebook', figma: 'Figma', github: 'GitHub', gitlab: 'GitLab', google: 'Google', kakao: 'Kakao', keycloak: 'KeyCloak', linkedin_oidc: 'LinkedIn (OIDC)', notion: 'Notion', slack_oidc: 'Slack (OIDC)', snapchat: 'Snapchat', spotify: 'Spotify', twitch: 'Twitch', twitter: 'X / Twitter (OAuth 2.0)', workos: 'WorkOS', zoom: 'Zoom', email: 'Email', phone: 'Phone' }
+const labels: Record<string, string> = { apple: 'Apple', azure: 'Azure', bitbucket: 'Bitbucket', discord: 'Discord', facebook: 'Facebook', figma: 'Figma', github: 'GitHub', gitlab: 'GitLab', google: 'Google', kakao: 'Kakao', keycloak: 'KeyCloak', linkedin_oidc: 'LinkedIn (OIDC)', notion: 'Notion', slack_oidc: 'Slack (OIDC)', snapchat: 'Snapchat', spotify: 'Spotify', twitch: 'Twitch', twitter: 'Twitter (OAuth 1.0a)', x: 'X (OAuth 2.0)', workos: 'WorkOS', zoom: 'Zoom', email: 'Email', phone: 'Phone' }
 export const providerLabel = (provider: string) => labels[provider] ?? provider
 const emptyProvider = (): OAuthProviderConfig => ({ enabled: false, clientId: '', secretSet: false, secret: { action: '' }, fields: {} })
 function oauthDefaults(provider: string, initial: OAuthProviderConfig): OAuthProviderConfig {

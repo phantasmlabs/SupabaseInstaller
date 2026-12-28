@@ -2,6 +2,12 @@
 
 单机开发版已通过隔离容器启动和重启检查。真实平台和公网回调仍待验收。同一台 Manager 的项目共用独立的 oauth-gateway 容器。项目凭据按项目 ID 和平台加密保存在 Manager 中。网关通过专用 Unix 套接字获取当前启用渠道的配置，不挂载 Manager 数据库、主密钥或 Docker 套接字。GoTrue 使用单独生成的 OAuth 客户端凭据。
 
+## X 与 Twitter
+
+Supabase Auth v2.200.0 使用两套独立配置。X OAuth 2.0 对应 `provider=x` 和 `GOTRUE_EXTERNAL_X_*`，旧 Twitter 对应 `provider=twitter` 和 `GOTRUE_EXTERNAL_TWITTER_*`。两者均使用项目的 `/auth/v1/callback`，无需独立网关。旧版 Manager 曾把 Twitter 显示为 X OAuth 2.0。升级后原有记录仍归 Twitter，避免在不确认凭据类型的情况下切换协议。请在 X 中保存 OAuth 2.0 Client ID 和 Client Secret，验证登录和既有用户的身份关联后，再决定是否关闭旧 Twitter。
+
+v2.200.0 的 `/auth/v1/settings` 没有单独列出 X。可请求项目的 `/auth/v1/authorize?provider=x`，关闭自动跟随重定向，确认返回 302 且目标是 `https://x.com/i/oauth2/authorize`，并核对目标参数中的回调地址。不要记录完整授权 URL 或 state。302 只验证发起授权，完整验收还需真实用户完成授权并返回应用。
+
 ## 单机安装和升级
 
 1. 准备独立登录域名，例如 login.example.com。配置 DNS，确保 GoTrue 能通过公网 HTTPS 访问。两个已测版本都会拒绝私网 token URL。安装器复用提供的证书和私钥，证书须覆盖登录域名。Cloudflare Origin 证书需要在前端启用相应代理。安装器不申请证书或修改 DNS。
@@ -21,6 +27,7 @@ sudo ./scripts/install-supabase-manager.sh --mode standalone --non-interactive \
 
 | 渠道 | 输入 | 身份依据与限制 |
 | --- | --- | --- |
+| 抖音 | Client Key、Client Secret | 在抖音开放平台登记 `https://登录域名/douyin/项目ID/callback`。项目 ID 保留大小写，用 Manager 提供的完整地址。启用后以 `custom:douyin` 发起登录。 |
 | 微信 | 网站应用 AppID、AppSecret | 扫码，AppID + OpenID。无小程序或公众号支持 |
 | 微博 | App Key、AppSecret | 网站应用，App Key + uid |
 | 支付宝 | AppID、应用私钥、支付宝公钥或三个证书文件 | RSA2 2048 位，私钥支持 PKCS#1、PKCS#8，公钥使用 SPKI。需要 auth_user 和 open_id |

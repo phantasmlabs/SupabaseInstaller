@@ -1362,3 +1362,39 @@ func TestFunctionsUseExactlyOneManagedEventWorker(t *testing.T) {
 		})
 	}
 }
+
+func TestXAndTwitterUseIndependentCredentials(t *testing.T) {
+	for _, names := range [][]string{{"x"}, {"twitter"}, {"x", "twitter"}} {
+		t.Run(strings.Join(names, "-"), func(t *testing.T) {
+			cfg := testConfiguration()
+			cfg.Auth.OAuth = map[string]contracts.OAuthProviderConfig{}
+			secrets := map[string]string{}
+			for _, name := range names {
+				cfg.Auth.OAuth[name] = contracts.OAuthProviderConfig{Enabled: true, ClientID: name + "-client", SecretSet: true}
+				secrets["oauth."+name+".secret"] = name + "-secret"
+			}
+			out, err := Project(Input{Slug: "oauth", APIPort: 18001, Configuration: cfg, RuntimeSecrets: secrets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"x", "twitter"} {
+				prefix := strings.ToUpper(name) + "_"
+				_, want := cfg.Auth.OAuth[name]
+				for _, field := range []string{"ENABLED", "CLIENT_ID", "SECRET", "REDIRECT_URI", "SKIP_NONCE_CHECK", "EMAIL_OPTIONAL"} {
+					key := "GOTRUE_EXTERNAL_" + prefix + field
+					if strings.Contains(out.Compose, key) != want {
+						t.Errorf("unexpected mapping for %s", key)
+					}
+					if want && field != "REDIRECT_URI" && !strings.Contains(out.Compose, key+": ${"+prefix+field+"}") {
+						t.Errorf("wrong source for %s", key)
+					}
+				}
+				for _, suffix := range []string{"CLIENT_ID=" + name + "-client", "SECRET=" + name + "-secret", "ENABLED=true"} {
+					if strings.Contains(out.Env, "\n"+prefix+suffix+"\n") != want {
+						t.Errorf("unexpected %s credential mapping", name)
+					}
+				}
+			}
+		})
+	}
+}

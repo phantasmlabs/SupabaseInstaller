@@ -260,7 +260,7 @@ var OAuthProviderNames = []string{
 	"apple", "azure", "bitbucket", "discord", "facebook", "figma",
 	"github", "gitlab", "google", "kakao", "keycloak", "linkedin_oidc",
 	"notion", "slack_oidc", "snapchat", "spotify", "twitch", "twitter",
-	"workos", "zoom",
+	"workos", "x", "zoom",
 }
 
 // Nil uses the official main worker's defaults, including on legacy projects.

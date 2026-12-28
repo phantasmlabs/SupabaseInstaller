@@ -19,7 +19,7 @@ import { channels } from './SocialCredentials'
 
 type CreateUserInput = { email: string; password: string; email_confirm: boolean }
 
-const display = (provider: string) => channels.find(c => 'custom:' + c.id === provider)?.name ?? (provider === 'twitter' ? 'X' : providerLabel(provider))
+const display = (provider: string) => channels.find(c => 'custom:' + c.id === provider)?.name ?? providerLabel(provider)
 function dateLabel(value: string | undefined) {
   if (!value) return '—'
   const date = new Date(value)

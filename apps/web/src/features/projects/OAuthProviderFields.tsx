@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { OAUTH_PROVIDERS, specialFields, type OAuthProvider, type ProjectForm } from './projectSchema'
 
-export const providerLabels: Record<string, string> = { apple: 'Apple', azure: 'Azure / Microsoft', bitbucket: 'Bitbucket', discord: 'Discord', facebook: 'Facebook', figma: 'Figma', github: 'GitHub', gitlab: 'GitLab', google: 'Google', kakao: 'Kakao', keycloak: 'Keycloak', linkedin_oidc: 'LinkedIn OIDC', notion: 'Notion', slack_oidc: 'Slack OIDC', snapchat: 'Snapchat', spotify: 'Spotify', twitch: 'Twitch', twitter: 'Twitter / X', workos: 'WorkOS', zoom: 'Zoom' }
+export const providerLabels: Record<string, string> = { apple: 'Apple', azure: 'Azure / Microsoft', bitbucket: 'Bitbucket', discord: 'Discord', facebook: 'Facebook', figma: 'Figma', github: 'GitHub', gitlab: 'GitLab', google: 'Google', kakao: 'Kakao', keycloak: 'Keycloak', linkedin_oidc: 'LinkedIn OIDC', notion: 'Notion', slack_oidc: 'Slack OIDC', snapchat: 'Snapchat', spotify: 'Spotify', twitch: 'Twitch', twitter: 'Twitter (OAuth 1.0a)', x: 'X (OAuth 2.0)', workos: 'WorkOS', zoom: 'Zoom' }
 
 export function OAuthProviderFields({ form, siteUrl }: { form: UseFormReturn<ProjectForm>; siteUrl: string }) {
   const [removing, setRemoving] = useState<OAuthProvider>()

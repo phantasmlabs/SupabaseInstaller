@@ -293,3 +293,15 @@ it('switches Alipay to certificate mode and submits only certificate verificatio
   expect(screen.getByLabelText('Application certificate')).not.toBeRequired()
   router.dispose()
 })
+
+it('shows X OAuth 2.0 separately from the saved Twitter configuration', async () => {
+  const { router } = renderSignInProviders({
+    twitter: { enabled: true, clientId: 'legacy', secretSet: true, secret: { action: '' }, fields: {} },
+  })
+  const user = userEvent.setup()
+  expect(await screen.findByRole('button', { name: /Twitter \(OAuth 1\.0a\).*Enabled/ })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /X \(OAuth 2\.0\).*Disabled/ }))
+  expect(screen.getByLabelText('Client ID')).toHaveValue('')
+  expect(screen.getByRole('switch', { name: 'Enable X (OAuth 2.0)' })).not.toBeChecked()
+  router.dispose()
+})

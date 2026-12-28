@@ -28,7 +28,7 @@ var providerDefinitions = map[string]providerDefinition{
 	"kakao": {Name: "KAKAO", Fields: commonProviderFields("KAKAO")}, "keycloak": {Name: "KEYCLOAK", Special: map[string]string{"realmUrl": "KEYCLOAK_URL"}, Fields: commonProviderFields("KEYCLOAK")},
 	"linkedin_oidc": {Name: "LINKEDIN_OIDC", Fields: commonProviderFields("LINKEDIN_OIDC")}, "notion": {Name: "NOTION", Fields: commonProviderFields("NOTION")}, "slack_oidc": {Name: "SLACK_OIDC", Fields: commonProviderFields("SLACK_OIDC")},
 	"snapchat": {Name: "SNAPCHAT", Fields: commonProviderFields("SNAPCHAT")}, "spotify": {Name: "SPOTIFY", Fields: commonProviderFields("SPOTIFY")}, "twitch": {Name: "TWITCH", Fields: commonProviderFields("TWITCH")}, "twitter": {Name: "TWITTER", Fields: commonProviderFields("TWITTER")},
-	"workos": {Name: "WORKOS", Fields: commonProviderFields("WORKOS")}, "zoom": {Name: "ZOOM", Fields: commonProviderFields("ZOOM")},
+	"workos": {Name: "WORKOS", Fields: commonProviderFields("WORKOS")}, "x": {Name: "X", Fields: commonProviderFields("X")}, "zoom": {Name: "ZOOM", Fields: commonProviderFields("ZOOM")},
 }
 
 func providerDefinitionFor(name string) providerDefinition {
