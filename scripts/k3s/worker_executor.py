@@ -90,6 +90,8 @@ def steady(args,call,root,r):
 
 
 def check_grant(scope,current,budget,allow=None,*,sources=None):
+    if "journal" in current:
+        scope=dict(scope,journal=current["journal"])
     with guard.project(scope,exclusive=True) as (args,call,root,r):
         steady(args,call,root,r)
         state,capture = read_state(scope,call,r)
@@ -217,6 +219,7 @@ def execute(files,scope,event,req,check):
     need(scope.get("protocol")==2 and req["binding"]==scope["binding"],"foreign project request")
     log = ledger.Ledger(files,scope)
     need(log.head==req["head"],"stale Worker release")
+    scope=log.effective(scope)
     with guard.project(scope,exclusive=True) as (args,call,root,r):
         steady(args,call,root,r)
         state,capture = read_state(scope,call,r)

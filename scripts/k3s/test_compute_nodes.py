@@ -46,7 +46,7 @@ class WorkerTest(unittest.TestCase):
 
     def call(self, verb, arg, *args, body=None):
         if verb == "exec":
-            return b" sl local_address\n 0: 00000000:0BB8 remote 0A\n sl local_address\n" + getattr(self,"extra",b"")
+            return b" sl local_address\n 0: 00000000:0BB8 00000000:0000 0A 0 0 0 0 0 0\n sl local_address\n" + getattr(self,"extra",b"")
         if verb == "get":
             if arg in self.deps:
                 return json.dumps(self.deps[arg])
@@ -85,7 +85,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_active_socket_or_unknown_blocks_withdrawal(self):
         self.add_pod()
-        self.extra=b"1: 00000000:0BB8 remote 01\n"
+        self.extra=b"1: 00000000000000000000000000000000:0BB8 00000000000000000000000000000000:0000 01 0 0 0 0 0 0\n"
         self.assertFalse(worker.can_withdraw(*self.args))
         self.assertFalse(worker.drain(*self.args))
         self.extra=b"invalid\n"

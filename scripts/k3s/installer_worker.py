@@ -205,8 +205,14 @@ def registered_runtime(host,current):
     if current.get("witness"):
         proof = current["witness"]
         need(not base["automatic"] and proof["origin"]==base["journal"] and
-             current["journal"]==proof["journal"],"invalid witness predecessor")
+             current.get("topologyReceipt",{}).get("origin",current["journal"])==proof["journal"],
+             "invalid witness predecessor")
         base = dict(base,automatic=True,journal=proof["journal"],records=proof["records"])
+    if current.get("topologyReceipt"):
+        receipt=current["topologyReceipt"]
+        need(base["automatic"] and receipt["origin"]==base["journal"] and
+             receipt["journal"]==current["journal"],"invalid topology predecessor")
+        base=dict(base,journal=receipt["journal"],writer=receipt["writer"])
     return dict(base,assets=current["assets"],revision=current["revision"],functionsSHA256=current["functions"])
 
 
@@ -552,8 +558,13 @@ def reconcile(files,manifest,approval):
             need(files.read_scope(pin)==scope and files.confirmed(pin)==activation and
                  files.access(pin)==event and manager_peer(scope)==caller,"changed recovery context")
         check()
-        with project(scope,exclusive=True) as (args,_,_,_):
-            state,evidence = worker_executor.verify_result(scope,args,review,log.saved,check)
+        with project(log.effective(scope),exclusive=True) as (args,_,root,_):
+            need(review["kind"]!="topology","verify topology receipt independently")
+            if review["kind"]=="placement":
+                import worker_placement
+                state,evidence=worker_placement.verify(log.effective(scope),args,root,event,log,review,check)
+            else:
+                state,evidence = worker_executor.verify_result(log.effective(scope),args,review,log.saved,check)
             token = upgrade.token(["reconcile",pin,log.pending,log.saved,state,evidence,event,activation,caller],
                                   int(time.time()),approval)
             result = dict(project=scope["binding"]["project"],action="reconcile",kind=review["kind"],
@@ -582,6 +593,8 @@ def execute(args):
         budget = dict(zip(("parallelism","totalMs","idleMs"),values))
         gateway = dict(file=args.gateway_file,sha256=args.gateway_sha256)
     files = Files(args.operation)
+    need((args.action in ("place-dual","prepare-topology","confirm-topology"))==bool(getattr(args,"role",None)),
+         "supply the placement role or topology action")
     need(args.action=="resume-upgrade" or not any(getattr(args,k,None) for k in
          ("attest_invocation","interrupted_kit","interrupted_manifest")),"unexpected continuation arguments")
     need(not getattr(args,"topology_only",False) or
@@ -619,6 +632,9 @@ def execute(args):
         return install(files,host,args.manifest,args.approve)
     need(not (args.installed_kit or args.installed_manifest or args.profile) and
          (not args.approve or args.action!="status"),"unexpected Worker arguments")
+    if args.action in ("place-dual","prepare-topology","confirm-topology"):
+        import worker_placement
+        return worker_placement.run(files,args.manifest,args.role,args.approve,action=args.action)
     if args.action=="recover-realtime":
         import worker_realtime
         return worker_realtime.run(files,file_sha(trusted(files.scope,private=True)),
@@ -630,7 +646,8 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("register-pair","upgrade","resume-upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
+    parser.add_argument("action",choices=("register-pair","upgrade","resume-upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime","place-dual","prepare-topology","confirm-topology"))
+    parser.add_argument("--role",choices=("rest","functions","auth","storage","pair","single","election"))
     parser.add_argument("--allow",action="append",choices=WRITES)
     parser.add_argument("--parallelism",type=int)
     parser.add_argument("--total-ms",type=int)

@@ -1,4 +1,4 @@
-const {hosts,session,gateway} = JSON.parse(require('fs').readFileSync(0,'utf8'))
+const {hosts,session,gateway,tenantChecked} = JSON.parse(require('fs').readFileSync(0,'utf8'))
 const {randomBytes,createHash} = require('crypto')
 const {S3Client,CreateBucketCommand} = require('@aws-sdk/client-s3')
 const env = process.env
@@ -110,7 +110,7 @@ async function run(){
     state.refresh=refreshed.refresh_token
   }
   if(!(await api('storage','/object/orders/file.bin')).equals(payload)) throw Error()
-  if(!(await api('realtime','/api/tenants/realtime-dev/health',undefined,env.ANON_KEY)).data.healthy) throw Error()
+  if(tenantChecked!==true && !(await api('realtime','/api/tenants/realtime-dev/health',undefined,env.ANON_KEY)).data.healthy) throw Error()
   return state
 }
 run().then(v=>console.log(JSON.stringify(v))).catch(e=>console.log(JSON.stringify({failed:step+' '+e.name})))

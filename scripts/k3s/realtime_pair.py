@@ -30,7 +30,9 @@ import compute_nodes
 from compute import require
 import core_pg
 import mixed_capacity
+import mixed_topology
 import realtime_events
+import realtime_member
 import topology
 import v3
 import v3_apps
@@ -62,7 +64,7 @@ TLS = """[
 
 DRAIN="supabase-manager.io/realtime-drained"
 PAIR="supabase-manager.io/realtime-pair"
-BOOT="""umask 077
+LEGACY_BOOT="""umask 077
 mkdir -m 700 /tmp/rt
 while [ ! -f /tmp/rt/go ]; do sleep 1; done
 export RELEASE_COOKIE=$(cat /tmp/rt/cookie)
@@ -122,7 +124,7 @@ def check_wal(proof):
             "Realtime WAL retention requires review")
 
 
-def paired_template(r,original):
+def paired_template(r,original,*,legacy=False):
     import project_services
     result=deepcopy(original)
     pod=result["template"]["spec"]
@@ -151,7 +153,7 @@ def paired_template(r,original):
                       ("API_JWT_SECRET","PGRST_JWT_SECRET"),("SECRET_KEY_BASE","base")):
         require(env[key]["valueFrom"]["secretKeyRef"]==dict(name=r["name"]+"-realtime-keys",key=field),
                 "Realtime credential reference changed")
-    app["command"]=["sh","-ec",BOOT]
+    app["command"]=["sh","-ec",LEGACY_BOOT if legacy else realtime_member.BOOT]
     app["env"]=[v for v in app["env"] if v["name"] not in values]+[dict(name=k,value=v) for k,v in values.items()]
     app["env"].append(dict(name="POD_IP",valueFrom=dict(fieldRef=dict(apiVersion="v1",fieldPath="status.podIP"))))
     pod.pop("nodeName")
@@ -480,15 +482,42 @@ def clients(call,members):
 
 def supported(r):
     state=r["database"]["failover"]
-    require(r["identity"].get("starterRole")=="mixed" and r["identity"].get("witness") is None and
-            len(r["identity"]["replicas"])==1 and state["phase"]=="watch" and not state.get("failures")
-            and not state.get("armed") and state["generation"]==0 and state["primary"]==r["name"]+"-pg"
-            and not r.get("migration") and not r["identity"].get("readers"),"pair and takeover modes are exclusive")
+    layout=r["identity"]
+    witness=layout.get("witness")
+    require(layout.get("starterRole")=="mixed" and len(layout["replicas"])==1 and
+            state["phase"]=="watch" and not any(state.get(k) for k in
+                ("failures","suspected","external","retiring")) and
+            ((state["generation"]==0 and state["primary"]==r["name"]+"-pg") or
+             (witness and state["generation"]>0))
+            and not r.get("migration") and not layout.get("readers"),"unstable Realtime writer")
+    if witness is None:
+        require(not state.get("armed"),"unexpected controller on two nodes")
+    else:
+        require(state.get("armed") and mixed_topology.writer(r) and
+                state["armed"]["system"]==r["database"]["replication"]["identity"]["system"]
+                and len(state["receiverNames"])==1 and set(state["receiverNames"])==
+                set(state["armed"]["uids"])==set(state["armed"]["started"]),
+                "unverified synchronous controller")
+        nodes=[layout["db"],layout["replicas"][0],witness]
+        require(all(len({n.get(k) for n in nodes if n.get(k)})==3 for k in ("uid","name","ip")),
+                "duplicate or incomplete voter registration")
+
 
 
 def base_proof(call,r):
     import project_scaling
     supported(r)
+    if r["identity"].get("witness"):
+        import starter_evolve
+        starter_evolve.guard(call,r["identity"],r["operation"])
+        starter_evolve.live_witness(call,r["identity"])
+        mixed_topology.election(call,r)
+        for ref in r["database"]["failover"]["receiverNames"]:
+            candidate=v3_dual.owned(call,r,"deployment",ref)
+            expected=r["database"]["failover"]["armed"]["uids"][ref]
+            db,=[c for c in candidate["spec"]["template"]["spec"]["containers"] if c["name"]=="postgres"]
+            require(candidate["metadata"]["uid"]==expected and db["command"][2]==core_pg.V3_START,
+                    "candidate needs persistent Realtime rule support")
     state=r["database"]["failover"]
     v3_recovery.source(call,r)
     v3_recovery.verify_bound_writer(call,r)
@@ -530,6 +559,10 @@ def verify_active(call,r):
             and hba(call,r)==base64.b64decode(state["rules"],validate=True),"Realtime pair drift")
     pins=pods(call,r,dep)
     require(pins==state["members"] and time.time()<state["expires"],"Realtime peer or certificate changed")
+    if "fingerprints" in state:
+        require(set(state["fingerprints"])==set(pins) and all(
+            realtime_member.inspect(call,state,host).startswith("running ") for host in pins),
+            "unconfirmed Realtime process")
     slots=evidence(call,r,pins)
     require(pods(call,r,dep)==pins,"Realtime peer changed during inspection")
     return slots
@@ -610,10 +643,13 @@ def current(call,r,state,kind,spec):
 def stage_keys(call,r,dep,members):
     cookie=secrets.token_urlsafe(32).encode()
     ips=[p["ip"] for p in members.values()]
-    for pin,files in zip(members.values(),issue(ips)):
+    signatures={}
+    for host,files in zip(members,issue(ips)):
+        pin=members[host]
         require(pods(call,r,dep,False)==members,"Realtime candidate changed")
         # File content is never passed on the command line or to the journal.
         contents=dict(files,cookie=cookie,**{"tls.conf":TLS.encode()})
+        signatures[host]=realtime_member.fingerprint(contents)
         script="""set -euC
 umask 077
 cd /tmp/rt
@@ -626,6 +662,7 @@ done"""
         call("exec","-i","pod/"+pin["name"],"-c","realtime","--","sh","-ec",script,
              body=b"".join(base64.b64encode(contents[k])+b"\n" for k in ("ca.crt","node.crt","node.key","cookie","tls.conf")))
     require(pods(call,r,dep,False)==members,"Realtime candidate changed")
+    return signatures
 
 
 def empty(call,r):
@@ -658,10 +695,15 @@ def stopped(call,r,dep,state,pins):
 
 def operation(root,cluster):
     require(root and root["installed"] and root["identity"]["cluster"]==cluster and
-            root.get("evolution",{}).get("phase")=="complete" and "pairedController" not in root
+            root.get("evolution",{}).get("phase")=="complete"
             and not root.get("migration") and not checkpoint.unresolved(root),
             "unbound or busy project")
     r=root["evolution"]["ha"]
+    if r["identity"].get("witness") or "pairedController" in root:
+        import starter_controller
+        binding=root.get("pairedController")
+        require(binding and binding.get("uid") and binding==dict(starter_controller._binding(r),uid=binding["uid"]),
+                "missing or foreign paired controller")
     require(r["installed"] and v3_recovery.bind(r)==v3_recovery.bind(root) and
             r["identity"]["db"]==root["identity"]["db"],"Realtime source changed")
     return r
@@ -740,6 +782,16 @@ def transition(phase,action):
     require(action in permitted.get(phase,()),"invalid Realtime transition")
 
 
+def reviewed_root(root):
+    if "pairedController" not in root:
+        return root
+    # The enclosing Lease verifies both independent WAL floors and pins the
+    # controller boot and election. Keep all other bytes in the review.
+    result=deepcopy(root)
+    del result["evolution"]["ha"]["database"]["failover"]["armed"]["floor"]
+    return result
+
+
 def prepare(call,root,cluster,action):
     import v3_evolve
     r=operation(root,cluster)
@@ -750,8 +802,7 @@ def prepare(call,root,cluster,action):
     phase=old["phase"] if old else "single"
     require(old is None or phase!="single","ambiguous Realtime journal")
     transition(phase,action)
-    expected=v3.client_rules(r["identity"])+r["identity"]["replicationHBA"]+v3.read_rules(r["identity"])
-    baseline=("\n".join(expected)+"\n").encode()
+    baseline=mixed_topology.baseline(r,r["database"]["failover"]["anchor"])
     if phase in ("single","maintenance"):
         maintenance(call,r,dep)
         parked=bool(old and old.get("parked"))
@@ -768,7 +819,13 @@ def prepare(call,root,cluster,action):
         require(original==baseline,"unknown HBA rules")
     else:
         state=deepcopy(old)
-        require(proof==state["proof"] and state["dual"]==paired_template(r,state["single"])
+        legacy=state["dual"]==paired_template(r,state["single"],legacy=True)
+        if legacy:
+            require("fingerprints" not in state and action in ("inspect","single","maintenance","recover"),
+                    "drain legacy peers before enrolling supervised members")
+        elif phase=="paired":
+            require("fingerprints" in state,"missing supervised member credentials")
+        require(proof==state["proof"] and state["dual"]==paired_template(r,state["single"],legacy=legacy)
                 and state["before"]==base64.b64encode(baseline).decode()
                 and state["route"]["selector"]==state["single"]["selector"]["matchLabels"]
                 and state["closed"]==dict(state["route"],selector={**state["route"]["selector"],DRAIN:r["operation"]})
@@ -813,7 +870,7 @@ def prepare(call,root,cluster,action):
         require(endpoints(call,r,svc,serving),"incomplete Realtime endpoints")
     plan=dict(action=action,phase=phase,identity=proof["identity"],writer=proof["primary"],
               members=pins,expires=state.get("expires"),service=proof["serviceUID"],
-              deployment=proof["uid"],revision=digest([root,dep["spec"],svc["spec"],state,
+              deployment=proof["uid"],revision=digest([reviewed_root(root),dep["spec"],svc["spec"],state,
                   dep["metadata"]["resourceVersion"],svc["metadata"]["resourceVersion"],
                   base64.b64encode(original).decode()]))
     return plan,state,dep,svc,original
@@ -825,6 +882,10 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
     token=digest(plan)
     if approved is None:
         return dict(plan,sha256=token)
+    if "pairedController" in root:
+        import project_runtime
+        require(isinstance(journal,project_runtime.MemberJournal),"verified controller reservation required")
+        journal.check()
     require(action!="inspect" and secrets.compare_digest(approved,token) and journal.read()==root,
             "Realtime plan changed")
     r=operation(root,cluster)
@@ -872,7 +933,7 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
             require(original==base64.b64decode(state["rules"],validate=True),"unexpected peer ACL")
             replace_hba(call,r,original,before)
             original=before
-            for key in ("members","expires","rules","repairing"):
+            for key in ("members","expires","fingerprints","rules","repairing"):
                 state.pop(key,None)
             record("offline")
         check_capacity(call,r)
@@ -881,7 +942,7 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
         rules=pin_hba(r,original,[p["ip"] for p in pins.values()])
         state.update(members=pins,rules=base64.b64encode(rules).decode(),expires=int(time.time())+29*86400)
         record("provisioning")
-        stage_keys(call,r,dep,pins)
+        state["fingerprints"]=stage_keys(call,r,dep,pins)
         dep,svc=recheck()
         require(dep["spec"]==state["dual"] and pods(call,r,dep,False)==pins,"candidate changed")
         replace_hba(call,r,original,rules)
@@ -922,7 +983,7 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
     require(pods(call,r,dep)==live and hba(call,r)==base64.b64decode(state["rules" if enable else "before"],validate=True)
             and endpoints(call,r,svc,{}),"Realtime changed before routing")
     if park:
-        for k in ("members","expires","rules"):
+        for k in ("members","expires","fingerprints","rules"):
             state.pop(k,None)
         state["parked"]=True
         record("maintenance")
@@ -938,7 +999,7 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
         record("paired")
         return dict(phase="paired",expires=state["expires"])
     if action=="maintenance":
-        for k in ("members","expires","rules"):
+        for k in ("members","expires","fingerprints","rules"):
             state.pop(k,None)
         record("maintenance")
         return dict(phase="maintenance")
@@ -957,7 +1018,7 @@ class RuntimePair:
         check_capacity(call,r)
         _,self.pin=self.review(root)
         self.single=deepcopy(r["realtimePair"]["single"])
-        self.source=digest(root)
+        self.source=digest(reviewed_root(root))
 
     def review(self,root):
         plan,state,dep,svc,rules=prepare(self.call,root,self.cluster,"maintenance")
@@ -976,7 +1037,7 @@ class RuntimePair:
 
     def park(self,journal,root,backup):
         require(journal.read()==root and root["runtimeBackups"][-1]==backup,"backup changed before drain")
-        original=deepcopy(root)
+        original=deepcopy(reviewed_root(root))
         original["runtimeBackups"].pop()
         if not original["runtimeBackups"] and digest(original)!=self.source:
             del original["runtimeBackups"]

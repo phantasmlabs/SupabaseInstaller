@@ -1,5 +1,7 @@
 """Mixed-node Auth and Storage share one immutable configuration and writer per project."""
 import base64
+import ipaddress
+import topology
 from copy import deepcopy
 import json
 
@@ -167,22 +169,51 @@ def _patch(call, record, obj, spec):
     call("patch", "deployment/"+meta["name"], "--type=json", "--patch-file=/dev/stdin", body=json.dumps(ops).encode())
 
 
+def _endpoint(call,record,role,address):
+    ref=address["targetRef"]
+    name=record["name"]+"-"+role
+    require(role in LIMITS and ref["kind"]=="Pod" and ref["namespace"]==record["namespace"]
+            and ref["name"].startswith(name+"-") and ref["uid"],"unexpected service endpoint")
+    host=address["nodeName"]
+    seat,=[n for n in [record["identity"]["app"],*record["identity"]["replicas"]] if n["name"]==host]
+    node=json.loads(call("get","node/"+host,"-o","json"))
+    pod=json.loads(call("get","pod/"+ref["name"],"-o","json"))
+    m=pod["metadata"]
+    ip=ipaddress.IPv4Address(address["ip"])
+    network=ipaddress.IPv4Network(node["spec"]["podCIDR"])
+    c,=pod["spec"]["containers"]
+    status,=pod["status"]["containerStatuses"]
+    require(node["metadata"]["uid"]==seat["uid"] and not node["metadata"].get("deletionTimestamp")
+            and topology._ready(node) and network.prefixlen>0 and network.is_private and ip in network
+            and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast)
+            and m["name"]==ref["name"] and m["namespace"]==ref["namespace"] and m["uid"]==ref["uid"]
+            and not m.get("deletionTimestamp") and m["labels"]["sbi-v3-app"]==name
+            and pod["spec"]["nodeName"]==host and not pod["spec"].get("hostNetwork")
+            and pod["status"]["hostIP"]==seat["ip"] and pod["status"]["podIP"]==str(ip)
+            and topology._ready(pod) and c["name"]==status["name"]==role and status["ready"]
+            and status["containerID"] and status["state"]["running"]["startedAt"],"application endpoint identity changed")
+    return str(ip),status["containerID"],status["state"]["running"]["startedAt"]
+
+
 def _healthy(call, record, role, dual):
     ref = record["name"]+"-"+role
     call("rollout", "status", "deployment/"+ref, "--timeout=120s", timeout=135)
     expected = set(_nodes(record)[:2 if dual else 1])
+    def endpoints():
+        subsets=json.loads(call("get","endpoints/"+ref,"-o","json")).get("subsets",[])
+        return sorted((a for s in subsets for a in s.get("addresses",[])),key=lambda a:a["nodeName"])
     def ready():
-        addresses = [a for s in json.loads(call("get", "endpoints/"+ref, "-o", "json")).get("subsets", [])
-                     for a in s.get("addresses", [])]
+        addresses=endpoints()
         if len(addresses) != len(expected) or {a.get("nodeName") for a in addresses} != expected:
             return False
-        for address in addresses:
-            target = address["targetRef"]
-            require(target["kind"] == "Pod" and target["namespace"] == record["namespace"]
-                    and target["name"].startswith(ref+"-"), "unexpected service endpoint")
-            path = "/health" if role == "auth" else "/status"
-            call("get", "--raw=/api/v1/namespaces/"+record["namespace"]+"/pods/"+target["name"]+
-                 ":"+str(elastic_services.PORTS[role])+"/proxy"+path, timeout=6)
+        pins=[_endpoint(call,record,role,a) for a in addresses]
+        require(len({pin[0] for pin in pins})==len(expected),"duplicate application address")
+        # The API proxy retains idle sockets and conflicts with Worker admission.
+        for ip,_,_ in pins:
+            topology.node_get(call,ip,elastic_services.PORTS[role],"/health" if role=="auth" else "/status",
+                              timeout=6,limit=65536)
+        require(addresses==endpoints() and pins==[_endpoint(call,record,role,a) for a in addresses],
+                "application restarted or route changed during probe")
         return True
     core_pg.wait(ready)
 
@@ -215,6 +246,12 @@ def reconcile(call, record, roles, *, bound=None, guard=None):
     _writer(call, record)
     observed = {role:_inspect(call, record, role) for role in LIMITS}
     require(observed["auth"][1] == observed["storage"][1], "JWT or database CA mismatch")
+    # Preflight the entire batch before changing either service. Never let
+    # the background capacity policy invalidate a Worker receipt.
+    for role,(obj,_) in observed.items():
+        require((obj["spec"]["replicas"]==2)==(role in roles)
+                or topology.WORKER_RELEASE not in obj["metadata"]["annotations"],
+                "Worker-managed placement requires a signed change")
     def verify():
         guard()
         _writer(call,record)

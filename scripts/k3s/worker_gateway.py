@@ -286,9 +286,9 @@ def enrolled(args):
                  files.confirmed(args.scope)==activation and guard.manager_peer(scope)==caller,
                  "Worker scope, grant or Manager changed")
         check()
-        with guard.project(scope,exclusive=args.action!="verify") as (a,call,root,r):
+        log = ledger.Ledger(files,scope)
+        with guard.project(log.effective(scope),exclusive=args.action!="verify") as (a,call,root,r):
             writer.steady(a,call,root,r)
-            log = ledger.Ledger(files,scope)
             state,capture = writer.read_state(scope,call,r)
             need(state==log.current and log.tenant==capture.get("tenant"),"unregistered runtime")
             dep = capture["dep"]

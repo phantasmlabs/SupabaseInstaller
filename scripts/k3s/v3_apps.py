@@ -106,6 +106,29 @@ def install(call, name, namespace, owner, origin, config, data, create, node, al
         call("rollout","status","deployment/"+name+"-"+role,"--timeout=180s")
 
 
+def probe_edits(role,layout,pod):
+    patch=[]
+    # A newly connected REST process should enter rotation as soon as
+    # /ready passes. Preserve the 150 s startup budget and liveness policy.
+    if role == "rest" and layout.get("starterRole") == "mixed":
+        for i, container in enumerate(pod.get("containers", [])):
+            if container.get("name") != "rest":
+                continue
+            for probe, path, failures, seconds, threshold in (
+                    ("startupProbe", "/live", 30, 1, 150),
+                    ("readinessProbe", "/ready", 2, 2, 2)):
+                cfg = container.get(probe, {})
+                http = cfg.get("httpGet", {})
+                if (http.get("path"), http.get("port"), cfg.get("periodSeconds"),
+                        cfg.get("failureThreshold")) != (path, 3001, 5, failures):
+                    continue
+                prefix = f"/spec/template/spec/containers/{i}/{probe}"
+                patch.append(dict(op="replace", path=prefix+"/periodSeconds", value=seconds))
+                if failures != threshold:
+                    patch.append(dict(op="replace", path=prefix+"/failureThreshold", value=threshold))
+    return patch
+
+
 def reconnect(controller):
     """Discard sockets to the retired writer once per term, without replaying requests."""
     import json
@@ -115,6 +138,9 @@ def reconnect(controller):
     def refresh(role):
         if (role == "realtime" and controller.record["identity"].get("starterRole") == "mixed"
                 and controller.record.get("database", {}).get("failover", {}).get("leader")):
+            if controller.record.get("realtimePair"):
+                import realtime_election
+                return realtime_election.reconnect(controller)
             import v3_relocate
             return v3_relocate.realtime(controller)
         ref="deployment/"+controller.record["name"]+"-"+role
@@ -148,24 +174,7 @@ def reconnect(controller):
         # Test the exact resource version, preserving unrelated annotations and changes.
         patch=[dict(op="test",path="/metadata/resourceVersion",value=obj["metadata"]["resourceVersion"]),
                dict(op="add",path="/spec/template/metadata/annotations",value={**annotations,key:controller.next})]
-        # A newly connected REST process should enter rotation as soon as
-        # /ready passes. Preserve the 150 s startup budget and liveness policy.
-        if role == "rest" and controller.record["identity"].get("starterRole") == "mixed":
-            for i, container in enumerate(pod.get("containers", [])):
-                if container.get("name") != "rest":
-                    continue
-                for probe, path, failures, seconds, threshold in (
-                        ("startupProbe", "/live", 30, 1, 150),
-                        ("readinessProbe", "/ready", 2, 2, 2)):
-                    cfg = container.get(probe, {})
-                    http = cfg.get("httpGet", {})
-                    if (http.get("path"), http.get("port"), cfg.get("periodSeconds"),
-                            cfg.get("failureThreshold")) != (path, 3001, 5, failures):
-                        continue
-                    prefix = f"/spec/template/spec/containers/{i}/{probe}"
-                    patch.append(dict(op="replace", path=prefix+"/periodSeconds", value=seconds))
-                    if failures != threshold:
-                        patch.append(dict(op="replace", path=prefix+"/failureThreshold", value=threshold))
+        patch.extend(probe_edits(role,controller.record["identity"],pod))
         # A mixed REST Deployment can publish several readiness changes as
         # the writer moves. Retain the exact CAS even during these updates.
         # Never adopt a new generation, even if the template looks identical.
@@ -194,7 +203,7 @@ def reconnect(controller):
                 previous_status = fresh.get("status")
                 patch[0]["value"] = version
     with ThreadPoolExecutor(4) as workers:
-        list(workers.map(refresh,("rest","auth","storage","realtime")))
+        return list(workers.map(refresh,("rest","auth","storage","realtime")))[-1]
 
 
 def wait_tenant(call,name):

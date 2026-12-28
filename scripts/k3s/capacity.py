@@ -352,7 +352,6 @@ def project_observe(call, namespace, name, anchor, operation, workers, proactive
 
 def _pool_sample(call, namespace, name, operation, *, extra_clients=0):
     """Follow the writer Service across failover. Never scrape a standby by prefix."""
-    import http.client
     import ipaddress
     from cluster_join import OWNER
     ref = name + "-pg"
@@ -379,17 +378,7 @@ def _pool_sample(call, namespace, name, operation, *, extra_clients=0):
     ip = ipaddress.IPv4Address(address)
     if not any(ip in network for network in compute_nodes.PRIVATE):
         raise ValueError("unexpected database address")
-    conn = http.client.HTTPConnection(str(ip), 9187, timeout=2)
-    try:
-        conn.request("GET", "/metrics")
-        response = conn.getresponse()
-        if response.status != 200:
-            raise ValueError("database metrics unavailable")
-        raw = response.read(32769)
-        if len(raw) > 32768:
-            raise ValueError("truncated database metrics")
-    finally:
-        conn.close()
+    raw = topology.node_get(call,str(ip),9187,"/metrics",timeout=2,limit=32768)
     fields = {"sbi_pg_up", "sbi_pool_up", "sbi_pool_waiting",
               "sbi_pool_transactions_total", "sbi_pool_wait_seconds_total",
               "sbi_pg_max_connections", "sbi_pg_connections", "sbi_pg_streaming_replicas",

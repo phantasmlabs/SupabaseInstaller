@@ -6,6 +6,7 @@ tenant and never starts a competing replication consumer.
 from copy import deepcopy
 from pathlib import Path
 import re
+import sys
 
 import business_signals
 import capacity
@@ -61,13 +62,18 @@ def tenant(call,r):
     return dict(id=ident,version=version,value=value,fingerprint=fingerprint)
 
 
-def cache(call,pin,row,*,invalidate=False):
+def cache(call,pin,row,*,invalidate=False,paired=False):
+    if "members" in pin:
+        need(len(pin["members"])==2,"incomplete cache update")
+        values={cache(call,p,row,invalidate=invalidate,paired=True) for p in pin["members"].values()}
+        need(len(values)==1,"inconsistent Realtime cache defaults")
+        return values.pop()
     # Constant expressions only. No operator-controlled text enters RPC.
     expr = (INVALIDATE+"; " if invalidate else "")+"t = "+CACHE+""";
 true = Realtime.Crypto.decrypt!(t.jwt_secret) == System.fetch_env!("API_JWT_SECRET")
 limit = Application.fetch_env!(:realtime, :tenant_max_concurrent_users)
 IO.write(t.id <> ":" <> Integer.to_string(t.max_concurrent_users) <> ":" <> Integer.to_string(limit))"""
-    raw = call("exec","pod/"+pin["name"],"-c","realtime","--",*business_signals.realtime_rpc(expr,False),timeout=8)
+    raw = call("exec","pod/"+pin["name"],"-c","realtime","--",*business_signals.realtime_rpc(expr,paired),timeout=8)
     ident,limit,default = raw.decode().strip().split(":")
     need(ident==row["id"] and limit==row["value"] and valid(RT,default),"Realtime cache or tenant changed")
     return default
@@ -209,7 +215,8 @@ def proposal(dep,req,row,revision,release):
             # Require multiple consecutive readiness probes before scale-down.
             spec["minReadySeconds"] = 10
             ops.append(dict(op="add",path="/spec/minReadySeconds",value=10))
-        if spec["strategy"]!=ROLLING:
+        # Preserve the required anti-affinity and one-at-a-time dual strategy.
+        if spec["replicas"]==1 and spec["strategy"]!=ROLLING:
             spec["strategy"] = ROLLING
             ops.append(dict(op="replace",path="/spec/strategy",value=ROLLING))
     return dict(want=want,ops=ops,before=before,after=after)
@@ -218,17 +225,22 @@ def proposal(dep,req,row,revision,release):
 def deployment(call,r,role):
     if role=="realtime":
         obj = realtime_pair.owned(call,r,"deployment")
-        need(not r.get("realtimePair") and obj["spec"]["strategy"]=={"type":"Recreate"} and
-             not obj["spec"].get("paused"),"paired or transitioning Realtime")
+        if r.get("realtimePair"):
+            realtime_pair.verify_active(call,r)
+            need(obj["spec"]==r["realtimePair"]["dual"],"unverified Realtime pair")
+        else:
+            need(obj["spec"]["replicas"]==1,"unregistered Realtime pair")
+        need(obj["spec"]["strategy"]=={"type":"Recreate"} and not obj["spec"].get("paused"),
+             "transitioning Realtime")
     else:
         obj,_ = v3_dual._inspect(call,r,role)
         v3_dual.stable(obj,role)
     spec = obj["spec"]
     c, = spec["template"]["spec"]["containers"]
-    need(spec["replicas"]==1 and c["name"]==role and
+    need(spec["replicas"] in (1,2) and c["name"]==role and
          c["image"] in (*standard_images.SERVICE_PAIRS[role],elastic_services.IMAGES[role]) and
          obj["status"]["observedGeneration"]==obj["metadata"]["generation"] and
-         all(obj["status"][k]==1 for k in ("readyReplicas","availableReplicas","replicas","updatedReplicas")),
+         all(obj["status"][k]==spec["replicas"] for k in ("readyReplicas","availableReplicas","replicas","updatedReplicas")),
          "unsupported service topology or runtime")
     change.no_autoscaler(call,obj)
     return obj
@@ -261,25 +273,19 @@ def drain(call,r,dep,role):
     pod = dep["spec"]["template"]["spec"]
     need(pod["terminationGracePeriodSeconds"]>=30 and c["readinessProbe"]["httpGet"]["path"]==
          ("/health" if role=="auth" else "/status") and not c.get("lifecycle"),"unverified drain conditions")
-    host = pod["nodeName"]
-    node, = [n for n in topology._items(call,"nodes") if n["metadata"]["name"]==host]
-    member, = [p for p in topology._items(call,"pods","-l","sbi-v3-app="+dep["metadata"]["name"])
-               if not p["metadata"].get("deletionTimestamp")]
-    status, = member["status"]["containerStatuses"]
-    need(member["metadata"]["namespace"]==r["namespace"] and member["spec"]["nodeName"]==host and
-         member["spec"]["containers"]==[c] and status["name"]==role and status["ready"],"unbound surge source")
-    image_check(c["image"],node,status,r,dep,member)
-    raw = call("exec","pod/"+member["metadata"]["name"],"-c",role,"--","cat","/proc/net/tcp","/proc/net/tcp6",timeout=6)
-    listening = False
-    for line in raw.decode().splitlines():
-        parts = line.split()
-        if parts and parts[0]=="sl":
-            continue
-        need(len(parts)>=10 and parts[0].endswith(":"),"unknown socket state")
-        if int(parts[1].split(":")[1],16)==port:
-            need(parts[3] in ("0A","06"),"active service request")
-            listening |= parts[3]=="0A"
-    need(listening,"no verified service listener")
+    seats=change.placement(call,r,dep)
+    members=[p for p in topology._items(call,"pods","-l","sbi-v3-app="+dep["metadata"]["name"])
+             if not p["metadata"].get("deletionTimestamp")]
+    need(len(members)==len(seats),"unexpected service replica count")
+    nodes=topology._items(call,"nodes")
+    ids=[]
+    for seat in seats:
+        host=seat["name"]
+        node,=[n for n in nodes if n["metadata"]["name"]==host]
+        need(node["metadata"]["uid"]==seat["uid"],"service host replaced")
+        member,=[p for p in members if p["spec"]["nodeName"]==host]
+        ids.append(member["metadata"]["uid"])
+        check_listener(call,r,dep,role,c,port,host,node,member)
     budget = v3_pool.POOL_SIZES["supabase_"+role+"_admin"]
     sample = capacity._pool_sample(call,r["namespace"],r["name"],r["operation"],extra_clients=budget)
     writer = r["database"]["failover"]["primary"]
@@ -292,18 +298,37 @@ def drain(call,r,dep,role):
         env = {e["name"]:e.get("value") for e in c["env"]}
         if any(k in env for k in ("PG_QUEUE_ENABLE","ENABLE_QUEUE_EVENTS","PG_QUEUE_CONNECTION_URL","QUEUE_BACKEND")):
             need(business_signals.storage_jobs(call,r["name"],dep,writer)==0,"busy or unknown Storage queue")
-    return dict(node=change.surge(call,r,dep),writer=sample["uid"],pod=member["metadata"]["uid"])
+    return dict(node=change.surge(call,r,dep),writer=sample["uid"],pod=ids[0] if len(ids)==1 else ids)
+
+
+def check_listener(call,r,dep,role,c,port,host,node,member):
+    status, = member["status"]["containerStatuses"]
+    need(member["metadata"]["namespace"]==r["namespace"] and member["spec"]["nodeName"]==host and
+         member["spec"]["containers"]==[c] and status["name"]==role and status["ready"],"unbound surge source")
+    image_check(c["image"],node,status,r,dep,member)
+    import compute_nodes
+    busy=compute_nodes.listener_states(call,member,role,format(port,"04X"),timeout=6)
+    # Emit only family, state and count. Never log client IPs, ports or source.
+    if busy:
+        need(role in v3_dual.LIMITS,"unregistered listener")
+        # The socket API returns a generic failure. Keep the bounded diagnostic
+        # in the root service journal even if the request handler exits.
+        print(f"{role} listener busy seat={digest(host)[:12]} states={sorted(busy.items())}",
+              file=sys.stderr,flush=True)
+        need(False,"service listener busy")
 
 
 def writer_check(call,r):
     # Worker guard independently verifies the protected controller and its lease.
     layout = r["identity"]
     state = r["database"]["failover"]
+    import mixed_topology
+    mixed_topology.election(call,r)
     need(layout["starterRole"] in ("mixed","standby") and
-         layout["app"]==layout["db"]==state["anchor"] and layout["config"]["shared"] and
+         layout["app"]==layout["db"] and layout["config"]["shared"] and
          (layout["witness"] is None or (layout["starterRole"]=="mixed" and state["phase"]=="watch"
           and not state.get("suspected") and not state.get("failures"))) and
-         bool(state.get("armed"))==(layout["witness"] is not None) and not state["generation"],"unregistered application seat")
+         bool(state.get("armed"))==(layout["witness"] is not None),"unregistered application seat")
     v3_recovery.source(call,r)
     need(core_pg.sql(call,state["primary"],"supabase_admin",
          """SELECT NOT pg_is_in_recovery() AND current_setting('fsync')='on'
@@ -315,14 +340,23 @@ def inspect(call,r,dep,role,after=None):
     writer_check(call,r)
     route = change.route(call,r,dep,elastic_services.PORTS[role])
     if role!="realtime":
-        return route,drain(call,r,dep,role) if after is not None else None,None
+        seat=drain(call,r,dep,role) if after is not None else None
+        if seat is not None:
+            need(change.route(call,r,dep,elastic_services.PORTS[role])==route,
+                 "service endpoint changed while checking idle connections")
+        return route,seat,None
     pins = realtime_pair.pods(call,r,dep)
     need(realtime_pair.endpoints(call,r,realtime_pair.owned(call,r,"service"),pins),
          "Realtime endpoints changed during inspection")
     realtime_pair.check_wal(realtime_pair.slot_sample(call,r,pins,False))
-    pin, = pins.values()
     row = tenant(call,r)
-    pin = dict(pin,default=cache(call,pin,row))
+    members={k:dict(p,default=cache(call,p,row,paired=len(pins)==2)) for k,p in pins.items()}
+    if len(members)==2:
+        need(pins==r["realtimePair"]["members"] and len({v["default"] for v in members.values()})==1,
+             "conflicting Realtime peers")
+        pin=dict(members=members)
+    else:
+        pin,=members.values()
     if after is not None:
         clients = realtime_pair.clients(call,pins)
         if int(after)<int(row["value"]):
@@ -380,7 +414,7 @@ def verify(scope,call,r,state,capture,review,saved,check):
         v3_apps.wait_tenant(call,r["name"])
     else:
         writer_check(call,r)
-        v3_dual._healthy(call,r,role,False)
+        v3_dual._healthy(call,r,role,dep["spec"]["replicas"]==2)
     check_history(dep,role,row)
     need(value_of(dep,review["name"],row)[0]==review["after"],"service value not applied")
     source = capture["maps"][capture["source"]][0]
@@ -482,7 +516,7 @@ def execute(files,scope,args,call,root,r,state,capture,req,event,log,check,*,res
             # Restore Recreate only after the new replica serves healthy
             # requests. This metadata/spec patch never changes the Pod template.
             writer_check(call,r)
-            v3_dual._healthy(call,r,role,False)
+            v3_dual._healthy(call,r,role,dep["spec"]["replicas"]==2)
             change.probes(call,r,scope["target"])
             final = deepcopy(live)
             ops = []

@@ -8,6 +8,7 @@ from copy import deepcopy
 import json
 
 
+WORKER_RELEASE = "sbi.local/worker-release"
 AUTOSCALE = "supabase-manager.io/autoscale"
 PLACEMENT = "supabase-manager.io/placement"
 # Allow time for kube-proxy to observe endpoint removal before termination.
@@ -189,3 +190,22 @@ def preserve_release(call, manifest, bindings):
             dep["metadata"] = dict(dep["metadata"], annotations={PLACEMENT: bindings[0]})
             dep["spec"]["template"]["spec"]["containers"][0]["lifecycle"] = DRAIN
     return result
+
+def node_get(call,address,port,path,*,timeout,limit):
+    """One bounded request from the node to an already verified Pod IP."""
+    import http.client
+    transport=getattr(call,"node_http",None)
+    if transport is None:
+        conn=http.client.HTTPConnection(address,port,timeout=timeout)
+        try:
+            conn.request("GET",path,headers={"Connection":"close"})
+            reply=conn.getresponse()
+            status=reply.status
+            raw=reply.read(limit+1)
+        finally:
+            conn.close()
+    else:
+        status,raw=transport(address,port,path,timeout,limit)
+    if status!=200 or not isinstance(raw,bytes) or len(raw)>limit:
+        raise ValueError("invalid or oversized node HTTP response")
+    return raw

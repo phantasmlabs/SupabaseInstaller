@@ -99,6 +99,129 @@ class Changes(unittest.TestCase):
         self.save(cm)
         self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
 
+    def test_placement_approval_and_lost_response_require_same_grant(self):
+        import project_balance
+        import worker_placement as placement
+        layout=self.r["identity"]
+        layout.update(app=layout["db"],starterRole="mixed",witness={"name":"third"})
+        self.root_record["pairedController"]={"uid":"pair"}
+        self.r["database"]["failover"]["primary"]="shop-pg"
+        self.args.namespace=self.r["namespace"]
+        self.event["permissions"]=["approved"]
+        self.dep["spec"]["template"]["spec"].update(project_balance._layout(self.dep,[layout["db"]]))
+        self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
+        self.bind(guard,"before_write")
+        self.bind(placement,"inspect",return_value=dict(service="svc",image="image"))
+        self.bind(change,"budgets")
+        self.bind(placement.project_scaling,"check_database")
+        def place(approval=None):
+            return placement.migrate(self.files,self.scope,self.event,"functions",lambda:None,approval)
+        token=place()["approval"]
+        self.event["revision"]+=1
+        with self.assertRaises(host.Stop):
+            place(token)
+        self.assertEqual(self.writes,[])
+        with patch.object(ledger.Ledger,"finish",side_effect=OSError("lost reply")):
+            with self.assertRaises(OSError):
+                place(place()["approval"])
+        log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
+        def reconcile(event):
+            return placement.verify(self.scope,self.args,self.root_record,event,log,log.pending["review"],lambda:None)
+        with self.assertRaises(host.Stop):
+            reconcile(dict(self.event,revision=100))
+        log.finish(*reconcile(self.event))
+        self.assertEqual(self.writes,["patch"])
+        self.assertEqual(ledger.Ledger(self.files,self.scope).current,writer.read_state(self.scope,self.call,self.r)[0])
+
+    def test_signed_topology_bridges_only_approved_pair(self):
+        import worker_topology as bridge
+        from test_realtime_pair import RealtimeTransitions
+        f=RealtimeTransitions()
+        f.setUp()
+        self.r["identity"].update(app=self.r["identity"]["db"],starterRole="mixed",witness=dict(uid="third"))
+        self.r["database"]["failover"].update(anchor=self.r["identity"]["db"],phase="watch",generation=0,
+             uid="writer",receiverNames=["b"],armed=dict(floor="0/12",timeline=1,uids={"b":"peer"}))
+        self.root_record.update(pairedController={"uid":"controller"})
+        self.root_record["evolution"]["phase"]="complete"
+        self.scope["journal"]="a"*64
+        dep=dict(spec=f.single,metadata=dict(name="shop-realtime",namespace="sbi-shop",uid="registered",
+                 generation=2,annotations={change.REVISION:"1",change.OWNER:OP}))
+        dep["spec"]["template"]["spec"]["nodeName"]="node1"
+        env=dep["spec"]["template"]["spec"]["containers"][0]["env"]
+        next(e for e in env if e["name"]=="DB_HOST")["value"]="shop-pg.sbi-shop.svc.cluster.local"
+        self.services["realtime"]=dep
+        self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
+        self.event["permissions"]=view.grants("grant",self.event["allow"],self.event["budget"])
+        self.assertEqual(len(self.event["permissions"]),22)
+        original=copy.deepcopy(self.event)
+        self.bind(bridge,"controller",return_value="controller")
+        self.bind(bridge,"trusted",side_effect=lambda p,**kw:Path(p))
+        self.bind(bridge,"observe_target",return_value="b"*64)
+        self.bind(bridge.v3_dual,"owned",side_effect=lambda *a:copy.deepcopy(dep))
+        self.bind(guard,"before_write")
+        self.bind(bridge.services,"tenant",return_value=dict(id="tenant"))
+        self.bind(self.files,"read_scope",return_value=self.scope)
+        def run(confirm,token=None):
+            return bridge.transition(self.files,self.scope,self.event,"pair",lambda:None,token,confirm)
+        run(False,run(False)["approval"])
+        dep["spec"]=bridge.target_spec(self.r,dep,"realtime","pair")
+        dep["metadata"]["generation"]+=2
+        dep["metadata"]["annotations"][change.REVISION]="2"
+        self.r["realtimePair"]=dict(phase="paired")
+        token=run(True)["approval"]
+        self.event["revision"]+=1
+        with self.assertRaises(host.Stop):
+            run(True,token)
+        self.event["revision"]-=1
+        dep["metadata"]["uid"]="foreign"
+        with self.assertRaises(host.Stop):
+            run(True,token)
+        dep["metadata"]["uid"]="registered"
+        run(True,token)
+        self.assertEqual(ledger.active(self.files,self.scope)["journal"],"b"*64)
+        self.assertEqual(self.event,original)
+        self.assertEqual(self.scope["journal"],"a"*64)
+        with self.assertRaises(FileNotFoundError):
+            run(True,token)
+
+    def test_signed_placement_preserves_authorization_and_revision(self):
+        import project_balance
+        import worker_placement
+        layout=self.r["identity"]
+        layout.update(app=layout["db"],starterRole="mixed")
+        seats=[layout["db"],*layout["replicas"]]
+        self.dep["spec"]["template"]["spec"].update(project_balance._layout(self.dep,seats[:1]))
+        self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
+        log=ledger.Ledger(self.files,self.scope)
+        dep=worker_placement.proposal(self.r,self.dep,"functions",seats)["want"]
+        with patch.object(change,"_host") as host_check:
+            self.assertEqual(change.placement(self.call,self.r,dep),seats)
+            self.assertEqual(host_check.call_count,2)
+            foreign=copy.deepcopy(dep)
+            foreign["metadata"]["annotations"][project_balance.MARK]=host.encode(
+                [seats[0],dict(seats[1],uid="changed")]).decode()
+            with self.assertRaises(host.Stop):
+                change.placement(self.call,self.r,foreign)
+        name,=self.sources
+        cm=self.sources[name]
+        review=dict(kind="placement",name="functions",head=log.head,source=name,references={},
+                    grant=host.digest(self.event),revision=self.scope["revision"],seats=seats,
+                    original=change.signature(self.dep),target=change.signature(dep))
+        log.begin(review,ledger.approval(log.secret,review)[0])
+        log.prepare(cm)
+        dep["status"].update(readyReplicas=2,updatedReplicas=2,availableReplicas=2,replicas=2)
+        self.dep=dep
+        after=writer.read_state(self.scope,self.call,self.r)[0]
+        evidence=dict(target=review["target"],grant=review["grant"],configUID=cm["metadata"]["uid"],source=host.digest(cm))
+        for key in ("grant","target"):
+            with self.assertRaises(host.Stop):
+                log.finish(after,dict(evidence,**{key:"changed"}))
+        for key in ("revision","functions"):
+            with self.assertRaises(host.Stop):
+                log.finish(dict(after,**{key:"changed"}),evidence)
+        log.finish(after,evidence)
+        self.assertEqual(ledger.Ledger(self.files,self.scope).current,after)
+
     def save(self,item):
         item["metadata"].update(uid="src-"+str(len(self.sources)),resourceVersion=str(10+len(self.sources)),
                                 creationTimestamp="2026-12-27T01:00:00Z")
@@ -122,7 +245,8 @@ class Changes(unittest.TestCase):
                     for k,v in self.services.items()}
         return dict(binding=dict(self.scope["target"]["identity"],api=self.scope["target"]["api"],
                     site=self.r["identity"]["origin"],authIP="10.1.0.1",storageIP="10.1.0.2"),inputs=inputs,
-                    versions=dict(versions,functions=dict(uid=m["uid"],generation=m["generation"],annotations=m["annotations"])),
+                    versions=dict(versions,functions=dict(uid=m["uid"],generation=m["generation"],annotations=m["annotations"],
+                    template=host.digest(dep["spec"]["template"]))),
                     functions=dict(config=source,previous=history,template=pod,sha256=host.digest(self.sources[source]["data"])))
 
     def call(self,verb,ref,*args,body=None,timeout=None):
@@ -198,6 +322,8 @@ class Changes(unittest.TestCase):
             m["annotations"][change.REVISION] = str(int(m["annotations"][change.REVISION])+1)
             m["generation"] += 1
             self.dep["status"]["observedGeneration"] = m["generation"]
+            for key in ("replicas","readyReplicas","availableReplicas","updatedReplicas"):
+                self.dep["status"][key]=self.dep["spec"]["replicas"]
             return b""
         self.assertEqual(verb,"get")
         if ref.startswith("secret/"):
@@ -472,6 +598,31 @@ class Changes(unittest.TestCase):
         self.bind(services,"drain",return_value=dict(node="node1",writer="uid",pod="pod"))
         self.event.update(allow=["auth.emailRate","serviceRollback","storage.fileLimit"],budget=None)
         return services
+
+    def test_dual_service_receipts_keep_strategy_and_reject_second_seat_change(self):
+        services=self.prepare_services()
+        strategy=dict(type="RollingUpdate",rollingUpdate=dict(maxSurge=0,maxUnavailable=1))
+        for role in ("auth","storage"):
+            spec=self.services[role]["spec"]
+            spec.update(replicas=2,strategy=strategy)
+            spec["template"]["spec"].pop("nodeName")
+        self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
+        baseline=copy.deepcopy(self.services)
+        for name,value in (("auth.emailRate","17"),("storage.fileLimit","24")):
+            role=name.split(".")[0]
+            services.drain.return_value=dict(node=["a","b"],writer="uid",pod=["first","second"])
+            req=self.plan("service",name,value=value)
+            before=self.writes[:]
+            services.drain.return_value["pod"][1]="replaced"
+            with self.assertRaises(host.Stop):
+                self.execute(req)
+            self.assertEqual(before,self.writes)
+            services.drain.return_value["pod"][1]="second"
+            self.execute(self.plan("service",name,value=value))
+            self.assertEqual(self.services[role]["spec"]["strategy"],strategy)
+            self.execute(self.plan("serviceRollback",name))
+            self.assertEqual(self.services[role]["spec"],baseline[role]["spec"])
+            self.assertEqual(ledger.Ledger(self.files,self.scope).current["functions"],self.scope["functions"])
 
     def test_single_service_surge_rollback_and_conflicts(self):
         self.prepare_services()

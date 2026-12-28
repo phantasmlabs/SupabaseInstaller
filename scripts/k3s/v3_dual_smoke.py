@@ -9,7 +9,7 @@ import elastic_services
 from v3_dual import S3, owned
 
 
-def verify(call, args, record, session=None):
+def verify(call, args, record, session=None, *, isolated=False):
     a, b = args.database_node, args.replica_node[0]
     require(a.startswith("sbi-v3-") and record["namespace"] == args.namespace == "lab"
             and args.name == record["name"] == "shop" and args.project_origin == "https://app.example.test",
@@ -48,8 +48,13 @@ def verify(call, args, record, session=None):
     try:
         call("wait","pod/"+name,"--for=condition=Ready","--timeout=45s")
         for node in (a,b,a):
+            # The SDK always runs in its own cgroup. The tenant endpoint
+            # is checked from the existing allowed Storage path under isolation.
+            if isolated:
+                import v3_apps
+                v3_apps.wait_tenant(call,record["name"])
             result = json.loads(call("exec","-i","pod/"+name,"--","node","-e",script,
-                                     body=json.dumps(dict(hosts=hosts[node],session=session)).encode()))
+                                     body=json.dumps(dict(hosts=hosts[node],session=session,tenantChecked=isolated)).encode()))
             require("failed" not in result, "dual application check failed on "+node+": "+result.get("failed",""))
             require(result.get("id") and result.get("refresh") and
                     (not session or session["id"]==result["id"]), "session continuity failed")

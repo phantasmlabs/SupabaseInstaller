@@ -254,6 +254,8 @@ def _wait(call,args,role,changed,seats):
 
 def _change(args,worker,remove):
     call, pair, before = _inspect(args)
+    require(all(topology.WORKER_RELEASE not in obj["metadata"]["annotations"] for obj,_ in pair.values()),
+            "Worker-managed placement requires a signed change")
     seat = {k:worker[k] for k in ('name','ip','uid')}
     elastic = bool(getattr(args, 'ess_call', None))
     if elastic and remove:

@@ -452,6 +452,9 @@ class Controller:
 
     def promote(self):
         armed, winner = self.s["armed"], self.s["winner"]
+        if self.record.get("realtimePair"):
+            import realtime_election
+            realtime_election.binding(self)
         if self.s.get("external"):
             require(self.transport and core_fence.retire(self.transport,self.record,self.s)==self.s["fenceUID"],
                     "independent fence lost")
@@ -690,7 +693,11 @@ pg_ctl -D data reload >/dev/null
                 # Rebuilding and waiting for WAL can outlive a witness lease.
                 # Revalidate after the wait, before making the writer reachable.
                 self.guard()
-            self.open_hba(self.next,active=True)
+            if self.record.get("realtimePair"):
+                import realtime_election
+                realtime_election.authorize(self)
+            else:
+                self.open_hba(self.next,active=True)
         svc = self.owned("service/"+self.base)
         labels = {"sbi-writer":self.next}
         if svc["spec"]["selector"]!=labels:
@@ -720,7 +727,10 @@ pg_ctl -D data reload >/dev/null
         self.wait(routed)
         if self.v3 and (self.s["phase"]=="route" or strict):
             import v3_apps
-            v3_apps.reconnect(self)
+            peers=v3_apps.reconnect(self)
+            if self.record.get("realtimePair"):
+                require(peers and peers["phase"]=="paired","Realtime election incomplete")
+                self.record["realtimePair"]=peers
         def route_app(role):
             ref = self.record["name"]+"-"+role
             obj = self.owned("service/"+ref)

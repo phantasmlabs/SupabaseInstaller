@@ -38,6 +38,12 @@ class BalanceTest(unittest.TestCase):
         stub.start()
         self.addCleanup(stub.stop)
 
+    def test_signed_functions_block_unrecorded_placement_before_rest_changes(self):
+        self.objects["deployment/shop-functions"]["metadata"]["annotations"][b.topology.WORKER_RELEASE]="signed"
+        with self.assertRaisesRegex(ValueError,"signed change"):
+            b.apply(self.args,self.worker)
+        self.assertFalse(self.patches)
+
     def observe(self,obj):
         obj['status']=dict(observedGeneration=obj['metadata']['generation'], **{
             key:obj['spec']['replicas'] for key in ('replicas','readyReplicas','updatedReplicas','availableReplicas')})

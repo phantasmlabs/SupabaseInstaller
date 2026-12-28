@@ -87,11 +87,25 @@ def proof(call,r,dep,seat,route,row,*,recovering):
     m = dep["metadata"]
     spec = dep["spec"]["template"]["spec"]
     c, = spec["containers"]
-    project_services.edits(dep,ROLE,c["image"])
+    paired=bool(r.get("realtimePair"))
+    if paired:
+        need(not recovering and dep["spec"]==r["realtimePair"]["dual"]==
+             realtime_pair.paired_template(r,r["realtimePair"]["single"]),
+             "paired members never seed a replacement tenant")
+        if "members" in seat:
+            members=seat["members"]
+            need({k:{a:b for a,b in pin.items() if a!="default"} for k,pin in members.items()}==
+                 r["realtimePair"]["members"] and len(members)==2,"Realtime member drift")
+            proofs={k:proof(call,r,dep,p,route,row,recovering=False) for k,p in members.items()}
+            stable=[{k:v for k,v in p.items() if k not in ("boot","start")} for p in proofs.values()]
+            need(stable[0]==stable[1],"Realtime processes disagree")
+            return dict(stable[0],boots={k:p["boot"] for k,p in proofs.items()})
+    else:
+        project_services.edits(dep,ROLE,c["image"])
     env = {v["name"]:v for v in c["env"]}
     need(len(env)==len(c["env"]) and not c.get("envFrom") and not c.get("args") and
          not c.get("lifecycle") and not spec.get("initContainers") and not spec.get("hostNetwork") and
-         "SELF_HOST_TENANT_NAME" not in env and env["SEED_SELF_HOST"]["value"]=="true" and
+         "SELF_HOST_TENANT_NAME" not in env and env["SEED_SELF_HOST"]["value"]==("false" if paired else "true") and
          env["DB_HOST"]["value"]==r["name"]+"-pg."+r["namespace"]+".svc.cluster.local" and
          env["DB_USER"]["value"]=="supabase_admin" and env["DB_NAME"]["value"]=="postgres" and
          env["DB_PORT"]["value"]=="5432" and
@@ -148,6 +162,7 @@ def recover(files,scope,event,log,check,*,automatic=False,approval=None,expected
          scope.get("protocol")==2 and scope.get("realtimeRecovery")==1 and
          log.realtime and log.realtime.get("seed") and log.tenant,
          "no authority or registered Realtime seed")
+    scope=log.effective(scope)
     with guard.project(scope,exclusive=True) as (args,call,root,r):
         writer.steady(args,call,root,r)
         row = services.tenant(call,r)
@@ -205,6 +220,12 @@ def candidate(files,pin):
         identity = scope["target"]["identity"]
         call = release.kubectl(str(installer_standard.KUBE),identity["namespace"])
         pods = decode(call("get","pods","-l","sbi-v3-app="+identity["name"]+"-realtime","-o","json",timeout=6))
+        if "boots" in log.realtime["seed"]:
+            expected=log.realtime["seed"]["boots"]
+            need(len(pods["items"])==len(expected)==2 and
+                 {p["spec"]["nodeName"]:boot(p)[0] for p in pods["items"]}==expected,
+                 "paired process changed, refuse automatic reseeding")
+            return
         pod, = pods["items"]
         current,_ = boot(pod)
         if current!=log.realtime["seed"]["boot"]:

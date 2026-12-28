@@ -15,7 +15,7 @@ class MixedApplications(unittest.TestCase):
         source.render()
         self.objects = {kind.lower()+"/"+ref:obj for (kind,ref),obj in source.objects.items()}
         self.objects["secret/shop-s3"] = dict(immutable=True, data={k:"c2VjcmV0" for k in dual.S3})
-        a, b = dict(name="worker"), dict(name="mixed")
+        a, b = dict(name="worker",uid="worker",ip="10.1.1.1"), dict(name="mixed",uid="mixed",ip="10.1.1.2")
         self.objects["service/shop-pg"] = dict(spec=dict(selector={"sbi-writer":"shop-pg"}))
         self.objects["deployment/shop-pg"] = dict(spec=dict(template=dict(spec=dict(nodeName="worker"))))
         for ref, obj in self.objects.items():
@@ -26,6 +26,9 @@ class MixedApplications(unittest.TestCase):
                           primary="shop-pg",uid="deployment/shop-pg",serviceUID="service/shop-pg",
                           selector={"sbi-writer":"shop-pg"})))
         self.patches, self.probes = [], []
+        health=patch.object(dual.topology,"node_get",side_effect=lambda *a,**kw:self.probes.append(a))
+        health.start()
+        self.addCleanup(health.stop)
         self.sync = "t"
         for target in ("starter_evolve.guard", "core_pg.sql"):
             stub = patch(target)
@@ -36,14 +39,27 @@ class MixedApplications(unittest.TestCase):
 
     def call(self, action, ref, *args, **kwargs):
         if action == "get" and ref.startswith("--raw="):
-            self.probes.append(ref)
+            self.fail("pooled proxy would leave a live socket")
             return b"{}"
+        ready=[dict(type="Ready",status="True")]
+        if ref.startswith("node/"):
+            return json.dumps(dict(metadata=dict(uid=ref.split("/")[1]),spec=dict(podCIDR="10.42.0.0/24"),
+                                   status=dict(conditions=ready)))
+        if ref.startswith("pod/"):
+            pod=ref.split("/")[1]
+            name,node=pod.rsplit("-",1)
+            role=name.split("-")[1]
+            idx="1" if node=="worker" else "2"
+            return json.dumps(dict(metadata=dict(name=pod,uid=pod,namespace="lab",labels={"sbi-v3-app":name}),
+               spec=dict(nodeName=node,containers=[dict(name=role)]),status=dict(conditions=ready,
+               hostIP="10.1.1."+idx,podIP="10.42.0."+idx,containerStatuses=[dict(name=role,ready=True,
+               containerID=pod,state=dict(running=dict(startedAt="now")))])))
         if action == "rollout":
             return b""
         if action == "get" and ref.startswith("endpoints/"):
             name = ref.split("/")[1]
             desired = self.objects["deployment/"+name]["spec"]["replicas"]
-            addresses = [dict(nodeName=n, targetRef=dict(namespace="lab", kind="Pod", name=name+"-"+n))
+            addresses = [dict(nodeName=n,ip="10.42.0."+("1" if n=="worker" else "2"), targetRef=dict(namespace="lab", kind="Pod", name=name+"-"+n,uid=name+"-"+n))
                          for n in ("worker","mixed")[:desired]]
             return json.dumps(dict(subsets=[dict(addresses=addresses)]))
         obj = self.objects[ref]
@@ -57,6 +73,30 @@ class MixedApplications(unittest.TestCase):
         else:
             self.assertEqual(action,"get")
         return json.dumps(obj)
+
+    def test_health_rejects_foreign_endpoint_and_changed_route(self):
+        for when in (1,2):
+            self.probes.clear()
+            count=0
+            def call(action,ref,*args,**kw):
+                nonlocal count
+                data=self.call(action,ref,*args,**kw)
+                if ref.startswith("endpoints/"):
+                    count+=1
+                    if count==when:
+                        doc=json.loads(data)
+                        doc["subsets"][0]["addresses"][0]["targetRef"]["uid"]="replaced"
+                        return json.dumps(doc)
+                return data
+            with self.assertRaises(ValueError):
+                dual._healthy(call,self.record,"auth",False)
+            self.assertEqual(len(self.probes),when-1)
+
+    def test_signed_storage_prevents_partial_background_placement(self):
+        self.objects["deployment/shop-storage"]["metadata"]["annotations"][dual.topology.WORKER_RELEASE]="signed"
+        with self.assertRaisesRegex(ValueError,"signed change"):
+            dual.reconcile(self.call,self.record,dual.LIMITS)
+        self.assertFalse(self.patches)
 
     def test_both_then_auth_then_single(self):
         original = deepcopy(self.objects)

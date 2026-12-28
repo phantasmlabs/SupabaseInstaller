@@ -139,6 +139,26 @@ done
                 return p8_upgrade.docker("exec","-i",server,"kubectl","-n","lab",*args,data=body,timeout=timeout).encode()
             except (RuntimeError,subprocess.TimeoutExpired):
                 raise RuntimeError("kubectl failed: "+" ".join(args[:3])) from None
+        def node_http(ip,port,path,timeout,limit):
+            # Only transport differs on Docker Desktop. Return real status
+            # and bytes to the same validators used on the K3s host.
+            import base64
+            script="""const http=require('http')
+const [host,port,path,timeout,limit]=process.argv.slice(1)
+const timer=setTimeout(()=>process.exit(1),Number(timeout)*1000)
+http.get({host,port,path,agent:false,headers:{Connection:'close'}},res=>{
+  let size=0; const chunks=[]
+  res.on('data',chunk=>{if((size+=chunk.length)>Number(limit)) process.exit(1); chunks.push(chunk)})
+  res.on('end',()=>{
+    clearTimeout(timer)
+    console.log(JSON.stringify([res.statusCode,Buffer.concat(chunks).toString('base64')]))
+  })
+})"""
+            status,body=json.loads(p8_upgrade.docker("run","--rm","--pull=never","--network","container:"+server,
+                "--read-only","--cap-drop=ALL","--user","node","node:24-alpine","node","-e",script,
+                ip,str(port),path,str(timeout),str(limit),timeout=timeout+6))
+            return status,base64.b64decode(body,validate=True)
+        call.node_http=node_http
         def registered():
             return lab.docker("exec",server,"test","-s","/var/lib/rancher/k3s/server/agent-token")==""
         def save_images(role,*images):

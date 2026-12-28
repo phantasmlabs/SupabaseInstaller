@@ -249,13 +249,18 @@ def check_gateway(event):
         need(file_sha(trusted(proof["file"]))==proof["sha256"],"approved gateway evidence changed")
 
 
-@contextmanager
-def project(scope,*,exclusive=False):
+def arguments(scope):
     target = scope["target"]
     ident = target["identity"]
-    args = SimpleNamespace(kubeconfig=str(standard.KUBE),starter_state=Path(scope["starter"]),
+    return SimpleNamespace(kubeconfig=str(standard.KUBE),starter_state=Path(scope["starter"]),
         project=ident["name"],cluster=ident["cluster"],namespace=ident["namespace"],
         namespace_uid=ident["namespaceUID"],operation=ident["operation"],server=scope["server"])
+
+
+@contextmanager
+def project(scope,*,exclusive=False):
+    target=scope["target"]
+    args=arguments(scope)
     check_inputs(scope)
     path = project_starter._state(args)
     # Protected controllers keep their shared tick lock. Serialize config
@@ -304,6 +309,9 @@ def validate(scope,args):
     r = root["evolution"]["ha"]
     call,nodes,_ = cluster_join._cluster(args)
     standard.member_check(root,r,target,nodes)
+    if r["database"]["failover"].get("generation"):
+        import mixed_topology
+        mixed_topology.election(call,r)
     need(bool(r["identity"]["witness"])==bool(scope.get("witness") or scope.get("baseRuntime",{}).get("automatic")),
          "Worker topology requires an approved handoff")
     registration = checkpoint.snapshot(trusted(Path(target["repository"])/"database-identity",

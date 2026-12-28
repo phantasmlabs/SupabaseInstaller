@@ -13,10 +13,11 @@ import standard_config
 import v3_manager_settings as settings
 import v3_worker_limits as limits
 import worker_inventory as view
+import topology
 import workloads
 
 REVISION = "deployment.kubernetes.io/revision"
-RELEASE = "sbi.local/worker-release"
+RELEASE = topology.WORKER_RELEASE
 OWNER = settings.OWNER
 HEX = r"[a-f0-9]{64}"
 
@@ -331,7 +332,7 @@ def capacity_check(call,r,dep,desired):
          c["readinessProbe"]["httpGet"]["path"]=="/health" and
          c["readinessProbe"]["httpGet"]["port"] in (9000,"http") and not pod.get("initContainers") and
          pod.get("automountServiceAccountToken") is False and not pod.get("hostNetwork") and
-         not pod.get("hostPID") and not pod.get("hostIPC") and not pod.get("affinity") and
+         not pod.get("hostPID") and not pod.get("hostIPC") and (not pod.get("affinity") or spec["replicas"]==2) and
          c["securityContext"]["allowPrivilegeEscalation"] is False and
          c["securityContext"]["readOnlyRootFilesystem"] is True and
          not c["securityContext"].get("privileged") and not c["securityContext"]["capabilities"].get("add") and
@@ -412,16 +413,66 @@ def _observe(call,seat,obj,requested,required):
     return current
 
 
+def placement(call,r,dep):
+    """Recognize only the exact Installer placement. No free-form scheduling hints."""
+    import project_balance
+    import v3_dual
+    spec=dep["spec"]
+    pod=spec["template"]["spec"]
+    c,=pod["containers"]
+    role=c["name"]
+    layout=r["identity"]
+    seats=[layout["db"],*layout["replicas"]]
+    if spec["replicas"]==1:
+        need(not pod.get("affinity") and project_balance.MARK not in dep["metadata"]["annotations"],
+             "unexpected singleton placement")
+        seat,=[n for n in seats if n["name"]==pod["nodeName"]]
+        return [seat]
+    need(spec["replicas"]==2 and layout["starterRole"]=="mixed" and len(seats)==2
+         and layout["app"]==layout["db"] and not pod.get("nodeSelector") and "nodeName" not in pod
+         and dep["metadata"]["name"]==r["name"]+"-"+role
+         and all(len({n[k] for n in seats})==2 for k in ("uid","name","ip")),
+         "unregistered mixed placement")
+    if role=="realtime":
+        import realtime_pair
+        state=r["realtimePair"]
+        need(state["phase"]=="paired" and dep["metadata"]["uid"]==state["proof"]["uid"] and
+             spec==state["dual"]==realtime_pair.paired_template(r,state["single"]),"unknown Realtime placement")
+    elif role=="functions":
+        need(decode(dep["metadata"]["annotations"][project_balance.MARK])==seats and
+             all(pod.get(k)==v for k,v in project_balance._layout(dep,seats).items()),
+             "Functions placement differs from registered seats")
+    else:
+        need(role in ("auth","storage") and not pod.get("topologySpreadConstraints"),
+             "unexpected dual service")
+        v3_dual.check_placement(r,dep,role)
+    for seat in seats:
+        _host(call,seat)
+    return seats
+
+
 def surge(call,r,dep):
+    seats=placement(call,r,dep)
+    if len(seats)==1:
+        return seat_budget(call,seats[0],dep)
+    return budgets(call,seats,dep)
+
+
+def budgets(call,seats,dep):
+    # Observe the two registered hosts over the same fixed sampling window.
+    from concurrent.futures import ThreadPoolExecutor
+    need(len(seats)==2,"expected two surge hosts")
+    with ThreadPoolExecutor(2) as workers:
+        return list(workers.map(lambda seat:seat_budget(call,seat,dep),seats))
+
+
+def seat_budget(call,seat,dep):
     import capacity
     import mixed_capacity
     import topology
     pod = dep["spec"]["template"]["spec"]
     c, = pod["containers"]
-    # The supported two-seat layout pins this workload to a known host. Do not
-    # silently assume another node can accept the additional replica.
-    node = pod["nodeName"]
-    seat, = [n for n in [r["identity"]["db"],*r["identity"]["replicas"]] if n["name"]==node]
+    node = seat["name"]
     obj = _host(call,seat)
     requests = c["resources"]["requests"]
     memory = limits.mib(c["resources"].get("limits",{}).get("memory",requests["memory"]))
@@ -483,6 +534,8 @@ def route(call,r,dep,port=9000):
     need(len(sets)==1,"ambiguous active Functions ReplicaSet")
     want = dep["spec"]["template"]["spec"]
     expected, = want["containers"]
+    seats=placement(call,r,dep)
+    remaining={seat["name"]:seat for seat in seats}
     pods = {}
     for obj in topology._items(call,"pods","-l",query):
         m,p = obj["metadata"],obj["spec"]
@@ -492,7 +545,7 @@ def route(call,r,dep,port=9000):
         status, = obj["status"]["containerStatuses"]
         need(m["namespace"]==r["namespace"] and project_lifecycle._child(m,"ReplicaSet",sets)
              and topology._ready(obj) and status["ready"] and status["imageID"] and
-             p["nodeName"]==want["nodeName"] and p.get("automountServiceAccountToken") is False and
+             p["nodeName"] in remaining and p.get("automountServiceAccountToken") is False and
              not any(p.get(k) for k in ("hostNetwork","hostPID","hostIPC","initContainers","ephemeralContainers")) and
              p.get("securityContext",{})==want.get("securityContext",{}) and
              all(actual.get(k)==expected.get(k) for k in
@@ -501,7 +554,13 @@ def route(call,r,dep,port=9000):
         if port==9000:
             need(actual["name"]=="functions","foreign Functions container")
             functions_image(call,r,dep,obj,actual["image"],status)
+        seat=remaining.pop(p["nodeName"])
         pods[m["uid"]] = [obj["status"]["podIP"],status["imageID"]]
+        if len(seats)==2:
+            need(m["uid"] and obj["status"]["hostIP"]==seat["ip"] and status["name"]==expected["name"]
+                 and status["containerID"] and status["state"]["running"]["startedAt"]
+                 and not svc["spec"].get("publishNotReadyAddresses"),"unbound dual replica")
+            pods[m["uid"]].extend([seat,status["containerID"],status["state"]["running"]["startedAt"]])
     endpoints = set()
     for obj in topology._items(call,"endpointslices.discovery.k8s.io","-l","kubernetes.io/service-name="+name):
         m = obj["metadata"]
@@ -514,8 +573,11 @@ def route(call,r,dep,port=9000):
             ref = ep["targetRef"]
             need(ref["kind"]=="Pod" and ref["namespace"]==r["namespace"] and
                  ref["uid"] in pods and pods[ref["uid"]][0] in ep["addresses"],"foreign function endpoint")
+            if len(seats)==2:
+                need(ref["uid"] not in endpoints and ep["nodeName"]==pods[ref["uid"]][2]["name"]
+                     and ep["addresses"]==[pods[ref["uid"]][0]],"ambiguous dual endpoint")
             endpoints.add(ref["uid"])
-    need(len(pods)==dep["spec"]["replicas"] and endpoints==pods.keys() and
+    need(not remaining and len(pods)==dep["spec"]["replicas"] and endpoints==pods.keys() and
          len({v[1] for v in pods.values()})==1,"incomplete function routing")
     return dict(service=digest([svc["metadata"]["uid"],svc["spec"]]),pods=digest([sorted(sets),pods]),
                 image=digest(next(iter(pods.values()))[1]))

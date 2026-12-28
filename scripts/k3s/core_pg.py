@@ -138,7 +138,12 @@ else
   test "$(cat elected)" = "$OWNER"
   if test -e active && test ! -e /store/v3-frozen; then
     test "$(cat active)" = "$OWNER"
-    printf '%s\n' "$RULES" > /tmp/v3-hba
+    if test -e v3-rules || test -L v3-rules; then
+      test -f v3-rules && test ! -L v3-rules || exit 1
+      cp v3-rules /tmp/v3-hba
+    else
+      printf '%s\n' "$RULES" > /tmp/v3-hba
+    fi
   else
     printf '%s\n' "$RULES" | grep -E '^(local |hostssl replication )' > /tmp/v3-hba
   fi

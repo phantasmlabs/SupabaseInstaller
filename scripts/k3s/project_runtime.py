@@ -79,6 +79,63 @@ def realtime(args,call,identity,journal,action):
     return info,count,plan["sha256"],apply
 
 
+class MemberJournal:
+    """Only the reserved Realtime subrecord may change under the existing lease."""
+    def __init__(self,lease):
+        self.lease=lease
+
+    def check(self):
+        require(self.lease.intent and self.lease.pair,"missing Realtime controller reservation")
+        self.lease.check()
+
+    def read(self):
+        self.check()
+        root=self.lease.journal.read()
+        require(root.pop("runtimeMaintenance")==self.lease.intent,"maintenance owner changed")
+        return root
+
+    def write(self,root):
+        from copy import deepcopy
+        before=self.read()
+        after=deepcopy(root)
+        for obj in (before,after):
+            obj["evolution"]["ha"].pop("realtimePair",None)
+        require(before==after,"unrelated journal change")
+        self.lease.journal.write(dict(root,runtimeMaintenance=self.lease.intent))
+        self.check()
+
+
+def protected(args,call,identity,req,path,op,deploy):
+    import runtime_topology as runtime
+    with (checkpoint.runtime_transaction(path) if deploy else checkpoint.runtime_preview(path)) as journal:
+        root=journal.read()
+        lease=runtime.Lease(call,journal,root)
+        require(lease.pair and lease.armed,"paired controller required")
+        info,count,pin,_=realtime(args,call,identity,journal,REALTIME[op])
+        proof=realtime_pair.digest([op,identity,pin,info,count,lease.pin])
+        lease.check()
+        require(runtime.same_observation(root,journal.read()),"controller journal changed")
+        if not deploy:
+            return dict(operation=op,count=count,review=info,proof=proof)
+        require(count and secrets.compare_digest(proof,req["proof"]),"Realtime approval expired")
+        lease.begin(root)
+        reserved=MemberJournal(lease)
+        view=reserved.read()
+        r=runtime.active(view)
+        action=REALTIME[op]
+        if action=="register":
+            realtime_events.install(call,view,pin,lambda:reserved.read()==view)
+            phase="single"
+        else:
+            phase=realtime_pair.execute(call,reserved,args.cluster,action,pin)["phase"]
+        live=realtime_pair.operation(reserved.read(),args.cluster)
+        v3_recovery.verify_bound_writer(call,v3_recovery.source(call,live))
+        require((not info["registered"] and action!="register") or realtime_events.present(call,live),
+                "Realtime replay log changed")
+        lease.finish()
+        return dict(operation=op,count=count,review=dict(phase=phase))
+
+
 def handle(args,call,identity,req):
     op,deploy=request(req)
     path=project_starter._state(args)
@@ -87,7 +144,10 @@ def handle(args,call,identity,req):
     if op in ENVOY:
         import envoy_release
         return envoy_release.handle(args,call,identity,req,path)
+    if checkpoint.snapshot(path).get("pairedController"):
+        return protected(args,call,identity,req,path,op,deploy)
     with checkpoint.locked(path,reader_journal=True) as journal:
+        require("pairedController" not in journal.read(),"controller changed before Realtime action")
         info,count,pin,apply=realtime(args,call,identity,journal,REALTIME[op])
         proof=realtime_pair.digest([op,identity,pin,info,count])
         result=dict(operation=op,count=count,review=info)

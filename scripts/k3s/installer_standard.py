@@ -65,13 +65,19 @@ def member_check(root, r, target, nodes):
          root["evolution"]["phase"]=="complete" and r==root["evolution"]["ha"] and
          v3_recovery.bind(root)==v3_recovery.bind(r)==target["identity"] and
          layout.get("starterRole") in ("mixed","standby") and
-         root["identity"]["db"]==layout["db"]==state["anchor"] and
+         root["identity"]["db"]==layout["db"] and (state["generation"] or state["anchor"]==layout["db"]) and
          not checkpoint.unresolved(root) and not root.get("migration") and
-         type(state["generation"]) is int and state["generation"]==0 and
+         type(state["generation"]) is int and state["generation"]>=0 and
          not any(state.get(k) for k in ("failures","suspected","retiring","external")) and
          state["phase"]=="watch" and not r.get("migration") and
          r["database"]["replication"]["identity"]["system"]==target["system"],
          "unsupported takeover state or changed project identity")
+    if state["generation"]:
+        import mixed_topology
+        try:
+            mixed_topology.writer(r)
+        except (ValueError,KeyError,TypeError,IndexError):
+            raise Stop("incomplete or conflicting election evidence") from None
     v3_recovery.registered_receivers(r)
     pins = [layout["db"],*layout["replicas"]]
     if witness is None:
@@ -340,9 +346,12 @@ class Standard:
         witness = state.get("witness")
         protected = witness is not None
         if protected:
-            layout = checkpoint.snapshot(project_starter._state(self.args))["evolution"]["ha"]["identity"]
-            need(witness==layout["witness"]["name"] and state["primary"]==layout["db"]["name"]
-                 and state.get("standby")==layout["replicas"][0]["name"] and len({state["primary"],state["standby"],witness})==3
+            import mixed_topology
+            live = checkpoint.snapshot(project_starter._state(self.args))["evolution"]["ha"]
+            layout=live["identity"]
+            term=mixed_topology.writer(live)
+            need(witness==layout["witness"]["name"] and state["primary"]==term["anchor"]["name"]
+                 and state.get("standby")==term["followers"][0]["name"] and len({state["primary"],state["standby"],witness})==3
                  and state["phase"]=="protected" and state["automatic"] is True,
                  "unconfirmed protected starter")
             health_check(result["health"],state["primary"],True)
@@ -426,6 +435,9 @@ class Standard:
             root=checkpoint.snapshot(path)
             r=root["evolution"]["ha"]
             member_check(root,r,self.target,nodes)
+            if r["database"]["failover"]["generation"]:
+                import mixed_topology
+                mixed_topology.election(call,r)
             health=project_health.sample(self.args,call,root)
             health["journalPin"]=topology_pin(call,root,r,health,lease)
             yield call,root,r,health

@@ -23,6 +23,24 @@ class RealtimeTransitions(unittest.TestCase):
         self.pins={n:dict(name="pod-"+n,uid=n,container="container-"+n,ip=f"10.42.{i}.4")
                    for i,n in enumerate(("worker","peer"),1)}
 
+    def test_member_lease_can_only_commit_peer_state(self):
+        import project_runtime
+        lease=Mock(intent={"nonce":"owner"},pair=True)
+        data=dict(runtimeMaintenance=lease.intent,evolution=dict(ha=dict(keysUID="original")))
+        lease.journal.read.side_effect=lambda:deepcopy(data)
+        journal=project_runtime.MemberJournal(lease)
+        with self.assertRaises(ValueError):
+            journal.write(dict(journal.read(),installed=False))
+        lease.journal.write.assert_not_called()
+        current=journal.read()
+        self.assertNotIn("runtimeMaintenance",current)
+        current["evolution"]["ha"]["realtimePair"]=dict(phase="closing")
+        journal.write(current)
+        lease.journal.write.assert_called_once_with(dict(current,runtimeMaintenance=lease.intent))
+        data["runtimeMaintenance"]=dict(nonce="foreign")
+        with self.assertRaises(ValueError):
+            journal.read()
+
     def test_versioned_templates_preserve_customer_input(self):
         original=deepcopy(self.single)
         for image in project_services.PAIRS["realtime"]:

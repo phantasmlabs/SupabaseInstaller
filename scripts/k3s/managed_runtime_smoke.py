@@ -390,7 +390,7 @@ def exercise(call,args,path,installed):
     t.check()
 
 
-def launch(prepare,*,after_install=None):
+def launch(prepare,*,after_install=None,application_check=None):
     import elastic_pg
     import elastic_services
     import project_services_smoke as fixture
@@ -405,7 +405,11 @@ def launch(prepare,*,after_install=None):
             options=dict(ssh_hosts={},register_images=True,functions_dir=tmp,version=lab.NEW,
                          cpu_metrics="rancher/mirrored-metrics-server:v0.8.0",
                          network_policy=True,bind_images=True)
-            if after_install:
+            if application_check:
+                # No release targets to import for service configuration tests.
+                v3_smoke.run(prepare,evolving=True,starter=True,after_evolution=application_check,
+                             enable_dns=True,extra_images=(DNS,),**options)
+            elif after_install:
                 # Keep this one reader registered across review, upgrade and rollback.
                 v3_smoke.run(prepare,readers=1,reader_cooldown=1800,after_install=after_install,
                              extra_images=fixture.TARGET,extra_data_images=(fixture.TARGET[0],),**options)

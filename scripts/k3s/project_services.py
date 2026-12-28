@@ -593,7 +593,13 @@ def guard(args,call,identity,req,journal,*,lease=None):
     journal.write(root)
     if bridge:
         require(running(call,physical,evidence)==instances,"runtime changed before Realtime maintenance")
-        objects["realtime"]=bridge.park(journal,root,backup)
+        # Runtime and explicit membership changes share the same reservation.
+        # The bridge can only edit the peer subrecord under this exact lease.
+        membership=journal
+        if "pairedController" in root:
+            import project_runtime
+            membership=project_runtime.MemberJournal(lease)
+        objects["realtime"]=bridge.park(membership,membership.read(),backup)
         root=journal.read()
         r=runtime.active(root)
         instances.update(running(call,{"realtime":objects["realtime"]},evidence))
@@ -722,7 +728,7 @@ def guard(args,call,identity,req,journal,*,lease=None):
             del root["runtimeRelease"]
         journal.write(root)
         if bridge:
-            bridge.resume(journal,objects["realtime"]["spec"])
+            bridge.resume(membership,objects["realtime"]["spec"])
         raise ReleaseFailure("verified")
     transition(False)
     record["autoscalerProof"] = digest(hpa_proof(active))
@@ -730,7 +736,7 @@ def guard(args,call,identity,req,journal,*,lease=None):
     record.update(phase="complete" if op=="services" else "reverted",after=after)
     journal.write(root)
     if bridge:
-        bridge.resume(journal,planned.get("realtime",objects["realtime"])["spec"])
+        bridge.resume(membership,planned.get("realtime",objects["realtime"])["spec"])
     return result
 
 

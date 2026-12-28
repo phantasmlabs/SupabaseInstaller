@@ -218,25 +218,34 @@ def idle(call, item):
 
 
 def listener_idle(call,item,role,port):
+    return not listener_states(call,item,role,port)
+
+
+def listener_states(call,item,role,port,*,timeout=None):
     """Read both address families and require a live listener, including during drain."""
     raw = call("exec","pod/"+item["metadata"]["name"],"-c",role,"--","cat",
-               "/proc/net/tcp","/proc/net/tcp6").decode()
+               "/proc/net/tcp","/proc/net/tcp6",**({"timeout":timeout} if timeout else {})).decode()
     headers = 0
     listening = False
+    busy = {}
     for row in raw.splitlines():
         fields = row.split()
         if fields and fields[0]=="sl":
             headers += 1
             continue
-        _require(len(fields)>=4 and re.fullmatch(r"[0-9A-F]{8}(?:[0-9A-F]{24})?:[0-9A-F]{4}", fields[1]),
-                 "invalid connection sample")
+        width={1:8,2:32}.get(headers)
+        _require(width and len(fields)>=10 and re.fullmatch(r"[0-9]+:",fields[0])
+                 and all(re.fullmatch(r"[0-9A-F]{%d}:[0-9A-F]{4}"%width,x) for x in fields[1:3])
+                 and re.fullmatch("[0-9A-F]{2}",fields[3]),"invalid connection sample")
         if fields[1].endswith(":"+port):
-            if fields[3]=="0A":
-                listening = True
-            elif fields[3]!="06":
-                return False
+            state=fields[3]
+            if state=="0A":
+                listening=True
+            elif state!="06":
+                key=("tcp" if headers==1 else "tcp6")+"-"+state
+                busy[key]=busy.get(key,0)+1
     _require(headers==2 and listening,"incomplete application connection sample")
-    return True
+    return busy
 
 
 def can_withdraw(call, namespace, app, node, ip, uid):

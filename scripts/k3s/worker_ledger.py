@@ -60,11 +60,32 @@ def project_lock(path,*,protected=False):
         os.close(fd)
 
 
+def revision_matches(before,after,review,evidence):
+    if review["kind"]=="topology":
+        return (review["name"] in ("pair","single","election") and
+                before["revision"]==after["revision"]==review["revision"]
+                and before["functions"]==after["functions"] and before["projection"]==after["projection"]
+                and before["assets"]!=after["assets"] and review["grant"]==evidence["grant"]
+                and review["origin"]!=evidence["journal"] and evidence["target"]==digest(after))
+    if review["kind"]!="placement":
+        return after["revision"]==before["revision"]+1
+    # A placement is an independently signed, host-only change. The business
+    # configuration and function content revisions cannot change with it.
+    return (review["name"] in ("rest","functions","auth","storage")
+            and before["revision"]==after["revision"]==review["revision"]
+            and before["functions"]==after["functions"] and before["assets"]!=after["assets"]
+            and review["original"]!=review["target"]==evidence["target"]
+            and review["grant"]==evidence["grant"] and len(review["seats"])==2
+            and all(len({s[k] for s in review["seats"]})==2 for k in ("name","uid","ip")))
+
+
 class Ledger:
     def __init__(self,files,scope,*,inspect_pending=False):
         self.path = trusted(files.home/"changes",directory=True,private=True)
         self.secret = key(files)
         self.pin = digest(scope)
+        self.journal=scope.get("journal")
+        self.topology=None
         self.current = pins(scope)
         handoffs = iter(scope.get("handoffs",[]))
         boundary = next(handoffs,None)
@@ -85,6 +106,8 @@ class Ledger:
                      "runtime chain changed at Worker handoff")
                 boundary = next(handoffs,None)
                 owner = boundary["scope"] if boundary else self.pin
+                if self.topology is None:
+                    self.journal=scope.get("journal")
                 # Invalidate outstanding approvals without changing any release.
                 self.head = owner
             if not names:
@@ -112,15 +135,24 @@ class Ledger:
             record = self.read(end)
             names.remove(end)
             need(saved and record["prepared"]==digest(saved) and set(record["after"])==set(PINS) and
-                 record["after"]["revision"]==self.current["revision"]+1,
+                 revision_matches(self.current,record["after"],entry["review"],record["evidence"]),
                  "invalid runtime revision")
-            self.last = entry["review"]
-            if self.last.get("role")=="realtime":
+            review = entry["review"]
+            if review["kind"]=="topology":
+                evidence=record["evidence"]
+                need(review["origin"]==self.journal,"forked topology receipt")
+                self.journal=evidence["journal"]
+                self.topology=dict(origin=scope["journal"],journal=self.journal,writer=evidence["writer"])
+                if self.realtime:
+                    self.realtime=dict(self.realtime,**evidence["realtime"])
+            elif review["kind"]!="placement":
+                self.last = review
+            if review.get("role")=="realtime":
                 need(record["evidence"]["tenant"]==saved["tenant"],"unconfirmed tenant revision")
                 self.tenant = saved["tenant"]
                 self.realtime = self.last
                 self.realtime_at = record["at"]
-            for k,v in [*self.last["references"].items(),(self.last["source"],saved["source"])]:
+            for k,v in [*review["references"].items(),(review["source"],saved["source"])]:
                 need(self.sources.setdefault(k,v)==v,"immutable source identity changed")
             self.current,self.head = record["after"],digest(record)
             self.sequence += 1
@@ -153,11 +185,16 @@ class Ledger:
         self.append("prepared",self.saved)
 
     def finish(self,after,evidence):
-        need(self.pending and self.saved and after["revision"]==self.current["revision"]+1 and
+        need(self.pending and self.saved and revision_matches(self.current,after,self.pending["review"],evidence) and
              evidence["configUID"]==self.saved["uid"] and evidence["source"]==self.saved["source"],
              "unexpected Worker commit")
         self.append("verified",dict(prepared=digest(self.saved),after=after,evidence=evidence,
                                     at=int(time.time())))
+
+    def effective(self,scope):
+        if not self.journal or self.journal==scope.get("journal"):
+            return scope
+        return dict(scope,journal=self.journal)
 
     def first_deploy(self):
         if self.last and self.last["kind"]=="deploy" and self.last["before"]=="absent":
@@ -169,4 +206,7 @@ def active(files,scope):
     if scope.get("protocol")!=2:
         return scope
     ledger = Ledger(files,scope)
-    return dict(scope,**ledger.current,head=ledger.head,first=ledger.first_deploy(),tenant=ledger.tenant)
+    current=ledger.effective(scope)
+    if ledger.topology:
+        current=dict(current,topologyReceipt=ledger.topology)
+    return dict(current,**ledger.current,head=ledger.head,first=ledger.first_deploy(),tenant=ledger.tenant)
