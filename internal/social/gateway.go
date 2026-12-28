@@ -16,7 +16,12 @@ import (
 	"supabase-manager/internal/contracts"
 )
 
+const ProjectPath = "/oauth/v1/"
+const DomainKey = "domain:"
+
 type Config struct {
+	// Resolved by Manager for project-domain requests, never taken from a query parameter.
+	ProjectID                             string `json:",omitempty"`
 	Mode, AppCert, PlatformCert, RootCert string
 	Provider                              string
 	AppID, AppSecret, PublicKey           string
@@ -45,7 +50,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	for _, action := range []string{"GET /authorize", "GET /callback", "POST /token", "GET /userinfo"} {
 		method, path, _ := strings.Cut(action, " ")
-		mux.HandleFunc(method+" /{provider}/{id}"+path, func(w http.ResponseWriter, r *http.Request) {
+		handle := func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -61,14 +66,35 @@ func (g *Gateway) Handler() http.Handler {
 			event := &eventWriter{ResponseWriter: w, status: 200}
 			defer event.finish(provider, path, time.Now())
 			w = event
-			cfg, err := g.lookup(r.Context(), r.PathValue("id"), provider)
+			key := r.PathValue("id")
+			project := key == ""
+			if project {
+				if !contracts.SocialHTTPSOrigin("https://"+r.Host) || r.URL.EscapedPath() != ProjectPath+provider+path {
+					w.WriteHeader(404)
+					return
+				}
+				key = DomainKey + r.Host
+			} else if strings.HasPrefix(key, DomainKey) {
+				w.WriteHeader(404)
+				return
+			}
+			cfg, err := g.lookup(r.Context(), key, provider)
+			if project {
+				if cfg.ProjectID == "" || cfg.Base != "https://"+r.Host+ProjectPath+provider {
+					w.WriteHeader(404)
+					return
+				}
+				r.SetPathValue("id", cfg.ProjectID)
+			}
 			if err != nil || !cfg.Enabled || cfg.Provider != provider || cfg.Generation == "" {
 				w.WriteHeader(404)
 				return
 			}
 			event.project, event.record = r.PathValue("id"), g.record
 			g.handle(w, r, cfg, path)
-		})
+		}
+		mux.HandleFunc(method+" /{provider}/{id}"+path, handle)
+		mux.HandleFunc(method+" "+ProjectPath+"{provider}"+path, handle)
 	}
 	return mux
 }

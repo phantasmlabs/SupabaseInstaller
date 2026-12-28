@@ -47,7 +47,7 @@ func ConfigHandler(lookup Lookup, grants Grants) http.Handler {
 }
 
 func validID(id string) bool {
-	return id != "" && id != "." && id != ".." && len(id) <= 128 && !strings.ContainsAny(id, "/\\")
+	return id != "" && id != "." && id != ".." && (len(id) <= 128 || strings.HasPrefix(id, DomainKey) && len(id) <= len(DomainKey)+253) && !strings.ContainsAny(id, "/\\")
 }
 
 func Listen(path string) (net.Listener, error) {

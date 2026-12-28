@@ -69,6 +69,7 @@ type GatewayURL func(contracts.NetworkConfig) string
 type Service struct {
 	Reporter         LoginReporter
 	SocialOrigin     string
+	ProjectSocial    bool
 	SocialHA         *HAConnection
 	K3sSingleGateway bool
 	k3s              *k3sConnection

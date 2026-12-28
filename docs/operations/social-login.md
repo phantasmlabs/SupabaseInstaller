@@ -10,24 +10,27 @@ v2.200.0 的 `/auth/v1/settings` 没有单独列出 X。可请求项目的 `/aut
 
 ## 单机安装和升级
 
-1. 准备独立登录域名，例如 login.example.com。配置 DNS，确保 GoTrue 能通过公网 HTTPS 访问。两个已测版本都会拒绝私网 token URL。安装器复用提供的证书和私钥，证书须覆盖登录域名。Cloudflare Origin 证书需要在前端启用相应代理。安装器不申请证书或修改 DNS。
-2. 在 Ubuntu 仓库根目录运行以下示例。根据实际环境替换域名和证书路径。保留原有安装参数，安排维护窗口，更新可能重启服务。
+单机版默认复用各项目的 HTTPS API 域名。用户仍从业务应用发起登录，无需另建登录域名或配置网关端口。项目须使用受管 Nginx，且浏览器、第三方平台和 Auth 容器都能通过公网 HTTPS 访问此域名。GoTrue 会拒绝私网 token URL。安装器不申请证书或修改 DNS。
+
+1. 在 Ubuntu 仓库根目录运行安装器。升级时保留原有安装参数，安排维护窗口，更新可能重启服务。
 
 ```sh
 sudo ./scripts/install-supabase-manager.sh --mode standalone --non-interactive \
   --public-origin https://manager.example.com \
   --certificate-file /etc/nginx/ssl/cloudflare-origin.pem \
-  --certificate-key-file /etc/nginx/ssl/cloudflare-origin.key \
-  --social-origin https://login.example.com
+  --certificate-key-file /etc/nginx/ssl/cloudflare-origin.key
 ```
 
-3. 首次未指定登录域名时默认关闭。指定后，安装器检查证书、加载 deploy/docker-compose.social.yml，生成 /etc/nginx/sites-enabled/supabase-social-gateway.conf，校验并重载 Nginx，再构建和等待容器就绪。成功后保留域名和端口供升级复用。若原安装已有 SOCIAL_GATEWAY_PORT 则沿用，默认宿主机为 127.0.0.1:18081，容器内为 8081。切勿将管理端口代理到登录域名。变更已有域名需要显式使用 --force 并重新同步各项目的回调地址。集群部署还需完成下节的绑定。
+2. 安装器自动加载 `deploy/docker-compose.social.yml`，网关默认监听 `127.0.0.1:18081`。网关健康后，代理 Agent 为新项目和已启用的受管站点配置 `/oauth/v1/{provider}/` 下的 authorize、callback、token 和 userinfo 路由。自管反向代理及旧 Caddy 站点不在自动配置范围内。
+3. 在 Authentication → Sign In / Providers → Third-Party Auth 选择渠道。复制显示的回调地址到第三方开放平台，填写凭据并启用。保存时 Manager 自动配置 GoTrue。变更项目域名后，在第三方平台更新回调并重新保存渠道。GoTrue 自己的回调仍是项目的 `/auth/v1/callback`，业务应用的跳转地址仍需在 Supabase 允许列表中。
 
-4. 进入项目的 Authentication → Sign In / Providers → Third-Party Auth。先保存关闭状态的配置，再复制平台回调地址到开放平台，完成审核后启用。平台收到的回调格式为 `https://login.example.com/{provider}/{projectId}/callback`。GoTrue 回调为项目域名下的 `/auth/v1/callback`。业务应用的回调地址需在 Supabase 允许列表中。三者不要混用。
+已有 `SOCIAL_GATEWAY_ORIGIN` 或显式指定 `--social-origin https://login.example.com` 的安装继续使用独立域名，回调保留 `https://login.example.com/{provider}/{projectId}/callback`。此模式须单独准备 DNS 和覆盖该域名的证书。集群部署见下节。
+
+本地回归可运行 `python3 -B scripts/check-social-login.py --project-domain`。测试使用本机 GoTrue v2.200.0 和 supabase/postgres:17.6.1.136 镜像，验证六个渠道的配置和授权重定向，不跟随重定向到第三方平台。
 
 | 渠道 | 输入 | 身份依据与限制 |
 | --- | --- | --- |
-| 抖音 | Client Key、Client Secret | 在抖音开放平台登记 `https://登录域名/douyin/项目ID/callback`。项目 ID 保留大小写，用 Manager 提供的完整地址。启用后以 `custom:douyin` 发起登录。 |
+| 抖音 | Client Key、Client Secret | 默认登记 `https://项目域名/oauth/v1/douyin/callback`，以 Manager 显示的完整地址为准。启用后以 `custom:douyin` 发起登录。 |
 | 微信 | 网站应用 AppID、AppSecret | 扫码，AppID + OpenID。无小程序或公众号支持 |
 | 微博 | App Key、AppSecret | 网站应用，App Key + uid |
 | 支付宝 | AppID、应用私钥、支付宝公钥或三个证书文件 | RSA2 2048 位，私钥支持 PKCS#1、PKCS#8，公钥使用 SPKI。需要 auth_user 和 open_id |
@@ -273,7 +276,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml -f deploy/doc
 
 - 逐个验证首次和重复登录、不同用户的 RLS 隔离、刷新、拒绝授权、关闭入口及已有登录回归。记录两个独立用户的测试结论，不记录授权码或令牌。
 - 授权状态有效期 5 分钟，一次性授权码和用户信息令牌各 1 分钟。Manager 通过私有套接字提供共享存储，默认本地库 social-grants.db 或显式配置的独立 etcd 只保存键摘要和加密载荷，按项目、渠道、客户端、配置版本、地址和阶段隔离。消费后不能重放。请将该文件及 WAL 排除在备份恢复之外，避免恢复已消费凭据。两个网关共用 Manager 和宿主机，单网关故障可接续尚未消费的授权，Manager 或宿主机故障期间登录不可用。
-- 停用时先在控制台逐个关闭渠道并保存，再停止并移除 oauth-gateway 服务，移除受管站点并验证重载 Nginx，删除 deploy/.env 中的 SOCIAL_GATEWAY_ORIGIN、SOCIAL_GATEWAY_PORT，使用原安装参数重新运行安装器。保留项目用户与加密凭据。已有 Supabase 会话不随停用撤销。
+- 停用登录时在控制台逐个关闭渠道并保存。单机版保留共用网关和项目站点，未启用的渠道返回 404。保留项目用户与加密凭据。已有 Supabase 会话不随停用撤销。
 - 备份时要保留 Manager 数据库及对应主密钥，分别保管。单独恢复项目 Postgres 不会恢复 Manager 的登录配置。控制面隔离恢复已演练，异机生产接管仍待验证。
 
 - Nginx 配置校验、重载或 Compose 启动失败时，安装器恢复先前的站点文件，不保存新的登录域名。Compose 可能已经更新部分容器，请检查容器状态并按需使用此前版本重建。

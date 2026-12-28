@@ -37,7 +37,7 @@ Options:
   --ha-storage-s3-endpoint URL    Shared HTTPS endpoint without a path, e.g. https://s3.internal.
   --ha-storage-s3-bucket NAME     Shared bucket. Configure credentials only on Agents.
   --ha-storage-s3-region REGION   Shared region. Storage requires all three S3 settings.
-  --social-origin URL             HTTPS login origin. Cluster mode requires HA_SOCIAL_* settings.
+  --social-origin URL             Optional separate HTTPS login origin. Cluster mode requires HA_SOCIAL_* settings.
   --public-origin URL             Public Manager URL, such as https://manager.example.com.
   --certificate-file PATH         Cloudflare Origin Certificate PEM path.
   --certificate-key-file PATH     Cloudflare Origin Certificate private-key path.
@@ -420,6 +420,7 @@ resolve_backups() {
 }
 
 install_agent() {
+  NGINX_PROJECT_OAUTH_PORT="$PROJECT_OAUTH_PORT" \
   NGINX_CERTIFICATE_FILE="$CERTIFICATE_FILE" \
   NGINX_CERTIFICATE_KEY_FILE="$CERTIFICATE_KEY_FILE" \
   "$REPOSITORY_ROOT/scripts/install-nginx-proxy-agent.sh" "$ENVIRONMENT_FILE"
@@ -442,18 +443,32 @@ main() {
   resolve_inputs
   mkdir -p "$PROJECT_ROOT"
   resolve_backups
+  PROJECT_OAUTH_PORT=""
   if [[ -n "$REQUESTED_SOCIAL_ORIGIN" || -n "$(read_env_value SOCIAL_GATEWAY_ORIGIN)" ]]; then
     source "$REPOSITORY_ROOT/scripts/social-gateway-install.sh"
     resolve_social_gateway
+  elif [[ "$MANAGER_MODE" == standalone ]]; then
+    SOCIAL_GATEWAY_PORT=$(read_env_value SOCIAL_GATEWAY_PORT)
+    SOCIAL_GATEWAY_PORT=${SOCIAL_GATEWAY_PORT:-18081}
+    [[ "$SOCIAL_GATEWAY_PORT" =~ ^[1-9][0-9]{3,4}$ && "$SOCIAL_GATEWAY_PORT" -le 65535 && "$SOCIAL_GATEWAY_PORT" != "$(read_env_value MANAGER_PORT)" ]] || die "invalid SOCIAL_GATEWAY_PORT"
+    PROJECT_OAUTH_PORT=$SOCIAL_GATEWAY_PORT
+    export SOCIAL_GATEWAY_PORT
+    COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.social.yml")
   fi
   resolve_manager_failover
   prepare_environment
-  install_agent
+  # Activate project routes only once Compose owns the loopback port.
+  if [[ -z "$PROJECT_OAUTH_PORT" ]]; then
+    install_agent
+  elif [[ "$TEST_MODE" != 1 ]]; then
+    install -d -m 0750 /run/supabase-manager
+  fi
   if [[ -n "$SOCIAL_GATEWAY_ORIGIN" ]]; then
     deploy_social_gateway
   else
     docker compose "${COMPOSE_FILES[@]}" --env-file "$ENVIRONMENT_FILE" up -d --build --wait
   fi
+  if [[ -n "$PROJECT_OAUTH_PORT" ]]; then install_agent; fi
   verify_deployment
   if [[ "$MANAGER_MODE" == cluster ]]; then
     printf '%s\n' 'Node enrollment requires a trusted HTTPS endpoint for Manager. See docs/operations/managed-nodes.md.'

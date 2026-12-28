@@ -344,9 +344,10 @@ func main() {
 		slog.Error("K3s social login requires a separate gateway origin and one exclusive project binding")
 		os.Exit(1)
 	}
-	if origin := strings.TrimSuffix(os.Getenv("SOCIAL_GATEWAY_ORIGIN"), "/"); origin != "" {
+	authAdmin.ProjectSocial = cfg.Mode == "standalone" && os.Getenv("SOCIAL_PROJECT_DOMAINS") == "1" && os.Getenv("SOCIAL_GATEWAY_ORIGIN") == ""
+	if origin := strings.TrimSuffix(os.Getenv("SOCIAL_GATEWAY_ORIGIN"), "/"); origin != "" || authAdmin.ProjectSocial {
 		u, err := url.Parse(origin)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || origin == strings.TrimSuffix(cfg.PublicOrigin, "/") {
+		if !authAdmin.ProjectSocial && (err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || origin == strings.TrimSuffix(cfg.PublicOrigin, "/")) {
 			slog.Error("SOCIAL_GATEWAY_ORIGIN must be a separate HTTPS origin")
 			os.Exit(1)
 		}

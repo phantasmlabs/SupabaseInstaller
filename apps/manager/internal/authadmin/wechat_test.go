@@ -17,6 +17,10 @@ import (
 )
 
 func TestWeChatSync(t *testing.T) {
+	t.Run("dedicated", func(t *testing.T) { testWeChatSync(t, false) })
+	t.Run("project", func(t *testing.T) { testWeChatSync(t, true) })
+}
+func testWeChatSync(t *testing.T, project bool) {
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
 	if err != nil {
@@ -62,10 +66,19 @@ func TestWeChatSync(t *testing.T) {
 	}))
 	defer server.Close()
 	s := New(db, cipher, server.Client(), func(contracts.NetworkConfig) string { return server.URL })
-	s.SocialOrigin = "https://login.example.com"
+	base := "https://login.example.com/wechat/bee"
+	if project {
+		s.ProjectSocial = true
+		base = "https://bee.example.com/oauth/v1/wechat"
+	} else {
+		s.SocialOrigin = "https://login.example.com"
+	}
 	in := SocialInput{SocialCredentials: contracts.SocialCredentials{AppID: "wx12345678", AppSecret: "initial-secret"}, Enabled: true}
 	for _, name := range []string{"wechat", "weibo", "alipay", "taobao", "douyin", "tiktok"} {
 		draft, e := s.Social(ctx, p.ID, name, nil)
+		if project && draft.Callback != "https://bee.example.com/oauth/v1/"+name+"/callback" {
+			t.Fatal(draft.Callback)
+		}
 		if e != nil || draft.ProjectURL != "https://bee.example.com" || draft.LoginURL != "" {
 			t.Fatalf("unexpected draft for %s: %v", name, e)
 		}
@@ -75,8 +88,24 @@ func TestWeChatSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(status)
-	if bytes.Contains(data, []byte(in.AppSecret)) || !status.Enabled || !status.SecretSet || status.Callback != "https://login.example.com/wechat/bee/callback" || remote["client_secret"] == in.AppSecret {
+	if bytes.Contains(data, []byte(in.AppSecret)) || !status.Enabled || !status.SecretSet || status.Callback != base+"/callback" || remote["authorization_url"] != base+"/authorize" || remote["token_url"] != base+"/token" || remote["userinfo_url"] != base+"/userinfo" || remote["client_secret"] == in.AppSecret {
 		t.Fatalf("unexpected settings %s", data)
+	}
+	if project {
+		bridge := s.SocialBridge(nil)
+		for key, expected := range map[string]int{"domain:bee.example.com": 200, "domain:other.example.com": 404, "bee": 404} {
+			w := httptest.NewRecorder()
+			bridge.ServeHTTP(w, httptest.NewRequest("GET", "/config/wechat/"+key, nil))
+			if w.Code != expected {
+				t.Fatalf("%s: %d", key, w.Code)
+			}
+			if expected == 200 {
+				var cfg social.Config
+				if json.Unmarshal(w.Body.Bytes(), &cfg) != nil || cfg.ProjectID != p.ID || cfg.Redirect != "https://bee.example.com/auth/v1/callback" {
+					t.Fatal("wrong project binding")
+				}
+			}
+		}
 	}
 	if _, err = s.Social(ctx, p.ID, "wechat", &in); err == nil {
 		t.Fatal("accepted stale update")

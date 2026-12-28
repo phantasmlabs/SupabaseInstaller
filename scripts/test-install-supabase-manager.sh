@@ -21,6 +21,7 @@ TEST_LOG="$TEMPORARY_DIRECTORY/commands.log"
 mkdir -p "$TEST_REPOSITORY/deploy" "$TEST_REPOSITORY/scripts" "$TEST_BIN"
 cp "$REPOSITORY_ROOT/deploy/.env.example" "$TEST_REPOSITORY/deploy/.env.example"
 cp "$REPOSITORY_ROOT/deploy/docker-compose.yml" "$TEST_REPOSITORY/deploy/docker-compose.yml"
+cp "$REPOSITORY_ROOT/deploy/docker-compose.social.yml" "$TEST_REPOSITORY/deploy/docker-compose.social.yml"
 cp "$REPOSITORY_ROOT/deploy/docker-compose.backups.yml" "$TEST_REPOSITORY/deploy/docker-compose.backups.yml"
 cp "$REPOSITORY_ROOT/scripts/install-supabase-manager.sh" "$TEST_REPOSITORY/scripts/install-supabase-manager.sh"
 
@@ -29,6 +30,7 @@ cat >"$TEST_REPOSITORY/scripts/install-nginx-proxy-agent.sh" <<'SCRIPT'
 set -euo pipefail
 test "$NGINX_CERTIFICATE_FILE" = "$SUPABASE_MANAGER_TEST_CERT"
 test "$NGINX_CERTIFICATE_KEY_FILE" = "$SUPABASE_MANAGER_TEST_KEY"
+printf 'project-oauth %s\n' "$NGINX_PROJECT_OAUTH_PORT" >>"$SUPABASE_MANAGER_TEST_LOG"
 printf 'agent %s\n' "$*" >>"$SUPABASE_MANAGER_TEST_LOG"
 SCRIPT
 chmod 0755 "$TEST_REPOSITORY/scripts/install-nginx-proxy-agent.sh"
@@ -120,6 +122,13 @@ grep -Eq '^MASTER_ENCRYPTION_KEY=.{32,}$' "$ENVIRONMENT_FILE"
 grep -Eq '^PROVISIONER_TOKEN=.{32,}$' "$ENVIRONMENT_FILE"
 grep -Eq '^NGINX_PROXY_TOKEN=.{32,}$' "$ENVIRONMENT_FILE"
 grep -qx 'NGINX_PROXY_MODE=managed' "$ENVIRONMENT_FILE"
+grep -qx 'project-oauth 18081' "$TEST_LOG"
+grep -q 'docker-compose.social.yml .* up -d --build --wait' "$TEST_LOG"
+docker compose -f "$TEST_REPOSITORY/deploy/docker-compose.yml" -f "$TEST_REPOSITORY/deploy/docker-compose.social.yml" --env-file "$ENVIRONMENT_FILE" config --format json |
+ python3 -c 'import json,sys
+services=json.load(sys.stdin)["services"]
+assert services["manager"]["environment"]["SOCIAL_PROJECT_DOMAINS"]=="1"
+assert services["oauth-gateway"]["ports"][0]["host_ip"]=="127.0.0.1"'
 grep -q '^agent ' "$TEST_LOG"
 grep -q 'docker compose .* up -d --build --wait' "$TEST_LOG"
 grep -q 'systemctl is-active --quiet supabase-manager-nginx-proxy-agent.service' "$TEST_LOG"

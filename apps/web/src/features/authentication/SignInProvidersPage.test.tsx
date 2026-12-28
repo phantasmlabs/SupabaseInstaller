@@ -40,7 +40,7 @@ function renderSignInProviders(oauthOverrides: Record<string, unknown> = {}) {
       const settings = init?.method === 'PUT' ? JSON.parse(String(init.body)) : null
       return Response.json({ mode: settings?.mode, certificatesSet: settings?.mode === 'certificate', gateway: 'ready', appId: settings?.appId ?? '', registered: !!settings, enabled: !!settings?.enabled,
         projectUrl: 'https://bee.example.test', loginUrl: settings?.enabled ? `https://bee.example.test/auth/v1/authorize?provider=custom%3A${channel}` : '',
-        secretSet: !!settings, callback: `https://login.example.test/${channel}/bee/callback`, revision: settings ? 'rev1' : '' })
+        secretSet: !!settings, callback: `https://bee.example.test/oauth/v1/${channel}/callback`, revision: settings ? 'rev1' : '' })
     }
     if (path.endsWith('/session')) return new Response(JSON.stringify({ username: 'admin', mustChangePassword: false, csrfToken: 'csrf-token' }), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration')) return new Response(JSON.stringify(configuration(revision, googleEnabled, oauthOverrides)), { headers: { 'Content-Type': 'application/json' } })
@@ -143,7 +143,8 @@ it('separates built-in and OAuth provider browsing with the Supabase Cloud tab l
   await user.click(await screen.findByRole('button', { name: /^WeChat/ }))
   expect(await screen.findByRole('switch', { name: 'Enable WeChat' })).toBeVisible()
   expect(screen.getByText('Gateway connected')).toBeVisible()
-  expect(screen.getByDisplayValue('https://login.example.test/wechat/bee/callback')).toBeVisible()
+  expect(screen.getByText(/Register the callback URL/)).toBeVisible()
+  expect(screen.getByDisplayValue('https://bee.example.test/oauth/v1/wechat/callback')).toBeVisible()
   expect(screen.queryByRole('button', { name: /Google.*Disabled/i })).not.toBeInTheDocument()
   router.dispose()
 })
@@ -260,7 +261,7 @@ it('keeps secrets out of the saved form and separates the four social providers'
   for (const name of ['Weibo', 'Alipay', 'Taobao']) {
     await user.keyboard('{Escape}')
     await user.click(await screen.findByRole('button', { name: new RegExp('^'+name) }))
-    expect(await screen.findByDisplayValue(`https://login.example.test/${name.toLowerCase()}/bee/callback`)).toBeVisible()
+    expect(await screen.findByDisplayValue(`https://bee.example.test/oauth/v1/${name.toLowerCase()}/callback`)).toBeVisible()
     await user.click(screen.getByText(`Connect ${name} to your web app`))
     await user.click(screen.getByRole('button', { name: `Copy ${name} login module` }))
     const module = await navigator.clipboard.readText()

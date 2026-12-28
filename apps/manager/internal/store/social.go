@@ -8,6 +8,13 @@ import (
 	"supabase-manager/apps/manager/internal/secrets"
 )
 
+// Require exactly one project owner, including during domain changes.
+func (s *Store) SocialProjectID(ctx context.Context, domain string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, "SELECT MIN(id) FROM projects WHERE domain=? HAVING COUNT(*)=1", domain).Scan(&id)
+	return id, err
+}
+
 func (s *Store) SocialLogin(ctx context.Context, id, provider string) (secrets.Envelope, error) {
 	var e secrets.Envelope
 	err := s.db.QueryRowContext(ctx, "SELECT envelope_version,nonce,ciphertext FROM social_login WHERE project_id=? AND provider=?", id, provider).Scan(&e.Version, &e.Nonce, &e.Ciphertext)

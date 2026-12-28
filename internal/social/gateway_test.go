@@ -18,10 +18,23 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestWeChatFlow(t *testing.T) {
+	t.Run("dedicated", func(t *testing.T) { testWeChatFlow(t, false) })
+	t.Run("project", func(t *testing.T) { testWeChatFlow(t, true) })
+}
+func testWeChatFlow(t *testing.T, project bool) {
 	cfg := Config{Provider: "wechat", AppID: "wx12345678", AppSecret: "wechat-secret", ClientID: "client", ClientSecret: "internal-secret", Generation: "v1", Base: "https://login.example.com/wechat/p", Redirect: "https://p.example.com/auth/v1/callback", Enabled: true}
+	if project {
+		cfg.Base = "https://p.example.com/oauth/v1/wechat"
+		cfg.ProjectID = "p"
+	}
 	g := New(func(_ context.Context, id, provider string) (Config, error) {
 		copy := cfg
-		if id != "p" {
+		if project {
+			if id != DomainKey+"p.example.com" {
+				copy.ProjectID = "other"
+				copy.Base = "https://other.example.com/oauth/v1/wechat"
+			}
+		} else if id != "p" {
 			copy.ClientID = id
 		}
 		return copy, nil
@@ -39,6 +52,10 @@ func TestWeChatFlow(t *testing.T) {
 	h := g.Handler()
 	send := func(method, path, body, auth string, status int) *httptest.ResponseRecorder {
 		t.Helper()
+		if project {
+			path = strings.Replace(path, "/wechat/p/", cfg.Base+"/", 1)
+			path = strings.Replace(path, "/wechat/other/", "https://other.example.com/oauth/v1/wechat/", 1)
+		}
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		if method == "POST" {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

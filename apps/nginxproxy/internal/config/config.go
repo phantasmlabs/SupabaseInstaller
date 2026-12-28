@@ -3,10 +3,12 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
 type Config struct {
+	ProjectOAuthPort   int
 	SocketPath         string
 	Token              string
 	SitesAvailable     string
@@ -29,6 +31,13 @@ func Load(lookup func(string) string) (Config, error) {
 		CertificateKeyFile: strings.TrimSpace(lookup("NGINX_CERTIFICATE_KEY_FILE")),
 		NginxBinary:        valueOr(lookup, "NGINX_BINARY", "/usr/sbin/nginx"),
 		SystemctlBinary:    valueOr(lookup, "SYSTEMCTL_BINARY", "/bin/systemctl"),
+	}
+	if raw := lookup("NGINX_PROJECT_OAUTH_PORT"); raw != "" {
+		port, err := strconv.ParseUint(raw, 10, 16)
+		if err != nil || port < 1000 {
+			return Config{}, fmt.Errorf("invalid NGINX_PROJECT_OAUTH_PORT")
+		}
+		config.ProjectOAuthPort = int(port)
 	}
 	for label, path := range map[string]string{
 		"NGINX_PROXY_SOCKET":         config.SocketPath,

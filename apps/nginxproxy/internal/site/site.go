@@ -24,8 +24,9 @@ type ApplyRequest struct {
 	CertificateKeyFile string `json:"certificateKeyFile,omitempty"`
 }
 
-// TLSPaths is installed by the host operator and is not project-controlled.
+// TLSPaths contains the host-owned TLS, Studio and OAuth proxy settings.
 type TLSPaths struct {
+	ProjectOAuthPort   int
 	CertificateFile    string
 	CertificateKeyFile string
 	AuthDirectory      string
@@ -84,7 +85,7 @@ func (r Renderer) RenderApply(request ApplyRequest) (RenderedSite, error) {
 		AuthDirectory: r.tls.AuthDirectory,
 		AuthFileName:  authFileName,
 		AuthContents:  authContents,
-		Contents: fmt.Sprintf(`server {
+		Contents: withOAuth(availableName, r.tls.ProjectOAuthPort, fmt.Sprintf(`server {
     listen 80;
     listen [::]:80;
     server_name %s;
@@ -134,7 +135,7 @@ server {
 		`, request.Domain, request.Domain, certificateFile, certificateKeyFile,
 			studioLocation,
 			request.APIPort, request.APIPort, request.APIPort, request.APIPort,
-			request.APIPort, request.APIPort, request.APIPort, request.APIPort),
+			request.APIPort, request.APIPort, request.APIPort, request.APIPort)),
 	}, nil
 }
 
