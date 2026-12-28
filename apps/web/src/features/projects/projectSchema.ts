@@ -71,6 +71,38 @@ const url = (message = "Enter an http or https URL") =>
       return false;
     }
   }, message);
+export function validateOAuthFields(
+  provider: string,
+  { enabled, fields }: { enabled: boolean; fields: Record<string, string> },
+  context: z.RefinementCtx,
+  path: string[] = [],
+) {
+  const field = specialFields[provider];
+  for (const key of Object.keys(fields)) {
+    if (key !== field && key !== "skipNonceChecks" && key !== "allowUsersWithoutEmail")
+      context.addIssue({
+        code: "custom",
+        path: [...path, "fields", key],
+        message: "Unsupported provider field",
+      });
+  }
+  if (!field) return;
+  const value = fields[field]?.trim();
+  const required = provider === "azure" || provider === "keycloak";
+  if (enabled && required && !value)
+    context.addIssue({
+      code: "custom",
+      path: [...path, "fields", field],
+      message: "Required for this provider",
+    });
+  if (value && (!/^https?:\/\//i.test(value) || !url().safeParse(value).success))
+    context.addIssue({
+      code: "custom",
+      path: [...path, "fields", field],
+      message: "Enter an http or https URL",
+    });
+}
+
 const sharedBuffers = z.string().refine((value) => value === '' || /^[1-9][0-9]*(?:B|kB|MB|GB|TB|KiB|MiB|GiB|TiB)$/.test(value), 'Shared buffers must be a positive integer followed by a supported memory unit');
 export const validDomain = (value: string) => {
   if (!value || /[\/ ]/.test(value) || value.includes("://")) return false;
@@ -384,30 +416,7 @@ const auth = z
           path: ["oauth", provider],
           message: "Unsupported OAuth provider",
         });
-      const field = specialFields[provider];
-      for (const key of Object.keys(item.fields))
-        if (key !== field)
-          context.addIssue({
-            code: "custom",
-            path: ["oauth", provider, "fields", key],
-            message: "Unsupported provider field",
-          });
-      if (item.enabled && field && !item.fields[field]?.trim())
-        context.addIssue({
-          code: "custom",
-          path: ["oauth", provider, "fields", field],
-          message: "Required for this provider",
-        });
-      if (
-        field &&
-        item.fields[field] &&
-        !url().safeParse(item.fields[field]).success
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["oauth", provider, "fields", field],
-          message: "Enter an http or https URL",
-        });
+      validateOAuthFields(provider, item, context, ["oauth", provider]);
     }
   });
 const storage = z

@@ -206,9 +206,8 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 			values[provider.Name+"_SECRET"] = ""
 		}
 		for field, envKey := range provider.Special {
-			if value, ok := entry.Fields[field]; ok {
-				values[envKey] = value
-			}
+			// Compose references the URL even for public GitHub and GitLab.
+			values[envKey] = strings.TrimSpace(entry.Fields[field])
 		}
 		for field, envKey := range provider.Fields {
 			if value, ok := entry.Fields[field]; ok {

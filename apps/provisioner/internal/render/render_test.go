@@ -1064,23 +1064,25 @@ func TestRenderAllOAuthProvidersAndSpecialFields(t *testing.T) {
 	}
 }
 
-func TestRenderOAuthOptionalBooleanFieldsDefaultToFalse(t *testing.T) {
+func TestRenderOAuthOptionalFieldsHaveExplicitDefaults(t *testing.T) {
 	cfg := testConfiguration()
 	cfg.Auth.OAuth = map[string]contracts.OAuthProviderConfig{
 		"google": {Enabled: true, ClientID: "google-client", SecretSet: true},
+		"github": {Enabled: true, ClientID: "github-client", SecretSet: true},
+		"gitlab": {Enabled: true, ClientID: "gitlab-client", SecretSet: true, Fields: map[string]string{"selfHostedUrl": ""}},
 	}
 	out, err := Project(Input{
 		Slug:           "oauth-optional-booleans",
 		APIPort:        18001,
 		Configuration:  cfg,
-		RuntimeSecrets: map[string]string{"oauth.google.secret": "oauth-secret"},
+		RuntimeSecrets: map[string]string{"oauth.google.secret": "oauth-secret", "oauth.github.secret": "gh-secret", "oauth.gitlab.secret": "gl-secret"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"GOOGLE_SKIP_NONCE_CHECK=false", "GOOGLE_EMAIL_OPTIONAL=false"} {
+	for _, line := range []string{"GOOGLE_SKIP_NONCE_CHECK=false", "GOOGLE_EMAIL_OPTIONAL=false", `GITHUB_URL=""`, `GITLAB_URL=""`} {
 		if !strings.Contains(out.Env, line) {
-			t.Fatalf(".env missing explicit OAuth boolean default %q:\n%s", line, out.Env)
+			t.Fatalf(".env missing explicit OAuth default %q:\n%s", line, out.Env)
 		}
 	}
 }

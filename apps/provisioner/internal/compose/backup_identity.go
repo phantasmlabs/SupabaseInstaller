@@ -51,17 +51,29 @@ func (r *Runner) backupIdentity(ctx context.Context, project ProjectRef, project
 	if err := r.checkDatabaseConfigOwner(ctx, project.Slug, projectID); err != nil {
 		return "", err
 	}
-	failure := errors.New("database backup identity verification failed")
+	const failure = "database backup identity verification failed: "
 	raw, err := r.executor.Run(ctx, "docker", append(args, "-XAtw", "-c", "SELECT system_identifier FROM pg_catalog.pg_control_system()"), nil)
 	system := strings.TrimSpace(string(raw))
 	binding := dbidentity.Binding(secret, projectID, project.Slug, system)
-	if err != nil || binding == "" || previous != "" && previous != system {
-		return "", failure
+	if err != nil {
+		return "", errors.New(failure + "system identifier query failed")
+	}
+	if binding == "" {
+		return "", errors.New(failure + "invalid system identifier or binding inputs")
+	}
+	if previous != "" && previous != system {
+		return "", errors.New(failure + "database system identifier changed")
 	}
 	statement := identityStatement(secret, system, binding, previous, enroll)
 	out, err := input.RunInput(ctx, "docker", append(args, "-XqAtw", "-1", "-f", "-"), nil, []byte(statement))
-	if err != nil || strings.TrimSpace(string(out)) != "SBI_BOUND" {
-		return "", failure
+	if err != nil {
+		if strings.Contains(string(out), "database identity conflict") {
+			return "", errors.New(failure + "database identity conflict")
+		}
+		return "", errors.New(failure + "binding transaction failed")
+	}
+	if strings.TrimSpace(string(out)) != "SBI_BOUND" {
+		return "", errors.New(failure + "unexpected binding response")
 	}
 	return system, nil
 }

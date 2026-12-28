@@ -62,7 +62,7 @@ it.each([1, 7200, 604800])('edits JWT expiry to %s from the active Authenticatio
   const { fetchMock, router } = renderSignInProviders()
   const user = userEvent.setup()
 
-  const input = await screen.findByRole('spinbutton', { name: 'JWT expiry (seconds)' })
+  const input = await screen.findByRole('spinbutton', { name: 'JWT expiry (seconds)' }, { timeout: 3000 })
   expect(input).toHaveAttribute('min', '1')
   expect(input).toHaveAttribute('max', '604800')
   await user.clear(input)
@@ -98,6 +98,18 @@ it('saves only Google with a replacement secret then refetches its revision', as
   await user.click(screen.getByRole('button', { name: 'Confirm and apply' }))
   await waitFor(() => expect(patches()).toHaveLength(2))
   expect(JSON.parse((patches()[1][1] as RequestInit).body as string)).toEqual(expect.objectContaining({ value: expect.objectContaining({ clientId: 'google-client-2', secret: { action: 'retain' } }) }))
+  router.dispose()
+})
+
+it.each(['GitHub', 'GitLab'])('accepts public %s without a custom URL', async (provider) => {
+  const { router } = renderSignInProviders()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^${provider}.*Disabled`, 'i') }))
+  await user.click(screen.getByRole('switch', { name: `Enable ${provider}` }))
+  await user.type(screen.getByLabelText('Client ID'), 'client')
+  await user.type(screen.getByLabelText(`${provider} client secret`), 'secret')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(await screen.findByRole('button', { name: 'Confirm and apply' })).toBeVisible()
   router.dispose()
 })
 

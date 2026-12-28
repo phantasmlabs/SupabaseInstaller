@@ -381,3 +381,20 @@ func (executor *fakeExecutor) Run(_ context.Context, command string, args, env [
 	executor.env = append([]string(nil), env...)
 	return []byte("ok"), nil
 }
+
+func TestOSExecutorSeparatesWarningsFromResults(t *testing.T) {
+	executor := OSExecutor{}
+	args := []string{"-c", "echo warning >&2; echo 123"}
+	out, err := executor.Run(t.Context(), "sh", args, nil)
+	if err != nil || string(out) != "123\n" {
+		t.Fatalf("unexpected query result %q: %v", out, err)
+	}
+	out, err = executor.RunInput(t.Context(), "sh", []string{"-c", "echo warning >&2; cat"}, nil, []byte("SBI_BOUND\n"))
+	if err != nil || string(out) != "SBI_BOUND\n" {
+		t.Fatalf("unexpected transaction result %q: %v", out, err)
+	}
+	out, err = executor.Run(t.Context(), "sh", []string{"-c", "echo diagnostic >&2; exit 1"}, nil)
+	if err == nil || !strings.Contains(string(out), "diagnostic") {
+		t.Fatal("missing command failure or stderr diagnostic")
+	}
+}
