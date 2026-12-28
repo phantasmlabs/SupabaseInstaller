@@ -3,17 +3,18 @@ package render
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"supabase-manager/internal/authkeys"
 	"supabase-manager/internal/contracts"
+	"supabase-manager/internal/dotenv"
 )
 
 const (
 	SecretSMTPassword = "smtp.password"
+	SecretCaptcha     = "captcha.secret"
 	SecretPhone       = "phone.secret"
 	SecretStorageKey  = "storage.secretAccessKey"
 	SecretLogsPublic  = "logs.publicAccessToken"
@@ -56,7 +57,7 @@ func effectiveJWTExpiry(value int) int {
 	return value
 }
 
-func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string, string, error) {
+func renderEnvironment(input Input) (string, string, error) {
 	cfg := input.Configuration
 	internalDBPoolSize := cfg.Pooler.InternalDBPoolSize
 	if internalDBPoolSize == 0 {
@@ -206,9 +207,8 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 			values[provider.Name+"_SECRET"] = ""
 		}
 		for field, envKey := range provider.Special {
-			if value, ok := entry.Fields[field]; ok {
-				values[envKey] = value
-			}
+			// Compose references the URL even for public GitHub and GitLab.
+			values[envKey] = strings.TrimSpace(entry.Fields[field])
 		}
 		for field, envKey := range provider.Fields {
 			if value, ok := entry.Fields[field]; ok {
@@ -234,21 +234,22 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 			}
 		}
 	}
+	if c := cfg.Auth.Captcha; c != nil && cfg.Services.Auth && c.Enabled {
+		values["CAPTCHA_ENABLED"] = "true"
+		values["CAPTCHA_PROVIDER"] = c.Provider
+		values["CAPTCHA_SECRET"] = input.RuntimeSecrets[SecretCaptcha]
+	}
 	if cfg.Auth.Phone.Enabled {
 		values["PHONE_SECRET"] = input.RuntimeSecrets[SecretPhone]
 	}
 	for key, value := range mailerEnvironmentValues(cfg.Auth.Mailer) {
 		values[key] = value
 	}
-	if writer != nil {
-		values["POSTGRES_HOST"] = writer.Host
-		values["POSTGRES_PORT"] = strconv.Itoa(writer.Port)
-	}
 	if err := validateDotEnvValues(values); err != nil {
 		return "", "", err
 	}
 
-	env := renderDotEnv(string(input.TemplateEnv), values)
+	env := dotenv.Render(string(input.TemplateEnv), values)
 	functionValues := map[string]string{}
 	for _, variable := range cfg.Functions.Variables {
 		if !validEnvName(variable.Name) || isReservedRuntimeKey(variable.Name) {
@@ -261,7 +262,7 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 	if err := validateFunctionDotEnvValues(functionValues); err != nil {
 		return "", "", err
 	}
-	return env, renderDotEnv("", functionValues), nil
+	return env, dotenv.Render("", functionValues), nil
 }
 
 func oauthBooleanField(field string) bool {
@@ -357,6 +358,7 @@ func requireRuntimeSecrets(input Input) error {
 		enabled bool
 		kind    string
 	}{
+		{cfg.Services.Auth && cfg.Auth.Captcha != nil && cfg.Auth.Captcha.Enabled, SecretCaptcha},
 		{cfg.Auth.SMTP.Enabled && cfg.Auth.SMTP.PasswordSet, SecretSMTPassword}, {cfg.Auth.Phone.Enabled && cfg.Auth.Phone.SecretSet, SecretPhone}, {cfg.Services.Storage && (cfg.Storage.Backend == contracts.StorageBackendS3 || cfg.Storage.Backend == contracts.StorageBackendAWSS3 || cfg.Storage.Backend == contracts.StorageBackendR2) && cfg.Storage.SecretAccessKeySet, SecretStorageKey},
 	}
 	for _, name := range configuredProviderNames(cfg.Auth.OAuth) {
@@ -455,53 +457,6 @@ func validEnvName(value string) bool {
 	return true
 }
 
-func escapeDotEnv(value string) string {
-	needsQuote := value == "" || strings.TrimSpace(value) != value
-	for _, r := range value {
-		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) || strings.ContainsRune("\\\"#$'", r) {
-			needsQuote = true
-			break
-		}
-	}
-	if !needsQuote {
-		return value
-	}
-	return strconv.Quote(strings.ReplaceAll(value, "$", "$$"))
-}
-
-func renderDotEnv(template string, overrides map[string]string) string {
-	if template == "" && len(overrides) == 0 {
-		return ""
-	}
-	seen := make(map[string]bool, len(overrides))
-	var b strings.Builder
-	for _, line := range strings.Split(template, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-			if key, _, ok := strings.Cut(line, "="); ok {
-				key = strings.TrimSpace(key)
-				if value, replace := overrides[key]; replace {
-					line = key + "=" + escapeDotEnv(value)
-					seen[key] = true
-				}
-			}
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	}
-	missing := make([]string, 0)
-	for key := range overrides {
-		if !seen[key] {
-			missing = append(missing, key)
-		}
-	}
-	sort.Strings(missing)
-	for _, key := range missing {
-		b.WriteString(key + "=" + escapeDotEnv(overrides[key]) + "\n")
-	}
-	return b.String()
-}
-
 func injectAuthEnvironment(raw any, input Input) error {
 	service, ok := raw.(map[string]any)
 	if !ok {
@@ -513,6 +468,14 @@ func injectAuthEnvironment(raw any, input Input) error {
 		service["environment"] = env
 	}
 	set := func(key, value string) { env[key] = "${" + value + "}" }
+	if c := input.Configuration.Auth.Captcha; c != nil && c.Enabled {
+		if c.Provider != "turnstile" && c.Provider != "hcaptcha" {
+			return fmt.Errorf("invalid CAPTCHA provider")
+		}
+		for _, name := range []string{"ENABLED", "PROVIDER", "SECRET"} {
+			set("GOTRUE_SECURITY_CAPTCHA_"+name, "CAPTCHA_"+name)
+		}
+	}
 	set("GOTRUE_DISABLE_SIGNUP", "DISABLE_SIGNUP")
 	set("GOTRUE_SECURITY_MANUAL_LINKING_ENABLED", "MANUAL_LINKING_ENABLED")
 	set("GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED", "SECURE_EMAIL_CHANGE_ENABLED")

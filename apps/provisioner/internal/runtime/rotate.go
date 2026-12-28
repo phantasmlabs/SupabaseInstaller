@@ -187,10 +187,17 @@ func (backend *Backend) RotateDatabasePassword(ctx context.Context, request cont
 	var result contracts.RotateDatabasePasswordResponse
 	var compensation func() error
 	metadata, err := backend.projectFS.UpdateMetadataWithRollback(request.Slug, func(metadata *projectfs.Metadata) (callbackErr error) {
+		startedHere := metadata.Rotation == nil
 		defer func() {
 			var failure *contracts.ReconcileFailure
 			if errors.As(callbackErr, &failure) {
 				result = contracts.RotateDatabasePasswordResponse{OperationID: request.OperationID, ProjectID: request.ProjectID, Revision: request.ExpectedRevision, RolledBack: failure.RollbackSucceeded, RuntimeChanged: failure.RuntimeChanged, RuntimeOutcomeUnknown: failure.RuntimeOutcomeUnknown, Error: &contracts.APIError{Code: "ROTATE_DATABASE_PASSWORD_FAILED", Message: "Database password rotation failed"}, Diagnostic: redactedRotationFailureDiagnostic(request, failure.Cause), DiagnosticVersion: contracts.DiagnosticVersionCompleteRedaction}
+				if startedHere && failure.RollbackSucceeded && !failure.RuntimeOutcomeUnknown && metadata.Rotation != nil &&
+					metadata.Rotation.OperationID == request.OperationID && metadata.Revision == request.ExpectedRevision {
+					// The compensating role and runtime changes have both completed.
+					// Persist the rollback receipt and close only this operation's journal.
+					metadata.Rotation = nil
+				}
 				if !failure.RuntimeOutcomeUnknown {
 					if raw, marshalErr := json.Marshal(result); marshalErr == nil {
 						metadata.Idempotency[request.IdempotencyKey] = raw
@@ -212,6 +219,9 @@ func (backend *Backend) RotateDatabasePassword(ctx context.Context, request cont
 		}
 		if metadata.Revision != request.ExpectedRevision || request.NextRevision <= request.ExpectedRevision || request.OldPassword == "" || request.NewPassword == "" || request.OldPassword == request.NewPassword {
 			return contracts.ErrInvalidReconcileRevision
+		}
+		if metadata.Rotation != nil && metadata.Rotation.OperationID != request.OperationID {
+			return contracts.ErrStaleConfigRevision
 		}
 		if request.Fence > 0 && metadata.Fence < request.Fence {
 			metadata.Fence = request.Fence

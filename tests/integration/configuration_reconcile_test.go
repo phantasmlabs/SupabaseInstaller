@@ -111,6 +111,25 @@ func TestConfigurationReconcile(t *testing.T) {
 	assertServiceChange(t, before, afterOAuth, "auth", true)
 	assertServiceChange(t, before, afterOAuth, "functions", false)
 	assertOnlyServicesChanged(t, before, afterOAuth, "auth")
+	providers := []string{"google"}
+	if os.Getenv("SUPABASE_MANAGER_E2E_PROJECT_ID") == "" {
+		// Exercise both a blank URL from the provider sheet and an omitted
+		// URL from an API client, only on the disposable project.
+		for _, provider := range []string{"github", "gitlab"} {
+			fields := map[string]string{}
+			if provider == "github" {
+				fields["enterpriseUrl"] = ""
+			}
+			value := map[string]any{"enabled": true, "clientId": "acceptance-" + provider, "secret": map[string]any{"action": "replace", "value": acceptanceValue()}, "fields": fields}
+			op = patchJSON(t, client, baseURL+"/api/projects/"+projectID+"/configuration/oauth/"+provider, map[string]any{"value": value}, cookie, csrf)
+			waitOperation(t, client, baseURL, op["operationId"].(string), cookie, csrf)
+			next := inspectContainerIDs(t, composeProject)
+			assertServiceChange(t, afterOAuth, next, "auth", true)
+			assertOnlyServicesChanged(t, afterOAuth, next, "auth")
+			afterOAuth = next
+			providers = append(providers, provider)
+		}
+	}
 	config = getJSON(t, client, baseURL+"/api/projects/"+projectID+"/configuration", cookie, csrf)
 	canonical, ok := config["configuration"].(map[string]any)
 	if !ok {
@@ -178,9 +197,10 @@ func TestConfigurationReconcile(t *testing.T) {
 		break
 	}
 	external, _ := settings["external"].(map[string]any)
-	googleEnabled, _ := external["google"].(bool)
-	if !googleEnabled {
-		t.Fatalf("GET /auth/v1/settings reports Google disabled: %v", settings["external"])
+	for _, provider := range providers {
+		if external[provider] != true {
+			t.Fatalf("GET /auth/v1/settings reports %s disabled: %v", provider, settings["external"])
+		}
 	}
 }
 
@@ -209,7 +229,7 @@ func createCustomSMTPFunctionsProject(t *testing.T, client *http.Client, baseURL
 	t.Helper()
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	cfg := contracts.ProjectConfiguration{
-		General:   contracts.GeneralConfig{SupabaseVersion: "self-hosted/v0.8.0"},
+		General:   contracts.GeneralConfig{SupabaseVersion: "self-hosted/latest"},
 		Services:  contracts.Services{Database: true, Gateway: true, Auth: true, REST: true, Studio: true, PostgresMeta: true, Realtime: true, Storage: true, Functions: true, Supavisor: true},
 		Auth:      contracts.AuthConfig{Enabled: true, JWTExpiry: 3600, Email: contracts.EmailAuthConfig{Enabled: true, AllowSignup: true}, SMTP: contracts.SMTPConfig{Port: 587}, Mailer: acceptanceMailerConfig(), RateLimits: contracts.RateLimitConfig{EmailSent: 30, SMSSent: 30, TokenRefresh: 150, TokenVerification: 30, AnonymousUsers: 30, SignupsAndSignins: 30}, MFA: contracts.MFAConfig{TOTPEnrollEnabled: true, TOTPVerifyEnabled: true, MaxEnrolledFactors: 10, PhoneOTPLength: 6}},
 		Storage:   contracts.StorageConfig{Backend: contracts.StorageBackendLocal},
@@ -469,7 +489,7 @@ func waitOperation(t *testing.T, client *http.Client, baseURL, operationID, cook
 		case "SUCCEEDED":
 			return
 		case "FAILED", "ROLLED_BACK", "CANCELLED":
-			t.Fatalf("operation ended %v at %v (code %v)", result["status"], result["currentStep"], result["errorCode"])
+			t.Fatalf("operation ended %v at %v (code %v): %.350s", result["status"], result["currentStep"], result["errorCode"], result["errorMessage"])
 		}
 		time.Sleep(2 * time.Second)
 	}

@@ -5,9 +5,17 @@ import { RouterProvider } from 'react-router-dom'
 import { Toaster } from './components/ui/sonner'
 import { TooltipProvider } from './components/ui/tooltip'
 import { createAppRouter } from './app/router'
+import { APIError } from './api/client'
 import './styles.css'
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: 1 } } })
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 5_000,
+      retry: (failures, error) => failures < 1 && !(error instanceof APIError && (error.status < 500 || error.code.startsWith('WORKER_'))),
+    },
+  },
+})
 const router = createAppRouter()
 document.documentElement.classList.add('dark')
 

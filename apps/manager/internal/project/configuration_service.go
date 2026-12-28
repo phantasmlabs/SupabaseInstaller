@@ -101,6 +101,25 @@ func (s *ConfigurationService) PreparePatch(ctx context.Context, projectID strin
 	if patch.Auth != nil {
 		cfg.Auth = *patch.Auth
 	}
+	// Older clients omit CAPTCHA from full Auth submissions. Keep its secret
+	// and policy unless the caller explicitly submits the CAPTCHA section.
+	saved := base.Configuration.Auth.Captcha
+	if patch.Captcha != nil {
+		cfg.Auth.Captcha = patch.Captcha
+	} else if patch.Auth != nil || cfg.Auth.Captcha == nil {
+		cfg.Auth.Captcha = saved
+	}
+	if c := cfg.Auth.Captcha; c != nil {
+		v := *c
+		v.SecretSet = saved != nil && saved.SecretSet
+		if v.SecretSet && v.Secret.Action == "" {
+			v.Secret.Action = "retain"
+		}
+		if v.Secret.Action == "retain" && (!v.SecretSet || saved.Provider != v.Provider) {
+			return contracts.ProjectConfiguration{}, &ValidationError{Fields: map[string]string{"auth.captcha.secret": "enter a new secret when changing provider"}}
+		}
+		cfg.Auth.Captcha = &v
+	}
 	if patch.Storage != nil {
 		cfg.Storage = *patch.Storage
 	}
@@ -273,6 +292,11 @@ func (s *ConfigurationService) secretMutations(ctx context.Context, projectID st
 	}
 	if err := add("smtp.password", &cfg.Auth.SMTP.Password, &cfg.Auth.SMTP.PasswordSet); err != nil {
 		return nil, err
+	}
+	if c := cfg.Auth.Captcha; c != nil {
+		if err := add("captcha.secret", &c.Secret, &c.SecretSet); err != nil {
+			return nil, err
+		}
 	}
 	if err := add("phone.secret", &cfg.Auth.Phone.Secret, &cfg.Auth.Phone.SecretSet); err != nil {
 		return nil, err

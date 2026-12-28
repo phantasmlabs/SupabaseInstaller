@@ -1,7 +1,6 @@
 package projectfs
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +32,7 @@ type Metadata struct {
 	Configuration   contracts.ProjectConfiguration `json:"configuration,omitempty"`
 	EnabledServices []string                       `json:"enabledServices,omitempty"`
 	TemplateRef     string                         `json:"templateRef,omitempty"`
+	BackupSystemID  string                         `json:"backupSystemId,omitempty"`
 	TemplateSHA256  string                         `json:"templateSha256,omitempty"`
 	// Fence is the Manager lease generation which owns the published runtime.
 	// A zero value is retained for metadata written by pre-fencing versions.
@@ -89,8 +89,6 @@ func (r *Root) DeleteProjectData(slug string) error {
 }
 
 type RuntimeFiles struct {
-	HAPoolerScript         []byte
-	HAPoolerVerify         []byte
 	Compose                []byte
 	Env                    []byte
 	FunctionsEnv           []byte
@@ -99,9 +97,16 @@ type RuntimeFiles struct {
 	// TemplateFiles is the verified official docker directory, keyed by a
 	// slash-separated path relative to docker/. It is stored with the project
 	// as an immutable rollback/bootstrap snapshot, never compiled into Manager.
-	TemplateRef    string
-	TemplateSHA256 string
-	TemplateFiles  map[string][]byte
+	TemplateRef                  string
+	TemplateSHA256               string
+	TemplateFiles                map[string][]byte
+	PreviousFunctions, Functions contracts.FunctionsConfig
+	OnlyWorker                   bool
+	// Explicit sync can use earlier verified sources even when the project
+	// snapshot is incomplete or was advanced by an older provisioner.
+	SyncTemplate           bool
+	PreviousTemplateSHA256 string
+	VisitCached            func(func(map[string][]byte)) error
 }
 
 // testTemplateFiles is populated only by projectfs tests. Production code must
@@ -120,6 +125,16 @@ type RuntimeRef struct {
 	ComposeFile   string
 	EnvFile       string
 	FunctionsFile string
+	template      *templatePlan
+}
+
+// VerifyTemplate rechecks the published bind mounts after service startup,
+// including files which already matched when the candidate was staged.
+func (ref RuntimeRef) VerifyTemplate() error {
+	if ref.template == nil {
+		return nil
+	}
+	return ref.template.verify()
 }
 
 // RuntimePath returns the stable project/data root. Compose must use this as
@@ -167,11 +182,14 @@ func (r *Root) OfficialTemplateFiles(slug string) (map[string][]byte, error) {
 		if err != nil || !safeTemplatePath(filepath.ToSlash(relative)) {
 			return errors.New("official template snapshot contains an unsafe path")
 		}
-		data, err := os.ReadFile(path)
+		file, err := readTemplateFile(projectPath, snapshotDir+filepath.ToSlash(relative))
 		if err != nil {
 			return err
 		}
-		files[filepath.ToSlash(relative)] = data
+		if file.mode == 0 {
+			return errors.New("official template file disappeared")
+		}
+		files[filepath.ToSlash(relative)] = file.data
 		return nil
 	})
 	if err != nil {
@@ -329,6 +347,10 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 			return RuntimeRef{}, nil, nil, fmt.Errorf("inspect server template: %w", markerErr)
 		}
 	}
+	changes, err := planTemplate(projectPath, files, false)
+	if err != nil {
+		return RuntimeRef{}, nil, nil, err
+	}
 	legacyFiles, err := identifyLegacyRuntimeFiles(projectPath)
 	if err != nil {
 		return RuntimeRef{}, nil, nil, err
@@ -356,10 +378,6 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 	}
 	candidateFiles := RuntimeFiles{Compose: append([]byte(nil), files.Compose...), Env: append([]byte(nil), files.Env...), FunctionsEnv: append([]byte(nil), files.FunctionsEnv...), MailerTemplates: files.MailerTemplates, FunctionLogEventWorker: append([]byte(nil), workerSource...)}
 	generationFiles := map[string][]byte{"docker-compose.yml": candidateFiles.Compose, ".env": candidateFiles.Env, ".env.functions": candidateFiles.FunctionsEnv}
-	if len(files.HAPoolerScript) > 0 {
-		generationFiles["ha-pooler.exs"] = files.HAPoolerScript
-		generationFiles["ha-pooler-verify.exs"] = files.HAPoolerVerify
-	}
 	for name, data := range generationFiles {
 		if err := writeAtomic(candidateDir, name, data, 0o600); err != nil {
 			_ = os.RemoveAll(candidateDir)
@@ -425,6 +443,9 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 				return err
 			}
 		}
+		if err := changes.rollback(); err != nil {
+			return err
+		}
 		stagedPath := generationPath
 		if !generationPublished {
 			stagedPath = candidateDir
@@ -461,8 +482,11 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 			return fmt.Errorf("read current runtime pointer: %w", err)
 		}
 		previousTarget = active
-		if err := r.switchRuntimePointer(runtimeRoot, current, generationName); err != nil {
+		if err := changes.apply(); err != nil {
 			return err
+		}
+		if err := r.switchRuntimePointer(runtimeRoot, current, generationName); err != nil {
+			return errors.Join(err, changes.rollback())
 		}
 		committedTarget = generationName
 		// Keep every committed generation while restore closures may still
@@ -477,7 +501,7 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 		}
 		return nil
 	}
-	candidate = RuntimeRef{ProjectDir: projectPath, ComposeFile: filepath.Join(candidateDir, "docker-compose.yml"), EnvFile: filepath.Join(candidateDir, ".env"), FunctionsFile: filepath.Join(candidateDir, ".env.functions")}
+	candidate = RuntimeRef{template: changes, ProjectDir: projectPath, ComposeFile: filepath.Join(candidateDir, "docker-compose.yml"), EnvFile: filepath.Join(candidateDir, ".env"), FunctionsFile: filepath.Join(candidateDir, ".env.functions")}
 	return candidate, restore, commit, nil
 }
 
@@ -624,59 +648,15 @@ func copyOfficialTemplate(destination string, files map[string][]byte) error {
 		// a database until a normal official-template reconcile occurs.
 		return nil
 	}
-	for relative, data := range files {
-		if !safeTemplatePath(relative) {
-			return fmt.Errorf("unsafe official template path %q", relative)
-		}
-		cachePath := filepath.Join(destination, ".manager-template", "files", filepath.FromSlash(relative))
-		previous, previousErr := os.ReadFile(cachePath)
-		if previousErr != nil && !errors.Is(previousErr, os.ErrNotExist) {
-			return fmt.Errorf("read previous official template file %s: %w", relative, previousErr)
-		}
-		if relative != "docker-compose.yml" && relative != ".env.example" && !strings.HasPrefix(relative, ".") {
-			target := filepath.Join(destination, filepath.FromSlash(relative))
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				return err
-			}
-			current, currentErr := os.ReadFile(target)
-			writeTarget := errors.Is(currentErr, os.ErrNotExist)
-			if currentErr != nil && !errors.Is(currentErr, os.ErrNotExist) {
-				return fmt.Errorf("read managed template file %s: %w", relative, currentErr)
-			}
-			// Database bootstrap is consumed exactly once. Never change it after
-			// it exists. For other files, an exact match with the prior official
-			// snapshot proves Manager owns it and makes a safe update possible.
-			if strings.HasPrefix(relative, "volumes/db/") && currentErr == nil {
-				writeTarget = false
-			} else if currentErr == nil && previousErr == nil && bytes.Equal(current, previous) {
-				writeTarget = true
-			}
-			if writeTarget {
-				mode := os.FileMode(0o600)
-				if strings.HasPrefix(relative, "volumes/db/") {
-					mode = 0o644
-				}
-				if strings.HasSuffix(relative, ".sh") || strings.HasSuffix(relative, "entrypoint.sh") {
-					mode = 0o700
-				}
-				if err := os.WriteFile(target, data, mode); err != nil {
-					return fmt.Errorf("write official template file %s: %w", relative, err)
-				}
-			}
-		}
-		if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(cachePath, data, 0o600); err != nil {
-			return fmt.Errorf("cache official template file %s: %w", relative, err)
-		}
+	changes, err := planTemplate(destination, RuntimeFiles{TemplateFiles: files}, true)
+	if err != nil {
+		return err
 	}
-	return nil
+	return changes.apply()
 }
 
 func safeTemplatePath(path string) bool {
-	path = filepath.ToSlash(filepath.Clean(path))
-	return path != "." && !filepath.IsAbs(path) && !strings.HasPrefix(path, "../") && !strings.Contains(path, "/../")
+	return path != "." && fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00")
 }
 
 func switchRuntimePointer(runtimeRoot, current, target string) error {
@@ -1016,6 +996,7 @@ func syncDirectory(directory string) error {
 }
 
 type Root struct {
+	preserved     map[string]bool
 	base          string
 	baseDir       *os.File
 	baseCloseOnce sync.Once
@@ -1096,11 +1077,10 @@ func New(base string) (*Root, error) {
 	if err := os.MkdirAll(absolute, 0o700); err != nil {
 		return nil, fmt.Errorf("create project root: %w", err)
 	}
-	baseFD, err := unix.Open(absolute, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	root, err := OpenExisting(absolute)
 	if err != nil {
-		return nil, fmt.Errorf("pin project root: %w", err)
+		return nil, err
 	}
-	root := &Root{base: filepath.Clean(absolute), baseDir: os.NewFile(uintptr(baseFD), absolute)}
 	if err := root.cleanupAbandonedRuntimeCandidatesAtStartup(); err != nil {
 		_ = root.Close()
 		return nil, fmt.Errorf("clean abandoned runtime candidates: %w", err)
@@ -1108,6 +1088,47 @@ func New(base string) (*Root, error) {
 	if err := root.repairLegacyFunctionDirectoriesAtStartup(); err != nil {
 		_ = root.Close()
 		return nil, fmt.Errorf("repair legacy function directories: %w", err)
+	}
+	return root, nil
+}
+
+// OpenExisting is for Installer-only service changes. Never bootstrap an
+// empty mount or run workspace cleanup/legacy function repair on this path.
+func OpenExisting(absolute string) (*Root, error) {
+	if !filepath.IsAbs(absolute) || filepath.Clean(absolute) != absolute {
+		return nil, os.ErrInvalid
+	}
+	baseFD, err := unix.Open(absolute, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("pin project root: %w", err)
+	}
+	root := &Root{base: filepath.Clean(absolute), baseDir: os.NewFile(uintptr(baseFD), absolute)}
+	return root, nil
+}
+
+// Freeze before starting workers. Do not create lock files, follow runtime
+// paths, or bootstrap a tenant under a reserved name.
+func OpenPreserving(absolute, policy string) (*Root, error) {
+	entries, err := contracts.ParsePreservedProjects(policy)
+	if err != nil {
+		return nil, err
+	}
+	root, err := OpenExisting(absolute)
+	if err != nil {
+		return nil, err
+	}
+	root.preserved = make(map[string]bool, len(entries))
+	for _, p := range entries {
+		if root.CheckReconcileProjectPath(p.Slug) != nil {
+			root.Close()
+			return nil, os.ErrInvalid
+		}
+		m, e := root.readMetadata(p.Slug)
+		if e != nil || m.ProjectID != p.ID || m.Slug != p.Slug || m.Rotation != nil {
+			root.Close()
+			return nil, os.ErrInvalid
+		}
+		root.preserved[p.Slug] = true
 	}
 	return root, nil
 }
@@ -1136,7 +1157,7 @@ func (r *Root) OpenFunctionLogFile(slug, name string) (*os.File, error) {
 }
 
 func (r *Root) OpenFunctionLogDirectory(slug string) (*os.File, error) {
-	if !slugPattern.MatchString(slug) {
+	if !slugPattern.MatchString(slug) || r.preserved[slug] {
 		return nil, errors.New("invalid function log file")
 	}
 	fd, err := unix.Dup(int(r.baseDir.Fd()))
@@ -1192,6 +1213,9 @@ func (r *Root) cleanupAbandonedRuntimeCandidatesAtStartup() error {
 }
 
 func (r *Root) ProjectPath(slug string) (string, error) {
+	if r.preserved[slug] {
+		return "", os.ErrPermission
+	}
 	if !slugPattern.MatchString(slug) {
 		return "", fmt.Errorf("invalid server slug")
 	}
@@ -1313,7 +1337,7 @@ func (r *Root) lockMetadataFile(slug string) (func(), error) {
 	}
 	// Keep the inter-process lock outside the lazily hydrated project tree. A
 	// lock file under <project> would create that directory before staging can
-	// copy the authoritative embedded template, making a fresh install look
+	// copy the verified official template, making a fresh install look
 	// like an existing project.
 	lockRoot := filepath.Join(r.base, ".manager-locks")
 	if err := os.MkdirAll(lockRoot, 0o700); err != nil {

@@ -32,10 +32,13 @@ const (
 
 var tagPattern = regexp.MustCompile(`^self-hosted/v([0-9]+)\.([0-9]+)\.([0-9]+)$`)
 
+var commitPattern = regexp.MustCompile("^[a-f0-9]{40}$")
+
 // Snapshot is a validated, immutable copy of the official docker directory.
 // Files are relative to that directory and include bootstrap assets as well as
 // Compose overlays. SHA256 is the digest of the verified template file set.
 type Snapshot struct {
+	Commit    string            `json:"commit,omitempty"`
 	Ref       string            `json:"ref"`
 	SHA256    string            `json:"sha256"`
 	FetchedAt time.Time         `json:"fetchedAt"`
@@ -162,7 +165,7 @@ func (s *Source) download(ctx context.Context, ref string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot := Snapshot{Ref: ref, SHA256: filesDigest(files), FetchedAt: time.Now().UTC(), Files: files}
+	snapshot := Snapshot{Ref: ref, Commit: commit, SHA256: filesDigest(files), FetchedAt: time.Now().UTC(), Files: files}
 	if err := s.store(snapshot); err != nil {
 		return Snapshot{}, err
 	}
@@ -204,7 +207,7 @@ func (s *Source) releaseCommit(ctx context.Context, ref string) (string, error) 
 		}
 		object = annotated.Object
 	}
-	if object.Type != "commit" || len(object.SHA) != 40 {
+	if object.Type != "commit" || !commitPattern.MatchString(object.SHA) {
 		return "", fmt.Errorf("official Supabase template ref %s does not resolve to a commit", ref)
 	}
 	return object.SHA, nil
@@ -352,11 +355,7 @@ func (s *Source) store(snapshot Snapshot) error {
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		return err
 	}
-	manifest, err := json.Marshal(struct {
-		Ref       string    `json:"ref"`
-		SHA256    string    `json:"sha256"`
-		FetchedAt time.Time `json:"fetchedAt"`
-	}{snapshot.Ref, snapshot.SHA256, snapshot.FetchedAt})
+	manifest, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
 	}
@@ -378,6 +377,27 @@ func (s *Source) store(snapshot Snapshot) error {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	current, previous := s.path(snapshot.Ref), filepath.Join(stage, "old")
+	if dir, err := os.Lstat(current); err == nil {
+		// A damaged file tree can be repaired only from the same pinned release.
+		path := filepath.Join(current, "manifest.json")
+		if !dir.IsDir() {
+			return errors.New("unsafe release cache")
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return errors.New("unsafe release metadata")
+		}
+		raw, err := os.ReadFile(path)
+		var old Snapshot
+		if err != nil || json.Unmarshal(raw, &old) != nil || old.Ref != snapshot.Ref {
+			return errors.New("invalid release metadata")
+		}
+		if old.SHA256 != snapshot.SHA256 || old.Commit != "" && old.Commit != snapshot.Commit {
+			return errors.New("official release tag changed; cache retained")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	moved := true
 	if err := os.Rename(current, previous); errors.Is(err, os.ErrNotExist) {
 		moved = false
@@ -396,18 +416,66 @@ func (s *Source) store(snapshot Snapshot) error {
 	return nil
 }
 
+// VisitCached reads only complete, checksum-verified releases. A damaged or
+// unrelated cache entry cannot establish ownership of a project file.
+func (s *Source) VisitCached(visit func(map[string][]byte)) error {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+	entries, err := os.ReadDir(s.cacheRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		ref := strings.Replace(entry.Name(), "_", "/", 1)
+		if !entry.IsDir() || !tagPattern.MatchString(ref) {
+			continue
+		}
+		snapshot, err := ReadSnapshot(s.path(ref), ref)
+		if err == nil {
+			visit(snapshot.Files)
+		}
+	}
+	return nil
+}
+
+// MatchesDigest checks the complete project snapshot against its last receipt.
+func MatchesDigest(files map[string][]byte, digest string) bool {
+	return digest != "" && filesDigest(files) == digest
+}
+
 func (s *Source) load(ref string) (Snapshot, error) {
 	s.cacheMu.RLock()
 	defer s.cacheMu.RUnlock()
-	manifest, err := os.ReadFile(filepath.Join(s.path(ref), "manifest.json"))
+	return ReadSnapshot(s.path(ref), ref)
+}
+
+// ReadSnapshot verifies a local release without resolving a tag or using the network.
+// expectedRef may be empty when the caller selects an explicit snapshot directory.
+func ReadSnapshot(dir, expectedRef string) (Snapshot, error) {
+	if dir == "" {
+		return Snapshot{}, errors.New("missing Supabase snapshot directory")
+	}
+	for _, p := range []string{dir, filepath.Join(dir, "manifest.json"), filepath.Join(dir, "files")} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (p == filepath.Join(dir, "manifest.json") && (!info.Mode().IsRegular() || info.Size() > 1<<20)) {
+			return Snapshot{}, errors.New("unsafe Supabase snapshot")
+		}
+	}
+	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return Snapshot{}, err
 	}
 	var snapshot Snapshot
-	if err := json.Unmarshal(manifest, &snapshot); err != nil || snapshot.Ref != ref || len(snapshot.SHA256) != 64 {
+	if err := json.Unmarshal(manifest, &snapshot); err != nil || !tagPattern.MatchString(snapshot.Ref) || (expectedRef != "" && snapshot.Ref != expectedRef) || snapshot.Commit != "" && !commitPattern.MatchString(snapshot.Commit) || len(snapshot.SHA256) != 64 {
 		return Snapshot{}, errors.New("official template cache manifest is invalid")
 	}
-	root := filepath.Join(s.path(ref), "files")
+	root := filepath.Join(dir, "files")
 	files := map[string][]byte{}
 	var total int64
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -462,4 +530,16 @@ func (s Snapshot) SortedNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// SelectedSnapshot requires a separately supplied digest for operator-selected files.
+func SelectedSnapshot() (Snapshot, error) {
+	snapshot, err := ReadSnapshot(os.Getenv("SBI_TEMPLATE_SNAPSHOT"), "")
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if snapshot.SHA256 != os.Getenv("SBI_TEMPLATE_SHA256") {
+		return Snapshot{}, errors.New("SBI_TEMPLATE_SHA256 does not match the selected snapshot")
+	}
+	return snapshot, nil
 }

@@ -6,8 +6,8 @@ set -euo pipefail
 # generated credentials never appear in shell output.
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 suite="${1:-regression}"
-if [[ $# -gt 1 || ( "$suite" != regression && "$suite" != --capacity ) ]]; then
-	echo "usage: $0 [--capacity]" >&2
+if [[ $# -gt 1 || ( "$suite" != regression && "$suite" != --capacity && "$suite" != --functions ) ]]; then
+	echo "usage: $0 [--capacity|--functions]" >&2
 	exit 2
 fi
 acceptance_root="$(mktemp -d "${TMPDIR:-/tmp}/supabase-manager-acceptance.XXXXXX")"
@@ -101,7 +101,7 @@ cleanup() {
 run_acceptance_body() (
 	set -euo pipefail
 	inspector_fail_once=1
-	if [[ "$suite" == --capacity ]]; then
+	if [[ "$suite" != regression ]]; then
 		inspector_fail_once=0
 	fi
 	install -m 600 /dev/null "$env_file"
@@ -142,6 +142,12 @@ EOF
 		export SUPABASE_MANAGER_E2E_RUNTIME_PROJECT_FILE="$capacity_project_file"
 		export SUPABASE_MANAGER_E2E_CAPACITY=1
 		go test -tags=integration ./tests/integration -run '^TestStandaloneCapacity$' -count=1 -v -timeout 45m
+		exit 0
+	fi
+	if [[ "$suite" == --functions ]]; then
+		export SUPABASE_MANAGER_E2E_RUNTIME_PROJECT_FILE="$configuration_project_file"
+		export SUPABASE_MANAGER_E2E_DISPOSABLE_FUNCTIONS=1
+		go test -tags=integration ./tests/integration -run '^TestStandaloneFunctions$' -count=1 -v -timeout 12m
 		exit 0
 	fi
 	export SUPABASE_MANAGER_E2E_INSPECTOR_FAIL_ONCE=1

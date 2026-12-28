@@ -3,8 +3,10 @@ package authadmin
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
+	"supabase-manager/internal/contracts"
 	"supabase-manager/internal/social"
 )
 
@@ -13,6 +15,24 @@ import (
 // credentials or grants, even if Manager was restored from an older database.
 func (s *Service) SocialBridge(ledger social.Grants) http.Handler {
 	lookup, record := s.SocialConfig, s.RecordSocialEvent
+	if s.ProjectSocial {
+		lookup = func(ctx context.Context, key, provider string) (social.Config, error) {
+			domain, ok := strings.CutPrefix(key, social.DomainKey)
+			if !ok || !contracts.SocialHTTPSOrigin("https://"+domain) {
+				return social.Config{}, errHAUnavailable
+			}
+			id, err := s.store.SocialProjectID(ctx, domain)
+			if err != nil {
+				return social.Config{}, err
+			}
+			c, err := s.SocialConfig(ctx, id, provider)
+			if err != nil || c.Base != "https://"+domain+social.ProjectPath+provider {
+				return social.Config{}, errHAUnavailable
+			}
+			c.ProjectID = id
+			return c, nil
+		}
+	}
 	if id := s.K3sID(); id != "" {
 		lookup = func(ctx context.Context, project, provider string) (social.Config, error) {
 			if project != id {

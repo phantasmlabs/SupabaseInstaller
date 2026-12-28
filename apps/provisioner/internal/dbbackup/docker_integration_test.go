@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"supabase-manager/apps/provisioner/internal/compose"
+	"supabase-manager/apps/provisioner/internal/officialtemplate"
+	"supabase-manager/apps/provisioner/internal/projectfs"
 	"supabase-manager/internal/contracts"
 )
 
@@ -33,6 +35,14 @@ func TestLocalPointDocker(t *testing.T) {
 type pointExercise func(*testing.T, context.Context, *Repository, contracts.DatabaseBackupRequest, contracts.ProjectSecrets, string, string, string, func())
 
 func backupDockerFixture(t *testing.T, exercise pointExercise) {
+	databaseFixture(t, exercise, false)
+}
+
+func databaseFixture(t *testing.T, exercise pointExercise, modern bool) {
+	databaseFixtureForSlug(t, exercise, modern, "sbi-test-"+randomSuffix()[:14])
+}
+
+func databaseFixtureForSlug(t *testing.T, exercise pointExercise, modern bool, slug string) {
 	image := os.Getenv("SBI_TEST_BACKUP_IMAGE")
 	if image == "" {
 		t.Skip("set SBI_TEST_BACKUP_IMAGE to a cached Supabase PostgreSQL 17 test image")
@@ -42,7 +52,6 @@ func backupDockerFixture(t *testing.T, exercise pointExercise) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
-	slug := "sbi-test-" + randomSuffix()[:14]
 	project := "supabase-manager-" + slug
 	vol := project + "_db-config"
 	parent, err := filepath.EvalSymlinks(t.TempDir())
@@ -51,10 +60,21 @@ func backupDockerFixture(t *testing.T, exercise pointExercise) {
 	}
 	dir := filepath.Join(parent, slug)
 	data := filepath.Join(dir, "volumes/db/data")
-	// Use the checkout's actual bootstrap SQL, copied into this disposable
-	// project, so all Docker bind mounts stay inside the temporary root.
-	if err := os.CopyFS(filepath.Dir(data), os.DirFS("../../../../internal/templates/self-hosted-v0.8.0/volumes/db")); err != nil {
+	snapshot, err := officialtemplate.SelectedSnapshot()
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(data), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"_supabase.sql", "webhooks.sql", "jwt.sql", "logs.sql", "pooler.sql", "realtime.sql", "roles.sql", "privileges.sql"} {
+		content := snapshot.Files["volumes/db/"+name]
+		if len(content) == 0 {
+			t.Fatalf("missing bootstrap SQL %s", name)
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(data), name), content, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err = os.MkdirAll(data, 0700); err != nil {
 		t.Fatal(err)
@@ -89,6 +109,8 @@ func backupDockerFixture(t *testing.T, exercise pointExercise) {
       timeout: 5s
       retries: 30
     volumes:
+      - ./volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ./volumes/db/privileges.sql:/docker-entrypoint-initdb.d/migrations/99-privileges.sql:ro
       - ./volumes/db/realtime.sql:/docker-entrypoint-initdb.d/migrations/99-realtime.sql:ro
       - ./volumes/db/webhooks.sql:/docker-entrypoint-initdb.d/init-scripts/98-webhooks.sql:ro
       - ./volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
@@ -103,6 +125,10 @@ volumes:
 	var signingKeys contracts.ProjectSecrets
 	if exercise != nil {
 		signingKeys = fixtureSigningKeys(t, image == "supabase/postgres:17.6.1.136")
+		signingKeys.DatabasePassword = "isolated-fixture-12345678"
+		if modern {
+			fixture = strings.Replace(fixture, "      JWT_SECRET: fixture-only-never-used-to-sign-anything\n", "", 1)
+		}
 		fixture = strings.Replace(fixture, "fixture-only-never-used-to-sign-anything", signingKeys.JWTSecret, 1)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(fixture), 0600); err != nil {
@@ -443,4 +469,84 @@ test "$(psql -XAtqw -h "$work" -U supabase_admin -d postgres -c 'select n from p
 	if _, err = offline("--wal"); err == nil {
 		t.Fatal("accepted missing WAL segment")
 	}
+}
+
+// Only legacy recovery points have this database-side identity evidence.
+// Current official init SQL intentionally omits it. Keep the production
+// verifier strict and model a pre-upgrade source only in these two drills.
+func seedLegacyPointIdentity(t *testing.T, ctx context.Context, id string) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "--user", "postgres", id, "psql", "-XAtqw", "-U", "supabase_admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-f", "-")
+	cmd.Stdin = strings.NewReader(`\getenv fixture_secret JWT_SECRET
+ALTER DATABASE postgres SET "app.settings.jwt_secret" TO :'fixture_secret';
+`)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("prepare isolated legacy point identity: %v", err)
+	}
+}
+
+func exerciseLiveMigration(t *testing.T, ctx context.Context, req contracts.DatabaseBackupRequest, keys contracts.ProjectSecrets, dir, id string, legacy bool) {
+	t.Helper()
+	root, err := projectfs.New(filepath.Dir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	runner := compose.NewRunner(compose.OSExecutor{})
+	migrate := func(s contracts.ProjectSecrets) error {
+		return MigrateLiveIdentity(ctx, root, runner, contracts.NewBackupIdentityMigration(req.ProjectID, req.Slug, req.Revision, s))
+	}
+	state := func() string {
+		result, err := output(ctx, "exec", id, "psql", "-XAtqw", "-U", "supabase_admin", "-d", "postgres", "-c", "SELECT coalesce(current_setting('sbi.jwt_binding_v1',true),'missing')")
+		if err != nil {
+			t.Fatal("inspect binding")
+		}
+		return result
+	}
+	wrong := fixtureSigningKeys(t, false)
+	wrong.DatabasePassword = keys.DatabasePassword
+	_, _, other := renderedFixture(t, req, wrong)
+	env := filepath.Join(dir, ".manager-runtime/current/.env")
+	original, err := os.ReadFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrate(wrong) == nil || state() != "missing" {
+		t.Fatal("registered mismatched Manager credentials")
+	}
+	if legacy {
+		fixtureWrite(t, env, other.Env)
+		if migrate(wrong) == nil || state() != "missing" {
+			t.Fatal("ignored legacy database conflict")
+		}
+		fixtureWrite(t, env, string(original))
+	}
+	if err := migrate(keys); err != nil {
+		t.Fatalf("automatic migration: %v", err)
+	}
+	meta, err := root.Metadata(req.Slug)
+	if err != nil || meta.Revision != req.Revision || meta.BackupSystemID == "" {
+		t.Fatal("missing enrollment metadata")
+	}
+	marker := state()
+	if len(marker) != 64 {
+		t.Fatal("missing persisted binding")
+	}
+	before, err := os.Stat(filepath.Join(dir, "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = migrate(keys); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(filepath.Join(dir, "project.json"))
+	if err != nil || !os.SameFile(before, after) || state() != marker {
+		t.Fatal("repeated enrollment changed metadata or binding")
+	}
+	fixtureWrite(t, env, other.Env)
+	if migrate(wrong) == nil || state() != marker {
+		t.Fatal("overwrote conflicting binding")
+	}
+	fixtureWrite(t, env, string(original))
+	t.Log("automatic migration, conflict rejection and read-only repeat passed")
 }

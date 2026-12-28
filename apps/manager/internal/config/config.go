@@ -14,6 +14,9 @@ import (
 const minimumTokenLength = 32
 
 type Config struct {
+	AlertHeartbeat         bool
+	ExpectExisting         bool
+	RequireAdminMFA        bool
 	Mode                   string
 	ListenAddr             string
 	DatabasePath           string
@@ -30,6 +33,18 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	heartbeat := envOr("SBI_ALERT_HEARTBEAT", "0")
+	if (heartbeat != "0" && heartbeat != "1") || (heartbeat == "1" && (os.Getenv("SBI_ALERT_WEBHOOK") == "" || os.Getenv("SBI_ALERT_SIGNING_KEY") == "")) {
+		return Config{}, errors.New("SBI_ALERT_HEARTBEAT requires 0 or 1 and a configured signed webhook when enabled")
+	}
+	expectExisting := envOr("SBI_EXPECT_EXISTING_MANAGER", "0")
+	if expectExisting != "0" && expectExisting != "1" {
+		return Config{}, errors.New("SBI_EXPECT_EXISTING_MANAGER must be 0 or 1")
+	}
+	requireMFA := envOr("SBI_REQUIRE_ADMIN_MFA", "0")
+	if requireMFA != "0" && requireMFA != "1" {
+		return Config{}, errors.New("SBI_REQUIRE_ADMIN_MFA must be 0 or 1")
+	}
 	mode := envOr("MANAGER_MODE", "standalone")
 	if mode != "standalone" && mode != "cluster" {
 		return Config{}, errors.New("MANAGER_MODE must be standalone or cluster")
@@ -69,6 +84,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return Config{
+		AlertHeartbeat:         heartbeat == "1",
+		ExpectExisting:         expectExisting == "1",
+		RequireAdminMFA:        requireMFA == "1",
 		BackupSchedule:         schedule,
 		Mode:                   mode,
 		ListenAddr:             envOr("MANAGER_LISTEN_ADDR", "0.0.0.0:8080"),

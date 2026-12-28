@@ -42,9 +42,11 @@ func RegisterConfigurationRoutes(mux *http.ServeMux, options ConfigurationOption
 	}
 	register("GET /api/projects/{id}/configuration", h.get)
 	register("PATCH /api/projects/{id}/configuration/{section}", h.patch)
+	register("POST /api/projects/{id}/configuration/captcha/test", h.testCaptcha)
 	register("POST /api/projects/{id}/runtime/sync", h.syncOfficialRuntime)
 	register("PATCH /api/projects/{id}/configuration/network/tls", h.patchNetworkTLS)
 	register("PATCH /api/projects/{id}/configuration/oauth/{provider}", h.patchOAuth)
+	register("POST /api/projects/{id}/configuration/oauth/x/migrate-twitter", h.migrateTwitter)
 	register("POST /api/projects/{id}/secrets/{kind}/reveal", h.reveal)
 	register("POST /api/projects/{id}/secrets/databasePassword/rotate", h.rotate)
 	register("POST /api/projects/{id}/auth-keys/migrate", h.authKeys)
@@ -55,9 +57,9 @@ func RegisterConfigurationRoutes(mux *http.ServeMux, options ConfigurationOption
 type configurationHandlers struct{ options ConfigurationOptions }
 
 // syncOfficialRuntime reapplies the project's persisted configuration through
-// the currently bundled official Supabase Docker template. It is intentionally
+// the latest stable official Supabase Docker template. It is intentionally
 // separate from ordinary settings changes so an administrator explicitly
-// chooses when a deployed host is recreated after a Manager template update.
+// chooses when a deployed host is recreated for an upstream release.
 func (h configurationHandlers) syncOfficialRuntime(w http.ResponseWriter, r *http.Request) {
 	h.queueOfficialRuntimeSync(w, r)
 }
@@ -206,6 +208,51 @@ func (h configurationHandlers) patch(w http.ResponseWriter, r *http.Request) {
 	h.queue(w, r, patch)
 }
 
+func (h configurationHandlers) testCaptcha(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Revision int64  `json:"revision"`
+		Token    string `json:"token"`
+	}
+	if h.options.Orchestrator == nil {
+		writeError(w, 503, "CONFIGURATION_UNAVAILABLE", "Server configuration is unavailable")
+		return
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, 400, "INVALID_REQUEST", "Invalid CAPTCHA test request")
+		return
+	}
+	ok, err := h.options.Orchestrator.TestCaptcha(r.Context(), r.PathValue("id"), body.Revision, body.Token)
+	if err != nil {
+		if errors.Is(err, store.ErrStaleConfiguration) {
+			h.handleConfigError(w, err)
+			return
+		}
+		writeError(w, 422, "CAPTCHA_TEST_FAILED", "Unable to verify CAPTCHA. Check the saved settings and provider connectivity.")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"success": ok})
+}
+
+func (h configurationHandlers) migrateTwitter(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ExpectedRevision int64 `json:"expectedRevision"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil || body.ExpectedRevision <= 0 {
+		writeError(w, 400, "INVALID_REVISION", "Confirm the current configuration revision")
+		return
+	}
+	if h.options.Orchestrator == nil || h.options.Projects == nil {
+		writeError(w, 503, "CONFIGURATION_UNAVAILABLE", "Server configuration is unavailable")
+		return
+	}
+	op, snapshot, err := h.options.Orchestrator.QueueXMigration(r.Context(), r.PathValue("id"), body.ExpectedRevision)
+	if err != nil {
+		h.handleConfigError(w, err)
+		return
+	}
+	h.runQueued(w, r, op, snapshot, false)
+}
+
 func (h configurationHandlers) patchOAuth(w http.ResponseWriter, r *http.Request) {
 	if h.options.Orchestrator == nil {
 		writeError(w, http.StatusServiceUnavailable, "CONFIGURATION_UNAVAILABLE", "Server configuration is unavailable")
@@ -254,6 +301,12 @@ func sectionValuePatch(section string, raw []byte) (contracts.ConfigurationPatch
 			return p, err
 		}
 		p.Auth = &v
+	case "captcha":
+		var v contracts.CaptchaConfig
+		if err := decodeRaw(raw, &v); err != nil {
+			return p, err
+		}
+		p.Captcha = &v
 	case "smtp":
 		var v contracts.SMTPConfig
 		if err := decodeRaw(raw, &v); err != nil {
@@ -397,6 +450,10 @@ func (h configurationHandlers) queueConfigurationReconcile(w http.ResponseWriter
 		h.handleConfigError(w, err)
 		return
 	}
+	h.runQueued(w, r, queued, snapshot, officialRuntimeSync)
+}
+
+func (h configurationHandlers) runQueued(w http.ResponseWriter, r *http.Request, queued operation.Operation, snapshot store.ConfigurationSnapshot, officialRuntimeSync bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 		defer cancel()
@@ -420,6 +477,10 @@ func (h configurationHandlers) queueConfigurationReconcile(w http.ResponseWriter
 
 func (h configurationHandlers) handleConfigError(w http.ResponseWriter, err error) {
 	if writeDeploymentError(w, err) {
+		return
+	}
+	if errors.Is(err, store.ErrStaleConfiguration) {
+		writeError(w, 409, "STALE_CONFIGURATION", "Refresh and confirm the latest applied configuration")
 		return
 	}
 	if errors.Is(err, store.ErrConfigurationBusy) {

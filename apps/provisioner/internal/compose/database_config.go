@@ -98,6 +98,18 @@ func (r *Runner) DeleteDatabaseConfig(ctx context.Context, project ProjectRef, p
 	if !slices.Contains(strings.Fields(string(output)), name) {
 		return nil
 	}
+	if err := r.checkDatabaseConfigOwner(ctx, project.Slug, projectID); err != nil {
+		return err
+	}
+	if _, err := r.executor.Run(ctx, "docker", []string{"volume", "rm", name}, nil); err != nil {
+		return fmt.Errorf("remove server database configuration volume: %w", err)
+	}
+	return nil
+}
+
+func (r *Runner) checkDatabaseConfigOwner(ctx context.Context, slug, projectID string) error {
+	projectName := "supabase-manager-" + slug
+	name := projectName + "_db-config"
 	raw, err := r.executor.Run(ctx, "docker", []string{"volume", "inspect", "--format", "{{json .Labels}}", name}, nil)
 	var labels map[string]string
 	if err != nil || json.Unmarshal(raw, &labels) != nil || labels["com.docker.compose.project"] != projectName || labels["com.docker.compose.volume"] != "db-config" {
@@ -105,9 +117,6 @@ func (r *Runner) DeleteDatabaseConfig(ctx context.Context, project ProjectRef, p
 	}
 	if labels[databaseProjectLabel] != projectID && !(labels[databaseProjectLabel] == "" && labels[bootstrapOwnerLabel] == "" && labels["com.docker.compose.version"] != "") {
 		return errors.New("server database configuration volume identity changed")
-	}
-	if _, err := r.executor.Run(ctx, "docker", []string{"volume", "rm", name}, nil); err != nil {
-		return fmt.Errorf("remove server database configuration volume: %w", err)
 	}
 	return nil
 }

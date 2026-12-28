@@ -249,6 +249,7 @@ func verifyBackup(args []string) error {
 	id := flags.String("id", "", "Backup ID")
 	drill := flags.Bool("drill", false, "Start a disposable database without network access and test a rolled-back write")
 	identity := flags.Bool("check-identity", false, "Match the local point's API signing keys to the isolated PostgreSQL database during a drill")
+	installer := flags.Bool("installer-assets", false, "Also require the live Installer asset digest on stdin")
 	wal := flags.Bool("wal", false, "Verify the full archived WAL chain without starting a database")
 	var extract string
 	flags.Func("extract-assets", "Extract decrypted local assets into a new absolute directory during a drill", func(path string) error {
@@ -279,7 +280,7 @@ func verifyBackup(args []string) error {
 	if *wal && *drill || target != nil && !*drill || (extract != "" || *identity) && (!*drill || target != nil || os.Getenv("PROJECT_ROOT") != "" || os.Getenv("PROVISIONER_MODE") != "") {
 		return contracts.ErrBackupInvalid
 	}
-	if history != "" && !*drill {
+	if history != "" && !*drill || *installer && (!*identity || history != "" || extract != "") {
 		return contracts.ErrBackupInvalid
 	}
 	return recordDrill(history, *id, target, *identity, extract != "", func(out io.Writer) error {
@@ -303,7 +304,17 @@ func verifyBackup(args []string) error {
 			}{result, true, *drill, time.Since(start).Milliseconds()})
 		}
 		if *identity {
-			result, evidence, err := repo.VerifyPointIdentity(ctx, *id, extract)
+			var result contracts.DatabaseBackup
+			var evidence dbbackup.IdentityEvidence
+			if *installer {
+				data, e := io.ReadAll(io.LimitReader(os.Stdin, 65))
+				if e != nil || len(data) != 64 {
+					return contracts.ErrBackupInvalid
+				}
+				result, evidence, err = repo.VerifyInstallerPoint(ctx, *id, string(data))
+			} else {
+				result, evidence, err = repo.VerifyPointIdentity(ctx, *id, extract)
+			}
 			if err != nil {
 				return err
 			}

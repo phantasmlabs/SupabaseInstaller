@@ -17,10 +17,30 @@ import (
 )
 
 func TestRestorePointDocker(t *testing.T) {
-	backupDockerFixture(t, exerciseRecovery)
+	backupDockerFixture(t, recoveryExercise(false))
 }
 
-func exerciseRecovery(t *testing.T, ctx context.Context, r *Repository, req contracts.DatabaseBackupRequest, keys contracts.ProjectSecrets, dir, source, key string, destroy func()) {
+func TestModernRestorePointDocker(t *testing.T) {
+	databaseFixture(t, recoveryExercise(true), true)
+}
+
+// Remote repositories preserve the Agent's physical slug even though
+// Manager publishes the logical one. Recovery stays offline on the node.
+func TestRemoteRestorePointDocker(t *testing.T) {
+	slug := contracts.RemoteProjectSlug("remote-a", "example", "shop-"+randomSuffix()[:14])
+	databaseFixtureForSlug(t, recoveryExercise(true), true, slug)
+}
+
+func recoveryExercise(modern bool) pointExercise {
+	return func(t *testing.T, ctx context.Context, r *Repository, req contracts.DatabaseBackupRequest, keys contracts.ProjectSecrets, dir, source, key string, destroy func()) {
+		if !modern {
+			seedLegacyPointIdentity(t, ctx, source)
+		}
+		exerciseRecovery(t, ctx, r, req, keys, dir, source, key, destroy, modern)
+	}
+}
+
+func exerciseRecovery(t *testing.T, ctx context.Context, r *Repository, req contracts.DatabaseBackupRequest, keys contracts.ProjectSecrets, dir, source, key string, destroy func(), modern bool) {
 	t.Helper()
 	req.Scope = contracts.BackupScopeLocal
 	req.BackupID = "dr-copy"
@@ -43,6 +63,33 @@ func exerciseRecovery(t *testing.T, ctx context.Context, r *Repository, req cont
 	GRANT SELECT ON public.sbi_rls TO authenticated;
 	CREATE POLICY tenant_only ON public.sbi_rls USING(owner_id=auth.uid());`); err != nil {
 		t.Fatal("seed Storage and RLS")
+	}
+	if modern {
+		check := func() {
+			got, err := output(ctx, "exec", source, "psql", "-XAtqw", "-U", "supabase_admin", "-d", "postgres", "-c", "SELECT current_setting('app.settings.jwt_secret',true) IS NULL")
+			if err != nil || got != "t" {
+				t.Fatal("unexpected legacy setting")
+			}
+		}
+		check()
+		reject := func() {
+			if _, err := r.Create(ctx, req, dir, template, false); !errors.Is(err, ErrVerification) {
+				t.Fatalf("invalid point: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(r.root, req.BackupID)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("published invalid point")
+			}
+		}
+		reject() // Valid role tokens alone are insufficient.
+		rejectHistoricalPoint(t, ctx, r, req, dir, template)
+		exerciseLiveMigration(t, ctx, req, keys, dir, source, false)
+		check()
+		wrong := fixtureSigningKeys(t, false)
+		_, _, other := renderedFixture(t, req, wrong)
+		env := filepath.Join(dir, ".manager-runtime/current/.env")
+		fixtureWrite(t, env, other.Env)
+		reject()
+		fixtureWrite(t, env, matching.Env)
 	}
 	b, err := r.Create(ctx, req, dir, template, false)
 	if err != nil {
@@ -201,4 +248,48 @@ func exerciseRecovery(t *testing.T, ctx context.Context, r *Repository, req cont
 		checkFixtureRuntime(t, ctx, filepath.Join(target, "project", functionPrefix, "demo"), want)
 	})
 	t.Log("persistent offline restart, RLS, original db-config, same-slug isolation, read/write, Storage and versioned Functions passed")
+}
+
+// Reproduce the previous publication protocol. The manifest, encryption and
+// catalog are valid, but the database contains no independent JWT evidence.
+func rejectHistoricalPoint(t *testing.T, ctx context.Context, r *Repository, req contracts.DatabaseBackupRequest, dir, template string) {
+	t.Helper()
+	req.BackupID = "pre-enrollment"
+	stage := filepath.Join(r.root, req.BackupID)
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b := contracts.DatabaseBackup{DatabaseBackupRequest: req, Format: contracts.DatabaseBackupFormat, TemplateSHA256: template}
+	before, err := scanPoint(ctx, dir, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.captureBase(ctx, stage, dir, &b); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.sealPoint(ctx, stage, dir, &b, before); err != nil {
+		t.Fatal(err)
+	}
+	b.Assets, err = r.verifyPoint(ctx, stage, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeManifest(stage, r.keys, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.load(stage, req.BackupID); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(parent, "unproven")
+	if _, err = r.RestorePoint(ctx, req.BackupID, target); !errors.Is(err, ErrVerification) {
+		t.Fatalf("historical point missing evidence: %v", err)
+	}
+	if _, err = os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("published unverified assets")
+	}
+	t.Log("rejected authenticated historical point without database proof before publication")
 }

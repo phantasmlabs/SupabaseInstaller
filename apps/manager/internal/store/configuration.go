@@ -422,9 +422,36 @@ func (s *Store) GetConfiguration(ctx context.Context, projectID string) (Configu
 // that are not yet last-known-good. It is used solely as the merge base for a
 // subsequent optimistic PATCH.
 func (s *Store) GetDesiredConfiguration(ctx context.Context, projectID string) (ConfigurationSnapshot, error) {
+	return desiredConfiguration(ctx, s.db, projectID)
+}
+
+// Read the provider and its encrypted key in the same database snapshot.
+// A concurrent rotation must never send one provider's key to another.
+func (s *Store) AppliedCaptcha(ctx context.Context, projectID string, revision int64) (contracts.CaptchaConfig, secrets.Envelope, error) {
+	var c contracts.CaptchaConfig
+	var envelope secrets.Envelope
+	err := s.InTx(ctx, func(tx *sql.Tx) error {
+		snapshot, err := desiredConfiguration(ctx, tx, projectID)
+		if err != nil {
+			return err
+		}
+		if revision <= 0 || snapshot.Revision != revision || snapshot.LastGoodRevision != revision {
+			return ErrStaleConfiguration
+		}
+		if snapshot.Configuration.Auth.Captcha == nil || !snapshot.Configuration.Auth.Captcha.SecretSet {
+			return ErrNotFound
+		}
+		c = *snapshot.Configuration.Auth.Captcha
+		envelope, err = getSecret(ctx, tx, projectID, "captcha.secret")
+		return err
+	})
+	return c, envelope, err
+}
+
+func desiredConfiguration(ctx context.Context, db rowQuerier, projectID string) (ConfigurationSnapshot, error) {
 	var snapshot ConfigurationSnapshot
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.config_revision, p.last_good_revision, pc.config_json FROM projects p JOIN project_configuration pc ON pc.project_id=p.id WHERE p.id=?`, projectID).Scan(&snapshot.ProjectID, &snapshot.Revision, &snapshot.LastGoodRevision, &raw)
+	err := db.QueryRowContext(ctx, `SELECT p.id, p.config_revision, p.last_good_revision, pc.config_json FROM projects p JOIN project_configuration pc ON pc.project_id=p.id WHERE p.id=?`, projectID).Scan(&snapshot.ProjectID, &snapshot.Revision, &snapshot.LastGoodRevision, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ConfigurationSnapshot{}, ErrNotFound
 	}
@@ -1072,6 +1099,11 @@ func redactConfiguration(cfg contracts.ProjectConfiguration) contracts.ProjectCo
 	}
 	cfg.Auth.SMTP.Password = contracts.SecretInput{}
 	cfg.Auth.Phone.Secret = contracts.SecretInput{}
+	if c := cfg.Auth.Captcha; c != nil {
+		v := *c
+		v.Secret = contracts.SecretInput{}
+		cfg.Auth.Captcha = &v
+	}
 	for provider, oauth := range cfg.Auth.OAuth {
 		oauth.Secret = contracts.SecretInput{}
 		cfg.Auth.OAuth[provider] = oauth

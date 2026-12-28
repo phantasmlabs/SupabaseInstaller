@@ -52,16 +52,13 @@ func CapacityChanged(name string, before, after *contracts.ProjectCapacity) bool
 	return capacitySettings(before, name) != capacitySettings(after, name)
 }
 
-func applyCapacity(services map[string]any, in Input, cluster bool) error {
+func applyCapacity(services map[string]any, in Input) error {
 	c := in.Configuration.Database.Capacity
 	if c == nil {
 		return nil
 	}
-	if len(in.Configuration.CapacityErrorsFor(cluster && in.FunctionsViaPool)) != 0 {
+	if len(in.Configuration.CapacityErrorsFor(false)) != 0 {
 		return fmt.Errorf("database.capacity: invalid service limits or connection budget")
-	}
-	if pool, ok := in.ClusterPools["functions"]; cluster && ok && in.Configuration.Services.Functions && pool != c.Functions.Pool {
-		return fmt.Errorf("database.capacity: functions pool disagrees with HA allocation")
 	}
 	for name, raw := range services {
 		s := capacitySettings(c, name)
@@ -70,9 +67,6 @@ func applyCapacity(services map[string]any, in Input, cluster bool) error {
 		}
 		service := raw.(map[string]any)
 		if s.poolKey != "" {
-			if cluster && in.ClusterPools != nil && in.ClusterPools[s.planName] != s.pool {
-				return fmt.Errorf("database.capacity: %s pool disagrees with HA allocation", name)
-			}
 			if service["environment"] == nil {
 				service["environment"] = map[string]any{}
 			}

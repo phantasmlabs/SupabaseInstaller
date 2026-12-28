@@ -117,6 +117,12 @@ func (e *pointTestEngine) verifyCatalog(ctx context.Context, b contracts.Databas
 	if err := e.Verify(ctx, b, r, true); err != nil {
 		return err
 	}
+	if p := c.identity; p != nil && e.jwt != "" {
+		digest := sha256.Sum256([]byte(p.nonce + ":" + e.jwt))
+		if !p.match(hex.EncodeToString(digest[:]) + "|-") {
+			return ErrVerification
+		}
+	}
 	for _, row := range e.rows {
 		if err := c.match(row); err != nil {
 			return err
@@ -140,6 +146,10 @@ func newPointFixture(t *testing.T) pointFixture {
 	r.engine = engine
 	dir := filepath.Join(t.TempDir(), req.Slug)
 	sha := fixtureAssets(t, dir, req)
+	keys := fixtureSigningKeys(t, false)
+	base.jwt = keys.JWTSecret
+	_, _, out := renderedFixture(t, req, keys)
+	fixtureWrite(t, filepath.Join(dir, ".manager-runtime/current/.env"), out.Env)
 	obj := filepath.Join(dir, storagePrefix, "stub", req.ProjectID, "media/folder/bee.txt", pointVersion)
 	fixtureWrite(t, obj, fixtureBody)
 	for name, value := range map[string]string{"content-type": "text/plain", "cache-control": "max-age=123"} {

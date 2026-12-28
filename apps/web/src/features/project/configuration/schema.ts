@@ -4,7 +4,7 @@ import {
   projectConfigurationSchema,
   SUPABASE_VERSION,
   OAUTH_PROVIDERS,
-  specialFields,
+  validateOAuthFields,
 } from "../../projects/projectSchema";
 
 import { emailAuthSchema, mailerSchema, mfaSchema, rateLimitSchema, updateSecretSchema as secretAction } from "./sharedSchema";
@@ -81,7 +81,6 @@ const providerUpdateSchema = z.object({
   secret: secretAction,
   fields: z.record(z.string(), z.string()),
 });
-const oauthCommonFields = ['skipNonceChecks', 'allowUsersWithoutEmail'] as const;
 const smtpUpdateSchema = z
   .object({
     enabled: z.boolean(),
@@ -179,36 +178,13 @@ export const authSchema = z
           path: ["oauth", provider],
           message: "Unsupported OAuth provider",
         });
-      const field = specialFields[provider];
-      const allowedFields = field ? [field, ...oauthCommonFields] : [...oauthCommonFields];
-      if (item.enabled && field && !item.fields[field]?.trim())
-        context.addIssue({
-          code: "custom",
-          path: ["oauth", provider, "fields", field],
-          message: "Required for this provider",
-        });
-      for (const key of Object.keys(item.fields))
-        if (!allowedFields.includes(key))
-          context.addIssue({
-            code: "custom",
-            path: ["oauth", provider, "fields", key],
-            message: "Unsupported provider field",
-          });
-      if (
-        field &&
-        item.fields[field] &&
-        !httpURL.safeParse(item.fields[field]).success
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["oauth", provider, "fields", field],
-          message: "Enter an http or https URL",
-        });
+      validateOAuthFields(provider, item, context, ["oauth", provider]);
     }
   });
 export const smtpSchema = smtpUpdateSchema;
 export function oauthProviderSchema(provider: string) {
   return providerUpdateSchema.superRefine((value, context) => {
+    validateOAuthFields(provider, value, context);
     if (value.enabled && value.secretSet && value.secret.action === "remove")
       context.addIssue({
         code: "custom",
@@ -227,23 +203,6 @@ export function oauthProviderSchema(provider: string) {
         code: "custom",
         path: ["secret"],
         message: "Enter a client secret",
-      });
-    const special = specialFields[provider];
-    if (special && !value.fields[special]?.trim())
-      context.addIssue({
-        code: "custom",
-        path: ["fields", special],
-        message: "Required for this provider",
-      });
-    if (
-      special &&
-      value.fields[special] &&
-      !httpURL.safeParse(value.fields[special]).success
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["fields", special],
-        message: "Enter an http or https URL",
       });
   });
 }
@@ -351,6 +310,8 @@ const reservedEnvironmentNames = new Set([
 export const functionsSchema = z
   .object({
     defaultJwtVerification: z.boolean(),
+    workerTimeoutMs: z.number().int().min(1000).max(3600000).optional(),
+    memoryLimitMb: z.number().int().min(16).max(4096).optional(),
     variables: z.array(
       z.object({
         name: z.string(),

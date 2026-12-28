@@ -39,6 +39,10 @@ func RequireSession(service *auth.Service, next http.Handler) http.Handler {
 			writeError(response, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required")
 			return
 		}
+		if identity.Role != "admin" && !(request.URL.Path == "/api/access" || request.URL.Path == "/api/observer" && identity.MFA && request.Method == "GET") {
+			writeError(response, 403, "ACCESS_DENIED", "This role cannot use this endpoint.")
+			return
+		}
 		ctx := context.WithValue(request.Context(), identityContextKey{}, identity)
 		next.ServeHTTP(response, request.WithContext(ctx))
 	})

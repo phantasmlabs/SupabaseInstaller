@@ -141,7 +141,16 @@ export interface MailerConfig {
     mfaFactorUnenrolled: EmailNotificationConfig;
   };
 }
+export interface CaptchaConfig {
+  enabled: boolean;
+  provider: "turnstile" | "hcaptcha";
+  siteKey: string;
+  secretSet: boolean;
+  secret: UpdateSecretInput;
+}
+
 export interface AuthConfig {
+  captcha?: CaptchaConfig;
   enabled: boolean;
   jwtExpiry: number;
   disableSignup: boolean;
@@ -201,6 +210,8 @@ export interface FunctionVariable {
 }
 export interface FunctionsConfig {
   defaultJwtVerification: boolean;
+  workerTimeoutMs?: number;
+  memoryLimitMb?: number;
   variables: FunctionVariable[];
 }
 export interface FunctionRelease {
@@ -293,6 +304,7 @@ export interface RedactedOAuthProviderConfig {
   fields?: Record<string, string>;
 }
 export interface RedactedAuthConfig {
+  captcha?: Omit<CaptchaConfig, "secret"> & { secret: RedactedSecretInput };
   enabled: boolean;
   jwtExpiry: number;
   disableSignup: boolean;
@@ -328,6 +340,8 @@ export interface RedactedFunctionVariable {
 }
 export interface RedactedFunctionsConfig {
   defaultJwtVerification: boolean;
+  workerTimeoutMs?: number;
+  memoryLimitMb?: number;
   variables?: RedactedFunctionVariable[];
 }
 export interface RedactedDatabaseConfig {
@@ -416,7 +430,7 @@ export interface ProjectDraft extends CreateProjectRequest {}
 
 export interface Project {
   id: string;
-  deployment?: { mode: "standalone" | "ha" };
+  deployment?: { mode: "standalone" };
   name: string;
   slug: string;
   domain: string;

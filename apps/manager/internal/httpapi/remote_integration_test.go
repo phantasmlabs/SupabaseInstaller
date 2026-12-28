@@ -27,7 +27,6 @@ import (
 	"supabase-manager/apps/manager/internal/backups"
 	"supabase-manager/apps/manager/internal/configuration"
 	"supabase-manager/apps/manager/internal/functions"
-	"supabase-manager/apps/manager/internal/hapreflight"
 	"supabase-manager/apps/manager/internal/install"
 	"supabase-manager/apps/manager/internal/lifecycle"
 	"supabase-manager/apps/manager/internal/nodes"
@@ -80,8 +79,6 @@ func TestRemoteProjectRouting(t *testing.T) {
 	}
 	registry.RouteIntegrationDial(dial)
 	var rotateOnReply atomic.Bool
-	var releaseOnReply atomic.Pointer[string]
-	var faults stageFaults
 	enroll := func(id, address string, handler http.Handler) *httptest.Server {
 		key, err := nodeidentity.NewAgent(id, address, time.Now())
 		if err != nil {
@@ -106,26 +103,6 @@ func TestRemoteProjectRouting(t *testing.T) {
 		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "" || r.Header.Get("apikey") != "" || r.Header.Get("Cookie") != "" {
 				t.Error("Manager credentials sent to Agent")
-			}
-			if id == "c" && faults.intercept(t, handler, w, r) {
-				return
-			}
-			if id == "c" && r.URL.Path == nodeidentity.HAPreparePath {
-				if held := releaseOnReply.Swap(nil); held != nil {
-					reply := httptest.NewRecorder()
-					handler.ServeHTTP(reply, r)
-					if reply.Code != http.StatusNoContent {
-						t.Errorf("prepare before release: %d", reply.Code)
-					}
-					if err := db.ReleaseHAReservation(ctx, *held); err != nil {
-						t.Errorf("release before receipt: %v", err)
-					}
-					for name, values := range reply.Header() {
-						w.Header()[name] = values
-					}
-					w.WriteHeader(reply.Code)
-					return
-				}
 			}
 			if id == "a" && r.URL.Path == "/internal/v1/projects/inspect" && rotateOnReply.Swap(false) {
 				// Buffer a real successful response until its credential is retired.
@@ -155,8 +132,6 @@ func TestRemoteProjectRouting(t *testing.T) {
 	}
 	a, b := agent.New(t, "a", 1, true), agent.New(t, "b", 1, false)
 	sa := enroll("a", "10.1.1.1:9443", a.Handler)
-	c := agent.New(t, "c", 1, false)
-	sc := enroll("c", "10.3.1.1:9443", c.Handler)
 	emptyB := agent.New(t, "b", 1, false)
 	var emptyDisk atomic.Bool
 	enroll("b", "10.2.1.1:9443", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +167,7 @@ func TestRemoteProjectRouting(t *testing.T) {
 	authService := auth.NewService(db, hasher, rand.Reader, time.Now)
 	backupService := backups.New(db, ops, local)
 	backupService.Nodes = registry
-	router := NewRouter(RouterOptions{Nodes: registry, HAReservations: db, HACipher: cipher, Auth: AuthOptions{Service: authService, PublicOrigin: nodeTestOrigin, SecureCookies: true},
+	router := NewRouter(RouterOptions{Nodes: registry, Auth: AuthOptions{Service: authService, PublicOrigin: nodeTestOrigin, SecureCookies: true},
 		Backups:       backupService,
 		Projects:      ProjectOptions{Projects: projects, AuthAdmin: gotrue, Installer: installer, Inspector: local, Lifecycle: lifecycleService, ManagedTLS: local},
 		Configuration: config, Functions: fn, Operations: ops, HostResources: local})
@@ -206,115 +181,12 @@ func TestRemoteProjectRouting(t *testing.T) {
 	}
 	admin.cookie = &http.Cookie{Name: SessionCookieName, Value: session.Token}
 	admin.csrf = session.CSRFToken
-	// Use the actual enrollment, heartbeat, binary digest, resource and port
-	// endpoints over mTLS. All three synthetic hosts run this test executable.
-	const preflight = "/api/ha/preflight"
-	for _, node := range []string{"a", "b", "c"} {
+	for _, node := range []string{"a", "b"} {
 		if err := registry.Heartbeat(ctx, node, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var inventory contracts.HAInventory
-	if err := json.Unmarshal(admin.request(t, "GET", preflight, nil, 200, "").Body.Bytes(), &inventory); err != nil || len(inventory.Nodes) != 3 {
-		t.Fatalf("inventory: %v", err)
-	}
-	plan := inventory.Example
-	plan.Ingress.HTTPHost, plan.Ingress.SQLHost, plan.Ingress.WriterHost = "api.example.test", "pool.example.test", "writer.example.test"
-	plan.AllowWritePause = true
-	for i, node := range []string{"a", "b", "c"} {
-		plan.Members[i].NodeID, plan.Members[i].Generation = node, 1
-	}
-	checkSeats := func(usable [3]bool) {
-		t.Helper()
-		var report contracts.HAPreflightReport
-		raw := admin.request(t, "POST", preflight, plan, 200, "").Body.Bytes()
-		if err := json.Unmarshal(raw, &report); err != nil || len(report.Members) != 3 || report.DeploymentAllowed || len(report.ReleaseBlockers) == 0 {
-			t.Fatalf("unexpected preflight response: %v", err)
-		}
-		for i, m := range report.Members {
-			if m.ID != plan.Members[i].NodeID || m.Usable != usable[i] || m.Usable && (len(m.FreePorts) != 4 || len(m.AgentSHA256) != 64 || m.Resources == nil) {
-				t.Fatalf("seat %d usable=%t, issues=%v", i, m.Usable, report.Issues)
-			}
-		}
-	}
-	checkSeats([3]bool{true, true, true})
-	const holds = "/api/ha/reservations"
-	var claim contracts.HAReservation
-	if err := json.Unmarshal(admin.request(t, "POST", holds, plan, 201, "").Body.Bytes(), &claim); err != nil || len(claim.ID) != 32 || claim.ExpiresAt.Sub(claim.CreatedAt) != contracts.HAPrepareTTL {
-		t.Fatalf("missing HA claim: %v", err)
-	}
-	admin.request(t, "POST", holds, plan, 409, "HA_RESERVATION_CONFLICT")
-	checkSeats([3]bool{false, false, false})
-	var held struct{ Reservations []contracts.HAReservation }
-	if err := json.Unmarshal(admin.request(t, "GET", holds, nil, 200, "").Body.Bytes(), &held); err != nil || len(held.Reservations) != 1 || held.Reservations[0].ID != claim.ID {
-		t.Fatal("missing persisted reservations")
-	}
-	action := holds + "/" + claim.ID
-	verify := func(expect bool) {
-		t.Helper()
-		var result contracts.HAVerification
-		raw := admin.request(t, "POST", action+"/verify", nil, 200, "").Body.Bytes()
-		if err := json.Unmarshal(raw, &result); err != nil || result.Verified != expect || result.Report.DeploymentAllowed || len(result.Members) != 3 || (result.DatabasePreview != nil) != expect {
-			t.Fatalf("verification %v: %v %+v %+v", expect, err, result.Report.Issues, result.Members)
-		}
-		if expect {
-			for i, m := range result.Members {
-				if !m.Verified || m.NodeID != plan.Members[i].NodeID || len(m.Services) != 6 || len(m.Ports) != 4 || result.DatabasePreview.Members[i].NodeID != m.NodeID {
-					t.Fatalf("wrong verification seat %v", m)
-				}
-			}
-			if bytes.Contains(raw, []byte("password")) || bytes.Contains(raw, []byte("10.1.1.1")) || bytes.Contains(raw, []byte("never-send-to-node")) {
-				t.Fatal("private data in preview")
-			}
-		}
-	}
-	verify(true)
-	testStageRouting(t, admin, action, claim, [3]string{a.Root, b.Root, c.Root}, &faults)
-	// Recreate the cleanup worker and the node registry from a separate
-	// SQLite connection. They must not need a cached preview or an API session.
-	faults.loseReply.Store(true)
-	faults.blockCleanup.Store(true)
-	admin.request(t, "POST", action+"/stage", nil, 503, "HA_STAGE_CLEANUP_PENDING")
-	faults.blockCleanup.Store(false)
-	func() {
-		reopened, err := store.Open(databasePath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer reopened.Close()
-		agents := nodes.New(reopened, cipher, port, port+8)
-		agents.RouteIntegrationDial(dial)
-		worker := hapreflight.Reservations{Store: reopened, Agent: agents}
-		if err := worker.Reconcile(ctx, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		if remaining, err := db.HAStages(ctx); err != nil || len(remaining) != 0 {
-			t.Fatal("restarted cleanup did not finish")
-		}
-		if names, err := filepath.Glob(filepath.Join(c.Root, ".ha-stage-c", "*.json")); err != nil || len(names) != 0 {
-			t.Fatal("file remains on seat C after cleanup")
-		}
-	}()
-	// A valid signed-in request can lose the reservation before the
-	// final mTLS response arrives. No configuration may be returned.
-	releaseOnReply.Store(&claim.ID)
-	admin.request(t, "POST", action+"/verify", nil, 404, "HA_RESERVATION_NOT_FOUND")
-	if releaseOnReply.Load() != nil {
-		t.Fatal("never reached the final Agent")
-	}
-	admin.request(t, "POST", action+"/verify", nil, 404, "HA_RESERVATION_NOT_FOUND")
-	checkSeats([3]bool{true, true, true})
-	if err := json.Unmarshal(admin.request(t, "POST", holds, plan, 201, "").Body.Bytes(), &claim); err != nil {
-		t.Fatal(err)
-	}
-	action = holds + "/" + claim.ID
-	if a.Calls.Load()+b.Calls.Load()+c.Calls.Load() != 0 {
-		t.Fatal("preflight changed a project")
-	}
-	sc.Close()
-	verify(false)
-	admin.request(t, "DELETE", action, nil, 204, "")
-	checkSeats([3]bool{true, true, false})
+	admin.request(t, "GET", "/api/ha/preflight", nil, 404, "")
 	wait := func(w *httptest.ResponseRecorder) string {
 		t.Helper()
 		var result struct{ ProjectID, OperationID string }
@@ -373,7 +245,6 @@ func TestRemoteProjectRouting(t *testing.T) {
 	aid := wait(uploadTLS("POST", "/api/nodes/a/projects?generation=1", payload, 202))
 	// Initial planning must not reserve ports. An actual installation on A
 	// subsequently excludes only that host, while C remains unreachable.
-	checkSeats([3]bool{false, true, false})
 	// Local provisioning would make a backup of the wrong host. Neither
 	// listing nor submitting a backup may even probe the local repository.
 	history := admin.request(t, "GET", "/api/projects/"+aid+"/backups", nil, 200, "")
@@ -385,10 +256,6 @@ func TestRemoteProjectRouting(t *testing.T) {
 	history = admin.request(t, "GET", "/api/projects/"+aid+"/backups", nil, 200, "")
 	if json.Unmarshal(history.Body.Bytes(), &overview) != nil || len(overview.Jobs) != 1 || overview.Jobs[0].Backup == nil || overview.Jobs[0].Backup.ProjectID != aid || overview.Jobs[0].Backup.Slug != draft.Slug {
 		t.Fatalf("wrong remote backup: %s", history.Body.String())
-	}
-	var updated contracts.HAInventory
-	if err := json.Unmarshal(admin.request(t, "GET", preflight, nil, 200, "").Body.Bytes(), &updated); err != nil || len(updated.Sources) != 1 || updated.Sources[0].ID != aid {
-		t.Fatal("remote standalone source missing from cluster preflight")
 	}
 	if a.Stages.Load() != 1 || b.Stages.Load() != 0 {
 		t.Fatal("TLS staged on wrong node")

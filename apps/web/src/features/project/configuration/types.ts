@@ -5,17 +5,20 @@ export const CONFIGURATION_SECTIONS = ['general', 'services', 'storage', 'realti
 export type ConfigurationSection = typeof CONFIGURATION_SECTIONS[number]
 
 export type ConfigurationSnapshot = {
+  readOnlyValues?: Record<string, string>
+  workerLimitsEnabled?: boolean
   projectId: string
   revision: number
   lastGoodRevision: number
   configuration: RedactedProjectConfiguration
 }
 
-type AuthenticationConfigurationSection = 'auth' | 'smtp' | 'oauth'
+type AuthenticationConfigurationSection = 'auth' | 'smtp' | 'oauth' | 'captcha'
 
 export type PendingConfigurationSave = {
   section: ConfigurationSection | AuthenticationConfigurationSection
   provider?: string
+  migrateTwitterRevision?: number
   value: unknown
   labels: string[]
   services: string[]
@@ -24,7 +27,7 @@ export type PendingConfigurationSave = {
 }
 
 export const SECTION_LABELS: Record<ConfigurationSection | AuthenticationConfigurationSection, string> = {
-  general: 'General', services: 'Services', auth: 'Authentication', smtp: 'Email & SMTP', oauth: 'OAuth Providers',
+  general: 'General', services: 'Services', auth: 'Authentication', smtp: 'Email & SMTP', oauth: 'OAuth Providers', captcha: 'CAPTCHA',
   storage: 'Storage', realtime: 'Realtime', functions: 'Functions', database: 'Database', pooler: 'Connection Pooler',
   network: 'Gateway & Network', secrets: 'API & Secrets',
 }
@@ -50,6 +53,7 @@ export function sectionEndpoint(section: PendingConfigurationSave['section'], pr
 }
 
 export function sectionImpact(section: PendingConfigurationSave['section'], value: unknown, services?: Services, previous?: unknown): PendingConfigurationSave['impact'] {
+  if (section === 'captcha') return services && !services.auth ? 'none' : 'recreate'
   if ((section === 'smtp' || section === 'oauth' || section === 'auth') && value && typeof value === 'object' && 'enabled' in value && (value as { enabled?: unknown }).enabled === false) {
     return previous && typeof previous === 'object' && (previous as { enabled?: unknown }).enabled === true ? 'recreate' : 'none'
   }
@@ -89,7 +93,7 @@ export function affectedServices(section: PendingConfigurationSave['section'], d
     }
     return affected
   }
-  const defaults: Record<PendingConfigurationSave['section'], string[]> = { general: ['Gateway', 'Auth', 'Studio'], services: [], auth: ['Auth'], smtp: ['Auth'], oauth: ['Auth'], storage: ['Storage'], realtime: ['Realtime'], functions: ['Edge Functions'], database: ['PostgreSQL'], pooler: ['Supavisor'], network: ['Gateway'], secrets: [] }
+  const defaults: Record<PendingConfigurationSave['section'], string[]> = { general: ['Gateway', 'Auth', 'Studio'], services: [], auth: ['Auth'], smtp: ['Auth'], oauth: ['Auth'], captcha: ['Auth'], storage: ['Storage'], realtime: ['Realtime'], functions: ['Edge Functions'], database: ['PostgreSQL'], pooler: ['Supavisor'], network: ['Gateway'], secrets: [] }
   const result = defaults[section]
   if (!services) return result
   return result.filter((name) => {

@@ -50,17 +50,27 @@ func (OSExecutor) RunInput(ctx context.Context, command string, args, env []stri
 	process := exec.CommandContext(ctx, command, args...)
 	process.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
 	process.Stdin = bytes.NewReader(input)
-	return process.CombinedOutput()
+	return commandOutput(process)
 }
 
 func (OSExecutor) Run(ctx context.Context, command string, args, env []string) ([]byte, error) {
 	process := exec.CommandContext(ctx, command, args...)
 	process.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
-	output, err := process.CombinedOutput()
+	output, err := commandOutput(process)
 	if err != nil {
 		return output, fmt.Errorf("%s failed: %w", command, err)
 	}
 	return output, nil
+}
+
+// Successful commands return machine-readable stdout (IDs, JSON, SQL rows).
+// Compose and psql can warn on stderr even when the command succeeds.
+func commandOutput(process *exec.Cmd) ([]byte, error) {
+	output, err := process.Output()
+	if exit, ok := err.(*exec.ExitError); ok {
+		output = append(output, exit.Stderr...)
+	}
+	return output, err
 }
 
 type Runner struct {
@@ -556,6 +566,16 @@ func (p ProjectRef) validateServices(services []string) error {
 		if _, ok := composeServices[service]; !ok {
 			return fmt.Errorf("unsupported compose service %q", service)
 		}
+	}
+	return nil
+}
+
+// CheckStorageRLS only observes policy state. Storage's new startup migration
+// can change access for a project that intentionally disabled row security.
+func (r *Runner) CheckStorageRLS(ctx context.Context, project ProjectRef) error {
+	out, err := r.databaseQuery(ctx, project, "SELECT NOT EXISTS (SELECT FROM pg_tables WHERE schemaname='storage' AND NOT rowsecurity)")
+	if err != nil || strings.TrimSpace(string(out)) != "t" {
+		return errors.New("Storage RLS disabled or unverifiable; review policies before runtime upgrade")
 	}
 	return nil
 }

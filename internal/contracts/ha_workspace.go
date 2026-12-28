@@ -1,7 +1,6 @@
 package contracts
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -130,16 +129,4 @@ func (r HAWorkspaceRequest) Valid() bool {
 		return err == nil && r.SHA256 != "" && HAWorkspaceDigest(files) == r.SHA256
 	}
 	return false
-}
-
-func DecodeHAWorkspaceRequest(raw []byte) (HAWorkspaceRequest, bool) {
-	var r HAWorkspaceRequest
-	if json.Unmarshal(raw, &r) != nil {
-		return HAWorkspaceRequest{}, false
-	}
-	canonical, err := json.Marshal(r)
-	if err != nil || !bytes.Equal(canonical, raw) || !r.Valid() {
-		return HAWorkspaceRequest{}, false
-	}
-	return r, true
 }

@@ -1,5 +1,7 @@
 # 阿里云自动部署方案
 
+使用源码部署前，按[官方模板与离线构建](official-template.md)生成并携带初始化 SQL 和清单。
+
 目标是一次授权后，用户只选择地域、部署布局、规格、费用上限及已有服务器（如有）。安装器负责发现、编排、验证和记录资源。使用已授权的阿里云 CLI 身份，不要求复制 RAM 策略或上传私钥。首次账号开通、权限委派、备案和计费确认仍由账号所有者负责。
 
 ## 两条路径
@@ -119,7 +121,7 @@ policy=(python3 scripts/k3s/aliyun_permissions.py --account "$ACCOUNT" --region 
 ```
 
 - `trust` 仅放入新角色的信任策略。将 `source` 作为附加权限授予原实例角色，保留原有权限。将 `deploy` 作为权限策略授予新角色。此配置允许区域查询和预览，不授予云端资源写入。
-- 按 [CLI 角色链文档](https://help.aliyun.com/en/cli/ram-role-credentials)安装支持 ChainableRamRoleArn 的 CLI。服务使用私有 HOME 中的 EcsRamRole 和独立角色配置，无需在浏览器填写 AccessKey。保留 `/etc/sbi/manager/inventory.env` 中的 SBI_REGION、SBI_RAM_ROLE、SBI_MANAGER_GID。另建 root 专有的 `/etc/sbi/manager/deployment.env`，写入 `SBI_DEPLOY_ROLE_ARN=acs:ram::<账号>:role/<新角色名>` 和 `SBI_CONTROLLER_ID=<管理机实例ID>`。部署完整 `/opt/sbi/scripts` 及 `/opt/sbi/internal/templates/self-hosted-v0.8.0/volumes/db`，确保服务可读，备好 OpenSSL 和 ssh-keygen。
+- 按 [CLI 角色链文档](https://help.aliyun.com/en/cli/ram-role-credentials)安装支持 ChainableRamRoleArn 的 CLI。服务使用私有 HOME 中的 EcsRamRole 和独立角色配置，无需在浏览器填写 AccessKey。保留 `/etc/sbi/manager/inventory.env` 中的 SBI_REGION、SBI_RAM_ROLE、SBI_MANAGER_GID。另建 root 专有的 `/etc/sbi/manager/deployment.env`，写入 `SBI_DEPLOY_ROLE_ARN=acs:ram::<账号>:role/<新角色名>` 和 `SBI_CONTROLLER_ID=<管理机实例ID>`。部署完整 `/opt/sbi/scripts` 及 `/opt/sbi/scripts/k3s/supabase-init`，确保服务可读，备好 OpenSSL 和 ssh-keygen。
 - 使用 `deploy/sbi-aliyun-regional.service` 替换原 inventory 服务，二者共用一个 socket，不可同时运行。重启后在 Manager 重新连接。若扮演失败、身份不符或 [ROS 模板校验](https://help.aliyun.com/zh/ros/developer-reference/api-ros-2019-09-10-validatetemplate)失败，保留原只读清单。成功连接后 `planOnly` 允许报价和模板预览。已有 ECS 可独立通过 SSH 接入，保留主机指纹校验。
 - 仅在单独审核过部署权限的隔离环境开启 ROS 写操作。服务端同时指定 `SBI_ROS_PROJECT`、`SBI_ROS_TARGET`（指定外部 ECS ID 或明确填写 `new`）、`SBI_CONTROLLER_ID`、`SBI_OFFLINE_DIR`、`SBI_BUNDLE_DIGEST`，并安装支持 AuthV4 的 oss2。管理机不能作为目标。另行审计并授权模板中涉及的资源操作。连接成功只表示角色和模板校验通过，不能证明所有创建操作都会获准。执行前仍需核对计划、预算并显式批准。停用时移除 ROS 项目和目标两项设置、撤销写授权，重启并重新连接，保留私有状态目录。
 - [ROS CreateStack](https://help.aliyun.com/zh/ros/developer-reference/api-ros-2019-09-10-createstack) 和 [云助手 RunCommand](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-runcommand) 无法单靠项目名同时限定新栈与云助手命令的全部影响范围。管理机的项目限制仅作用于本服务，持有角色会话的其他进程不受此限制。共享账号请保留默认预览，勿授予任意 PassRole、角色管理或云助手命令权限。

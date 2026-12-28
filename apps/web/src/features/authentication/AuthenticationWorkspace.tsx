@@ -122,6 +122,10 @@ function StandaloneAuthenticationWorkspace() {
     (error) => toast.error(error.message),
   );
   const requestSave = (request: SaveRequest) => {
+    if (configuration.data?.readOnlyValues) {
+      toast.error("This project has no authorized configuration writer.")
+      return
+    }
     if (!normalized) return;
     const labels = dirtyLabels(request.dirty).map((label) =>
       label.replaceAll(".", " → "),
@@ -176,6 +180,7 @@ function StandaloneAuthenticationWorkspace() {
     <section className="authentication-workspace" data-density="dashboard">
       <AuthenticationNavigation />
       <div className="authentication-content">
+        {configuration.data.readOnlyValues && <Alert>Runtime settings are read-only for this installation.</Alert>}
         {operation ? (
           <main className="page auth-page">
             <div className="page-heading">

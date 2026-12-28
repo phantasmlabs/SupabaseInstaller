@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,16 +16,11 @@ import (
 const SessionCookieName = "supabase_manager_session"
 
 type AuthOptions struct {
-	Service        *auth.Service
-	PublicOrigin   string
-	SecureCookies  bool
-	haPreflight    bool
-	elastic        bool
-	compute        bool
-	aliyun         bool
-	sshDeploy      bool
-	projectServers bool
-	k3sSocial      map[string]string
+	Service       *auth.Service
+	PublicOrigin  string
+	SecureCookies bool
+	remoteNodes   bool
+	k3sSocial     map[string]string
 }
 
 type authHandlers struct {
@@ -71,9 +68,9 @@ func (h authHandlers) login(response http.ResponseWriter, request *http.Request)
 		writeError(response, http.StatusBadRequest, "INVALID_JSON", "Request body is invalid")
 		return
 	}
-	session, err := h.options.Service.Login(request.Context(), input.Username, input.Password)
+	session, err := h.options.Service.LoginFactor(request.Context(), input.Username, input.Password, input.Code)
 	if err != nil {
-		writeError(response, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Username or password is incorrect")
+		writeError(response, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Check your username, password and authenticator code")
 		return
 	}
 	h.setSessionCookie(response, session.Token, session.ExpiresAt)
@@ -83,7 +80,7 @@ func (h authHandlers) login(response http.ResponseWriter, request *http.Request)
 		return
 	}
 	writeJSON(response, http.StatusCreated, contracts.SessionResponse{
-		Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: session.CSRFToken,
+		Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: session.CSRFToken,
 	})
 }
 
@@ -103,20 +100,21 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 		writeError(response, http.StatusInternalServerError, "SESSION_FAILED", "Unable to refresh session")
 		return
 	}
+	// Non-authorizing UI partition. Distinct from the database token hash
+	// and stable across CSRF refreshes, including in other tabs.
+	view := sha256.Sum256([]byte("manager-display-v1\x00" + token))
+	if identity.Role != "admin" {
+		writeJSON(response, 200, contracts.SessionResponse{ViewID: hex.EncodeToString(view[:]), Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf})
+		return
+	}
 	writeJSON(response, http.StatusOK, struct {
 		contracts.SessionResponse
-		Compute        bool              `json:"compute,omitempty"`
-		ProjectServers bool              `json:"projectServers,omitempty"`
-		SSHDeploy      bool              `json:"sshDeploy,omitempty"`
-		Aliyun         bool              `json:"aliyun,omitempty"`
-		K3sSocial      map[string]string `json:"k3sSocial,omitempty"`
-		Elastic        bool              `json:"elastic,omitempty"`
-		HAPreflight    bool              `json:"haPreflight,omitempty"`
+		K3sSocial   map[string]string `json:"k3sSocial,omitempty"`
+		RemoteNodes bool              `json:"remoteNodes,omitempty"`
 	}{
-		SessionResponse: contracts.SessionResponse{Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
+		SessionResponse: contracts.SessionResponse{ViewID: hex.EncodeToString(view[:]), Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
 		K3sSocial:       h.options.k3sSocial,
-		Aliyun:          h.options.aliyun, SSHDeploy: h.options.sshDeploy, ProjectServers: h.options.projectServers,
-		HAPreflight: h.options.haPreflight, Elastic: h.options.elastic, Compute: h.options.compute,
+		RemoteNodes:     h.options.remoteNodes,
 	})
 }
 

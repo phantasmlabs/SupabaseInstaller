@@ -119,6 +119,10 @@ func randomID() string {
 // runtime operation is started. A per-project lock plus the durable active
 // operation check serializes concurrent edits without client revision guards.
 func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch contracts.ConfigurationPatch) (operation.Operation, store.ConfigurationSnapshot, error) {
+	return o.queuePatch(ctx, projectID, patch, false)
+}
+
+func (o *Orchestrator) queuePatch(ctx context.Context, projectID string, patch contracts.ConfigurationPatch, migrateX bool) (operation.Operation, store.ConfigurationSnapshot, error) {
 	ctx, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
 	if err != nil {
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
@@ -138,10 +142,18 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
 	}
+	if migrateX && (patch.ExpectedRevision != canonical.Revision || canonical.Revision != canonical.LastGoodRevision) {
+		o.release(projectID)
+		return operation.Operation{}, store.ConfigurationSnapshot{}, store.ErrStaleConfiguration
+	}
 	if active, found, activeErr := o.store.FindActiveOperation(ctx, projectID, operation.TypeUpdateConfig); activeErr != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, activeErr
 	} else if found {
+		if migrateX || patch.Captcha != nil {
+			o.release(projectID)
+			return operation.Operation{}, store.ConfigurationSnapshot{}, store.ErrConfigurationBusy
+		}
 		if o.now().Sub(active.CreatedAt) > time.Hour {
 			// A worker that has been RUNNING for longer than the durable apply
 			// budget cannot safely keep blocking edits (this is how old 70%
@@ -157,6 +169,13 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 			// second candidate and producing a queue of workers stuck at 70%.
 			o.release(projectID)
 			return active, canonical, nil
+		}
+	}
+	if migrateX {
+		patch.Auth, err = o.xMigration(ctx, projectID, canonical)
+		if err != nil {
+			o.release(projectID)
+			return operation.Operation{}, store.ConfigurationSnapshot{}, err
 		}
 	}
 	patch.ExpectedRevision = canonical.Revision
@@ -1532,10 +1551,7 @@ func (o *Orchestrator) rotationRequestForRecovery(ctx context.Context, currentPr
 // generated internal credentials are included for optional services so a
 // manager restart can reconcile an existing project without regenerating them.
 func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contracts.ProjectConfiguration) (contracts.ProjectSecrets, map[string]string, error) {
-	if o.cipher == nil {
-		return contracts.ProjectSecrets{}, nil, errors.New("secret cipher is unavailable")
-	}
-	baseKinds := []string{"database-password", "jwt-secret", "anon-key", "service-role-key", "dashboard-password", "secret-key-base", "vault-encryption-key", "publishable-api-key", "secret-api-key", "anon-key-asymmetric", "service-role-key-asymmetric", "jwt-keys", "jwt-jwks"}
+	baseKinds := append(identitySecretKinds(), "dashboard-password", "secret-key-base", "vault-encryption-key")
 	if cfg.General.StudioPasswordSet {
 		baseKinds = append(baseKinds, "studio.password")
 	}
@@ -1554,6 +1570,9 @@ func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contra
 	if cfg.Services.Auth && cfg.Auth.SMTP.Enabled && cfg.Auth.SMTP.PasswordSet {
 		baseKinds = append(baseKinds, "smtp.password")
 	}
+	if c := cfg.Auth.Captcha; c != nil && cfg.Services.Auth && c.Enabled {
+		baseKinds = append(baseKinds, "captcha.secret")
+	}
 	if cfg.Services.Auth && cfg.Auth.Phone.Enabled && cfg.Auth.Phone.SecretSet {
 		baseKinds = append(baseKinds, "phone.secret")
 	}
@@ -1570,6 +1589,21 @@ func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contra
 			baseKinds = append(baseKinds, "functions."+variable.Name)
 		}
 	}
+	return o.hydrateKinds(ctx, projectID, baseKinds)
+}
+
+func identitySecretKinds() []string {
+	return []string{"database-password", "jwt-secret", "anon-key", "service-role-key", "publishable-api-key", "secret-api-key", "anon-key-asymmetric", "service-role-key-asymmetric", "jwt-keys", "jwt-jwks"}
+}
+
+func (o *Orchestrator) hydrateKinds(ctx context.Context, projectID string, baseKinds []string) (contracts.ProjectSecrets, map[string]string, error) {
+	return o.hydrateFrom(ctx, projectID, baseKinds, o.store.GetSecret)
+}
+
+func (o *Orchestrator) hydrateFrom(ctx context.Context, projectID string, baseKinds []string, lookup store.SecretLookup) (contracts.ProjectSecrets, map[string]string, error) {
+	if o.cipher == nil {
+		return contracts.ProjectSecrets{}, nil, errors.New("secret cipher is unavailable")
+	}
 	var out contracts.ProjectSecrets
 	runtime := make(map[string]string)
 	seen := map[string]struct{}{}
@@ -1578,7 +1612,7 @@ func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contra
 			continue
 		}
 		seen[kind] = struct{}{}
-		envelope, err := o.store.GetSecret(ctx, projectID, kind)
+		envelope, err := lookup(ctx, projectID, kind)
 		if errors.Is(err, store.ErrNotFound) {
 			if kind == "studio.password" && out.DashboardPassword == "" {
 				return contracts.ProjectSecrets{}, nil, errors.New("configured Studio password is unavailable")

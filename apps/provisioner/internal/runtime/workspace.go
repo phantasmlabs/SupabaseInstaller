@@ -55,7 +55,7 @@ func (backend *Backend) CleanWorkspace(ctx context.Context, slug string, options
 		return result, err
 	}
 	if metadata.Rotation != nil {
-		return result, contracts.ErrWorkspaceBusy
+		return result, contracts.ErrWorkspaceRotation
 	}
 	ref, err := backend.projectFS.CurrentRuntimeFiles(slug)
 	if err != nil {

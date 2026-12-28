@@ -87,10 +87,13 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		// Keep a monotonic diagnostic value in metadata for operators, but never
 		// reject a complete canonical apply because an old client supplied a stale
 		// number. This is what makes Retry deterministic after a Manager restart.
-		applyRevision := metadata.Revision + 1
-		if request.NextRevision > applyRevision {
-			applyRevision = request.NextRevision
+		// The wire protocol carries the canonical revision in Configuration.
+		// A rolled-back admission can leave gaps in the local apply count.
+		applyRevision := max(request.NextRevision, request.Configuration.Revision)
+		if applyRevision <= 0 {
+			applyRevision = metadata.Revision + 1
 		}
+		applyRevision = max(applyRevision, metadata.Revision)
 		// Claim the highest fence durably before rendering or touching Docker.
 		// The projectfs file lock serializes this claim across Provisioner
 		// processes; every later metadata publication carries the same token.
@@ -143,13 +146,14 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 			}
 		}
 		// A regular configuration update uses the exact snapshot that created the
-		// current server. Only an explicit runtime sync resolves official latest.
+		// current server. Only an explicit sync selects a reviewed upgrade.
 		requestedTemplate := metadata.TemplateRef
 		if request.ForceRecreate || requestedTemplate == "" {
 			requestedTemplate = "self-hosted/latest"
 		}
 		snapshot, templateErr := backend.templates.Resolve(ctx, requestedTemplate, request.ForceRecreate)
-		if templateErr != nil && request.ForceRecreate && metadata.TemplateRef != "" {
+		reviewedSource, reviewed := backend.templates.(officialtemplate.DeployedSource)
+		if templateErr != nil && !reviewed && request.ForceRecreate && metadata.TemplateRef != "" {
 			cached, cacheErr := backend.templates.Resolve(ctx, metadata.TemplateRef, false)
 			if cacheErr == nil {
 				slog.Warn("official template refresh failed; using verified current cache", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "template_ref", cached.Ref, "refresh_error", templateErr)
@@ -162,6 +166,58 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		composeTemplate, templateErr := render.LoadOfficialCompose(request.Configuration, snapshot.Files)
 		if templateErr != nil {
 			return fail(templateErr)
+		}
+		if reviewed {
+			if err := snapshot.PinCompose(composeTemplate); err != nil {
+				return fail(err)
+			}
+			if initial || request.ForceRecreate {
+				if err := snapshot.CheckTransition(snapshot.Ref, snapshot.SHA256); err != nil {
+					return fail(err)
+				}
+			}
+			if !initial && request.ForceRecreate {
+				if previousRefErr != nil {
+					return fail(previousRefErr)
+				}
+				diff, err := projectfs.PreviewTemplate(previousProject.Dir, projectfs.RuntimeFiles{
+					TemplateFiles: snapshot.Files, PreviousTemplateSHA256: metadata.TemplateSHA256,
+					PreviousFunctions: previousConfig.Functions, Functions: request.Configuration.Functions,
+					VisitCached: reviewedSource.VisitCached,
+				})
+				if err != nil {
+					return fail(err)
+				}
+				slog.Info("official runtime file comparison", "project_id", request.ProjectID, "verified_baseline", diff.BaselineVerified, "changes", diff.Changes)
+				if !diff.BaselineVerified {
+					return fail(errors.New("unknown runtime file baseline; comparison only"))
+				}
+				if err := snapshot.CheckTransition(metadata.TemplateRef, metadata.TemplateSHA256); err != nil {
+					return fail(err)
+				}
+				if metadata.TemplateRef != snapshot.Ref {
+					if previousConfig.Services.Database {
+						if err := checkReviewedDatabaseImage(previousProject.ComposeFile, composeTemplate); err != nil {
+							return fail(err)
+						}
+					}
+					if err := projectfs.CheckEdge182(previousProject.Dir); err != nil {
+						return fail(err)
+					}
+					if previousConfig.Services.Storage {
+						runner, ok := backend.runner.(interface {
+							CheckStorageRLS(context.Context, compose.ProjectRef) error
+						})
+						if !ok {
+							return fail(errors.New("cannot verify Storage RLS"))
+						}
+						if err := runner.CheckStorageRLS(ctx, previousProject); err != nil {
+							return fail(err)
+						}
+					}
+				}
+			}
+
 		}
 		composeBytes, templateErr := yaml.Marshal(composeTemplate)
 		if templateErr != nil {
@@ -196,9 +252,18 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return fail(err)
 			}
 		}
+		var visitCached func(func(map[string][]byte)) error
+		if source, ok := backend.templates.(interface {
+			VisitCached(func(map[string][]byte)) error
+		}); ok && request.ForceRecreate {
+			visitCached = source.VisitCached
+		}
 		candidateRef, restore, commit, err := backend.projectFS.StageRuntimeFilesWithRef(request.Slug, projectfs.RuntimeFiles{
 			Compose: []byte(rendered.Compose), Env: []byte(rendered.Env), FunctionsEnv: []byte(rendered.FunctionsEnv), MailerTemplates: rendered.MailerTemplates,
 			TemplateRef: snapshot.Ref, TemplateSHA256: snapshot.SHA256, TemplateFiles: snapshot.Files,
+			PreviousFunctions: previousConfig.Functions, Functions: request.Configuration.Functions,
+			OnlyWorker: !initial && !request.ForceRecreate, SyncTemplate: request.ForceRecreate,
+			PreviousTemplateSHA256: metadata.TemplateSHA256, VisitCached: visitCached,
 		})
 		if err != nil {
 			return fail(reconcileFailure(err, false))
@@ -262,6 +327,10 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return &contracts.ReconcileFailure{Cause: errors.Join(cause, cleanupErr), RollbackSucceeded: cleanupErr == nil}
 			}
 			rollbackServices := append(affectedServices(previousConfig, request.Configuration), disabled...)
+			// Secret-only replacements are invisible to affectedServices.
+			if contains(recreated, "auth") {
+				rollbackServices = append(rollbackServices, "auth")
+			}
 			if prefixChanged {
 				rollbackServices = append(rollbackServices, "storage")
 			}
@@ -271,6 +340,7 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 			}
 			var recoveryErr error
 			if request.ForceRecreate && len(previousServices) > 0 {
+				rollbackServices = previousServices
 				if err := action(func(actionCtx context.Context) error {
 					return backend.runner.RecreateRuntime(actionCtx, previousProject)
 				}); err != nil {
@@ -355,6 +425,18 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		if err := backend.runner.RemoveStopped(ctx, previousProject, disabled...); err != nil {
 			return fail(rollback(err))
 		}
+		// A replacement secret is hidden by the redacted configuration diff.
+		// Compare the running container before deciding a recreation is unnecessary.
+		verifyAuth := contains(newServices, "auth") && (len(request.Configuration.Auth.OAuth) > 0 || len(previousConfig.Auth.OAuth) > 0 || request.Configuration.Auth.Captcha != nil || previousConfig.Auth.Captcha != nil)
+		if verifyAuth && !initial && !contains(recreated, "auth") && !contains(added, "auth") {
+			matches, checkErr := backend.runner.AuthSettingsMatch(ctx, currentProject, request.Configuration.Auth, request.RuntimeSecrets)
+			if checkErr != nil {
+				return fail(rollback(checkErr))
+			}
+			if !matches {
+				recreated = append(recreated, "auth")
+			}
+		}
 		if initial {
 			slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "bootstrap_database")
 			if err := initialDB.VerifyEmpty(); err != nil {
@@ -402,6 +484,25 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "wait_healthy", "services", newServices)
 		if err := backend.waitHealthy(ctx, request.Slug, newServices); err != nil {
 			return fail(rollback(err))
+		}
+		if verifyAuth {
+			matches, checkErr := backend.runner.AuthSettingsMatch(ctx, currentProject, request.Configuration.Auth, request.RuntimeSecrets)
+			if checkErr != nil {
+				return fail(rollback(checkErr))
+			}
+			if !matches {
+				return fail(rollback(errors.New("running Auth settings do not match requested OAuth or CAPTCHA configuration")))
+			}
+		}
+		if err := candidateRef.VerifyTemplate(); err != nil {
+			return fail(rollback(err))
+		}
+		if request.Configuration.Services.Database {
+			system, err := backend.runner.EnsureBackupIdentity(ctx, currentProject, request.ProjectID, request.Secrets.JWTSecret, metadata.BackupSystemID)
+			if err != nil {
+				return fail(rollback(err))
+			}
+			metadata.BackupSystemID = system
 		}
 		if currentProxyRoute, managed := routeForProxy(request.Slug, request.Configuration, request.Secrets); managed {
 			if err := backend.proxy.Apply(ctx, currentProxyRoute); err != nil {
@@ -942,4 +1043,29 @@ func unique(values []string) []string {
 		}
 	}
 	return out
+}
+
+func checkReviewedDatabaseImage(path string, candidate map[string]any) error {
+	if err := validateRuntimeInput(path); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var current struct {
+		Services map[string]struct{ Image string }
+	}
+	if err := yaml.Unmarshal(raw, &current); err != nil {
+		return err
+	}
+	services, _ := candidate["services"].(map[string]any)
+	db, _ := services["db"].(map[string]any)
+	expected, _ := db["image"].(string)
+	live := current.Services["db"].Image
+	tag, _, pinned := strings.Cut(expected, "@sha256:")
+	if !pinned || tag != "supabase/postgres:17.6.1.136" || live != tag && live != expected {
+		return errors.New("PostgreSQL build changed; separate migration required")
+	}
+	return nil
 }

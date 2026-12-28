@@ -12,7 +12,7 @@
 
 ## 恢复与读取
 
-Restore 和 Restore from cloud 会生成独立数据目录，校验归档、执行 pg_verifybackup、清除源库复制配置并关闭 TCP，启动 PostgreSQL 后执行 SQL 检查再停止。当前版本不切换在线数据库。恢复目录包含明文，仅授权宿主机管理员访问。示例从本地集群恢复副本读取库列表，将路径换成页面显示的目录。请勿直接将恢复目录用于在线实例。
+Restore 和 Restore from cloud 会生成独立数据目录，校验归档、执行 pg_verifybackup、清除源库复制配置并关闭 TCP，启动 PostgreSQL 后执行 SQL 检查再停止。当前版本不切换在线数据库。恢复目录包含明文，仅授权宿主机管理员访问。示例从本机恢复副本读取库列表，将路径换成页面显示的目录。请勿直接将恢复目录用于在线实例。
 
 ```sh
 docker exec -u postgres sbi-recovery-recovery-1 sh -ec '
@@ -27,12 +27,12 @@ docker exec -u postgres sbi-recovery-recovery-1 sh -ec '
 
 ## Docker 接入
 
-每项目部署一份独立服务。用不同 Compose 项目名隔离数据卷。单机和集群共用 apps/recovery 和相同页面。没有挂载工作进程时保留原有备份页面。不要同时为同一项目启用两套调度。
+每项目部署一份独立服务。用不同 Compose 项目名隔离数据卷。单机使用独立的 apps/recovery 服务和专用套接字。没有挂载工作进程时保留原有备份页面。不要同时为同一项目启用两套调度。
 
 1. 在 apps/recovery 下用 Go 1.27 执行 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /受保护目录/recovery-worker .`。x86 主机改为 amd64。
 2. 设置 RECOVERY_PROJECT 为项目 ID，RECOVERY_BINARY 为上一步文件的绝对路径，RECOVERY_KEY 为仅所有者可读的随机 32 字节文件路径，RECOVERY_PGPASS 为权限 0600 的 PostgreSQL 密码文件路径，格式为 `主机:5432:replication:复制角色:密码`。每个项目使用独立密钥，升级时不要重新生成。
-3. RECOVERY_IMAGE 使用与源库匹配且有 gosu 的镜像，单机例如 supabase/postgres:17.6.1.136。RECOVERY_NETWORK 填数据库 Docker 网络，RECOVERY_HOST 填单机数据库服务名或集群主库路由，RECOVERY_USER 填复制角色。恢复检查用户默认 postgres，可设 RECOVERY_RESTORE_USER。
-4. 单机新建空 Docker 卷并将名称分别设为 RECOVERY_OPS 和 RECOVERY_LEGACY。Manager 叠加 deploy/docker-compose.recovery-manager.yml 挂载前者。原有加密仓库使用 deploy/docker-compose.backups.yml 叠加启动 Provisioner。集群复用已有 ops 和历史备份卷，历史卷只读挂载。工作进程使用 postgres 的组 101 与 Manager 通信。
+3. RECOVERY_IMAGE 使用与源库匹配且有 gosu 的镜像，单机例如 supabase/postgres:17.6.1.136。RECOVERY_NETWORK 填数据库 Docker 网络，RECOVERY_HOST 填单机数据库服务名，RECOVERY_USER 填复制角色。恢复检查用户默认 postgres，可设 RECOVERY_RESTORE_USER。
+4. 单机新建空 Docker 卷并将名称分别设为 RECOVERY_OPS 和 RECOVERY_LEGACY。Manager 叠加 deploy/docker-compose.recovery-manager.yml 挂载前者。原有加密仓库使用 deploy/docker-compose.backups.yml 叠加启动 Provisioner。历史卷只读挂载。工作进程使用 postgres 的组 101 与 Manager 通信。
 5. 从项目根目录执行 `docker compose -p sbi-recovery -f deploy/docker-compose.recovery.yml up -d`。不要给 worker 挂载 Docker socket。首次启用后创建备份并恢复，记录备份 ID 和副本位置。
 
 ## 本机验证

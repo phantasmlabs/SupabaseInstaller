@@ -1,5 +1,3 @@
-// Package haworkspace prepares immutable per-operation configuration and
-// empty storage directories. It never initializes or starts a database.
 package haworkspace
 
 import (
@@ -16,36 +14,6 @@ import (
 )
 
 var errUnavailable = errors.New("HA workspace unavailable")
-
-// Apply runs only after the mTLS endpoint matches the node and generation.
-// Neither filesystem errors nor the contents of any files leave this package.
-func Apply(ctx context.Context, root string, r contracts.HAWorkspaceRequest) error {
-	if ctx.Err() != nil || !r.Valid() {
-		return errUnavailable
-	}
-	parent, err := haagentfs.OpenRoot(root)
-	if err != nil {
-		return errUnavailable
-	}
-	defer unix.Close(parent)
-	node := ".ha-work-" + r.NodeID
-	base, err := haagentfs.PrivateDir(parent, node, r.Action == "prepare" || r.Action == "remove")
-	if err != nil {
-		if r.Action == "probe" && errors.Is(err, unix.ENOENT) {
-			return nil
-		}
-		return errUnavailable
-	}
-	defer unix.Close(base)
-	if r.Action == "probe" {
-		return nil
-	}
-	if haagentfs.Lock(ctx, base) != nil || ctx.Err() != nil || !haagentfs.SameDir(parent, base, node) ||
-		applyLocked(ctx, base, r, complete) != nil {
-		return errUnavailable
-	}
-	return nil
-}
 
 func binding(r contracts.HAWorkspaceRequest) []byte {
 	r.Action = ""

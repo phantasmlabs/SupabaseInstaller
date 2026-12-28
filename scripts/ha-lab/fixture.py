@@ -1,5 +1,7 @@
 """Fixed, public inputs for an offline, disposable arm64 HA lab."""
 
+import base64
+import functools
 import hashlib
 import io
 import json
@@ -24,6 +26,8 @@ IMAGES = {
     REST: "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
 }
 INIT = {
+    "roles.sql": "init-scripts/99-roles.sql",
+    "privileges.sql": "migrations/99-privileges.sql",
     "realtime.sql": "migrations/99-realtime.sql",
     "webhooks.sql": "init-scripts/98-webhooks.sql",
     "jwt.sql": "init-scripts/99-jwt.sql",
@@ -95,9 +99,16 @@ def inputs(packages):
     return postgres, etcd
 
 
+@functools.lru_cache(maxsize=1)
+def official_assets():
+    # Use the same verified bytes for SQL and pooler throughout a lab run.
+    return json.loads(subprocess.check_output(
+        ["go", "run", "./apps/provisioner/cmd/official-template", "-assets"], cwd=HERE.parents[1]))
+
+
 def seed_files():
-    base = HERE.parents[1] / "internal/templates/self-hosted-v0.8.0/volumes/db"
-    return {"docker-entrypoint-initdb.d/" + target: (base / source).read_bytes()
+    sql = official_assets()["sql"]
+    return {"docker-entrypoint-initdb.d/" + target: base64.b64decode(sql[source], validate=True)
             for source, target in INIT.items()}
 
 

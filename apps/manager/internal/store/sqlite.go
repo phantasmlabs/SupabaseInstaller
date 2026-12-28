@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -51,6 +52,37 @@ func parseMigrationNames(names []string) ([]migrationSpec, error) {
 }
 
 func Open(path string) (*Store, error) { return openCatalog(path, false) }
+
+// OpenInspection never creates, adopts or migrates a catalog. Keep a single
+// read transaction so all upgrade checks observe the same committed WAL view.
+func OpenInspection(path string) (*Store, error) {
+	if !filepath.IsAbs(path) {
+		return nil, os.ErrInvalid
+	}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec("PRAGMA query_only=ON; BEGIN"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+// PrepareAuditCarry creates only the additive, version-065 audit tables in
+// a private rollback copy. Migration 065 uses IF NOT EXISTS. Do not advance
+// schema_migrations or introduce 066 access columns into a 064 catalog.
+func PrepareAuditCarry(db *sql.DB) error {
+	script, err := migrationFiles.ReadFile("migrations/065_cluster_audit.sql")
+	if err != nil || VerifyMigrationHistory(db, 64) != nil {
+		return fmt.Errorf("expected original Manager schema")
+	}
+	_, err = db.Exec(string(script))
+	return err
+}
 
 // OpenRelocatable requires the caller to authenticate the volume first.
 func OpenRelocatable(path string) (*Store, error) { return openCatalog(path, true) }
@@ -109,10 +141,10 @@ func openCatalog(path string, relocatable bool) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-func applyMigrations(db *sql.DB) error {
+func migrationsList() ([]migrationSpec, error) {
 	entries, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -120,7 +152,38 @@ func applyMigrations(db *sql.DB) error {
 			names = append(names, entry.Name())
 		}
 	}
-	migrations, err := parseMigrationNames(names)
+	return parseMigrationNames(names)
+}
+
+// VerifyMigrationHistory is for offline release staging only. The migration
+// numbers are not contiguous. Check the exact prefix, including historical gaps.
+func VerifyMigrationHistory(db *sql.DB, version int) error {
+	all, err := migrationsList()
+	if err != nil {
+		return err
+	}
+	rows, err := db.Query("SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	last := 0
+	for _, m := range all {
+		if m.version > version {
+			break
+		}
+		if !rows.Next() || rows.Scan(&last) != nil || last != m.version {
+			return fmt.Errorf("unexpected migration history at %d", m.version)
+		}
+	}
+	if last != version || rows.Next() {
+		return fmt.Errorf("unexpected schema version")
+	}
+	return rows.Err()
+}
+
+func applyMigrations(db *sql.DB) error {
+	migrations, err := migrationsList()
 	if err != nil {
 		return err
 	}

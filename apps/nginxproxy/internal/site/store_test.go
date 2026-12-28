@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -242,4 +243,48 @@ func (r *recordingRunner) next(errors *[]error) error {
 	err := (*errors)[0]
 	*errors = (*errors)[1:]
 	return err
+}
+
+func TestOAuthUpgrade(t *testing.T) {
+	ctx := context.Background()
+	runner := &recordingRunner{}
+	store := NewStore(t.TempDir(), t.TempDir(), t.TempDir(), runner)
+	tls := TLSPaths{CertificateFile: "/tmp/cert.pem", CertificateKeyFile: "/tmp/key.pem", AuthDirectory: store.authDirectory}
+	req := ApplyRequest{Slug: "bee", Domain: "bee.example.com", APIPort: 8001, StudioPort: 8002}
+	old, err := NewRenderer(tls).RenderApply(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Apply(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		data, err := os.ReadFile(store.availablePath(old.AvailableName))
+		if err != nil || string(data) != want {
+			t.Fatal("unexpected site", err)
+		}
+	}
+	runner.testErrors = []error{errors.New("invalid")}
+	if store.RefreshOAuth(ctx, 18081, true) == nil {
+		t.Fatal("validation failure ignored")
+	}
+	check(old.Contents)
+	tls.ProjectOAuthPort = 18081
+	tls.LocalAdmin = true
+	current, err := NewRenderer(tls).RenderApply(req)
+	if err != nil || current.Contents == old.Contents || !strings.Contains(current.Contents, "listen unix:/var/lib/sbi-auth/bee-8001.sock;") || !strings.Contains(current.Contents, "proxy_http_version 1.1;\n        proxy_connect_timeout 3s;") {
+		t.Fatal("route missing", err)
+	}
+	if err := store.RefreshOAuth(ctx, 18081, true); err != nil {
+		t.Fatal(err)
+	}
+	check(current.Contents)
+	runner.calls = nil
+	if err := store.RefreshOAuth(ctx, 18081, true); err != nil || len(runner.calls) > 0 {
+		t.Fatal("not idempotent", err)
+	}
+	if err := store.RefreshOAuth(ctx, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	check(old.Contents)
 }

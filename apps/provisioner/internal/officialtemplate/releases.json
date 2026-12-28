@@ -1,0 +1,534 @@
+{
+  "compatibility": {
+    "K2": {
+      "pairs": {
+        "auth": [
+          "public.ecr.aws/supabase/gotrue:v2.194.0",
+          "supabase/gotrue:v2.199.0"
+        ],
+        "postgres": [
+          "supabase/postgres:17.6.1.136",
+          "public.ecr.aws/supabase/postgres:17.6.1.156"
+        ],
+        "realtime": [
+          "supabase/realtime:v2.102.3",
+          "supabase/realtime:v2.120.3"
+        ],
+        "storage": [
+          "supabase/storage-api:v1.60.4",
+          "public.ecr.aws/supabase/storage-api:v1.67.20"
+        ]
+      },
+      "rollback": "reverse-images"
+    },
+    "compose": {
+      "self-hosted/v0.8.6": {
+        "checks": [
+          "storage-rls",
+          "edge-runtime-1.82"
+        ],
+        "postgres": "supabase/postgres:17.6.1.136",
+        "to": "self-hosted/v0.8.7"
+      }
+    }
+  },
+  "configSchema": 1,
+  "platforms": {
+    "linux/amd64": {
+      "caddy:2.9.1": {
+        "config": "sha256:51f0c496a59a692cbf86a9973f1ecdc68ac444c1b97ac0b87e0ea90f0597fe69",
+        "index": "sha256:748016f285ed8c43a9ce6e3aed6d92d3009d90ca41157950880f40beaf3ff62b",
+        "manifest": "sha256:cf1bd22f2415bc99b785ece1df2c49d32985ac4ac42d84df335be17350593693"
+      },
+      "edoburu/pgbouncer:v1.24.1-p1": {
+        "config": "sha256:7a0508f095963b05b024466e6f650803bc06127ad427c514ef191b011f9a66fd",
+        "index": "sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e",
+        "manifest": "sha256:027f7d14132166813b442ae6be1c6ed7327085e40287979fac5d8b463df13ce3"
+      },
+      "envoyproxy/envoy:v1.39.6": {
+        "config": "sha256:428234866d4d24ec1d40cc7e44858a5a07de40bf31f143dd86472485235c3d33",
+        "index": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+        "manifest": "sha256:9d117c1fbb4432621ed14603bc6e8da4fdf4602e702cc4ef8f40d59b7766489e"
+      },
+      "ghcr.io/imgproxy/imgproxy:v4.0.25": {
+        "config": "sha256:b73fb6c944adecb18a209f232ca48c60ac377303466ee285014fa304d5f23931",
+        "index": "sha256:cad8bfc8031d75efaeab622454f62a3e10dd1fe3a21056d40ab67aed812388cb",
+        "manifest": "sha256:405b563a1fe604ccdac7375b2bfd2286f1024dfe858785d4d185312dfaeeef26"
+      },
+      "kong/kong:3.9.5": {
+        "config": "sha256:631f1e195db15498293e0679937a800d3f42e34ecedc918b713256994b4351f4",
+        "index": "sha256:4bbd3148c708da48a8495bc75d86b4863e62ca056b9f22d6ff52e982a2446da1",
+        "manifest": "sha256:26a12f41049394b4bece67b27d07bf5a37e88c7c8ea1770378ab2b33d55c52ce"
+      },
+      "postgrest/postgrest:v14.12": {
+        "config": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+        "index": "sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+        "manifest": "sha256:560895fc1f6cb78f36ae64682c85bfc923c73da2d3a473ae2f55755fd7991ad1"
+      },
+      "postgrest/postgrest:v14.18": {
+        "config": "sha256:455fe971661e8c8c2722aece9f1e40e15871fb350724ca5433d54e40f5ade3c8",
+        "index": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+        "manifest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0"
+      },
+      "public.ecr.aws/supabase/gotrue:v2.194.0": {
+        "config": "sha256:fce15be8b40e53ba326a076bce4aa33dd7f7c1a6ea8757f8ca4f5dc9a8b10566",
+        "index": "sha256:2b352c02adf11a2025cd5993c246ef85db73743553c39194d2b1862d1cc4d1fd",
+        "manifest": "sha256:916d2a32665b1f511a67b80bb909737db16978d9bffaa2ce50c07c73fe735ab6"
+      },
+      "public.ecr.aws/supabase/postgres:17.6.1.156": {
+        "config": "sha256:e98d3f79b2d520479f6a34cbc3b5e18bc66b2ee19b0be3584f98d6c7a73d9f7d",
+        "index": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+        "manifest": "sha256:665efa7e234a3c324718fd2b7fbbaaaf7263f2565bc2e8fce8555c4def4c4985"
+      },
+      "public.ecr.aws/supabase/storage-api:v1.67.20": {
+        "config": "sha256:955a19ceb7233ea75ff2199c9573ed8753fd9b91efeff8569c15ff3e2c239fde",
+        "index": "sha256:a4846b3329f3afd52cd2ae31b89a0c1ae841221e9d3a22d55db65f9dca2a72b6",
+        "manifest": "sha256:485a417706a07ae9c5b71a2b4f1e24fdadb84add63ecf30cd54b262fb342fae8"
+      },
+      "supabase/edge-runtime:v1.74.0": {
+        "config": "sha256:028f109b27ebee0dcd03a242a6ab7d759fff782c2876d5aff2c8a1b596e5e0b4",
+        "index": "sha256:2781daf92394db91f7e94129cc3d04ec474ad16a8fe64b3fbeef6e7d557ab120",
+        "manifest": "sha256:8c17262ecf2fcc43fe19c48d239280592129f2164e61f0f17ba56533120f92d5"
+      },
+      "supabase/edge-runtime:v1.79.2": {
+        "config": "sha256:90ae561d609cc42b584dd1ca4c1671de151113e30d72c37e39696289753a7b9e",
+        "index": "sha256:24e7dcf98a5da18ee8bbb2f7ed9de8852bdc482a276d07a4a28312fc12b91deb",
+        "manifest": "sha256:23766e9bd4c8f4883897e72bae42208d52924fa9002ee96797b93ea3d584929d"
+      },
+      "supabase/edge-runtime:v1.82.0": {
+        "config": "sha256:f58baecfaa8174904a8a33f1550f4356c3a5f028888be3b7e6597c25e0ef548a",
+        "index": "sha256:fbb04a1cd39e603ea1fd9da2277dd5ce45368ee069ded446a9e6601ee955ee22",
+        "manifest": "sha256:6ab44584d91ec03895b36b957f0dafb09569e6fc3a2895a2af32480603531e2b"
+      },
+      "supabase/gotrue:v2.199.0": {
+        "config": "sha256:e71d986b432eb396980d0f27e50a289e7bf3ff1a447e372f97b3e47d1ca2b3d8",
+        "index": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+        "manifest": "sha256:142266ae24accd46cc211d17dae89efa763c0e954f10cb43ca5a31f3c91d30cc"
+      },
+      "supabase/gotrue:v2.200.0": {
+        "config": "sha256:2a33d094cb4af09ddf618caec6ad45ada2588b4cb9bb058113004591639435b5",
+        "index": "sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e",
+        "manifest": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd"
+      },
+      "supabase/logflare:1.56.0": {
+        "config": "sha256:e80283ddbb6ef55a419a298312c9b75d6ed05f428df6c765c61a8b797157004d",
+        "index": "sha256:f1df2dfd9777b6ba60314ebbef27f9cea8d669961d21cdab415df021a844630c",
+        "manifest": "sha256:64a67307252508b2093c55057f99531dcd9bda2de7fd4cdb103d992b976ba56b"
+      },
+      "supabase/postgres-meta:v0.100.1": {
+        "config": "sha256:3ceccd238dc05e30a7412e26c553f7d92fea22adda430d4cf3a910e7f3e1e1ad",
+        "index": "sha256:fb86956e979d155e44db9ab3a410177de84030472f71ef9119969c2cd50cc025",
+        "manifest": "sha256:e8c4a091fd505544cc5335abccb7e8555c65c16a78058f03269de8ee824bed2f"
+      },
+      "supabase/postgres-meta:v1.1.1": {
+        "config": "sha256:4910db5c93802b319509ac26d22bb3b374f131a5e5a1def2e42d2e42400aaa46",
+        "index": "sha256:8bd2a35fe2d514effadade36b0500de6f950812bacc5bc3ac688545246de678e",
+        "manifest": "sha256:dd356ff96c184f834b901ee1e06441c6fb12814da3bda93bcd6405fd67630613"
+      },
+      "supabase/postgres:17.6.1.136": {
+        "config": "sha256:f519727303f0af6862882be2a30f420e28710d4209226e681aaddb2c01d12d9b",
+        "index": "sha256:f371b5f3f2ac0a05703f33d6e6134515fb2498cab708fb948a0aeb7481467c00",
+        "manifest": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b"
+      },
+      "supabase/realtime:v2.102.3": {
+        "config": "sha256:b324edaec7978952740d27a6b20825991781257b0d4adf12ab48bf22b907ae93",
+        "index": "sha256:aa1c92c0cf326007563641730ec9da9c60478caa6853887775365fa2c097a471",
+        "manifest": "sha256:2cc87edf0db5cebf1f58c9a4116bb80a25ff764c8706b6802fa68d976e66e5d7"
+      },
+      "supabase/realtime:v2.120.3": {
+        "config": "sha256:60690348acfccfac34ef2f3b91ad5e8623ddd4c50ea2c3d5ff5624faa90102e5",
+        "index": "sha256:1b1b155e70e98eb8cf3d0e3103e1e56710fa5816c10c7ea24f1efaa1182c5153",
+        "manifest": "sha256:3b115d5371c88ee76fa0be4823d9f692808113bd659b9cad5b5985f3d00d83bc"
+      },
+      "supabase/realtime:v2.177.1": {
+        "config": "sha256:0191eabae3cbc830fc6e71e9d3afa2e0642f760f69d8c82810c673b0a6f65b3a",
+        "index": "sha256:d7592d8b5dc9dff915ffe4494b32b55cd3e3453f8a60a36ca24e0a97d46b600d",
+        "manifest": "sha256:2474004957321cafbb5fb879590fec7f31b11047c9d509466f790dbf55884cdc"
+      },
+      "supabase/realtime:v2.190.20": {
+        "config": "sha256:9de50dc5c233f032509545ef21adc2b1a47124bc916555a4f790ed658cb372e3",
+        "index": "sha256:c03efad6d4911c7e55aeeb295528371a627a3ae6be88a19144f3ed243650c6bc",
+        "manifest": "sha256:b7a5018b65ce349771064c79d4100c93d5583334d1b56d3444b9257b248b149e"
+      },
+      "supabase/storage-api:v1.112.8": {
+        "config": "sha256:b1656dc8e8f68cea2a1bd689db90c22d08b07ac045f2bd2def2fb8c857108a45",
+        "index": "sha256:7f7f2b14b0e47b30fecc79fc46603f56d411c930a474109429c68b7da5ed4ba4",
+        "manifest": "sha256:8f347ba181d882fc166469ecd6cdadbc9df396ed6fc2c680cfc7d381348fdc33"
+      },
+      "supabase/storage-api:v1.60.4": {
+        "config": "sha256:824f1024ddf46ed4c906ba9394f7a998ee2a627aac9b1c6fbdd7f6ec39b900c4",
+        "index": "sha256:c8eb9858eafec891a97c27125470aaad54703c3f4eb4d55ca7f1bf6c6411febf",
+        "manifest": "sha256:6f706c1184d97b081446527bb62a3193d3d47ad0daafcf738fd5c3e5a62aed97"
+      },
+      "supabase/storage-api:v1.98.7": {
+        "config": "sha256:92f9e268888c2536e0c0c9c688582e13938bfb0795196ec7e9428401aee1df22",
+        "index": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f",
+        "manifest": "sha256:57bb8e5ac1da1b4f2517dfafbcaa312a12cc6c8a4ccfead026252e98424202be"
+      },
+      "supabase/studio:2026.11.30-sha-2135b29": {
+        "config": "sha256:8b1a752ca176647c69827427ea729be4a27f1dd534fb5a5f1fce558b699b4b2f",
+        "index": "sha256:4f8a96d736c1bfb5a5459c4027961b40ea5d58c8326cf7ccdd161a8f9a818925",
+        "manifest": "sha256:ce02239a80f6d29b5969da7ce9ef1e2ea0e4a0117620add15491f9926169fb3f"
+      },
+      "supabase/studio:2026.12.21-sha-0ceff90": {
+        "config": "sha256:84370fd96d1826f31040391720d0a596258e1b56a9fcb1717fe62f5d14697390",
+        "index": "sha256:468e5fb2f34a4348db1d5e72a8fd08df661b6ad57db1aa634dbb849becbd5198",
+        "manifest": "sha256:cd7f430efaf8d111cc1b6f69778a72e1128c812bd2e3b18b58407855b10a983a"
+      },
+      "supabase/supavisor:2.10.2": {
+        "config": "sha256:2854b10863270547d0b1b20026cc5dcc2b1ca56775d21acfb8b0213ac5ec3688",
+        "index": "sha256:f3b520dbbb6cac7963d82a59c853346e69d0fe1d1900128cfe104a1a0b0832cf",
+        "manifest": "sha256:d78e1ed39b714a04625c78ffe25cf4e168101623d7f3bf165b01c1dc821f081e"
+      },
+      "supabase/supavisor:2.10.6": {
+        "config": "sha256:125ac010d4cf09498903c8e6c2ffef75d3980d770212d38f681a68ea6f51dc79",
+        "index": "sha256:add87f574aa2d4b6de482c39b78c335496b6d6966ee1d678724dfa5856b1ad96",
+        "manifest": "sha256:a0034fc2f5a2b62ad80ae5a727413a25c196c7cdf16cbc7a40fb6591cfc69aff"
+      },
+      "timberio/vector:0.62.0-alpine": {
+        "config": "sha256:ef200fc20dde67c7ceda44a4cd7b943597451a6a64030cb0c0e6792d10c79269",
+        "index": "sha256:149c77c09aabf16a3aa543abf9cea2e2152c1d9a7d4a45669fe7ad05f4ed8b27",
+        "manifest": "sha256:5bbf58a046b933c1db6ffcf0212cfc98697f1fdfb48e7801a59b81e8dff6138e"
+      }
+    },
+    "linux/arm64": {
+      "caddy:2.9.1": {
+        "config": "sha256:a25aa7a81139a6c5ce7d97655b0a637c859b9113a979431a8ed079b34e2ed231",
+        "index": "sha256:748016f285ed8c43a9ce6e3aed6d92d3009d90ca41157950880f40beaf3ff62b",
+        "manifest": "sha256:dc5640f3339bba2a36cb20392dd32d432bd88d14275cdf1f3637f3107caf7ecc"
+      },
+      "edoburu/pgbouncer:v1.24.1-p1": {
+        "config": "sha256:8f444f71b9989ebabebc9caab863225500bbd0788ca0e46b903f10c96be48112",
+        "index": "sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e",
+        "manifest": "sha256:00c53dc298f41c8e825fca2b0247509e3fcdfd4163a28689a59e9f057686c939"
+      },
+      "envoyproxy/envoy:v1.39.6": {
+        "config": "sha256:04d468f9ce40e8961e07e83ac605cb9149010b153b6c709854f86071c5127045",
+        "index": "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
+        "manifest": "sha256:eebc293321d015af3ce65cb2424d0a7aaab417a7101f2a4e57d514b7826789ba"
+      },
+      "ghcr.io/imgproxy/imgproxy:v4.0.25": {
+        "config": "sha256:e7df7b7e1262a23ba770e381a3eac13f4e39a2469e392852f927b49fc0b7a658",
+        "index": "sha256:cad8bfc8031d75efaeab622454f62a3e10dd1fe3a21056d40ab67aed812388cb",
+        "manifest": "sha256:1c7563a85b6b2b603f34c1d94c57ae762d67459be84b746edb57ab77a71ab0e7"
+      },
+      "kong/kong:3.9.5": {
+        "config": "sha256:a2780b0d1645551a477254a8ea26b83e43cc2be66d324961657d8f09f0da87bf",
+        "index": "sha256:4bbd3148c708da48a8495bc75d86b4863e62ca056b9f22d6ff52e982a2446da1",
+        "manifest": "sha256:31de648b9b238dad0b539ba5aea2a579d6106affccb5596b9272c40d8e3afb2c"
+      },
+      "postgrest/postgrest:v14.12": {
+        "config": "sha256:16302c7c0445f430f7b959fbd80e4147dcacbbdf5676207250d45a38d0d2a7c1",
+        "index": "sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+        "manifest": "sha256:844785450d6b046ee97f1c67ea37e3ff6b4ed7ee3570b1b91c03f66f032c4805"
+      },
+      "postgrest/postgrest:v14.18": {
+        "config": "sha256:a35fb2de75b023f91f6a95495170808a1d874a097a136ec591ae5c2d0a74c8e8",
+        "index": "sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf",
+        "manifest": "sha256:dfa6464b877fa7b1b0be85740f6ce6985144b509a6edb5f09c5ee67e687e8c1f"
+      },
+      "public.ecr.aws/supabase/gotrue:v2.194.0": {
+        "config": "sha256:32ec8b14e726272a967a25e967b751d3ebceccc92a9c271f3cb25bd412feb193",
+        "index": "sha256:2b352c02adf11a2025cd5993c246ef85db73743553c39194d2b1862d1cc4d1fd",
+        "manifest": "sha256:24ac586fc9c68854db8a5e425a8889996d31068c1949cd276124b64900c8fa72"
+      },
+      "public.ecr.aws/supabase/postgres:17.6.1.156": {
+        "config": "sha256:521e67f2812db505fe6d462b1820136394824d7f5c6016a19234b07ac93d6760",
+        "index": "sha256:ca7871b587ca2c401ac0f325df6249c9aa0d25647ded34631158efc51176767f",
+        "manifest": "sha256:cceb1ce9f004da73e868821c963f990a0ed2fe3dd22c4d0595a37302380dec28"
+      },
+      "public.ecr.aws/supabase/storage-api:v1.67.20": {
+        "config": "sha256:c92437108c343d030702d8c19e13a77d475ee0d47b770b0bfa8114763e2ef5c9",
+        "index": "sha256:a4846b3329f3afd52cd2ae31b89a0c1ae841221e9d3a22d55db65f9dca2a72b6",
+        "manifest": "sha256:c63cc9e11568bcacb500f0fbfe4c671e68a51da50c20d8a6fd72025f9776b6df"
+      },
+      "supabase/edge-runtime:v1.74.0": {
+        "config": "sha256:9562f90d33e1ca0fdd40501b5893bb65feae39d3c1e25b9d42cca5f509ec0d36",
+        "index": "sha256:2781daf92394db91f7e94129cc3d04ec474ad16a8fe64b3fbeef6e7d557ab120",
+        "manifest": "sha256:ac5a8314e0c45b0f65d091643c1d6f5293e3a38f31fd3d15186e04a9d5c91cb7"
+      },
+      "supabase/edge-runtime:v1.79.2": {
+        "config": "sha256:5c85bfb7c517d0d548def13a5c204c96b19754ba61a6fcaed4d048a78a4846d1",
+        "index": "sha256:24e7dcf98a5da18ee8bbb2f7ed9de8852bdc482a276d07a4a28312fc12b91deb",
+        "manifest": "sha256:fdc44e242d935fad78e36fda96a84aef54ce8905b411ba394d2cdc80b1766ff1"
+      },
+      "supabase/edge-runtime:v1.82.0": {
+        "config": "sha256:8ff377c82ee1d8a2ff2ccf2495558db1478e88a280132c27ddd80ef606c572b3",
+        "index": "sha256:fbb04a1cd39e603ea1fd9da2277dd5ce45368ee069ded446a9e6601ee955ee22",
+        "manifest": "sha256:448cab3cbaf41d66b849ba7ffbc56a8efbc365da2be73172fd035ccacb6e7701"
+      },
+      "supabase/gotrue:v2.199.0": {
+        "config": "sha256:3ce202bf299e631d30cd96c7fa6782ea54b9fb6465dbdaa19b7fb1d53a420cbc",
+        "index": "sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f",
+        "manifest": "sha256:e72357fdea3ab37a7e4889ad945bb2df8b183d8d2efcd805a954d881ce667d97"
+      },
+      "supabase/gotrue:v2.200.0": {
+        "config": "sha256:09d55fec5f1e518814970a8155bd7575a2e3dcac1168df349601ed5d71eeb70e",
+        "index": "sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e",
+        "manifest": "sha256:eaf3a04301f3fda6046aaf230982c8d7edcd829e84d76ab89a3e0cadf7830105"
+      },
+      "supabase/logflare:1.56.0": {
+        "config": "sha256:ade71f16f7f73b92a4498c9cb211ccd45ffc5105d56d47fc5b5f4906e80f205e",
+        "index": "sha256:f1df2dfd9777b6ba60314ebbef27f9cea8d669961d21cdab415df021a844630c",
+        "manifest": "sha256:44c2220509317577508daa0f8f84f6414edc904822fba5caac83576c96b5ef57"
+      },
+      "supabase/postgres-meta:v0.100.1": {
+        "config": "sha256:4635e04828c710721b93874aa529d2c7dac6ac753ccb9622bc709d0880593f9a",
+        "index": "sha256:fb86956e979d155e44db9ab3a410177de84030472f71ef9119969c2cd50cc025",
+        "manifest": "sha256:e94dc6bcf67649b8549244ab1f04b64028108fb63c5c207c27cc033e668dd686"
+      },
+      "supabase/postgres-meta:v1.1.1": {
+        "config": "sha256:580b16b5d20197b8f958d5ac625633bb067abdbdc6553710b7866858c7ca1c6b",
+        "index": "sha256:8bd2a35fe2d514effadade36b0500de6f950812bacc5bc3ac688545246de678e",
+        "manifest": "sha256:75869762c5603482a2ee89708093eb58071b2552670ebe16af7ee18490b8a891"
+      },
+      "supabase/postgres:17.6.1.136": {
+        "config": "sha256:c5ac0bc3cd8d4896da4a75d2d8ed5a2c0c2bd11ef3cb023f1159d673025f168a",
+        "index": "sha256:f371b5f3f2ac0a05703f33d6e6134515fb2498cab708fb948a0aeb7481467c00",
+        "manifest": "sha256:a9946f08d31e8eb1149229c94e5c26603a9233116807cbbd93d75179cbac516a"
+      },
+      "supabase/realtime:v2.102.3": {
+        "config": "sha256:4c15d47cd3960ae92a367702531b00e703d1f105c90d075f46e14cfa9d43136b",
+        "index": "sha256:aa1c92c0cf326007563641730ec9da9c60478caa6853887775365fa2c097a471",
+        "manifest": "sha256:11651eb260639365adfd8d886ac1bfba9b069440cf92cc29f400f3b4a6554cb9"
+      },
+      "supabase/realtime:v2.120.3": {
+        "config": "sha256:3c83a1c80ed6f0ca968bb636bc8ae42be6081e611d1d480fa62b0c3936b03bdf",
+        "index": "sha256:1b1b155e70e98eb8cf3d0e3103e1e56710fa5816c10c7ea24f1efaa1182c5153",
+        "manifest": "sha256:88f5cedefc3184d145f0fdf1f31d77efc73cf6741092d819381eb4a9cdd20411"
+      },
+      "supabase/realtime:v2.177.1": {
+        "config": "sha256:7e12a022d7f684354fe5a91fff31d5867300a71fda2d456b58d178ccfb75fb96",
+        "index": "sha256:d7592d8b5dc9dff915ffe4494b32b55cd3e3453f8a60a36ca24e0a97d46b600d",
+        "manifest": "sha256:c779ea7dc8bb0200c569d45d7f14397842d0061740a8470d7ec7647ed7abadad"
+      },
+      "supabase/realtime:v2.190.20": {
+        "config": "sha256:8c1d020c66e8ffe4bd094fedaca6a1d7e006f12b8bf22904141ff2d120e1bf8c",
+        "index": "sha256:c03efad6d4911c7e55aeeb295528371a627a3ae6be88a19144f3ed243650c6bc",
+        "manifest": "sha256:bc0e85561ede6e39053d93b0a0b51fd71b7beb65bfb07cb8442576e8567f53a7"
+      },
+      "supabase/storage-api:v1.112.8": {
+        "config": "sha256:2a30045a6ace853c7e39227e6a5b105f2ebe6bd14d9f453c1ef52000e02c8ac3",
+        "index": "sha256:7f7f2b14b0e47b30fecc79fc46603f56d411c930a474109429c68b7da5ed4ba4",
+        "manifest": "sha256:645e7fe2ae625170cbfc3c7da75fcba4fafe83b91c64d4c173b17f8f65981ae4"
+      },
+      "supabase/storage-api:v1.60.4": {
+        "config": "sha256:376da95bdc6a0de41d740100687c195701b37efec8299d724f4024f2ae69649d",
+        "index": "sha256:c8eb9858eafec891a97c27125470aaad54703c3f4eb4d55ca7f1bf6c6411febf",
+        "manifest": "sha256:9326eb9c6b74c0a5ba393ab46a08a51d16bc5ea5f2978fc5b0f17fc67c64a4de"
+      },
+      "supabase/storage-api:v1.98.7": {
+        "config": "sha256:b0f333f7fdd4ced967b6a808c7c8e4d9e7df6bd4abab6dd534c969724ef40345",
+        "index": "sha256:4d72e2a446855a8c5e9c91b5772b39a28e9f492ef032bb30f2bb9e9749efca6f",
+        "manifest": "sha256:15617c3e6c91e5d1b3d4e3fe10d4c746ae41c270f883c373cde51b203aec3683"
+      },
+      "supabase/studio:2026.11.30-sha-2135b29": {
+        "config": "sha256:16d601fd20593e273c959e72fd49f5bef05183da7405c265337c445d5f01c7dd",
+        "index": "sha256:4f8a96d736c1bfb5a5459c4027961b40ea5d58c8326cf7ccdd161a8f9a818925",
+        "manifest": "sha256:186aba41b84e4a8d5ea629e63eba78145681b82bdab6dfc85affd0155c57b8a4"
+      },
+      "supabase/studio:2026.12.21-sha-0ceff90": {
+        "config": "sha256:cc0055e51602d29b7c7d97dea3a322a8e5fa054143dbb04fc773483ac7f445b5",
+        "index": "sha256:468e5fb2f34a4348db1d5e72a8fd08df661b6ad57db1aa634dbb849becbd5198",
+        "manifest": "sha256:068c5c2b0eaf4eca720091c5033b935fc646ee55c5f08b768b7c70069a4d7ed3"
+      },
+      "supabase/supavisor:2.10.2": {
+        "config": "sha256:221adcd714d7a5e86a979a0b786643f4874425834ef45a61ba4416d7aa6a1d6c",
+        "index": "sha256:f3b520dbbb6cac7963d82a59c853346e69d0fe1d1900128cfe104a1a0b0832cf",
+        "manifest": "sha256:544770697e1fc726bc0d6d36099d5ef52a80d15e9874193e43df4304e6a91b5a"
+      },
+      "supabase/supavisor:2.10.6": {
+        "config": "sha256:764be835afc14d3ae0b50543192393b2e4aadeedc53ca25f142a1bf887ef7703",
+        "index": "sha256:add87f574aa2d4b6de482c39b78c335496b6d6966ee1d678724dfa5856b1ad96",
+        "manifest": "sha256:6df1a7975c4df304f28dd6c2757d60cac0892aa2057e9c370355ff283c79dc1e"
+      },
+      "timberio/vector:0.62.0-alpine": {
+        "config": "sha256:f57840b1eb9afb23600014310f14bb90b335568837d4ced1b01faf9e1daae18a",
+        "index": "sha256:149c77c09aabf16a3aa543abf9cea2e2152c1d9a7d4a45669fe7ad05f4ed8b27",
+        "manifest": "sha256:d44552fc7278c02ad216ea3c3631b1f7ef4dbfb13999eb879284aeb369c04ec4"
+      }
+    }
+  },
+  "releases": {
+    "self-hosted/v0.8.6": {
+      "commit": "d65dacdb74d173f73839c98c09d74ddcc88a6502",
+      "files": {
+        ".env.example": "e9cec36e56ed2083ef2d30bb2b882a562f5b909f06986b87b4e6b89bdb9f7d7c",
+        ".gitattributes": "d4e04d7bf92ac4139c6e5b3d0e9f487619769aec27bc7f939bdf190cd5ee7359",
+        ".gitignore": "894489126263b69a36762ca9d259f896f3dc936168fbe670d3887c2470273e03",
+        "CHANGELOG.md": "e260aaf492e4e9cc924dcabbb69c6ca0089d0ec67d833b395d43e0e9700cb5dc",
+        "CONFIG.md": "7d0f74b28a3f2270cea9af09f833732cd6ae18f1c35fd6cd90534a393e5e8aee",
+        "README.md": "b326e2a0de29f02e3c109cf5008872a4764a5f1048ec44e343634f42258614ac",
+        "dev/data.sql": "b844e55d1369b8847294176d348b339bc8689f0fc56448968575403b0857b96d",
+        "dev/docker-compose.dev.yml": "62fe7cdef0c880b6185cf793f155630a4893d7467de9dd47fed32b5eac5f335d",
+        "docker-compose.caddy.yml": "08c6c10e92cec663eae8a4a00bc10d3d7146e6ac4c30926da27b4f8e9156ea2e",
+        "docker-compose.envoy.yml": "3ad4ba2e257b66c4824e3fc69d9d0cd30d628431c01090ec4a8efb1705612b19",
+        "docker-compose.kong.yml": "7115369514c20b39aa55d8926bc91a10afd9abcd06600713fc3e484b6b10d31e",
+        "docker-compose.logs.yml": "f1d1a6b26edab1187021da3f15e280e361909c4c428643e5e464d7b851758d8a",
+        "docker-compose.nginx.yml": "43e59d9eb3b0f35d7aeefccd32669e68db3a456825198b558b23b33d7eff632b",
+        "docker-compose.pg15.yml": "00d21617e4c989adb0936571c0a07a6f6648a5393be8735602bebf2726c1bb4f",
+        "docker-compose.pg17.yml": "bd61c0d7ea268d9c3dbe103277899266a5adeaeb1645a3a35198fed35a617112",
+        "docker-compose.pgbouncer.yml": "fca8ec9b942acc64b16bed970ae5c59904a4d890594627509aaa431d67d2c2a1",
+        "docker-compose.rustfs.yml": "871e239b4a793a892004b162d4c012b22fd66808084bec66b890b714f54a66a8",
+        "docker-compose.s3.yml": "d0b9e2e40de4ee1c2c7b23fc746ea819d2c2bebdc3f9c5bed4343b4133ecca51",
+        "docker-compose.yml": "b788d1f620869598cf9559d948b6822e6a230e6b8d8f2baf619cc1c0c131e2e2",
+        "reset.sh": "a7b42301b76544957f95113aebbff4974cba3f11db1ac21b71ac35420315648f",
+        "run.sh": "839b4e11c685cb4f876ce2fe5e329037cefcb0cc7aed22c1cd14fcd921d9c68e",
+        "setup.sh": "b063655b6388924b33f331633e800c12179a48b53d217c059f674ec8b8e27189",
+        "tests/docker-compose.rustfs.test.yml": "2717d9601b1df25e22459994128938c0be88aa7457dfe1233e464dfbf6642201",
+        "tests/docker-compose.s3.test.yml": "4bd9129a118328de4425af125b6783612ba0b1a041e1c34dcdd559feb8c88825",
+        "tests/test-auth-keys.sh": "aeb0de50e4bcde8f79f9a9b1a502e4aa6d0f17a77eb458850c00062da45725c1",
+        "tests/test-container-logs.sh": "f6fda89f77556191f4e8d44ae9016101ef245a4a7279e6b10977c24038729f18",
+        "tests/test-functions-cors.sh": "f202f6156f2ea19ccee526ea28954ca5fecaf63d0bd20965976e89905609cedb",
+        "tests/test-pg17-upgrade.sh": "8d461dd67b046f65438d99d7cad2836c6ddd66f6b48d8747d81e0261add9ad64",
+        "tests/test-response-sandbox.sh": "907c70c05361f7908c83781858143d6879e82e1a562443c374a74a1efad2c217",
+        "tests/test-s3-backend.sh": "1ded4eec34668667a656544cc7394f3c00194611cb3a963ccd1305c0e3e20648",
+        "tests/test-s3.sh": "2053935415c641db88952367b7dc77765bae8633b815f4e98dd72513d4af6fd8",
+        "tests/test-self-hosted.sh": "5a8b25edb075f95caaf5c820ac49e44f0c8837fda7633fe85f654717a4dd1d66",
+        "tests/test-update.sh": "4be340eba9ae7d048ce0f665a09afd2b6bb2f0a93a9e0b06c49b4ee9581aad04",
+        "tests/test-upgrades-manifest.sh": "0e45c1728da72533d1728422be3fad1c947bf7ae498003c0e086c0a027261dbf",
+        "update.sh": "a0c8f1630af9a076a8fd723444de88eda5a91b3284199acb500d0da72cb7fdd6",
+        "upgrades.json": "9fe5ab74af0cba3b08c6cf30bd01f2162a05739dd9d8eba0c9b6d069533069d2",
+        "utils/add-new-auth-keys.sh": "3649532b77f50d499445bfd23fb0491c07feb26b688f55a8ae0632d4a17d39f3",
+        "utils/db-passwd.sh": "8ed0b3b97532a1309379fba0f28ee3aefcdc01e1d1d48d28ac7ff4955228f87c",
+        "utils/generate-keys.sh": "6299efc24ce94d771ca4abb8ac96b67624cc4ac9a4b13ee0c2a8f0071aa3d619",
+        "utils/reassign-owner.sh": "ac91162f0144e899c9a9f2b58818485a1c9ccd390b3942ad9bb52c41e7944171",
+        "utils/rotate-new-api-keys.sh": "77e5c70074a0b91f88eab1497337178f8a6668f53b6d3fac2a65a9b4ff030446",
+        "utils/upgrade-pg17.sh": "0a3fd8a6bd095c9982418aae544ce4143190c0872757f1a57faa72091a4bf220",
+        "versions.md": "488289a23b55324ff1e04c33d0e01e2641cb7a65d9fbf86024953c05e2877a9e",
+        "volumes/api/envoy/cds.yaml": "b775ca60b6fe0693b81b7371b2b9da6770fc8dcb375355f3944df17c1357a97b",
+        "volumes/api/envoy/docker-entrypoint.sh": "8a0c9503764de32ba39e0d81e73629457b13ec42ef19897e30e4918c996d0508",
+        "volumes/api/envoy/envoy.yaml": "3697f23b0be9ec5b829f937c600eb9b878f1f778ab510b42ad5e4f14742447e9",
+        "volumes/api/envoy/lds.template.yaml": "a99cebcc882f5da41baa94a8a632d7ac9e7ad7e0074685267095f1af6e6535fc",
+        "volumes/api/kong-entrypoint.sh": "aacdadade6adde6284163ea79e0d88decce0276796ae4749a15f018d56eda933",
+        "volumes/api/kong.yml": "3f3b119db706962b8a1fd9d698760fafdfb542825d7479fc6b1f757a3a7e52d1",
+        "volumes/db/_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+        "volumes/db/init/data.sql": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "volumes/db/jwt.sql": "c1d3f5c01e44646c2e533c5a1c111821cc49cb5a4c2534e08cddad61d8fb0339",
+        "volumes/db/logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+        "volumes/db/pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+        "volumes/db/realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88",
+        "volumes/db/roles.sql": "3ad717b225daa38aa982da26750f35641eb404e1eb5e69a763c22236ab96c1b2",
+        "volumes/db/webhooks.sql": "05a61316b899374253891cbba66ce073d9273f33983c3f47961eda3aa26c2823",
+        "volumes/functions/deno.jsonc": "a9a29da36c2576f755dd868b9f553a02afdf7d7bccf52e97e65c7f68cf36bfef",
+        "volumes/functions/hello/index.ts": "65e7d7ce5d898dd285e660cbab54521fca4bf990c41370f51fad5b4d4cae5f42",
+        "volumes/functions/main/events/index.ts": "cb14184ed1649d0c09f22fae9f803395ddb89182d220f5a97bf856e6527db99f",
+        "volumes/functions/main/index.ts": "4f5ee4876e045d77ccce74702a1e3aa95259735f1e0e6ea2de7f84685ce52790",
+        "volumes/functions/main/logging.ts": "eb3a2117aef2aaf36330689bbd860830b15764d51b9ce711f9f0bd0cac4f5a99",
+        "volumes/functions/main/memory-pressure.ts": "335ae51fb69c8e87faf16bf3a776aa75eaf4146b2dbf1572a2a27f3e233236fd",
+        "volumes/logs/vector.yml": "a4b0bc849dfc6c37776ded500318c6d3937df089a74fb92a4fb3faf60294b60e",
+        "volumes/pooler/pooler.exs": "d844e49f8915021ccbf6af6b769fef7909a723346bfc8f94ddb0433a328e49b1",
+        "volumes/proxy/caddy/Caddyfile": "191d9ee48f0c383366b479c7da6056a8cd641b105028cfe1a8415650e5660b79",
+        "volumes/proxy/nginx/supabase-nginx.conf.tpl": "3523b558e1058d2a7dd996e44fb70fee56387ac7d84bc75e474658c5074f9503",
+        "volumes/realtime/docker-entrypoint.sh": "282ebcb8d78a67081d06e970124b3ba8f7f4e0146c5802e7601ac0f4088b1755",
+        "volumes/snippets/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "volumes/storage/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ref": "self-hosted/v0.8.6",
+      "sha256": "c87827260338a6464ba6d37bd2c525fea26b03cca5d9e65948396fcfa72d0c4c",
+      "sql": {
+        "volumes/db/_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+        "volumes/db/init/data.sql": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "volumes/db/jwt.sql": "c1d3f5c01e44646c2e533c5a1c111821cc49cb5a4c2534e08cddad61d8fb0339",
+        "volumes/db/logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+        "volumes/db/pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+        "volumes/db/realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88",
+        "volumes/db/roles.sql": "3ad717b225daa38aa982da26750f35641eb404e1eb5e69a763c22236ab96c1b2",
+        "volumes/db/webhooks.sql": "05a61316b899374253891cbba66ce073d9273f33983c3f47961eda3aa26c2823"
+      }
+    },
+    "self-hosted/v0.8.7": {
+      "commit": "9a003b4ac08434d9b2cdce9d024ebf3785f653ca",
+      "files": {
+        ".env.example": "2013e23acbbdce72792689dce22893be7cc9b9b440b4919a7d14f9476a73b9cb",
+        ".gitattributes": "d4e04d7bf92ac4139c6e5b3d0e9f487619769aec27bc7f939bdf190cd5ee7359",
+        ".gitignore": "1915aa31d66c5f08bf0f185a2d85b1cf52bc0bcd5a17a929fc4ac2ad76a98251",
+        "CHANGELOG.md": "26543aa22b4a5c3451a37da2970ca7de001d49ebae87251e7d4562cdff4a97fb",
+        "CONFIG.md": "e6b4e69097304eaa5b215bec00614ffdbdd827bc520813c96bf77af595209278",
+        "README.md": "b326e2a0de29f02e3c109cf5008872a4764a5f1048ec44e343634f42258614ac",
+        "dev/data.sql": "741c2ee6529bacbdc0f45e77c79ab72e25c363c21aace73eb3179683cab4b3cd",
+        "dev/docker-compose.dev.yml": "62fe7cdef0c880b6185cf793f155630a4893d7467de9dd47fed32b5eac5f335d",
+        "docker-compose.caddy.yml": "08c6c10e92cec663eae8a4a00bc10d3d7146e6ac4c30926da27b4f8e9156ea2e",
+        "docker-compose.envoy.yml": "3ad4ba2e257b66c4824e3fc69d9d0cd30d628431c01090ec4a8efb1705612b19",
+        "docker-compose.kong.yml": "7115369514c20b39aa55d8926bc91a10afd9abcd06600713fc3e484b6b10d31e",
+        "docker-compose.logs.yml": "f1d1a6b26edab1187021da3f15e280e361909c4c428643e5e464d7b851758d8a",
+        "docker-compose.nginx.yml": "90d55fa160a04daacd205c18f10171959be837cbc824dd06dfdc047f031101e5",
+        "docker-compose.pg15.yml": "00d21617e4c989adb0936571c0a07a6f6648a5393be8735602bebf2726c1bb4f",
+        "docker-compose.pg17.yml": "bd61c0d7ea268d9c3dbe103277899266a5adeaeb1645a3a35198fed35a617112",
+        "docker-compose.pgbouncer.yml": "28ee82338738751c08806529e7070ff9ec45a23f13bf723c48a1f91b91837c71",
+        "docker-compose.rustfs.yml": "871e239b4a793a892004b162d4c012b22fd66808084bec66b890b714f54a66a8",
+        "docker-compose.s3.yml": "d0b9e2e40de4ee1c2c7b23fc746ea819d2c2bebdc3f9c5bed4343b4133ecca51",
+        "docker-compose.yml": "77f09023b06e58c4bfa5ed000df0604522c36c4e3055836ddda047585dda04d8",
+        "reset.sh": "4b59ac2644e739e9ab9bf9fe27bbdf9eccecbfddd9780d97f3011ad6c9a82d7a",
+        "run.sh": "1e740508ddf91551eca0c704dbb99e4f307a400628fe46ff6234cde2c63c42d9",
+        "setup.sh": "7db46e0fee748025f81d4c19250df9613d456076aca8cd0cea2ca840215ab2df",
+        "tests/docker-compose.rustfs.test.yml": "2717d9601b1df25e22459994128938c0be88aa7457dfe1233e464dfbf6642201",
+        "tests/docker-compose.s3.test.yml": "4bd9129a118328de4425af125b6783612ba0b1a041e1c34dcdd559feb8c88825",
+        "tests/test-auth-keys.sh": "02f82e4c400f8725641f13fe50284d01f4988b41addd2fce64858cd5e0b7ca70",
+        "tests/test-container-logs.sh": "f6fda89f77556191f4e8d44ae9016101ef245a4a7279e6b10977c24038729f18",
+        "tests/test-functions-codes.sh": "ec5d885544cff73fc3cd1bb4574e994bca0fcd1c6d39cfbdb98f7473d4701ee3",
+        "tests/test-functions-cors.sh": "f202f6156f2ea19ccee526ea28954ca5fecaf63d0bd20965976e89905609cedb",
+        "tests/test-pg17-upgrade.sh": "8d461dd67b046f65438d99d7cad2836c6ddd66f6b48d8747d81e0261add9ad64",
+        "tests/test-response-sandbox.sh": "907c70c05361f7908c83781858143d6879e82e1a562443c374a74a1efad2c217",
+        "tests/test-s3-backend.sh": "1ded4eec34668667a656544cc7394f3c00194611cb3a963ccd1305c0e3e20648",
+        "tests/test-s3.sh": "2053935415c641db88952367b7dc77765bae8633b815f4e98dd72513d4af6fd8",
+        "tests/test-self-hosted.sh": "faad682e0b3444ee5b12e3f03045e55e3c6a1746c5ee91ffc4270fdc15232d2c",
+        "tests/test-update.sh": "9c14bbcf30b0c25a045e56a94cd1269088aecd4d8381dc3e68629cb7bc16c5b3",
+        "tests/test-upgrades-manifest.sh": "0e45c1728da72533d1728422be3fad1c947bf7ae498003c0e086c0a027261dbf",
+        "update.sh": "e12d321171295756349a712577f63cd50e202ec4473e317467e005f3d168c277",
+        "upgrades.json": "51871662dddbcd01bb9d8a63ae039f44cc958b9d2f963541dd2d31b527003440",
+        "utils/add-new-auth-keys.sh": "6421b4afcbc1888ef1847364a9c5f9881599037741b1ab3c4ad36830007dae20",
+        "utils/db-passwd.sh": "8ed0b3b97532a1309379fba0f28ee3aefcdc01e1d1d48d28ac7ff4955228f87c",
+        "utils/generate-keys.sh": "0abf029db953f611e95e3d620c036503ca06119e98c0c946b4f0b88fe1d564e8",
+        "utils/reassign-owner.sh": "ac91162f0144e899c9a9f2b58818485a1c9ccd390b3942ad9bb52c41e7944171",
+        "utils/rotate-new-api-keys.sh": "2abeb03adb8cce94271fc26dc362dfc190d31ff438d3d6e76d53658dcce8149f",
+        "utils/upgrade-pg17.sh": "0a3fd8a6bd095c9982418aae544ce4143190c0872757f1a57faa72091a4bf220",
+        "versions.md": "80387ea730175836f9772c45d91ce8a24e8df8b0d590e6eedc07c3312c9b8a94",
+        "volumes/api/envoy/cds.yaml": "b775ca60b6fe0693b81b7371b2b9da6770fc8dcb375355f3944df17c1357a97b",
+        "volumes/api/envoy/docker-entrypoint.sh": "8a0c9503764de32ba39e0d81e73629457b13ec42ef19897e30e4918c996d0508",
+        "volumes/api/envoy/envoy.yaml": "3697f23b0be9ec5b829f937c600eb9b878f1f778ab510b42ad5e4f14742447e9",
+        "volumes/api/envoy/lds.template.yaml": "901925b051f83a9a8d0cd30b2a16087e21fd35dc76a010c62580b3f04bf34c74",
+        "volumes/api/kong-entrypoint.sh": "aacdadade6adde6284163ea79e0d88decce0276796ae4749a15f018d56eda933",
+        "volumes/api/kong.yml": "d8053e1ac9bda6c8b7d6239928dcbc89fb188efaadeae7441419ffce3c84804d",
+        "volumes/db/_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+        "volumes/db/init/data.sql": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "volumes/db/jwt.sql": "c1d3f5c01e44646c2e533c5a1c111821cc49cb5a4c2534e08cddad61d8fb0339",
+        "volumes/db/logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+        "volumes/db/pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+        "volumes/db/privileges.sql": "29b76d5f1424297def911fae36b457871368a2ece870e5999e1f656a7a97cd4b",
+        "volumes/db/realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88",
+        "volumes/db/roles.sql": "3ad717b225daa38aa982da26750f35641eb404e1eb5e69a763c22236ab96c1b2",
+        "volumes/db/webhooks.sql": "46e79bea8f674e0d1fe875c44a12098e456f78e71bc84b4396898e66e5077a13",
+        "volumes/functions/deno.jsonc": "a9a29da36c2576f755dd868b9f553a02afdf7d7bccf52e97e65c7f68cf36bfef",
+        "volumes/functions/hello/index.ts": "65e7d7ce5d898dd285e660cbab54521fca4bf990c41370f51fad5b4d4cae5f42",
+        "volumes/functions/main/events/index.ts": "cb14184ed1649d0c09f22fae9f803395ddb89182d220f5a97bf856e6527db99f",
+        "volumes/functions/main/index.ts": "008e39b90dd0e110f579ccb7a5b731631e3884bbd17c7ea3e4f13f23f059ccda",
+        "volumes/functions/main/logging.ts": "eb3a2117aef2aaf36330689bbd860830b15764d51b9ce711f9f0bd0cac4f5a99",
+        "volumes/functions/main/memory-pressure.ts": "335ae51fb69c8e87faf16bf3a776aa75eaf4146b2dbf1572a2a27f3e233236fd",
+        "volumes/functions/main/metrics.ts": "60b6beffece223c717a8425c4672ce626b73a7394b43ee18613768cb34ccb63d",
+        "volumes/logs/vector.yml": "a4b0bc849dfc6c37776ded500318c6d3937df089a74fb92a4fb3faf60294b60e",
+        "volumes/pooler/pooler.exs": "d844e49f8915021ccbf6af6b769fef7909a723346bfc8f94ddb0433a328e49b1",
+        "volumes/proxy/caddy/Caddyfile": "191d9ee48f0c383366b479c7da6056a8cd641b105028cfe1a8415650e5660b79",
+        "volumes/proxy/nginx/supabase-nginx.conf.tpl": "3523b558e1058d2a7dd996e44fb70fee56387ac7d84bc75e474658c5074f9503",
+        "volumes/realtime/docker-entrypoint.sh": "282ebcb8d78a67081d06e970124b3ba8f7f4e0146c5802e7601ac0f4088b1755",
+        "volumes/snippets/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "volumes/storage/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ref": "self-hosted/v0.8.7",
+      "sha256": "32ee0e8864cf3a67fa320abf58dfdf91a772210689ee89bb6343a91015baec8d",
+      "sql": {
+        "volumes/db/_supabase.sql": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+        "volumes/db/init/data.sql": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "volumes/db/jwt.sql": "c1d3f5c01e44646c2e533c5a1c111821cc49cb5a4c2534e08cddad61d8fb0339",
+        "volumes/db/logs.sql": "f0463ce5030907acef49326d2bffd36002df0718035071be7c99bd7fc897c63d",
+        "volumes/db/pooler.sql": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+        "volumes/db/privileges.sql": "29b76d5f1424297def911fae36b457871368a2ece870e5999e1f656a7a97cd4b",
+        "volumes/db/realtime.sql": "7e9e442e7fc4dae05544c07b67bede37a00d84644304dfce4d937134cb4c8f88",
+        "volumes/db/roles.sql": "3ad717b225daa38aa982da26750f35641eb404e1eb5e69a763c22236ab96c1b2",
+        "volumes/db/webhooks.sql": "46e79bea8f674e0d1fe875c44a12098e456f78e71bc84b4396898e66e5077a13"
+      }
+    }
+  },
+  "schema": 1,
+  "selected": "self-hosted/v0.8.7"
+}

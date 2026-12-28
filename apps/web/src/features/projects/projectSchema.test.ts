@@ -1,3 +1,4 @@
+import { authSchema, oauthProviderSchema } from "../project/configuration/schema"
 import { defaultCapacity } from '../project/configuration/capacity'
 import { applyPreset, defaultConfiguration, normalizeCreateConfiguration, projectConfigurationSchema, projectSchema, redactedSecretSchema, type ProjectConfigurationForm } from './projectSchema'
 import { updateSecretSchema } from '../project/configuration/sharedSchema'
@@ -284,4 +285,25 @@ it('preserves optional capacity on creation and checks it against active service
   expect(normalizeCreateConfiguration(projectSchema.parse(project).configuration).database.capacity).toEqual(capacity)
   capacity.directClients = project.configuration.database.maxConnections
   expect(projectSchema.safeParse(project).success).toBe(false)
+})
+
+it.each([
+  ['github', 'enterpriseUrl', false],
+  ['gitlab', 'selfHostedUrl', false],
+  ['azure', 'tenantUrl', true],
+  ['keycloak', 'realmUrl', true],
+] as const)('uses consistent URL rules for %s across all OAuth forms', (provider, field, required) => {
+  const check = (fields: Record<string, string>, valid: boolean) => {
+    const item = { enabled: true, clientId: 'client', secretSet: false, secret: { action: 'replace' as const, value: 'test-secret' }, fields }
+    const { configuration } = validProject()
+    configuration.auth.oauth = { [provider]: item }
+    expect(oauthProviderSchema(provider).safeParse(item).success).toBe(valid)
+    expect(authSchema.safeParse(configuration.auth).success).toBe(valid)
+    expect(projectConfigurationSchema.safeParse(configuration).success).toBe(valid)
+  }
+  check({}, !required)
+  check({ [field]: '' }, !required)
+  check({ [field]: 'ftp://invalid.example.com' }, false)
+  check({ [field]: 'https://example.com', skipNonceChecks: 'false', allowUsersWithoutEmail: 'true' }, true)
+  check({ [field]: 'https://example.com', unknown: 'true' }, false)
 })

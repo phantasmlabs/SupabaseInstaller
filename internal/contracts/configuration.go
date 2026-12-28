@@ -17,6 +17,7 @@ type ProjectConfiguration struct {
 }
 
 type ConfigurationPatch struct {
+	Captcha          *CaptchaConfig        `json:"captcha,omitempty"`
 	ExpectedRevision int64                 `json:"expectedRevision"`
 	Configuration    *ProjectConfiguration `json:"configuration,omitempty"`
 	General          *GeneralConfig        `json:"general,omitempty"`
@@ -145,7 +146,16 @@ type OAuthProviderConfig struct {
 	Fields    map[string]string `json:"fields,omitempty"`
 }
 
+type CaptchaConfig struct {
+	Enabled   bool        `json:"enabled"`
+	Provider  string      `json:"provider"`
+	SiteKey   string      `json:"siteKey"`
+	SecretSet bool        `json:"secretSet"`
+	Secret    SecretInput `json:"secret"`
+}
+
 type AuthConfig struct {
+	Captcha         *CaptchaConfig                 `json:"captcha,omitempty"`
 	Enabled         bool                           `json:"enabled"`
 	JWTExpiry       int                            `json:"jwtExpiry"`
 	DisableSignup   bool                           `json:"disableSignup"`
@@ -207,6 +217,8 @@ type FunctionVariable struct {
 }
 
 type FunctionsConfig struct {
+	WorkerTimeoutMs        *int               `json:"workerTimeoutMs,omitempty"`
+	MemoryLimitMb          *int               `json:"memoryLimitMb,omitempty"`
 	DefaultJWTVerification bool               `json:"defaultJwtVerification"`
 	Variables              []FunctionVariable `json:"variables,omitempty"`
 }
@@ -258,5 +270,16 @@ var OAuthProviderNames = []string{
 	"apple", "azure", "bitbucket", "discord", "facebook", "figma",
 	"github", "gitlab", "google", "kakao", "keycloak", "linkedin_oidc",
 	"notion", "slack_oidc", "snapchat", "spotify", "twitch", "twitter",
-	"workos", "zoom",
+	"workos", "x", "zoom",
+}
+
+// Nil uses the official main worker's defaults, including on legacy projects.
+func (f FunctionsConfig) WorkerLimitsError() (string, string) {
+	if v := f.WorkerTimeoutMs; v != nil && (*v < 1000 || *v > 3600000) {
+		return "functions.workerTimeoutMs", "Worker lifetime must be between 1000 and 3600000 ms"
+	}
+	if v := f.MemoryLimitMb; v != nil && (*v < 16 || *v > 4096) {
+		return "functions.memoryLimitMb", "Worker memory must be between 16 and 4096 MB"
+	}
+	return "", ""
 }

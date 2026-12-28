@@ -226,7 +226,7 @@ func TestAuthMailerTemplatesHaveSaneDefaults(t *testing.T) {
 }
 
 func TestOAuthProviderRegistryIsStable(t *testing.T) {
-	if len(contracts.OAuthProviderNames) != 20 || contracts.OAuthProviderNames[0] != "apple" || contracts.OAuthProviderNames[len(contracts.OAuthProviderNames)-1] != "zoom" {
+	if len(contracts.OAuthProviderNames) != 21 || contracts.OAuthProviderNames[0] != "apple" || contracts.OAuthProviderNames[len(contracts.OAuthProviderNames)-1] != "zoom" {
 		t.Fatalf("unexpected OAuth registry: %#v", contracts.OAuthProviderNames)
 	}
 }

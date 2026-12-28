@@ -24,6 +24,9 @@ func (s *Store) CreateProject(ctx context.Context, project contracts.Project, co
 }
 
 func configurationHasReplacement(cfg contracts.ProjectConfiguration) bool {
+	if c := cfg.Auth.Captcha; c != nil && (c.Secret.Action == "replace" || c.Secret.Value != "") {
+		return true
+	}
 	if cfg.General.StudioPassword.Action == "replace" || cfg.Auth.SMTP.Password.Action == "replace" || cfg.Auth.Phone.Secret.Action == "replace" || cfg.Storage.SecretAccessKey.Action == "replace" {
 		return true
 	}
@@ -288,8 +291,12 @@ ON CONFLICT(project_id, kind) DO UPDATE SET
 }
 
 func (s *Store) GetSecret(ctx context.Context, projectID, kind string) (secrets.Envelope, error) {
+	return getSecret(ctx, s.db, projectID, kind)
+}
+
+func getSecret(ctx context.Context, db rowQuerier, projectID, kind string) (secrets.Envelope, error) {
 	var envelope secrets.Envelope
-	err := s.db.QueryRowContext(ctx, `
+	err := db.QueryRowContext(ctx, `
 SELECT envelope_version, nonce, ciphertext
 FROM project_secrets WHERE project_id = ? AND kind = ?`, projectID, kind).Scan(
 		&envelope.Version, &envelope.Nonce, &envelope.Ciphertext,

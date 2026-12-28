@@ -202,3 +202,94 @@ func newOfficialGitServer(t *testing.T, files map[string][]byte, latestRefs []st
 	}))
 	return server, calls
 }
+
+func TestSelectedSnapshotRequiresTrustedDigest(t *testing.T) {
+	root := t.TempDir()
+	source, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"docker-compose.yml": []byte("services: {}"), ".env.example": []byte("A=B"), "volumes/db/_supabase.sql": []byte("SELECT 1;")}
+	snapshot := Snapshot{Ref: "self-hosted/v1.2.3", Files: files, SHA256: filesDigest(files)}
+	if err := source.store(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	dir := source.path(snapshot.Ref)
+	t.Setenv("SBI_TEMPLATE_SNAPSHOT", dir)
+	t.Setenv("SBI_TEMPLATE_SHA256", strings.Repeat("0", 64))
+	if _, err := SelectedSnapshot(); err == nil {
+		t.Fatal("wrong external digest accepted")
+	}
+	t.Setenv("SBI_TEMPLATE_SHA256", snapshot.SHA256)
+	if _, err := SelectedSnapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "files", ".env.example"), []byte("A=C"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SelectedSnapshot(); err == nil {
+		t.Fatal("modified cache accepted")
+	}
+}
+
+func TestVisitCachedRejectsCorruptionAndLinks(t *testing.T) {
+	dir := t.TempDir()
+	source, err := New(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for path, data := range fixtureDockerFiles() {
+		files[strings.TrimPrefix(path, "docker/")] = data
+	}
+	for _, ref := range []string{"self-hosted/v1.0.0", "self-hosted/v1.1.0"} {
+		if err := source.store(Snapshot{Ref: ref, Files: files, SHA256: filesDigest(files)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(source.path("self-hosted/v1.1.0"), "files", "docker-compose.yml"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source.path("self-hosted/v1.0.0"), source.path("self-hosted/v1.2.0")); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	err = source.VisitCached(func(got map[string][]byte) {
+		if !MatchesDigest(got, filesDigest(files)) {
+			t.Fatal("unverified release")
+		}
+		count++
+	})
+	if err != nil || count != 1 {
+		t.Fatalf("visited %d: %v", count, err)
+	}
+}
+
+func TestCacheRejectsTagReplacement(t *testing.T) {
+	server, _ := newOfficialGitServer(t, fixtureDockerFiles(), nil)
+	defer server.Close()
+	source, err := New(t.TempDir(), server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.repository, source.rawBase = server.URL, server.URL+"/raw"
+	snapshot, err := source.Resolve(t.Context(), "self-hosted/v9.8.7", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := snapshot
+	changed.Commit = "0000000000000000000000000000000000000000"
+	if err := source.store(changed); err == nil {
+		t.Fatal("accepted changed commit")
+	}
+	changed = snapshot
+	changed.Files["docker-compose.yml"] = []byte("changed")
+	changed.SHA256 = filesDigest(changed.Files)
+	if err := source.store(changed); err == nil {
+		t.Fatal("accepted changed content")
+	}
+	current, err := source.load(snapshot.Ref)
+	if err != nil || current.SHA256 != snapshot.SHA256 || current.Commit != snapshot.Commit {
+		t.Fatal("lost prior cache", err)
+	}
+}

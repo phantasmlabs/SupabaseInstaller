@@ -1,4 +1,3 @@
-import { FunctionVersions } from '../ha/FunctionVersions'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Archive, Check, ChevronDown, Code2, FileArchive, LoaderCircle, RotateCcw, ScrollText, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
@@ -28,12 +27,11 @@ const functionStepLabels: Record<string, string> = {
   DEPLOY_FUNCTION: 'Finalizing function deployment',
 }
 
-type FunctionResult = {operationId: string} | {applied: true; restartRequired: boolean}
+type FunctionResult = {operationId: string}
 
 export function FunctionsPage() {
   const { projectId = '' } = useParams()
-  const cluster = projectId.startsWith('ha.')
-  const maxArchiveMiB = cluster ? 1 : 25
+  const maxArchiveMiB = 25
   const maxArchiveBytes = maxArchiveMiB * 1024 * 1024
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -46,7 +44,11 @@ export function FunctionsPage() {
   const [operationSurface, setOperationSurface] = useState<'dialog' | 'page' | null>(null)
   const handledTerminalOperation = useRef<string | null>(null)
   const archiveInputRef = useRef<HTMLInputElement>(null)
-  const functions = useQuery({ queryKey: ['project-functions', projectId], queryFn: () => apiFetch<{ functions: FunctionSummary[]; enabled: boolean }>(`/api/projects/${projectId}/functions`), enabled: Boolean(projectId) })
+  const functions = useQuery({
+    queryKey: ['project-functions', projectId],
+    queryFn: () => apiFetch<{ functions: FunctionSummary[]; enabled: boolean }>(`/api/projects/${projectId}/functions`),
+    enabled: Boolean(projectId),
+  })
   const operation = useQuery({
     queryKey: ['operation', activeOperationId],
     queryFn: () => apiFetch<Operation>(`/api/operations/${activeOperationId}`),
@@ -60,14 +62,6 @@ export function FunctionsPage() {
     handledTerminalOperation.current = activeOperationId
     if (current.status === 'SUCCEEDED') void queryClient.invalidateQueries({ queryKey: ['project-functions', projectId] })
   }, [activeOperationId, operation.data, projectId, queryClient])
-  const accepted = (result: FunctionResult): result is Extract<FunctionResult, {applied: true}> => {
-    if (!('applied' in result)) return false
-    void functions.refetch()
-    if (result.restartRequired) void queryClient.invalidateQueries({ queryKey: ['ha-preflight', 'function-versions', projectId.slice(3)] })
-    setDeployDialogOpen(false)
-    toast.success(result.restartRequired ? 'Selection saved for the next cluster startup' : 'Rollout submitted')
-    return true
-  }
   const trackOperation = (operationId: string, surface: 'dialog' | 'page' = 'page') => {
     handledTerminalOperation.current = null
     setOperationSurface(surface)
@@ -87,17 +81,17 @@ export function FunctionsPage() {
       const form = new FormData(); form.append('archive', archive)
       return apiFetch<FunctionResult>(`/api/projects/${projectId}/functions/${encodeURIComponent(name.trim())}/deploy`, { method: 'POST', body: form })
     },
-    onSuccess: (result) => { if (!accepted(result)) { trackOperation(result.operationId, 'dialog'); toast.success(`Deployment queued (${result.operationId})`) }; setArchive(null); setName('') },
+    onSuccess: (result) => { trackOperation(result.operationId, 'dialog'); toast.success(`Deployment queued (${result.operationId})`); setArchive(null); setName('') },
     onError: (error) => toast.error(error.message),
   })
   const rollback = useMutation({
     mutationFn: (functionName: string) => apiFetch<FunctionResult>(`/api/projects/${projectId}/functions/${encodeURIComponent(functionName)}/rollback`, { method: 'POST' }),
-    onSuccess: (result) => { if (!accepted(result)) { trackOperation(result.operationId); toast.success('Rollback queued') } },
+    onSuccess: (result) => { trackOperation(result.operationId); toast.success('Rollback queued') },
     onError: (error) => toast.error(error.message),
   })
   const remove = useMutation({
     mutationFn: (functionName: string) => apiFetch<FunctionResult>(`/api/projects/${projectId}/functions/${encodeURIComponent(functionName)}`, { method: 'DELETE', body: JSON.stringify({ confirmation: functionName }) }),
-    onSuccess: (result) => { if (!accepted(result)) { trackOperation(result.operationId); toast.success('Function deletion queued') }; setDeleteName(null) },
+    onSuccess: (result) => { trackOperation(result.operationId); toast.success('Function deletion queued'); setDeleteName(null) },
     onError: (error) => toast.error(error.message),
   })
   const clearArchive = () => {
@@ -117,21 +111,30 @@ export function FunctionsPage() {
     if (selected && !name) setName(selected.name.replace(/\.zip$/i, ''))
   }
   if (functions.isLoading) return <main className="page">Loading functions…</main>
-  if (functions.error) return <main className="page"><Alert variant="destructive">{functions.error.message}</Alert></main>
+  if (functions.error) return <main className="page"><Alert variant="destructive">{functions.error.message}
+    <Button variant="outline" size="sm" onClick={() => void functions.refetch()}>Retry</Button></Alert></main>
   const items = functions.data?.functions ?? []
   const enabled = functions.data?.enabled ?? false
   const operationInProgress = Boolean(activeOperationId && !terminalOperation(operation.data?.status))
   const deploymentStatusVisible = upload.isPending || (activeOperationId !== null && operationSurface === 'dialog')
-  return <main className="page functions-page" data-testid="functions-page" data-density="dashboard">
+  const content = <main className="page functions-page" data-testid="functions-page" data-density="dashboard">
     <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="Run server-side logic close to your users." actions={<Button onClick={() => openDeploymentDialog()} disabled={!enabled || operationInProgress}><Upload />Deploy a new function</Button>} />
-    {/^ha\.[a-f0-9]{32}$/.test(projectId) && <FunctionVersions serverId={projectId.slice(3)} disabled={operationInProgress || upload.isPending || rollback.isPending || remove.isPending} />}
-    {projectId.startsWith('ha.') && <p>ZIP with index.ts and up to 15 TypeScript modules · 16 KiB total</p>}
     {!enabled && <Alert>Enable the Functions service in Project Settings before deploying code.</Alert>}
     {activeOperationId && operationSurface === 'page' && <FunctionOperationStatus operationId={activeOperationId} operation={operation.data} isLoading={operation.isLoading} />}
     <Card className="functions-list-card">
-      <CardHeader className="functions-card-header"><CardTitle>Managed functions</CardTitle><CardDescription>Only Manager-owned releases appear here.</CardDescription></CardHeader>
+      <CardHeader className="functions-card-header"><CardTitle>Managed functions</CardTitle><CardDescription>{'Only Manager-owned releases appear here.'}</CardDescription></CardHeader>
       <CardContent className="functions-list-content">
-        {items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No functions deployed yet.</p></div> : <Table><TableHeader><TableRow><TableHead>Function</TableHead><TableHead>Current release</TableHead><TableHead>Previous release</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.name}><TableCell className="font-medium">{item.name}</TableCell><TableCell>{item.current ? <ReleaseBadge release={item.current} /> : <Badge variant="outline">None</Badge>}</TableCell><TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : <Badge variant="outline">Unavailable</Badge>}</TableCell><TableCell className="text-right"><DropdownMenu><DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={`Actions for ${item.name}`} />}>Actions <ChevronDown /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => navigate('/projects/' + encodeURIComponent(projectId) + '/functions/' + encodeURIComponent(item.name) + '/logs')}><ScrollText /> View logs</DropdownMenuItem><DropdownMenuItem disabled={!enabled} onClick={() => openDeploymentDialog(item.name)}><Upload /> Deploy new version</DropdownMenuItem><DropdownMenuItem disabled={!enabled || !item.previous || rollback.isPending} onClick={() => rollback.mutate(item.name)}><RotateCcw /> Roll back</DropdownMenuItem><DropdownMenuItem variant="destructive" disabled={!enabled} onClick={() => setDeleteName(item.name)}><Trash2 /> Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell></TableRow>)}</TableBody></Table>}
+        {items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No functions deployed yet.</p></div> :
+          <Table><TableHeader><TableRow><TableHead>Function</TableHead>
+            <TableHead>Current release</TableHead><TableHead>Previous release</TableHead>
+            <TableHead className="text-right">Actions</TableHead>
+          </TableRow></TableHeader><TableBody>{items.map(item => <TableRow key={item.name}>
+            <TableCell className="font-medium">{item.name}</TableCell>
+            <TableCell>{item.current ? <ReleaseBadge release={item.current} /> : <Badge variant="outline">None</Badge>}</TableCell>
+              <TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : <Badge variant="outline">Unavailable</Badge>}</TableCell>
+            <TableCell className="text-right">
+              <DropdownMenu><DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={`Actions for ${item.name}`} />}>Actions <ChevronDown /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => navigate('/projects/' + encodeURIComponent(projectId) + '/functions/' + encodeURIComponent(item.name) + '/logs')}><ScrollText /> View logs</DropdownMenuItem><DropdownMenuItem disabled={!enabled} onClick={() => openDeploymentDialog(item.name)}><Upload /> Deploy new version</DropdownMenuItem><DropdownMenuItem disabled={!enabled || !item.previous || rollback.isPending} onClick={() => rollback.mutate(item.name)}><RotateCcw /> Roll back</DropdownMenuItem><DropdownMenuItem variant="destructive" disabled={!enabled} onClick={() => setDeleteName(item.name)}><Trash2 /> Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell>
+          </TableRow>)}</TableBody></Table>}
       </CardContent>
     </Card>
     <Dialog open={deployDialogOpen} onOpenChange={setDeployDialogOpen}>
@@ -147,7 +150,7 @@ export function FunctionsPage() {
             <div className="grid gap-3">
               <div className="grid gap-1">
                 <Label htmlFor="function-archive">Function ZIP file</Label>
-                <p id="function-archive-help" className="text-xs text-muted-foreground">{cluster ? '16 KiB of TypeScript source.' : <>Maximum {maxArchiveMiB} MiB.</>} Include <code>index.ts</code> at the root or in the requested function directory.</p>
+                <p id="function-archive-help" className="text-xs text-muted-foreground">Maximum {maxArchiveMiB} MiB. Include <code>index.ts</code> at the root or in the requested function directory.</p>
               </div>
               <Input ref={archiveInputRef} id="function-archive" className="sr-only" type="file" accept=".zip,application/zip" aria-invalid={Boolean(archiveError)} aria-describedby={archiveError ? 'function-archive-help function-archive-error' : 'function-archive-help'} onChange={selectArchive} />
               {archiveError && <p id="function-archive-error" role="alert" className="text-sm text-destructive">{archiveError}</p>}
@@ -162,6 +165,7 @@ export function FunctionsPage() {
       <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete {deleteName}?</AlertDialogTitle><AlertDialogDescription>This removes the managed releases and restarts the Functions service. Unmanaged files are not touched.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={remove.isPending} onClick={() => { if (deleteName) remove.mutate(deleteName) }}>Delete function</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
     </AlertDialog>
   </main>
+  return content
 }
 
 function FunctionOperationStatus({ operationId, operation, isLoading }: { operationId: string; operation?: Operation; isLoading: boolean }) {

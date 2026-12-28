@@ -107,7 +107,14 @@ func (h functionHandlers) cleanWorkspace(w http.ResponseWriter, r *http.Request)
 	}
 	var clientErr *provisioner.ClientError
 	if errors.As(err, &clientErr) && clientErr.Status == http.StatusConflict {
-		writeError(w, http.StatusConflict, "WORKSPACE_BUSY", "Another operation is modifying this project. Try again when it finishes.")
+		switch clientErr.Code {
+		case "WORKSPACE_ROTATION":
+			writeError(w, http.StatusConflict, clientErr.Code, "Database password rotation is unresolved. Check the rotation and database identity before cleaning.")
+		case "WORKSPACE_BUSY":
+			writeError(w, http.StatusConflict, clientErr.Code, "Another operation is modifying this project. Try again when it finishes.")
+		default:
+			writeError(w, http.StatusConflict, "WORKSPACE_CONFLICT", "Unable to verify the project target for cleanup.")
+		}
 		return
 	}
 	if err != nil {

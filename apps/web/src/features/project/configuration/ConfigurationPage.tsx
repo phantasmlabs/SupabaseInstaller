@@ -1,5 +1,3 @@
-import { sessionQueryOptions } from '@/api/session'
-import { applyRuntimeBatch, readConfiguration } from '../../ha/runtimeConfiguration'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -60,6 +58,7 @@ import {
 import { useConfigurationMutation } from "./useConfigurationMutation";
 
 type Snapshot = {
+  readOnlyValues?: Record<string, string>;
   projectId: string;
   revision: number;
   lastGoodRevision: number;
@@ -143,14 +142,15 @@ function ProjectSettingsNavigation({
   );
 }
 
+function maintenance(error: unknown) {
+  return error instanceof APIError && error.status === 409 && error.code === 'INSTALLER_MAINTENANCE'
+}
+
 export function ConfigurationPage() {
   const { projectId = "" } = useParams();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const cluster = projectId.startsWith("ha.k3s-");
-  const binding = useQuery({ ...sessionQueryOptions(), enabled: false }).data?.k3sSocial
-  const studioPort = binding?.id === projectId ? Number(binding.studioPort || 0) : 0
   const requested = params.get("section") ?? "general";
   const authenticationRedirect =
     requested === "smtp"
@@ -166,8 +166,12 @@ export function ConfigurationPage() {
   const configuration = useQuery({
     queryKey: ["project-configuration", projectId],
     queryFn: () =>
-      readConfiguration(projectId) as Promise<Snapshot>,
+      apiFetch<Snapshot>("/api/projects/" + encodeURIComponent(projectId) + "/configuration").then(value => {
+        if (value.readOnlyValues) throw new Error("This deployment requires its original Manager.")
+        return value
+      }),
     enabled: Boolean(projectId) && !authenticationRedirect,
+    refetchInterval: query => maintenance(query.state.error) ? 5000 : false,
   });
   const [pending, setPending] = useState<PendingConfigurationSave>();
   const [operation, setOperation] = useState<{
@@ -191,7 +195,6 @@ export function ConfigurationPage() {
     operationId: string;
   }) => {
     setPending(undefined);
-    if (cluster && !result.operationId) setReloadNonce(value => value + 1);
     if (result.operationId) setOperation({
       projectId: result.projectId,
       operationId: result.operationId,
@@ -218,11 +221,6 @@ export function ConfigurationPage() {
   );
   const uploadTLS = useMutation({
     mutationFn: async (input: TLSUpload) => {
-      if (cluster) {
-        if (!input.certificate || !input.privateKey || !configuration.data) throw new Error("Choose a certificate and matching private key.")
-        const pair = { certificateName: input.certificateName.trim(), certificate: await input.certificate.text(), privateKey: await input.privateKey.text() }
-        return applyRuntimeBatch(projectId, configuration.data.revision, new Map([["networkTLS", JSON.stringify(pair)]]))
-      }
       const body = new FormData();
       body.set("certificateName", input.certificateName);
       if (input.certificate) body.set("certificate", input.certificate);
@@ -234,8 +232,7 @@ export function ConfigurationPage() {
     },
     onSuccess: (result) => {
       handleConfigurationQueued(result);
-      if (cluster) void queryClient.invalidateQueries({ queryKey: ["project-configuration", projectId] })
-      toast.success(cluster ? "TLS certificate applied" : "TLS certificate update queued");
+      toast.success("TLS certificate update queued");
     },
     onError: (error) =>
       handleConfigurationError(
@@ -251,8 +248,7 @@ export function ConfigurationPage() {
     onSuccess: (result) => {
       setRotateOpen(false);
       setRotatePassword("");
-      if (!cluster) setOperation(result)
-      else void queryClient.invalidateQueries({ queryKey: ["project-configuration",projectId] })
+      setOperation(result)
       toast.success("Database password rotation queued");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -308,11 +304,12 @@ export function ConfigurationPage() {
         <div className="empty-state">Loading configuration…</div>
       </main>
     );
-  if (configuration.error || !configuration.data || !config)
+  const paused = maintenance(configuration.error)
+  if ((configuration.error && !paused) || !configuration.data || !config)
     return (
       <main className="page">
-        <Alert variant="destructive">
-          Unable to load project configuration.
+        <Alert variant={paused ? "default" : "destructive"}>
+          {paused ? "Maintenance in progress. Settings will refresh automatically." : "Unable to load project configuration."}
         </Alert>
       </main>
     );
@@ -347,13 +344,14 @@ export function ConfigurationPage() {
               <p className="eyebrow">Installed project</p>
               <h1>{SECTION_LABELS[section]}</h1>
               <p className="muted">
-                {cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
+                Typed settings for this Supabase host. Secrets remain encrypted and redacted.
               </p>
             </div>
             <Badge variant="outline">
               Revision {configuration.data.revision}
             </Badge>
           </div>
+          {paused && <Alert>Maintenance in progress. Showing the last verified settings. Updates are paused.</Alert>}
           {conflict && (
             <Alert variant="destructive" className="mb-4">
               <div className="flex items-center justify-between gap-3">
@@ -385,7 +383,7 @@ export function ConfigurationPage() {
           )}
           <div key={`${section}-${reloadNonce}`}>
             {section === "general" && (
-              <GeneralSection cluster={cluster}
+              <GeneralSection
                 revision={configuration.data.revision}
                 initial={config.general}
                 onSave={save}
@@ -393,7 +391,7 @@ export function ConfigurationPage() {
               />
             )}
             {section === "services" && (
-              <ServicesSection cluster={cluster}
+              <ServicesSection
                 revision={configuration.data.revision}
                 initial={config.services}
                 onSave={save}
@@ -444,9 +442,9 @@ export function ConfigurationPage() {
               />
             )}
             {section === "network" && (
-              <NetworkSection cluster={cluster}
+              <NetworkSection
                 revision={configuration.data.revision}
-                initial={cluster ? { ...config.network, studioPort: config.services.studio ? studioPort : 0 } : config.network}
+                initial={config.network}
                 siteURL={config.general.siteUrl}
                 onSave={save}
                 onUploadTLS={(input) => uploadTLS.mutate(input)}
@@ -454,7 +452,7 @@ export function ConfigurationPage() {
               />
             )}
             {section === "secrets" && (
-              <SecretsSection projectName={binding?.id === projectId ? binding.name : undefined}
+              <SecretsSection
                 projectId={projectId}
                 projectUrl={
                   configuration.data.projectUrl ??
@@ -512,8 +510,7 @@ export function ConfigurationPage() {
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep editing</AlertDialogCancel>
                 <AlertDialogAction
-                  disabled={update.isPending} onClick={(event) => {
-                  if (projectId.startsWith("ha.k3s-")) event.preventDefault()
+                  disabled={update.isPending} onClick={() => {
                   if (pending) update.mutate(pending)
                 }}
                 >

@@ -1,10 +1,9 @@
 import { Recovery, useRecovery } from './Recovery'
-import { BackupEditor } from '../ha/ClusterBackupPolicy'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, Clock3, DatabaseBackup, LockKeyhole, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { apiFetch } from '@/api/client'
+import { apiFetch, displayBlocked } from '@/api/client'
 import { AsyncState } from '@/components/app/AsyncState'
 import { CopyButton } from '@/components/app/CopyButton'
 import { PageHeader } from '@/components/app/PageHeader'
@@ -50,6 +49,9 @@ type DatabaseBackup = {
 
 type BackupJob = {
   scope?: 'local'
+  point?: string
+  target?: string
+  objects?: number
   coordinateStorage?: boolean
   operationId: string
   verified?: boolean
@@ -83,7 +85,9 @@ type WalArchive = {
 }
 
 type BackupHistory = {
+  alerts?:string[]
   recovery?: boolean
+  drill?:{status:string;startedAt:string;verifiedAt?:string;rpoSeconds?:number;rtoSeconds?:number;withinObjectives?:boolean}
   restoreCopy?: boolean
   enabled: boolean
   localPointEnabled?: boolean
@@ -119,7 +123,7 @@ const limitations = {
   },
   remote: {
     title: 'Read-only backup history',
-    message: 'This project runs on a remote node. Connect its runtime Agent in cluster mode to use the node repository.',
+    message: 'This project runs on a remote node. Connect its runtime Agent to use the node repository.',
   },
   not_running: {
     title: 'Project database is not running',
@@ -191,6 +195,7 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     retry: false,
     networkMode: 'always',
     refetchInterval: query => {
+      if (displayBlocked(query.state.error)) return false
       const data = query.state.data
       const jobs = data?.jobs ?? []
       if (jobs.some(inProgress) || awaitingStatus(jobs)) return 2_000
@@ -198,7 +203,9 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     },
   })
 
-  const data = history.data
+  const data = displayBlocked(history.error) ? undefined : history.data
+  const managed = !!data?.recovery
+  const recovery = useRecovery(projectId, managed)
   const jobs = data?.jobs ?? []
   const ready = data?.enabled && data.reason === 'ready'
   const limit = data && !ready ? limitations[data.reason === 'ready' ? 'unavailable' : data.reason] : undefined
@@ -210,8 +217,6 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     if (submitted && !waiting) resetSubmission()
   }, [submitted, waiting, resetSubmission])
   const activeJob = jobs.find(inProgress)
-  const managed = !!data?.recovery
-  const recovery = useRecovery(projectId, managed)
   const busy = create.isPending || waiting || Boolean(activeJob)
   const localBusy = activeJob ? isLocalPoint(activeJob) : busy && create.variables?.scope === 'local'
   const canCreate = ready && !history.isError && !history.isFetching && !busy
@@ -231,7 +236,7 @@ function ProjectBackups({ projectId }: { projectId: string }) {
         <Button variant="outline" size="icon-lg" aria-label="Refresh backup history" disabled={history.isFetching} onClick={() => { if (managed) void recovery.query.refetch(); void history.refetch() }}>
           <RefreshCw aria-hidden="true" className={history.isFetching ? 'animate-spin' : undefined} />
         </Button>
-        <Button size="lg" disabled={managed ? !recovery.query.data || recovery.busy : !canCreate} onClick={() => managed ? recovery.change.mutate({ Action: 'backup' }) : create.mutate({})}>
+        <Button size="lg" disabled={managed ? busy || !recovery.query.data || recovery.busy || history.isError : !canCreate} onClick={() => managed ? recovery.change.mutate({ Action: 'backup' }) : create.mutate({})}>
           {busy && !localBusy ? <Spinner aria-hidden="true" /> : <DatabaseBackup aria-hidden="true" />}
           Create backup
         </Button>
@@ -242,8 +247,6 @@ function ProjectBackups({ projectId }: { projectId: string }) {
         />}
       </>}
     />
-    {managed && <Recovery model={recovery} />}
-    {!managed && /^ha\.[a-f0-9]{32}$/.test(projectId) && <details><summary>Daily PostgreSQL backup</summary><BackupEditor id={projectId.slice(3)} /></details>}
     {history.isLoading && <AsyncState variant="loading" />}
     {history.isError && <AsyncState variant="error"
       title={data ? 'Could not refresh backup history' : 'Could not load backup history'}
@@ -254,6 +257,7 @@ function ProjectBackups({ projectId }: { projectId: string }) {
       <AlertTitle>{create.variables?.scope === 'local' ? 'Could not create local recovery point' : 'Could not start backup'}</AlertTitle>
       <AlertDescription>{create.error.message}</AlertDescription>
     </Alert>}
+    {managed && <Recovery model={recovery} />}
     {!managed && limit && !history.isError && <Alert role="status">
       <AlertTitle>{limit.title}</AlertTitle>
       <AlertDescription>{limit.message}</AlertDescription>
@@ -261,8 +265,10 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     {localUnsupported && <p className="text-muted-foreground" id="local-point-limit">
       This project does not support local recovery points.
     </p>}
-    {data && (!managed || !projectId.startsWith('ha.')) && <>
-      {projectId.startsWith('ha.') ? <ClusterBackupSummary latest={jobs.find(j => j.status === 'SUCCEEDED' && j.verified && j.backupId)} /> : <BackupSummary latest={jobs.find(verified)} showLocal={localEnabled || jobs.some(isLocalPoint)} wal={data.wal} walUnavailable={walUnavailable} />}
+    {data && <>
+      {data.drill && <section className="rounded-lg border p-4 text-sm"><strong>Latest isolated restore drill</strong> · {data.drill.status} · <Timestamp value={data.drill.verifiedAt??data.drill.startedAt}/>
+        {data.drill.status==='VERIFIED' && <p>RPO {data.drill.rpoSeconds} s · RTO {data.drill.rtoSeconds} s · {data.drill.withinObjectives?'Within objectives':'Review objectives'}</p>}</section>}
+      {<BackupSummary latest={jobs.find(verified)} showLocal={localEnabled || jobs.some(isLocalPoint)} wal={data.wal} walUnavailable={walUnavailable} />}
       <Card className="min-w-0 gap-0 py-0">
         <CardHeader className="border-b pt-5">
           <h2 className="font-heading font-semibold">{managed ? 'Original repository' : 'Backup history'}</h2>
@@ -276,7 +282,8 @@ function ProjectBackups({ projectId }: { projectId: string }) {
             {jobs.length > 0 && <span className="sr-only">Latest request {scopeLabel(jobs[0])} · {jobStatus(jobs[0])}</span>}
           </div>
           {jobs.length ? <ol className="divide-y divide-border">
-            {jobs.map(job => <BackupRow key={job.operationId} job={job} restorePath={data.restoreCopy ? path : undefined} />)}
+            {jobs.map(job => <BackupRow key={job.operationId} job={job}
+              restorePath={data.restoreCopy ? path : undefined} />)}
           </ol> : !busy && <AsyncState className="px-5" variant="empty" title="No backup jobs yet"
             description={ready ? 'Create your first backup to see its status and verification details here.' : undefined}
           />}
@@ -342,14 +349,6 @@ function LocalPointAction({ disabled, busy, unsupported, coordinationEnabled, on
       </AlertDialogContent>
     </AlertDialog>
   </>
-}
-
-function ClusterBackupSummary({latest}: {latest?: BackupJob}) {
-  return <Card><CardContent className="space-y-2">
-    <h2 className="font-semibold">Last verified backup</h2>
-    {latest ? <p><Timestamp value={latest.finishedAt ?? latest.createdAt} /> · <code>{latest.backupId}</code></p> : <p>None in recent history</p>}
-    <p className="text-muted-foreground">PostgreSQL base backup and required WAL. Storage objects and function code are separate.</p>
-  </CardContent></Card>
 }
 
 function BackupSummary({ latest, showLocal, wal, walUnavailable }: {
@@ -446,7 +445,9 @@ function jobStatus(job: BackupJob) {
   return { QUEUED: 'Queued', RUNNING: 'Running', FAILED: 'Failed', SUCCEEDED: 'Manifest unavailable' }[job.status]
 }
 
-function BackupRow({ job, restorePath }: { job: BackupJob; restorePath?: string }) {
+function BackupRow({ job, restorePath }: {
+  job: BackupJob; restorePath?: string
+}) {
   const complete = verified(job)
   const local = isLocalPoint(job)
   return <li className="min-w-0 space-y-2 px-5 py-4">
@@ -465,7 +466,7 @@ function BackupRow({ job, restorePath }: { job: BackupJob; restorePath?: string 
       {job.verified && job.backupId && <p>Backup <code>{job.backupId}</code></p>}
       <p className="text-xs text-muted-foreground">Operation ID <code>{job.operationId}</code></p>
       {job.coordinateStorage === true && <p className="text-xs text-muted-foreground">Storage coordination requested</p>}
-      {job.status === 'FAILED' && <p className="text-destructive">{job.failure || 'The backup could not be verified.'}</p>}
+      {job.status === 'FAILED' && <p className="text-destructive">{job.failure || ('The backup could not be verified.')}</p>}
       {job.status === 'SUCCEEDED' && !validStorageEvidence(job) && <p className="text-destructive">The Storage lock evidence is missing or inconsistent.</p>}
       {local && job.status === 'SUCCEEDED' && !validAssets(job.backup?.assets) && <p className="text-destructive">The local asset manifest is missing or invalid.</p>}
     </>}

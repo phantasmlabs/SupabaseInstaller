@@ -5,7 +5,7 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root"/{scripts,deploy,bin}
 cp scripts/{install-supabase-manager,social-gateway-install}.sh "$root/scripts/"
-cp deploy/.env.example deploy/docker-compose{,.social,.social-ha,.grant-quorum,.manager-ha}.yml "$root/deploy/"
+cp deploy/.env.example deploy/docker-compose{,.auth-admin,.social,.social-ha,.grant-quorum}.yml "$root/deploy/"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=login.example.test \
  -addext 'subjectAltName=DNS:login.example.test,DNS:other.example.test,DNS:manager.example.test' \
  -keyout "$root/key.pem" -out "$root/cert.pem" 2>/dev/null
@@ -52,11 +52,15 @@ HA_SOCIAL_API_ORIGIN=https://api.example.test
 HA_SOCIAL_ADMIN_ORIGIN=https://private.example.test
 HA_SOCIAL_SITE_ORIGIN=https://app.example.test
 ENV
-run --force --mode cluster --ha-app-services auth --social-origin https://login.example.test
+export HA_APP_SERVICES=auth
+run --force --mode cluster --social-origin https://login.example.test
 grep -q '127.0.0.1:18082 max_fails' "$site"
 grep -q 'docker-compose.social-ha.yml .* up -d' "$root/log"
 check_site
 echo 'MANAGER_FAILOVER=1' >>"$root/deploy/.env"
+if run --mode cluster; then exit 1; fi
+grep -v '^MANAGER_FAILOVER=' "$root/deploy/.env" >"$root/standalone.env"
+cat "$root/standalone.env" >"$root/deploy/.env"
 echo 'SOCIAL_GRANT_EPOCH=0123456789abcdef0123456789abcdef' >>"$root/deploy/.env"
 if run --mode cluster; then exit 1; fi
 mkdir -p "$root/grant"
@@ -66,7 +70,7 @@ cp "$root/key.pem" "$root/grant/client.key"
 echo "SOCIAL_ETCD_TLS_DIR=$root/grant" >>"$root/deploy/.env"
 echo "SOCIAL_ETCD_ENDPOINTS=https://grant-a:2379,https://grant-b:2379,https://grant-c:2379" >>"$root/deploy/.env"
 run --mode cluster
-grep -q 'docker-compose.grant-quorum.yml .*docker-compose.manager-ha.yml .* up -d' "$root/log"
+grep -q 'docker-compose.grant-quorum.yml .* up -d' "$root/log"
 echo 'HA_SOCIAL_MANUAL_LINKING=true' >>"$root/deploy/.env"
 run --mode cluster
 echo 'HA_SOCIAL_MANUAL_LINKING=false' >>"$root/deploy/.env"

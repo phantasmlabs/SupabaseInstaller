@@ -1,0 +1,12 @@
+services:
+  manager:
+    environment:
+      SBI_LOCAL_AUTH_SOCKET: "1"
+    group_add: ["10001"]
+    volumes:
+      - type: bind
+        source: /var/lib/sbi-auth
+        target: /run/sbi-auth
+        read_only: true
+        bind:
+          create_host_path: false

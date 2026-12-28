@@ -54,7 +54,7 @@ func (c *Client) BackupFeatures(ctx context.Context) (BackupFeatures, error) {
 
 // Only small, unambiguous evidence objects cross this boundary. Never
 // follow redirects with an authenticated backup request or expose raw errors.
-func (c *Client) backupPayload(ctx context.Context, path string, input *contracts.DatabaseBackupRequest) ([]byte, error) {
+func (c *Client) backupPayload(ctx context.Context, path string, input any) ([]byte, error) {
 	method := http.MethodGet
 	var payload io.Reader
 	if input != nil {
@@ -144,4 +144,24 @@ func (c *Client) RestoreCopy(ctx context.Context, req contracts.DatabaseBackupRe
 		return "", contracts.ErrBackupInvalid
 	}
 	return out.Copy, nil
+}
+
+func (c *Client) MigrateBackupIdentity(ctx context.Context, req contracts.BackupIdentityMigration) error {
+	if !req.Valid() {
+		return contracts.ErrBackupInvalid
+	}
+	body, err := c.backupPayload(ctx, "/internal/v1/backups/migrate-identity", &req)
+	if err != nil {
+		return err
+	}
+	var ack struct {
+		ProjectID string `json:"projectId"`
+		Slug      string `json:"slug"`
+		Revision  int64  `json:"revision"`
+		Verified  bool   `json:"verified"`
+	}
+	if json.Unmarshal(body, &ack) != nil || !ack.Verified || ack.ProjectID != req.ProjectID || ack.Slug != req.Slug || ack.Revision != req.Revision {
+		return contracts.ErrBackupInvalid
+	}
+	return nil
 }

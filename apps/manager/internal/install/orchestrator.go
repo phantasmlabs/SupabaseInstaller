@@ -257,6 +257,11 @@ func (orchestrator *Orchestrator) hydrateConfiguredSecrets(ctx context.Context, 
 	if err := add("smtp.password", "smtp.password", cfg.Services.Auth && cfg.Auth.SMTP.Enabled && cfg.Auth.SMTP.PasswordSet); err != nil {
 		return nil, err
 	}
+	if c := cfg.Auth.Captcha; c != nil {
+		if err := add("captcha.secret", "captcha.secret", cfg.Services.Auth && c.Enabled); err != nil {
+			return nil, err
+		}
+	}
 	if err := add("phone.secret", "phone.secret", cfg.Services.Auth && cfg.Auth.Phone.Enabled && cfg.Auth.Phone.SecretSet); err != nil {
 		return nil, err
 	}

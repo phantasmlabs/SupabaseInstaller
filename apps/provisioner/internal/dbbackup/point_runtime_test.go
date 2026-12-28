@@ -48,7 +48,7 @@ func renderedFixture(t *testing.T, req contracts.DatabaseBackupRequest, keys con
 	}
 	snapshot := officialtemplate.Snapshot{Ref: "self-hosted/v0.8.0", Files: map[string][]byte{}}
 	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.pg17.yml", "volumes/db/_supabase.sql", "volumes/functions/main/index.ts"} {
-		data, err := os.ReadFile(filepath.Join("../../../../internal/templates/self-hosted-v0.8.0", name))
+		data, err := os.ReadFile(filepath.Join("../../../../tests/testdata/runtime/files", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,9 @@ func TestLocalPointRenderedProject(t *testing.T) {
 	r, engine, _, req := repositoryFixture(t)
 	r.engine = &pointTestEngine{testEngine: engine}
 	req.Scope = contracts.BackupScopeLocal
-	cfg, snapshot, out := renderedFixture(t, req, fixtureSigningKeys(t, true))
+	keys := fixtureSigningKeys(t, true)
+	engine.jwt = keys.JWTSecret
+	cfg, snapshot, out := renderedFixture(t, req, keys)
 	root, err := projectfs.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

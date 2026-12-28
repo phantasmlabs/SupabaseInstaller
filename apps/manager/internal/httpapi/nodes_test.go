@@ -59,7 +59,9 @@ func (c nodeHTTPClient) request(t *testing.T, method, path string, body any, sta
 	c.handler.ServeHTTP(w, r)
 	// Never log response bodies here. They may contain credentials.
 	if w.Code != status {
-		t.Fatalf("%s %s returned %d, want %d", method, path, w.Code, status)
+		var result struct{ Error struct{ Code string } }
+		_ = json.Unmarshal(w.Body.Bytes(), &result)
+		t.Fatalf("%s %s returned %d (%s), want %d", method, path, w.Code, result.Error.Code, status)
 	}
 	if code != "" {
 		var result struct{ Error struct{ Code string } }
@@ -81,7 +83,6 @@ func newNodeHTTPClient(t *testing.T) (nodeHTTPClient, *store.Store, *secrets.Cip
 	handler := NewRouter(RouterOptions{
 		Auth:           AuthOptions{Service: auth.NewService(db, hasher, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin, SecureCookies: true},
 		HAReservations: db,
-		HACipher:       cipher,
 		Nodes:          nodes.New(db, cipher, 8000, 8999),
 		HostResources:  hostResourcesProviderStub{},
 		Projects:       ProjectOptions{Projects: project.NewService(db, func() string { return "standalone-project" }, time.Now), Installer: &fakeInstaller{}},

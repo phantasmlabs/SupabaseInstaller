@@ -85,6 +85,10 @@ func plainDirectory(root *os.Root, name string) error {
 }
 
 func pointPaths(root *os.Root) (pointIndex, error) {
+	return managedPaths(root, true)
+}
+
+func managedPaths(root *os.Root, includeStorage bool) (pointIndex, error) {
 	var index pointIndex
 	if plainDirectory(root, ".manager-runtime") != nil {
 		return index, ErrPointChanged
@@ -97,7 +101,11 @@ func pointPaths(root *os.Root) (pointIndex, error) {
 	index.Format = pointFormat
 	index.Files = []pointFile{{Path: "project.json"}}
 	pathBytes := 0
-	for _, prefix := range []string{runtimePrefix + index.Generation + "/", templatePrefix, functionPrefix, storagePrefix} {
+	prefixes := []string{runtimePrefix + index.Generation + "/", templatePrefix, functionPrefix}
+	if includeStorage {
+		prefixes = append(prefixes, storagePrefix)
+	}
+	for _, prefix := range prefixes {
 		dir := strings.TrimSuffix(prefix, "/")
 		if err := plainDirectory(root, dir); err != nil {
 			if (prefix == storagePrefix || prefix == functionPrefix) && errors.Is(err, fs.ErrNotExist) && plainDirectory(root, "volumes") == nil {
@@ -300,6 +308,9 @@ func scanPoint(ctx context.Context, dir string, b contracts.DatabaseBackup, tw *
 	return scanPointCatalog(ctx, dir, b, tw, nil)
 }
 func scanPointCatalog(ctx context.Context, dir string, b contracts.DatabaseBackup, tw *tar.Writer, out **pointCatalog) (pointIndex, error) {
+	return scanPointWithMirror(ctx, dir, b, tw, out, nil)
+}
+func scanPointWithMirror(ctx context.Context, dir string, b contracts.DatabaseBackup, tw *tar.Writer, out **pointCatalog, mirror *r2Mirror) (pointIndex, error) {
 	var empty pointIndex
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() || filepath.Base(dir) != b.Slug {
@@ -310,7 +321,7 @@ func scanPointCatalog(ctx context.Context, dir string, b contracts.DatabaseBacku
 		return empty, ErrPointChanged
 	}
 	defer root.Close()
-	index, err := pointPaths(root)
+	index, err := managedPaths(root, mirror == nil)
 	if err != nil {
 		return empty, err
 	}
@@ -328,13 +339,18 @@ func scanPointCatalog(ctx context.Context, dir string, b contracts.DatabaseBacku
 			return empty, ErrPointChanged
 		}
 	}
-	after, err := pointPaths(root)
+	after, err := managedPaths(root, mirror == nil)
 	if err != nil || after.Generation != index.Generation || len(after.Files) != len(index.Files) {
 		return empty, ErrPointChanged
 	}
 	for i, e := range index.Files {
 		if after.Files[i].Path != e.Path {
 			return empty, ErrPointChanged
+		}
+	}
+	if mirror != nil {
+		if err = mirror.appendTo(ctx, check, &index, tw); err != nil {
+			return empty, err
 		}
 	}
 	catalog, err := check.validate(b, index)

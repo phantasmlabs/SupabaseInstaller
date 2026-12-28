@@ -192,7 +192,7 @@ services:
 func init() {
 	testTemplateCompose = []byte(testCompose)
 	testTemplateFiles = map[string][]byte{}
-	root := filepath.Join("..", "..", "..", "..", "internal", "templates", "self-hosted-v0.8.0")
+	root := filepath.Join("..", "..", "..", "..", "tests", "testdata", "runtime", "files")
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -1064,23 +1064,25 @@ func TestRenderAllOAuthProvidersAndSpecialFields(t *testing.T) {
 	}
 }
 
-func TestRenderOAuthOptionalBooleanFieldsDefaultToFalse(t *testing.T) {
+func TestRenderOAuthOptionalFieldsHaveExplicitDefaults(t *testing.T) {
 	cfg := testConfiguration()
 	cfg.Auth.OAuth = map[string]contracts.OAuthProviderConfig{
 		"google": {Enabled: true, ClientID: "google-client", SecretSet: true},
+		"github": {Enabled: true, ClientID: "github-client", SecretSet: true},
+		"gitlab": {Enabled: true, ClientID: "gitlab-client", SecretSet: true, Fields: map[string]string{"selfHostedUrl": ""}},
 	}
 	out, err := Project(Input{
 		Slug:           "oauth-optional-booleans",
 		APIPort:        18001,
 		Configuration:  cfg,
-		RuntimeSecrets: map[string]string{"oauth.google.secret": "oauth-secret"},
+		RuntimeSecrets: map[string]string{"oauth.google.secret": "oauth-secret", "oauth.github.secret": "gh-secret", "oauth.gitlab.secret": "gl-secret"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"GOOGLE_SKIP_NONCE_CHECK=false", "GOOGLE_EMAIL_OPTIONAL=false"} {
+	for _, line := range []string{"GOOGLE_SKIP_NONCE_CHECK=false", "GOOGLE_EMAIL_OPTIONAL=false", `GITHUB_URL=""`, `GITLAB_URL=""`} {
 		if !strings.Contains(out.Env, line) {
-			t.Fatalf(".env missing explicit OAuth boolean default %q:\n%s", line, out.Env)
+			t.Fatalf(".env missing explicit OAuth default %q:\n%s", line, out.Env)
 		}
 	}
 }
@@ -1358,5 +1360,70 @@ func TestFunctionsUseExactlyOneManagedEventWorker(t *testing.T) {
 				t.Fatalf("repeated injection changed arguments: %v", again)
 			}
 		})
+	}
+}
+
+func TestXAndTwitterUseIndependentCredentials(t *testing.T) {
+	for _, names := range [][]string{{"x"}, {"twitter"}, {"x", "twitter"}} {
+		t.Run(strings.Join(names, "-"), func(t *testing.T) {
+			cfg := testConfiguration()
+			cfg.Auth.OAuth = map[string]contracts.OAuthProviderConfig{}
+			secrets := map[string]string{}
+			for _, name := range names {
+				cfg.Auth.OAuth[name] = contracts.OAuthProviderConfig{Enabled: true, ClientID: name + "-client", SecretSet: true}
+				secrets["oauth."+name+".secret"] = name + "-secret"
+			}
+			out, err := Project(Input{Slug: "oauth", APIPort: 18001, Configuration: cfg, RuntimeSecrets: secrets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"x", "twitter"} {
+				prefix := strings.ToUpper(name) + "_"
+				_, want := cfg.Auth.OAuth[name]
+				for _, field := range []string{"ENABLED", "CLIENT_ID", "SECRET", "REDIRECT_URI", "SKIP_NONCE_CHECK", "EMAIL_OPTIONAL"} {
+					key := "GOTRUE_EXTERNAL_" + prefix + field
+					if strings.Contains(out.Compose, key) != want {
+						t.Errorf("unexpected mapping for %s", key)
+					}
+					if want && field != "REDIRECT_URI" && !strings.Contains(out.Compose, key+": ${"+prefix+field+"}") {
+						t.Errorf("wrong source for %s", key)
+					}
+				}
+				for _, suffix := range []string{"CLIENT_ID=" + name + "-client", "SECRET=" + name + "-secret", "ENABLED=true"} {
+					if strings.Contains(out.Env, "\n"+prefix+suffix+"\n") != want {
+						t.Errorf("unexpected %s credential mapping", name)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCaptchaEnvironment(t *testing.T) {
+	for _, provider := range []string{"turnstile", "hcaptcha"} {
+		cfg := testConfiguration()
+		cfg.Auth.Captcha = &contracts.CaptchaConfig{Enabled: true, Provider: provider, SiteKey: "public-test", SecretSet: true}
+		in := Input{Slug: "captcha", APIPort: 18001, Configuration: cfg}
+		if _, err := Project(in); err == nil {
+			t.Fatal("accepted missing CAPTCHA credential")
+		}
+		in.RuntimeSecrets = map[string]string{"captcha.secret": "private-test"}
+		out, err := Project(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]string{"ENABLED": "true", "PROVIDER": provider, "SECRET": "private-test"} {
+			if !strings.Contains(out.Compose, "GOTRUE_SECURITY_CAPTCHA_"+key+": ${CAPTCHA_"+key+"}") || !strings.Contains(out.Env, "\nCAPTCHA_"+key+"="+want+"\n") {
+				t.Fatal("wrong CAPTCHA mapping", key)
+			}
+		}
+		if strings.Contains(out.Compose, "private-test") || strings.Contains(out.Env, "public-test") {
+			t.Fatal("wrong key exposure")
+		}
+		cfg.Auth.Captcha.Enabled = false
+		out, err = Project(in)
+		if err != nil || strings.Contains(out.Compose, "GOTRUE_SECURITY_CAPTCHA") || strings.Contains(out.Env, "private-test") {
+			t.Fatal("disabled CAPTCHA leaked", err)
+		}
 	}
 }

@@ -35,12 +35,12 @@ const localButton = () => screen.getByRole('button', { name: 'Create local recov
 const coordinateCheckbox = () => screen.getByRole('checkbox', { name: 'Coordinate Storage metadata writes' })
 const refreshButton = () => screen.getByRole('button', { name: 'Refresh backup history' })
 
-function mount(fetcher: typeof fetch) {
+function mount(fetcher: typeof fetch, id = 'bee') {
   vi.stubGlobal('fetch', fetcher)
   vi.stubGlobal('PointerEvent', MouseEvent)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   return render(<QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={['/projects/bee/backups']}>
+    <MemoryRouter initialEntries={['/projects/' + id + '/backups']}>
       <Link to="/projects/other/backups">Other project</Link>
       <Routes><Route path="/projects/:projectId/backups" element={<BackupsPage />} /></Routes>
     </MemoryRouter>

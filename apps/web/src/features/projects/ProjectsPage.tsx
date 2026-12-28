@@ -1,4 +1,3 @@
-import { ComputePanel } from '@/features/ha/ComputePanel'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cloud, ChevronDown, Terminal, ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
 import { useProjectInventory, type ProjectRow } from "./useProjectInventory"
@@ -14,41 +13,25 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { apiFetch } from '../../api/client'
-import { sessionQueryOptions, useHAPreflight } from '../../api/session'
+import { sessionQueryOptions } from '../../api/session'
 import { SocialProviders } from '../authentication/SocialProviders'
 import type { HostResources, Project } from '../../api/types'
 
 export function ProjectsPage() {
-  const preflight = useHAPreflight()
   const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
   const login = session?.k3sSocial
   const [showLogin, setShowLogin] = useState(false)
   const [search, setSearch] = useState('')
-  const { rows: projects, loading, errors } = useProjectInventory(preflight, !!session?.elastic, !!session?.compute)
+  const { rows: projects, loading, errors } = useProjectInventory()
   const resources = useQuery({ queryKey: ['host-resources'], queryFn: () => apiFetch<HostResources>('/api/host/resources'), staleTime: 30_000, retry: false })
   const term = search.trim().toLowerCase()
-  const filteredProjects = projects.filter(p => [p.name, p.detail, p.cluster ? 'cluster' : 'single server']
+  const filteredProjects = projects.filter(p => [p.name, p.detail, 'single server']
     .some(value => value.toLowerCase().includes(term)))
 
   return (
     <main className="page projects-page space-y-5" data-density="dashboard">
       <PageHeader title="Projects" className="projects-heading flex-wrap"
         actions={<>
-          {session && !session.mustChangePassword && (session.sshDeploy || session.aliyun) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger className={buttonVariants({ variant: 'outline' })}>
-                Deploy project <ChevronDown />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                {session.sshDeploy && <DropdownMenuItem render={<Link to="/ha/nodes?add=ssh" />}>
-                  <Terminal />Existing server (SSH)
-                </DropdownMenuItem>}
-                {session.aliyun && <DropdownMenuItem render={<Link to="/aliyun" />}>
-                  <Cloud />Alibaba Cloud
-                </DropdownMenuItem>}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
           <Link className={buttonVariants()} to="/projects/new"><Plus data-icon="inline-start" />New project</Link>
         </>}
       />
@@ -73,7 +56,7 @@ export function ProjectsPage() {
               className="items-center px-6 text-center"
             />
           ) : null}
-          {projects.length > 0 ? <ProjectsTable mixed={preflight} projects={filteredProjects} /> : null}
+          {projects.length > 0 ? <ProjectsTable projects={filteredProjects} /> : null}
         </CardContent>
       </Card>
       <h2 className="text-base font-semibold">Host resources</h2>
@@ -83,11 +66,7 @@ export function ProjectsPage() {
         <Metric icon={<HardDrive />} label="Disk" loading={resources.isLoading} value={resources.data ? `${formatBytes(resources.data.diskUsedBytes)} / ${formatBytes(resources.data.diskTotalBytes)}` : 'Unavailable'} detail={resources.data ? `${usagePercent(resources.data.diskUsedBytes, resources.data.diskTotalBytes)}% used` : 'Server data volume'} />
       </section>
 
-      {!preflight && session?.compute && <details className="compute-settings">
-        <summary>Compute scaling</summary>
-        <ComputePanel />
-      </details>}
-      {!preflight && login && !projects.some(p => p.href === '/ha/capacity?target=' + encodeURIComponent(login.namespace + '/' + login.name)) && <Card>
+      {login && <Card>
         <CardHeader>
           <CardTitle>K3s social login</CardTitle>
           <CardDescription>{login.namespace}/{login.name} · {login.api}</CardDescription>
@@ -105,31 +84,29 @@ export function ProjectsPage() {
   )
 }
 
-function ProjectsTable({ projects, mixed }: { projects: ProjectRow[]; mixed: boolean }) {
+function ProjectsTable({ projects }: { projects: ProjectRow[] }) {
   return (
     <Table>
       <TableHeader>
         <TableRow>
           <TableHead className="pl-5">Project</TableHead>
-          {mixed && <TableHead className="deployment-column">Deployment</TableHead>}
-          <TableHead>{mixed ? 'Status' : 'Health'}</TableHead>
+          <TableHead>{'Health'}</TableHead>
           <TableHead className="pr-5 text-right"><span className="sr-only">Actions</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {projects.length === 0 ? <TableRow><TableCell colSpan={mixed ? 4 : 3} className="h-24 text-center text-muted-foreground">No projects match your search.</TableCell></TableRow> : null}
+        {projects.length === 0 ? <TableRow><TableCell colSpan={3} className="h-24 text-center text-muted-foreground">No projects match your search.</TableCell></TableRow> : null}
         {projects.map((project) => (
           <TableRow key={project.href}>
             <TableCell className="pl-5">
               <Link className="project-identity flex items-center gap-3" to={project.href}>
-                <span className="inline-flex size-9 items-center justify-center rounded-lg border bg-muted/40 text-primary">{project.cluster ? <Network className="size-4" /> : <Database className="size-4" />}</span>
+                <span className="inline-flex size-9 items-center justify-center rounded-lg border bg-muted/40 text-primary">{<Database className="size-4" />}</span>
                 <span className="min-w-0">
                   <strong className="block truncate font-medium">{project.name}</strong>
-                  <span className="block truncate text-xs text-muted-foreground">{mixed && <span className="deployment-mobile">{project.cluster ? 'Cluster' : 'Single server'} · </span>}{project.detail}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{project.detail}</span>
                 </span>
               </Link>
             </TableCell>
-            {mixed && <TableCell className="deployment-column text-muted-foreground">{project.cluster ? 'Cluster' : 'Single server'}</TableCell>}
             <TableCell><div className="project-health flex items-center gap-2"><span className={`size-1.5 rounded-full ${healthDotClass(project.status.toUpperCase())}`} aria-hidden="true" /><Badge variant={healthBadgeVariant(project.status.toUpperCase())}>{labelHealth(project.status.toUpperCase())}</Badge></div></TableCell>
             <TableCell className="pr-5"><div className="flex items-center justify-end gap-2">{project.single && <RetryProjectButton project={project.single} />}<Link aria-label="View Details" className="project-open" to={project.href}><ChevronRight size={17} /></Link></div></TableCell>
           </TableRow>

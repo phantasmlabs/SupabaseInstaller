@@ -177,6 +177,11 @@ func (s *Service) encryptConfigurationSecrets(projectID string, cfg *contracts.P
 	if err := add("smtp.password", &cfg.Auth.SMTP.Password, &cfg.Auth.SMTP.PasswordSet); err != nil {
 		return nil, err
 	}
+	if c := cfg.Auth.Captcha; c != nil {
+		if err := add("captcha.secret", &c.Secret, &c.SecretSet); err != nil {
+			return nil, err
+		}
+	}
 	if err := add("phone.secret", &cfg.Auth.Phone.Secret, &cfg.Auth.Phone.SecretSet); err != nil {
 		return nil, err
 	}

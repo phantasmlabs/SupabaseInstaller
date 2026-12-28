@@ -8,7 +8,7 @@ type AuthenticationItem = readonly [path: string, label: string]
 type AuthenticationGroup = { label: string; items: readonly AuthenticationItem[] }
 
 const authenticationGroups: readonly AuthenticationGroup[] = [
-  { label: 'Configuration', items: [['sign-in-providers', 'Sign In / Providers'], ['rate-limits', 'Rate Limits'], ['multi-factor', 'Multi-Factor'], ['url-configuration', 'URL Configuration']] },
+  { label: 'Configuration', items: [['sign-in-providers', 'Sign In / Providers'], ['rate-limits', 'Rate Limits'], ['captcha', 'CAPTCHA'], ['multi-factor', 'Multi-Factor'], ['url-configuration', 'URL Configuration']] },
   { label: 'Notifications', items: [['emails', 'Emails']] },
 ] as const
 

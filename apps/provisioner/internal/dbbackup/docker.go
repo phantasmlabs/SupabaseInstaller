@@ -45,10 +45,38 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func sourceContainer(ctx context.Context, dir, slug string) (string, string, error) {
-	project := "supabase-manager-" + slug
-	id, err := output(ctx, "ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service=db")
-	if err != nil || !dockerID.MatchString(id) {
+	id, image, err := liveDatabaseContainer(ctx, dir, slug)
+	if err != nil {
 		return "", "", ErrSource
+	}
+	return id, image, nil
+}
+
+// Only an unavailable daemon or absent running container is retryable.
+// Ambiguous labels or unexpected mounts are ownership conflicts.
+func liveDatabaseContainer(ctx context.Context, dir, slug string) (string, string, error) {
+	return databaseContainer(ctx, dir, slug, false)
+}
+
+func databaseContainer(ctx context.Context, dir, slug string, cold bool) (string, string, error) {
+	project := "supabase-manager-" + slug
+	args := []string{"ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project=" + project, "--filter", "label=com.docker.compose.service=db"}
+	if cold {
+		args = append(args, "--all")
+	}
+	id, err := output(ctx, args...)
+	if err != nil || id == "" {
+		return "", "", ErrSource
+	}
+	if !dockerID.MatchString(id) {
+		return "", "", ErrVerification
+	}
+	if cold {
+		const state = `{{.State.Status}}|{{.State.Pid}}|{{.State.Running}}|{{.State.OOMKilled}}|{{.State.ExitCode}}|{{.State.Error}}`
+		v, err := output(ctx, "inspect", "--format", state, id)
+		if err != nil || v != "exited|0|false|false|0|" {
+			return "", "", ErrVerification
+		}
 	}
 	const format = `{{.Image}}
 {{index .Config.Labels "com.docker.compose.project.working_dir"}}
@@ -56,11 +84,11 @@ func sourceContainer(ctx context.Context, dir, slug string) (string, string, err
 	text, err := output(ctx, "container", "inspect", "--format", format, id)
 	fields := strings.Split(text, "\n")
 	if err != nil || len(fields) != 3 || fields[1] != dir || !strings.HasPrefix(fields[0], "sha256:") || !dockerID.MatchString(fields[0][7:]) {
-		return "", "", ErrSource
+		return "", "", ErrVerification
 	}
 	var mounts []struct{ Type, Source, Destination, Name string }
 	if json.Unmarshal([]byte(fields[2]), &mounts) != nil {
-		return "", "", ErrSource
+		return "", "", ErrVerification
 	}
 	data, config := false, false
 	for _, m := range mounts {
@@ -79,7 +107,7 @@ func sourceContainer(ctx context.Context, dir, slug string) (string, string, err
 		}
 	}
 	if !data || !config {
-		return "", "", ErrSource
+		return "", "", ErrVerification
 	}
 	return id, fields[0], nil
 }
@@ -343,12 +371,21 @@ func runVerifier(ctx context.Context, b contracts.DatabaseBackup, src io.Reader,
 	script := verifyScript
 	if rows != nil {
 		script += pointCatalogScript
+		if rows.catalog.r2 {
+			// Also check the actual restored snapshot. An upload may have
+			// started between the last live inventory and pg_basebackup.
+			script += `
+test "$(point_sql "SELECT NOT EXISTS (SELECT 1 FROM storage.s3_multipart_uploads)")" = t
+`
+		}
 		if identity := rows.catalog.identity; identity != nil {
 			// The nonce is freshly generated hex. No key or expected digest
 			// is included in the process arguments or container environment.
 			script += `
 point_sql "SET search_path=pg_catalog;
-  SELECT 'SBI_JWT|' || encode(sha256(convert_to('` + identity.nonce + `:' || current_setting('app.settings.jwt_secret',true),'UTF8')),'hex')"
+  SELECT 'SBI_JWT|' ||
+    coalesce(encode(sha256(convert_to('` + identity.nonce + `:' || current_setting('app.settings.jwt_secret',true),'UTF8')),'hex'),'-') || '|' ||
+    coalesce(encode(sha256(convert_to('` + identity.nonce + `:' || current_setting('sbi.jwt_binding_v1',true),'UTF8')),'hex'),'-')"
 `
 		}
 	}

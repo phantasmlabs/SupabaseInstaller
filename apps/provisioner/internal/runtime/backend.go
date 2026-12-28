@@ -20,10 +20,12 @@ import (
 )
 
 type LifecycleRunner interface {
+	AuthSettingsMatch(context.Context, compose.ProjectRef, contracts.AuthConfig, map[string]string) (bool, error)
 	Pull(ctx context.Context, project compose.ProjectRef) error
 	UpDatabase(ctx context.Context, project compose.ProjectRef) error
 	StorageObjectCount(ctx context.Context, project compose.ProjectRef) (int64, error)
 	VerifyDatabaseBootstrap(ctx context.Context, project compose.ProjectRef) error
+	EnsureBackupIdentity(ctx context.Context, project compose.ProjectRef, projectID, secret, previous string) (string, error)
 	SynchronizeDatabaseRolePasswords(ctx context.Context, project compose.ProjectRef) error
 	ReserveDatabaseConfig(ctx context.Context, project compose.ProjectRef, projectID string) (func(context.Context) error, error)
 	DeleteDatabaseConfig(ctx context.Context, project compose.ProjectRef, projectID string) error
@@ -91,7 +93,9 @@ func NewBackend(projectFS *projectfs.Root, runner LifecycleRunner, inspector Hea
 		templates = testTemplateSourceFactory(projectFS)
 	} else {
 		var err error
-		templates, err = officialtemplate.New(filepath.Join(projectFS.BasePath(), ".manager-template-cache"), nil)
+		var source *officialtemplate.Source
+		source, err = officialtemplate.New(filepath.Join(projectFS.BasePath(), ".manager-template-cache"), nil)
+		templates = officialtemplate.DeployedSource{Source: source}
 		if err != nil {
 			panic(err)
 		}

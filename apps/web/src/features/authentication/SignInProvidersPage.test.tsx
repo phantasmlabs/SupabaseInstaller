@@ -40,12 +40,12 @@ function renderSignInProviders(oauthOverrides: Record<string, unknown> = {}) {
       const settings = init?.method === 'PUT' ? JSON.parse(String(init.body)) : null
       return Response.json({ mode: settings?.mode, certificatesSet: settings?.mode === 'certificate', gateway: 'ready', appId: settings?.appId ?? '', registered: !!settings, enabled: !!settings?.enabled,
         projectUrl: 'https://bee.example.test', loginUrl: settings?.enabled ? `https://bee.example.test/auth/v1/authorize?provider=custom%3A${channel}` : '',
-        secretSet: !!settings, callback: `https://login.example.test/${channel}/bee/callback`, revision: settings ? 'rev1' : '' })
+        secretSet: !!settings, callback: `https://bee.example.test/oauth/v1/${channel}/callback`, revision: settings ? 'rev1' : '' })
     }
     if (path.endsWith('/session')) return new Response(JSON.stringify({ username: 'admin', mustChangePassword: false, csrfToken: 'csrf-token' }), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration')) return new Response(JSON.stringify(configuration(revision, googleEnabled, oauthOverrides)), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration/auth')) { revision += 1; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'auth-operation', revision }), { headers: { 'Content-Type': 'application/json' } }) }
-    if (path.includes('/configuration/oauth/google')) { revision += 1; googleEnabled = true; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'operation-1', revision }), { headers: { 'Content-Type': 'application/json' } }) }
+    if (path.includes('/configuration/oauth/google') || path.includes('/configuration/oauth/x')) { revision += 1; googleEnabled = true; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'operation-1', revision }), { headers: { 'Content-Type': 'application/json' } }) }
     if (path.endsWith('/operations/auth-operation')) return new Response(JSON.stringify({ id: 'auth-operation', projectId: 'bee', type: 'UPDATE_CONFIG', status: 'SUCCEEDED', currentStep: 'MARK_CONFIGURATION_GOOD', progress: 100 }), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/operations/operation-1')) return new Response(JSON.stringify({ id: 'operation-1', projectId: 'bee', type: 'UPDATE_CONFIG', status: 'SUCCEEDED', currentStep: 'MARK_CONFIGURATION_GOOD', progress: 100 }), { headers: { 'Content-Type': 'application/json' } })
     throw new Error(`Unexpected request: ${path} ${init?.method ?? 'GET'}`)
@@ -62,7 +62,7 @@ it.each([1, 7200, 604800])('edits JWT expiry to %s from the active Authenticatio
   const { fetchMock, router } = renderSignInProviders()
   const user = userEvent.setup()
 
-  const input = await screen.findByRole('spinbutton', { name: 'JWT expiry (seconds)' })
+  const input = await screen.findByRole('spinbutton', { name: 'JWT expiry (seconds)' }, { timeout: 3000 })
   expect(input).toHaveAttribute('min', '1')
   expect(input).toHaveAttribute('max', '604800')
   await user.clear(input)
@@ -101,6 +101,18 @@ it('saves only Google with a replacement secret then refetches its revision', as
   router.dispose()
 })
 
+it.each(['GitHub', 'GitLab'])('accepts public %s without a custom URL', async (provider) => {
+  const { router } = renderSignInProviders()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^${provider}.*Disabled`, 'i') }))
+  await user.click(screen.getByRole('switch', { name: `Enable ${provider}` }))
+  await user.type(screen.getByLabelText('Client ID'), 'client')
+  await user.type(screen.getByLabelText(`${provider} client secret`), 'secret')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(await screen.findByRole('button', { name: 'Confirm and apply' })).toBeVisible()
+  router.dispose()
+})
+
 it('asks before discarding dirty Sheet changes', async () => {
   const { router } = renderSignInProviders()
   const user = userEvent.setup()
@@ -131,7 +143,8 @@ it('separates built-in and OAuth provider browsing with the Supabase Cloud tab l
   await user.click(await screen.findByRole('button', { name: /^WeChat/ }))
   expect(await screen.findByRole('switch', { name: 'Enable WeChat' })).toBeVisible()
   expect(screen.getByText('Gateway connected')).toBeVisible()
-  expect(screen.getByDisplayValue('https://login.example.test/wechat/bee/callback')).toBeVisible()
+  expect(screen.getByText(/Register the callback URL/)).toBeVisible()
+  expect(screen.getByDisplayValue('https://bee.example.test/oauth/v1/wechat/callback')).toBeVisible()
   expect(screen.queryByRole('button', { name: /Google.*Disabled/i })).not.toBeInTheDocument()
   router.dispose()
 })
@@ -248,7 +261,7 @@ it('keeps secrets out of the saved form and separates the four social providers'
   for (const name of ['Weibo', 'Alipay', 'Taobao']) {
     await user.keyboard('{Escape}')
     await user.click(await screen.findByRole('button', { name: new RegExp('^'+name) }))
-    expect(await screen.findByDisplayValue(`https://login.example.test/${name.toLowerCase()}/bee/callback`)).toBeVisible()
+    expect(await screen.findByDisplayValue(`https://bee.example.test/oauth/v1/${name.toLowerCase()}/callback`)).toBeVisible()
     await user.click(screen.getByText(`Connect ${name} to your web app`))
     await user.click(screen.getByRole('button', { name: `Copy ${name} login module` }))
     const module = await navigator.clipboard.readText()
@@ -279,5 +292,44 @@ it('switches Alipay to certificate mode and submits only certificate verificatio
   const write = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/auth/social/alipay') && init?.method === 'PUT')
   expect(JSON.parse(String(write?.[1]?.body))).toMatchObject({ mode: 'certificate', appCert: 'app', platformCert: 'platform', rootCert: 'roots', publicKey: '' })
   expect(screen.getByLabelText('Application certificate')).not.toBeRequired()
+  router.dispose()
+})
+
+it('shows X OAuth 2.0 separately from the saved Twitter configuration', async () => {
+  const { router } = renderSignInProviders({
+    twitter: { enabled: true, clientId: 'legacy', secretSet: true, secret: { action: '' }, fields: {} },
+  })
+  const user = userEvent.setup()
+  expect(await screen.findByRole('button', { name: /Twitter \(OAuth 1\.0a\).*Enabled/ })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /X \(OAuth 2\.0\).*Disabled/ }))
+  expect(screen.getByLabelText('Client ID')).toHaveValue('')
+  expect(screen.getByRole('switch', { name: 'Enable X (OAuth 2.0)' })).not.toBeChecked()
+  router.dispose()
+})
+
+it('only reuses saved Twitter credentials on explicit revision-bound confirmation', async () => {
+  const { router, fetchMock } = renderSignInProviders({
+    twitter: { enabled: true, clientId: 'legacy', secretSet: true, secret: { action: '' }, fields: {} },
+  })
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'review X settings' }))
+  await user.click(screen.getByRole('button', { name: 'Use saved credentials for X' }))
+  const request = () => fetchMock.mock.calls.find(([path]) => String(path).endsWith('/configuration/oauth/x/migrate-twitter'))
+  expect(request()).toBeUndefined()
+  await user.click(screen.getByRole('button', { name: 'Confirm and apply' }))
+  await waitFor(() => expect(request()?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ expectedRevision: 7 }) }))
+  router.dispose()
+})
+
+it('saves new X credentials only to the X endpoint', async () => {
+  const { router, fetchMock } = renderSignInProviders()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /X \(OAuth 2\.0\).*Disabled/ }))
+  await user.click(screen.getByRole('switch', { name: 'Enable X (OAuth 2.0)' }))
+  await user.type(screen.getByLabelText('Client ID'), 'x-client')
+  await user.type(screen.getByLabelText('X (OAuth 2.0) client secret'), 'secret')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Confirm and apply' }))
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([path]) => String(path))).toEqual([expect.stringMatching(/configuration\/oauth\/x$/)]))
   router.dispose()
 })

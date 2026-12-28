@@ -1,4 +1,5 @@
 """Isolated GoTrue custom provider checks. Uses local Docker images only."""
+import argparse
 import base64
 import hashlib
 import hmac
@@ -42,11 +43,11 @@ def wait_for(probe):
     raise RuntimeError("Startup failed: " + probe.__name__)
 
 
-def check(version):
+def check(version, project_domain=False, subnet=None, captcha=None):
     prefix = "social-test-" + secrets.token_hex(6)
     key, password = secrets.token_hex(32), secrets.token_hex(16)
     with ExitStack() as cleanup:
-        docker("network", "create", prefix)
+        docker("network", "create", *(["--subnet", subnet] if subnet else []), prefix)
         cleanup.callback(docker, "network", "rm", prefix)
 
         def start(name, image, env, *options):
@@ -67,13 +68,20 @@ def check(version):
         wait_for(database_ready)
         docker("exec", db, "psql", "-U", "supabase_admin", "-d", "postgres",
                "-c", f"ALTER ROLE supabase_auth_admin PASSWORD '{password}'")
+        api_origin = "https://example.com/auth/v1" if project_domain else "http://auth:9999"
         env = {
             "GOTRUE_JWT_AUD": "authenticated",
             "GOTRUE_API_HOST": "0.0.0.0", "GOTRUE_API_PORT": "9999",
             "GOTRUE_DB_DRIVER": "postgres", "GOTRUE_DB_DATABASE_URL":
             f"postgres://supabase_auth_admin:{password}@db:5432/postgres?sslmode=disable",
             "GOTRUE_JWT_SECRET": key, "GOTRUE_JWT_ADMIN_ROLES": "service_role",
-            "GOTRUE_SITE_URL": "http://localhost", "API_EXTERNAL_URL": "http://auth:9999"}
+            "GOTRUE_SITE_URL": "http://localhost", "API_EXTERNAL_URL": api_origin}
+        if captcha:
+            env.update(GOTRUE_SECURITY_CAPTCHA_ENABLED="true", GOTRUE_SECURITY_CAPTCHA_PROVIDER=captcha,
+                       GOTRUE_SECURITY_CAPTCHA_SECRET="test-only", GOTRUE_EXTERNAL_X_ENABLED="true",
+                       GOTRUE_EXTERNAL_X_CLIENT_ID="fresh-client", GOTRUE_EXTERNAL_X_SECRET="test-only",
+                       GOTRUE_EXTERNAL_X_REDIRECT_URI=api_origin + "/callback")
+
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args):
                 return None
@@ -87,6 +95,27 @@ def check(version):
             wait_for(lambda: opener.open(base + "/health", timeout=2).status == 200)
         print(version, "ready", flush=True)
 
+        if captcha:
+            for path in ("signup", "recover", "resend", "otp", "magiclink", "token?grant_type=password",
+                         "token?grant_type=refresh_token", "token?grant_type=pkce"):
+                req = urllib.request.Request(base + "/" + path, data=b"{}", headers={"Content-Type":"application/json"})
+                try:
+                    opener.open(req, timeout=4)
+                except urllib.error.HTTPError as err:
+                    wanted = "validation_failed" if path.endswith(("refresh_token", "pkce")) else "captcha_failed"
+                    if err.code != 400 or json.load(err).get("error_code") != wanted:
+                        raise RuntimeError("Unexpected CAPTCHA gate on " + path)
+                else:
+                    raise RuntimeError("Accepted incomplete request on " + path)
+            try:
+                opener.open(base + "/authorize?provider=x", timeout=4)
+            except urllib.error.HTTPError as err:
+                if err.code != 302 or urlsplit(err.headers.get("Location", "")).hostname != "x.com":
+                    raise RuntimeError("X authorization blocked")
+            else:
+                raise RuntimeError("Missing X redirect")
+            print(captcha, "PASS missing token, refresh, PKCE and X redirect")
+
         def api(method, path="", body=None):
             endpoint = bases[-1] if method == "GET" else bases[0]
             req = urllib.request.Request(endpoint + "/admin/custom-providers" + path,
@@ -98,11 +127,15 @@ def check(version):
             except urllib.error.HTTPError as err:
                 raise RuntimeError(f"{method} {path} {err.code} {err.read()[:300]}") from None
 
+        def gateway_path(identifier):
+            return "/oauth/v1/" + identifier[7:] if project_domain else ""
+
         def provider(identifier):
+            gateway = "https://example.com" + gateway_path(identifier)
             return dict(identifier=identifier, provider_type="oauth2",
                 name=identifier[7:], client_id="test-client", client_secret=secrets.token_hex(16),
-                authorization_url="https://example.com/authorize", token_url="https://example.com/token",
-                userinfo_url="https://example.com/userinfo", enabled=True, email_optional=True)
+                authorization_url=gateway + "/authorize", token_url=gateway + "/token",
+                userinfo_url=gateway + "/userinfo", enabled=True, email_optional=True)
 
         try:
             api("GET", "/custom:wechat")
@@ -154,8 +187,8 @@ def check(version):
                 location = urlsplit(err.headers.get("Location", ""))
                 params = parse_qs(location.query)
                 if (err.code not in (302, 303, 307) or location.hostname != "example.com"
-                        or location.path != "/authorize" or not params.get("state")
-                        or params.get("redirect_uri") != ["http://auth:9999/callback"]):
+                        or location.path != gateway_path(identifier) + "/authorize" or not params.get("state")
+                        or params.get("redirect_uri") != [api_origin + "/callback"]):
                     raise RuntimeError(f"Unexpected authorize response: {err.code} {location.path}")
             else:
                 raise RuntimeError("Missing authorization redirect")
@@ -179,5 +212,13 @@ def check(version):
 
 
 if __name__ == "__main__":
-    for tag in ("v2.189.0", "v2.199.0"):
-        check(tag)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project-domain", action="store_true", help="Check same-origin routing on GoTrue v2.200.0")
+    parser.add_argument("--subnet", help="Optional subnet for the temporary Docker network")
+    parser.add_argument("--captcha", choices=("turnstile","hcaptcha"), help="Check CAPTCHA gates on v2.200.0 with project domains")
+    args = parser.parse_args()
+    if args.project_domain or args.captcha:
+        check("v2.200.0", project_domain=True, subnet=args.subnet, captcha=args.captcha)
+    else:
+        for tag in ("v2.189.0", "v2.199.0"):
+            check(tag, subnet=args.subnet)

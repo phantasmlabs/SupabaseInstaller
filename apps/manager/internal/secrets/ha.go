@@ -2,7 +2,7 @@ package secrets
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
+
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -31,29 +31,6 @@ func haServerKind(s contracts.HAServer) (string, bool) {
 		return "", false
 	}
 	return fmt.Sprintf("ha-server-project-secrets/v1/%d/%s", s.Generation, s.ManifestSHA256), true
-}
-
-// NewHAServerEnvelope generates a single project identity for all three seats.
-// The caller must persist it with the manifest and reuse it on every retry.
-func (c *Cipher) NewHAServerEnvelope(s contracts.HAServer) (Envelope, error) {
-	kind, ok := haServerKind(s)
-	if !ok || c == nil || c.aead == nil {
-		return Envelope{}, ErrHAServerSecrets
-	}
-	keys, err := (CryptoGenerator{Random: rand.Reader, Now: func() time.Time { return time.Now().UTC() }}).Generate()
-	if err != nil || !validHAServerKeys(keys, time.Now()) {
-		return Envelope{}, ErrHAServerSecrets
-	}
-	raw, err := json.Marshal(keys)
-	if err != nil {
-		return Envelope{}, ErrHAServerSecrets
-	}
-	defer clear(raw)
-	e, err := c.Encrypt(s.ID, kind, raw)
-	if err != nil {
-		return Envelope{}, ErrHAServerSecrets
-	}
-	return e, nil
 }
 
 // OpenHAServerEnvelope authenticates the existing envelope. Missing, corrupt
@@ -103,40 +80,6 @@ func (c *Cipher) openHAIdentity(s contracts.HAServer, e Envelope) (haIdentity, e
 		}
 	}
 	return keys, nil
-}
-
-// Preserve the previously issued service account passwords. Those identities
-// outlive the database administrator and are rotated independently.
-func (c *Cipher) RotateHAEnvelope(s contracts.HAServer, old Envelope) (Envelope, error) {
-	keys, err := c.openHAIdentity(s, old)
-	if err != nil {
-		return Envelope{}, err
-	}
-	var fresh [32]byte
-	rand.Read(fresh[:])
-	keys.DatabasePassword = base64.RawURLEncoding.EncodeToString(fresh[:])
-	clear(fresh[:])
-	raw, err := json.Marshal(keys)
-	defer clear(raw)
-	if err != nil {
-		return Envelope{}, ErrHAServerSecrets
-	}
-	kind, _ := haServerKind(s)
-	return c.Encrypt(s.ID, kind, raw)
-}
-
-func (c *Cipher) HAWorkloadPassword(s contracts.HAServer, e Envelope, kind string) (string, error) {
-	k, err := c.openHAIdentity(s, e)
-	if err != nil {
-		return "", err
-	}
-	switch kind {
-	case "realtime":
-		return k.Realtime, nil
-	case "singleton":
-		return k.Singleton, nil
-	}
-	return "", ErrHAServerSecrets
 }
 
 func validHAServerKeys(k contracts.ProjectSecrets, now time.Time) bool {

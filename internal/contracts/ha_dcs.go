@@ -1,8 +1,6 @@
 package contracts
 
 import (
-	"bytes"
-	"encoding/json"
 	"time"
 )
 
@@ -48,12 +46,4 @@ func (r HADCSRequest) ValidAt(now time.Time) bool {
 		return false
 	}
 	return t.ValidAt(now)
-}
-func DecodeHADCSRequest(raw []byte, now time.Time) (HADCSRequest, bool) {
-	var r HADCSRequest
-	if json.Unmarshal(raw, &r) != nil || !r.ValidAt(now) {
-		return HADCSRequest{}, false
-	}
-	expected, err := json.Marshal(r)
-	return r, err == nil && bytes.Equal(expected, raw)
 }

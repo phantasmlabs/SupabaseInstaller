@@ -2,10 +2,6 @@ package runtime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"supabase-manager/apps/provisioner/internal/officialtemplate"
@@ -23,25 +19,11 @@ func (s fixtureTemplateSource) Resolve(context.Context, string, bool) (officialt
 
 func init() {
 	testTemplateSourceFactory = func(*projectfs.Root) templateSource {
-		files := map[string][]byte{}
-		root := filepath.Join("..", "..", "..", "..", "internal", "templates", "self-hosted-v0.8.0")
-		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
-				return err
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			relative, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			files[filepath.ToSlash(relative)] = data
-			return nil
-		})
-		digest := sha256.Sum256(files["docker-compose.yml"])
-		return fixtureTemplateSource{snapshot: officialtemplate.Snapshot{Ref: "self-hosted/v0.8.0", SHA256: hex.EncodeToString(digest[:]), Files: files}}
+		snapshot, err := officialtemplate.ReadSnapshot("../../../../tests/testdata/runtime", "")
+		if err != nil {
+			panic(err)
+		}
+		return fixtureTemplateSource{snapshot: snapshot}
 	}
 }
 

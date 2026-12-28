@@ -57,7 +57,7 @@ func TestK3sPrivateBridgeIsolationAndRecovery(t *testing.T) {
 	if err := db.CreateProject(ctx, p, cfg); err != nil {
 		t.Fatal(err)
 	}
-	old := social.Config{Provider: "wechat", Generation: "legacy", AppSecret: "old-secret", Enabled: true, Base: s.socialBase(p.ID, "wechat"), Redirect: callback(p.Domain)}
+	old := social.Config{Provider: "wechat", Generation: "legacy", AppSecret: "old-secret", Enabled: true, Base: s.socialBase(p.ID, "wechat", p.Domain), Redirect: callback(p.Domain)}
 	if err := s.saveSocial(ctx, p.ID, old); err != nil {
 		t.Fatal(err)
 	}

@@ -71,15 +71,17 @@ func (s *Service) SocialConfig(ctx context.Context, id, provider string) (social
 		return social.Config{}, errors.New("provider mismatch")
 	}
 	if c.Enabled && strings.HasPrefix(id, k3sPrefix) {
-		c.Enabled = c.Base == s.socialBase(id, provider) && c.Redirect == s.k3s.binding.API+"/auth/v1/callback"
+		c.Enabled = c.Base == s.socialBase(id, provider, "") && c.Redirect == s.k3s.binding.API+"/auth/v1/callback"
 	} else if c.Enabled && strings.HasPrefix(id, "ha.") {
-		c.Enabled = c.Base == s.socialBase(id, provider) && c.Redirect == s.SocialHA.API+"/auth/v1/callback"
+		c.Enabled = c.Base == s.socialBase(id, provider, "") && c.Redirect == s.SocialHA.API+"/auth/v1/callback"
 	} else if c.Enabled {
 		snap, err := s.store.GetConfiguration(ctx, id)
 		if err != nil {
 			return social.Config{}, err
 		}
-		if c.Base != s.socialBase(id, provider) || c.Redirect != callback(snap.Configuration.General.Domain) || !snap.Configuration.Services.Auth {
+		domain := snap.Configuration.General.Domain
+		if c.Base == "" || c.Base != s.socialBase(id, provider, domain) || c.Redirect != callback(domain) ||
+			!snap.Configuration.Services.Auth || (s.ProjectSocial && snap.Configuration.Network.HTTPSMode == contracts.HTTPSModeCaddy) {
 			c.Enabled = false
 		}
 	}
@@ -111,7 +113,10 @@ func (s *Service) saveSocial(ctx context.Context, id string, c social.Config) er
 }
 
 func callback(domain string) string { return "https://" + domain + "/auth/v1/callback" }
-func (s *Service) socialBase(id, provider string) string {
+func (s *Service) socialBase(id, provider, domain string) string {
+	if s.ProjectSocial && s.SocialOrigin == "" && contracts.SocialHTTPSOrigin("https://"+domain) {
+		return "https://" + domain + social.ProjectPath + provider
+	}
 	if s.SocialOrigin == "" {
 		return ""
 	}
@@ -130,6 +135,7 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 		defer s.socialWrite.Unlock()
 	}
 	var domain string
+	var legacyCaddy bool
 	if strings.HasPrefix(id, k3sPrefix) {
 		if !s.k3sReady(ctx, id) {
 			return status, errHAUnavailable
@@ -151,12 +157,16 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 			return status, err
 		}
 		domain = snapshot.Configuration.General.Domain
+		legacyCaddy = s.ProjectSocial && snapshot.Configuration.Network.HTTPSMode == contracts.HTTPSModeCaddy
 	}
 	old, err := s.SocialConfig(ctx, id, provider)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return status, err
 	}
-	base := s.socialBase(id, provider)
+	base := s.socialBase(id, provider, domain)
+	if legacyCaddy {
+		base = ""
+	}
 	health := "disabled"
 	if base != "" {
 		health = "ready"
@@ -175,7 +185,7 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 			return status, &Error{409, "STALE_PROVIDER", "Reload the latest provider settings before saving."}
 		}
 		if input.Enabled && (base == "" || domain == "") {
-			return status, &Error{400, "MISSING_ORIGIN", "Configure the gateway HTTPS origin and project domain first."}
+			return status, &Error{400, "MISSING_ORIGIN", "Check the project HTTPS domain and gateway configuration before enabling sign-in."}
 		}
 		if input.Enabled && health == "unavailable" {
 			return status, &Error{503, "GATEWAY_UNAVAILABLE", "The social gateway is offline. Check its container and configuration socket."}

@@ -1,4 +1,3 @@
-import { saveRuntime } from '../../ha/runtimeConfiguration'
 import { useMutation } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { APIError, apiFetch } from '../../../api/client'
@@ -32,7 +31,12 @@ export function useConfigurationMutation(projectId: string, _revision: number, o
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (pending: PendingConfigurationSave) => {
-      if (projectId.startsWith('ha.k3s-')) return saveRuntime(projectId,_revision,pending)
+      if (pending.migrateTwitterRevision !== undefined) {
+        if (projectId.startsWith('ha.') || pending.section !== 'oauth' || pending.provider !== 'x') throw new Error('Unsupported X configuration change')
+        return apiFetch<ConfigurationOperation>(`/api/projects/${encodeURIComponent(projectId)}/configuration/oauth/x/migrate-twitter`, {
+          method: 'POST', body: JSON.stringify({ expectedRevision: pending.migrateTwitterRevision }),
+        })
+      }
       const endpoint = sectionEndpoint(pending.section, pending.provider)
       return apiFetch<ConfigurationOperation>(`/api/projects/${projectId}/configuration/${endpoint}`, { method: 'PATCH', body: JSON.stringify({ value: normalizeConfigurationValue(pending.value) }) })
     },
@@ -50,6 +54,7 @@ export function useConfigurationMutation(projectId: string, _revision: number, o
 }
 
 function stripFieldPath(pending: PendingConfigurationSave, path: string) {
+  if (pending.section === 'captcha') return path.replace(/^auth\.captcha\./, '')
   const prefixes = pending.section === 'oauth' && pending.provider
     ? [`auth.oauth.${pending.provider}.`, `oauth.${pending.provider}.`]
     : pending.section === 'smtp' ? ['auth.smtp.', 'smtp.'] : [`${pending.section}.`]

@@ -1,5 +1,11 @@
 # V3 · 独立数据库与同步高可用
 
+V3 专用命名空间的合法流量、只读预览和分批验证参见 [网络隔离](v3-network-isolation.md)。
+
+开发环境的故障接管验证参见 [V3 故障演练](v3-fault-drill.md)。
+
+内嵌 etcd 的快照、Server Token 异机托管与隔离演练参见[控制面灾备](v3-control-recovery.md)。
+
 用于已有 K3s 集群的新项目及本版 V3 单机项目的在线演进。[V3 规划](../superpowers/plans/2026-12-17-v3-elastic.md)中的标准生产拓扑还需独立保障控制面仲裁和入口冗余。未指定 --replica-node 时，P0 只有一个 PostgreSQL 实例，数据保存在指定数据库节点的 `/var/lib/sbi/elastic-pg/<操作 ID>`。节点故障会中断服务。单机、已有 HA 项目和 Manager 继续使用原入口。安装器不会购买机器或配置公网入口。
 
 ## 准备
@@ -232,6 +238,8 @@ target=(--profile /etc/sbi/shop-elastic.json)
 
 ## P5 · 备份、时间点恢复与故障演练
 
+需要把 Storage 对象、用户函数、Manager 及凭据与数据库恢复点关联时，请按[联合备份与隔离恢复](v3-joint-recovery.md)操作。
+
 ### 适用范围
 
 支持本版 V3 single、同步 HA 和弹性 HA，包括完成演进的项目。沿用 PostgreSQL 17、16 MiB WAL 段及现有项目密钥。旧 Compose、起步版、P0 独立部署仍使用各自原流程。恢复命令创建临时、只读、无 TCP 数据库监听的独立 Pod。没有改写生产数据目录、提升恢复库或更改原 Service 的操作。
@@ -299,3 +307,57 @@ kubectl --kubeconfig "$KUBECONFIG" -n lab exec "$POD" -- psql -X -h /tmp -U supa
 恢复秒数包括校验、传输、回放和只读核账，不含人工业务回填或切流。双备同时断网时真实提交停在 SyncRep，恢复连接后才确认。两轮自动接管后，206 笔故障演练订单及 624 笔商城订单均未发现丢失。旧主只读回归，两路 TLS 同步复制、登录、对象读取、Realtime 和监控检查通过。带外隔离用 Docker exec 模拟。没有新增云资源费用。上述数据不代表生产容量、最坏 RPO、跨可用区延迟或云端单位成本。
 
 另用 `TMPDIR="$PWD" python3 -I -B scripts/k3s/v3_single_recovery_smoke.py` 在只有一个 K3s 节点的 V3 single 项目复验。第二个归档周期沿用原备份集，目标时间后没有新的业务事务。删除原表数据后，临时库恢复出两条记录，原表仍为空。369 项 K3s 测试、节点安装冒烟和 6 项节点管理测试通过。
+
+## 双节点集群运行时升级与回退
+
+在项目的 **Actions → Update Supabase runtime** 打开 **Release scope**。REST 和 Edge Runtime 保留原来的独立升级流程。选择 **PostgreSQL, Auth, Storage and Realtime** 后先预览，确认每个部署的目标镜像，再在维护窗口内执行。切换范围会清除审批。已经在目标版本的组件会跳过。
+
+| 组件 | 支持的来源 | 目标 |
+| --- | --- | --- |
+| PostgreSQL 主备 | `supabase/postgres:17.6.1.136` | `public.ecr.aws/supabase/postgres:17.6.1.156` |
+| Auth | `public.ecr.aws/supabase/gotrue:v2.194.0` | `supabase/gotrue:v2.199.0` |
+| Storage | `supabase/storage-api:v1.60.4` | `public.ecr.aws/supabase/storage-api:v1.67.20` |
+| Realtime | `supabase/realtime:v2.102.3` | `supabase/realtime:v2.120.3` |
+
+两套 PostgreSQL 镜像均使用 PostgreSQL 17.6。该流程只切换兼容构建，不执行跨大版本数据转换。仅适用于 V3 单机演进完成、有一台同步备机、尚未发生主备切换的双投票节点项目。带见证节点、读副本、活动迁移、工作负载自动扩缩或未在表内的版本会被拒绝。实际演练使用 mixed 备机。
+
+1. 提前完成 V3 备份和数据库身份登记，保留独立的异机备份。核对项目日志、主备节点、不可变凭据和 TLS 同步状态。升级不会写入缺失的身份标记。使用可信离线包将当前和目标镜像预载到所有可能运行它们的节点，保留旧镜像。节点库存检查按镜像标签进行，导入前需校验离线包摘要。
+2. 安排短暂停写和连接重试。每次执行前主库所在卷的可用空间需大于数据目录占用的两倍再加 1 GiB。Installer 执行物理备份并使用 `pg_verifybackup` 校验，在项目日志的 `runtimeBackups` 中记录路径和摘要。快照保存在主库同一卷的 `backups/`，不会自动清理。按保留策略单独管理容量和异机副本。
+3. 升级依次切换备库、主库、Auth、Storage、Realtime。每次变更数据库后都等待同步复制和 WAL 回放。完成后核对实时租户健康、部署和数据库身份。通过 API 验证应用读写、登录、对象和自定义函数。
+4. 需要恢复时选择 **Roll back database and services**，重新预览并确认。只允许撤销最近一次成功升级，要求部署仍和升级完成时一致。回退按相反顺序切换程序，沿用当前数据目录和兼容的数据库迁移，保留升级后的业务写入。不会回放旧快照、删除对象或替换函数。
+5. 健康检查失败时，仅在身份、复制、部署内容和代次都能确认时反向撤销已确认的修改。若出现未知写入结果、身份冲突或中断，保留快照和 `runtimeRelease` 记录。看到 `applying` 或 `blocked` 时，先核对主备、现场部署和备份，禁止直接清除日志或覆盖数据目录。
+
+### 隔离验证
+
+准备[官方初始化 SQL 缓存](official-template.md)、上述两套镜像及本章 Docker 联测依赖，运行 `python3 -B scripts/k3s/project_services_smoke.py`。该脚本创建内网中的两个临时特权 K3s 容器和 HTTPS MinIO，测试升级、回退、再次升级和一次模拟健康检查失败。每个阶段检查原会话、对象内容、Realtime、REST、备库业务行、函数鉴权、Secret 和 ConfigMap。脚本不使用宿主机的 kubeconfig。
+
+## Manager 集群状态分离
+
+集群 Overview 与 Servers 的 Cluster health 从项目节点守护进程读取同一次采样。只有标准 V3 绑定且可访问服务器清单的项目提供在线数据。监控快照、旧守护进程和无读取权限的环境可能只显示 Unknown。超过 60 秒的样本显示 Stale，变更期间不沿用上一次健康结果。此接口只做观测，禁止用作故障切换授权。
+
+| 项目 | 核验依据 |
+| --- | --- |
+| etcd quorum | 本机 K3s 的 127.0.0.1:2381/readyz/linearizable_read 与 API Server 的 /readyz/etcd。数字为 Kubernetes 登记的 etcd 节点数，不代表在线票数。缺少本机检查端点显示 Unknown。 |
+| Controller holder | 配对控制器的受信 Secret UID、项目绑定、任期和持有者。Recorded 是最后登记值，不能证明进程存活。不会触发选举。未部署配对控制器时不能从主库或 VIP 推断持有者。 |
+| Database writer | 核对项目 Service、唯一就绪地址、Pod、ReplicaSet、Deployment、节点、数据库系统号及可写状态。 |
+| Synchronous replicas | 使用备份链的登记拓扑、TLS、复制流与 WAL 重放检查。两数据节点必须有一条，三数据节点必须有两条。 |
+| HAProxy gateway | 项目专用冗余入口及其内部健康检查。Not deployed 仅表示未部署这套入口，不判断已有外置 443。 |
+| External probe | 仅认独立监控提供的最近一次项目回执，不从网关、VIP、NodeReady 或数据库状态推断。 |
+
+身份不一致时停止采样，显示 Verification stopped 和所在阶段，后续项保持未知。原有写入、围栏、见证及自动接管检查独立执行。双节点无独立见证时仍然禁止自动接管。升级时同时更新标准包、节点守护进程、项目服务和 Manager。回退展示可恢复旧版本，不涉及项目账本或业务卷变更。
+
+### 可选外部探测回执
+
+在集群外通过真实域名和受信 TLS 探测指定项目的业务响应。由已授权的本机监控接收器核实来源后，原子写入 /var/lib/sbi-starter-join/probe-<operation>.json，文件必须由 root 持有，权限 0600，禁止符号链接。未接入独立监控时不创建文件。严禁将凭据、响应正文或控制器随机标识放入回执。样例中的 at 是探测时刻的 Unix 秒数，host 为项目绑定的 HTTPS 主机名，identity 来自可信项目登记。建议每 30 秒更新一次。超过 60 秒判为过期，超前超过两秒或绑定不符会阻断采样。
+
+```json
+{
+  "identity": {
+    "cluster": "<kube-system UID>", "namespace": "shop", "namespaceUID": "<namespace UID>",
+    "name": "shop", "operation": "<operation>", "keysUID": "<pg-keys UID>"
+  },
+  "host": "api.example.test",
+  "at": 1798192800,
+  "ok": true
+}
+```

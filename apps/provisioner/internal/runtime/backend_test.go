@@ -243,3 +243,11 @@ type staticInspector struct{}
 func (staticInspector) Project(context.Context, health.ProjectRef) (health.Report, error) {
 	return health.Report{Health: contracts.HealthHealthy}, nil
 }
+
+func (*recordingRunner) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, string, string) (string, error) {
+	return "123", nil
+}
+
+func (*recordingRunner) AuthSettingsMatch(context.Context, compose.ProjectRef, contracts.AuthConfig, map[string]string) (bool, error) {
+	return true, nil
+}

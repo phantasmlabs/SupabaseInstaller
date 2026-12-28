@@ -64,8 +64,8 @@ function Provider({ projectId, channel, ha, k3s, open, onOpenChange }: { k3s: bo
           <div role="status" className="text-sm">
             <span className="font-medium">{query.data.gateway === 'degraded' ? 'One gateway replica offline' : query.data.gateway === 'ready' ? (ha ? 'Both gateway replicas connected' : 'Gateway connected') : query.data.gateway === 'unavailable' ? 'Gateway unavailable' : 'Gateway not configured'}</span>
             <p className="mt-1 text-xs text-muted-foreground">{query.data.gateway === 'ready'
-              ? 'The gateway can reach Manager. Public HTTPS and platform login need a separate check.'
-              : query.data.gateway === 'degraded' ? 'Login remains available. Check both gateway containers before maintenance.' : query.data.gateway === 'unavailable' ? 'Check the oauth-gateway container and its private connection to Manager.' : 'Install the standalone gateway with --social-origin to enable sign-in.'}</p>
+              ? 'Register the callback URL below with your provider, then save and test sign-in.'
+              : query.data.gateway === 'degraded' ? 'Login remains available. Check both gateway containers before maintenance.' : query.data.gateway === 'unavailable' ? 'Check the oauth-gateway container and its private connection to Manager.' : ha || k3s ? 'Check the cluster gateway configuration.' : 'Check the project HTTPS domain and update the standalone installation.'}</p>
           </div>
           <Button type="button" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>{query.isFetching ? 'Checking…' : 'Check again'}</Button>
         </div>

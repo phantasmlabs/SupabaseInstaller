@@ -1,7 +1,8 @@
 services:
   manager:
     environment:
-      SOCIAL_GATEWAY_ORIGIN: ${SOCIAL_GATEWAY_ORIGIN:?set the public HTTPS login origin}
+      SOCIAL_GATEWAY_ORIGIN: ${SOCIAL_GATEWAY_ORIGIN:-}
+      SOCIAL_PROJECT_DOMAINS: "1"
     volumes:
       - social-ipc:/run/social
   oauth-gateway:

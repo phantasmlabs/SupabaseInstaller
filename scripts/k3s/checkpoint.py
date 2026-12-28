@@ -1,4 +1,4 @@
-"""Private, single-operation journal for local K3s changes.
+"""Private, single-operation journal for the legacy social login adapter.
 
 The digest detects corruption, not authorization. Always compare the recorded
 identity to the live cluster and request before performing any side effects.
@@ -74,6 +74,8 @@ class _Journal:
         return data
 
     def write(self, data):
+        if getattr(self, "preview", False):
+            raise ValueError("read-only runtime preview")
         raw = _record(data)
         if len(raw) > _LIMIT:
             raise ValueError("oversized checkpoint")
@@ -98,7 +100,7 @@ class _Journal:
 
 
 @contextmanager
-def locked(path, *, blocking=False, reader_journal=False):
+def locked(path):
     """Lock one private directory without waiting by default. Its parent must already exist."""
     path = Path(path).absolute()
     try:
@@ -115,15 +117,11 @@ def locked(path, *, blocking=False, reader_journal=False):
     state = _Journal(path, fd)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise ValueError("another operation holds the checkpoint lock") from error
+            raise RuntimeBusy("another operation holds the checkpoint lock") from error
         state._check()
         names = set(os.listdir(fd))
-        if reader_journal and "readers" in names:
-            child=os.stat("readers",dir_fd=fd,follow_symlinks=False)
-            if stat.S_ISDIR(child.st_mode) and child.st_uid==os.geteuid() and stat.S_IMODE(child.st_mode)==0o700:
-                names.remove("readers")
         if names - {_RECORD, _PENDING}:
             raise ValueError("use a dedicated directory for each operation")
         # A process may have died after flushing but before atomic replacement.
@@ -136,6 +134,7 @@ def locked(path, *, blocking=False, reader_journal=False):
         state.fd = None
         os.close(fd)
 
+
 def snapshot(path):
     """Read the last committed record without waiting for an ongoing rollout."""
     path = Path(path).absolute()
@@ -144,3 +143,7 @@ def snapshot(path):
         return _Journal(path, fd).read()
     finally:
         os.close(fd)
+
+
+class RuntimeBusy(ValueError):
+    """Only the nonblocking runtime lease was busy. No data was accessed under it."""
