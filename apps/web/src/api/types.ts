@@ -430,7 +430,7 @@ export interface ProjectDraft extends CreateProjectRequest {}
 
 export interface Project {
   id: string;
-  deployment?: { mode: "standalone" | "ha" };
+  deployment?: { mode: "standalone" };
   name: string;
   slug: string;
   domain: string;

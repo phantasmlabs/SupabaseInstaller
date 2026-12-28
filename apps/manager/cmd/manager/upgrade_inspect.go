@@ -33,31 +33,11 @@ type upgradeProject struct {
 }
 
 type inspection struct {
-	Schema   int              `json:"schema"`
-	Mode     string           `json:"mode"`
-	Core     string           `json:"core"`
-	Binding  string           `json:"binding,omitempty"`
-	Projects []upgradeProject `json:"projects"`
-}
+	Schema int    `json:"schema"`
+	Mode   string `json:"mode"`
+	Core   string `json:"core"`
 
-// The standard Manager cannot open the host's escrow directory. systemd
-// projects a separate input into the same sandbox as the existing binding.
-// This switch never accepts a caller-supplied path or falls back to stdin.
-func stagingInput(cfg config.Config) (*os.File, error) {
-	const credentials = "/run/credentials/sbi-standard-manager.service"
-	switch os.Getenv("SBI_STAGE_CREDENTIAL") {
-	case "":
-		return os.Stdin, nil
-	case "1":
-		if cfg.Mode != "cluster" || os.Getenv("MANAGER_PROJECT_ONLY") != "1" ||
-			os.Getenv("CREDENTIALS_DIRECTORY") != credentials ||
-			os.Getenv("CLUSTER_PROJECT_BINDING_FILE") != credentials+"/binding" {
-			return nil, errStaging
-		}
-		return openStagingCredential(credentials)
-	default:
-		return nil, errStaging
-	}
+	Projects []upgradeProject `json:"projects"`
 }
 
 // Same projection on both sides of the migration. Hash the administrative
@@ -132,7 +112,7 @@ func auditEscrowSource(cfg config.Config, archive string) bool {
                 AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.status='RUNNING' AND
                     (SELECT count(DISTINCT kind) FROM project_secrets WHERE project_id=p.id
                      AND kind IN ('database-password','jwt-secret','anon-key','service-role-key'))<>4)`).Scan(&ok) != nil || !ok ||
-			!catalogIdentity(s, cfg, true) {
+			!stageIdentity(s, cfg) {
 			return false
 		}
 		if i == 0 {
@@ -165,7 +145,7 @@ func inspectUpgrade(cfg config.Config, key io.Reader, out io.Writer) error {
 	var admins int
 	if db.QueryRow("SELECT max(version),(SELECT count(*) FROM admins) FROM schema_migrations").Scan(&report.Schema, &admins) != nil ||
 		admins != 1 || (report.Schema != previousSchema && report.Schema != stagedSchema) ||
-		!safeCatalog(db, report.Schema) || !catalogIdentity(s, cfg, true) {
+		!safeCatalog(db, report.Schema) || !stageIdentity(s, cfg) {
 		return errCatalog
 	}
 	staged, e := stagePresent(db)
@@ -175,11 +155,7 @@ func inspectUpgrade(cfg config.Config, key io.Reader, out io.Writer) error {
 	if report.Core, err = coreDigest(db); err != nil {
 		return err
 	}
-	if cfg.Mode == "cluster" {
-		if db.QueryRow("SELECT id FROM k3s_social_bindings").Scan(&report.Binding) != nil {
-			return errCatalog
-		}
-	} else {
+	{
 		box, e := secrets.NewCipher(cfg.MasterEncryptionKey)
 		if e != nil {
 			return errCatalog

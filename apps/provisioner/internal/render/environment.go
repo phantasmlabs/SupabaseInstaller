@@ -57,7 +57,7 @@ func effectiveJWTExpiry(value int) int {
 	return value
 }
 
-func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string, string, error) {
+func renderEnvironment(input Input) (string, string, error) {
 	cfg := input.Configuration
 	internalDBPoolSize := cfg.Pooler.InternalDBPoolSize
 	if internalDBPoolSize == 0 {
@@ -244,10 +244,6 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 	}
 	for key, value := range mailerEnvironmentValues(cfg.Auth.Mailer) {
 		values[key] = value
-	}
-	if writer != nil {
-		values["POSTGRES_HOST"] = writer.Host
-		values["POSTGRES_PORT"] = strconv.Itoa(writer.Port)
 	}
 	if err := validateDotEnvValues(values); err != nil {
 		return "", "", err

@@ -89,8 +89,6 @@ func (r *Root) DeleteProjectData(slug string) error {
 }
 
 type RuntimeFiles struct {
-	HAPoolerScript         []byte
-	HAPoolerVerify         []byte
 	Compose                []byte
 	Env                    []byte
 	FunctionsEnv           []byte
@@ -380,10 +378,6 @@ func (r *Root) StageRuntimeFilesWithRef(slug string, files RuntimeFiles) (candid
 	}
 	candidateFiles := RuntimeFiles{Compose: append([]byte(nil), files.Compose...), Env: append([]byte(nil), files.Env...), FunctionsEnv: append([]byte(nil), files.FunctionsEnv...), MailerTemplates: files.MailerTemplates, FunctionLogEventWorker: append([]byte(nil), workerSource...)}
 	generationFiles := map[string][]byte{"docker-compose.yml": candidateFiles.Compose, ".env": candidateFiles.Env, ".env.functions": candidateFiles.FunctionsEnv}
-	if len(files.HAPoolerScript) > 0 {
-		generationFiles["ha-pooler.exs"] = files.HAPoolerScript
-		generationFiles["ha-pooler-verify.exs"] = files.HAPoolerVerify
-	}
 	for name, data := range generationFiles {
 		if err := writeAtomic(candidateDir, name, data, 0o600); err != nil {
 			_ = os.RemoveAll(candidateDir)

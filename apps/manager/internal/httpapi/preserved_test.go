@@ -22,3 +22,16 @@ func TestPreservedRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryRouting(t *testing.T) {
+	mux := http.NewServeMux()
+	registerRecovery(mux, "")
+	h := preservedGuard(map[string]bool{"archived": true}, mux)
+	for path, want := range map[string]int{"/api/recovery/archived": 423, "/api/recovery/%61rchived": 423, "/api/recovery/ha.k3s-old": 404, "/api/recovery/local": 200} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Errorf("%s got %d, want %d", path, w.Code, want)
+		}
+	}
+}

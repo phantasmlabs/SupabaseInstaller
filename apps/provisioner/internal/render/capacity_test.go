@@ -7,8 +7,16 @@ import (
 	"testing"
 )
 
+func serviceInput() Input {
+	cfg := testConfiguration()
+	cfg.Services.Realtime, cfg.Services.Storage, cfg.Services.Imgproxy = true, true, true
+	cfg.Services.Functions, cfg.Services.Supavisor = true, true
+	cfg.Services.Logs, cfg.Services.Vector = true, true
+	return Input{Slug: "bee", APIPort: 18001, Configuration: cfg, RuntimeSecrets: map[string]string{SecretLogsPublic: "public", SecretLogsPrivate: "private"}}
+}
+
 func capacityInput() Input {
-	in := clusterInput()
+	in := serviceInput()
 	cfg := &in.Configuration
 	cfg.Database.MaxConnections = 500
 	cfg.Realtime.DatabasePoolSize = 5
@@ -22,18 +30,12 @@ func capacityInput() Input {
 
 func TestCapacityCompose(t *testing.T) {
 	in := capacityInput()
-	for _, mode := range []string{"cluster", "compact", "upstream"} {
+	for _, mode := range []string{"compact", "upstream"} {
 		in.UseUpstreamResources = mode == "upstream"
 		if in.UseUpstreamResources {
 			in.Configuration.Network.Gateway = contracts.GatewayKong
 		}
-		var out OutputFiles
-		var err error
-		if mode == "cluster" {
-			out, err = ClusterProject(in, contracts.HAWriterEndpoint{Host: "write.internal.example", Port: 7101})
-		} else {
-			out, err = Project(in)
-		}
+		out, err := Project(in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,11 +67,6 @@ func TestCapacityCompose(t *testing.T) {
 }
 func TestCapacityRejectsUnsafeAllocation(t *testing.T) {
 	in := capacityInput()
-	in.ClusterPools = map[string]int{"postgrest": 8, "auth": 7, "storage": 7, "functions": 7, "supavisor": 20}
-	if _, err := ClusterProject(in, contracts.HAWriterEndpoint{Host: "write.internal.example", Port: 7101}); err == nil || !strings.Contains(err.Error(), "disagrees") {
-		t.Fatalf("pool mismatch: %v", err)
-	}
-	in.ClusterPools = nil
 	in.Configuration.Database.MaxConnections = 100
 	if _, err := Project(in); err == nil || !strings.Contains(err.Error(), "database.capacity") {
 		t.Fatalf("budget overflow: %v", err)

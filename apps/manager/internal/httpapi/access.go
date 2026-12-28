@@ -7,10 +7,10 @@ import (
 
 func accessProjects(r *http.Request, o RouterOptions, u auth.Identity) ([]auth.ProjectGrant, error) {
 	b := o.Auth.k3sSocial
-	if b != nil && (!o.Auth.projectServers || o.Projects.AuthAdmin != nil && !o.Projects.AuthAdmin.BoundProject(r.Context(), b["id"])) {
+	if b != nil {
 		return nil, auth.ErrUnauthenticated
 	}
-	return o.Auth.Service.ProjectDirectory(r.Context(), u, b["id"], b["name"])
+	return o.Auth.Service.ProjectDirectory(r.Context(), u)
 }
 
 func registerAccess(public *http.ServeMux, o RouterOptions) {
@@ -31,16 +31,12 @@ func registerAccess(public *http.ServeMux, o RouterOptions) {
 			return
 		}
 		var in auth.AccessRequest
-		if r.Method != "POST" || decodeJSON(w, r, &in) != nil || (in.Action == "create" || in.Action == "role" || in.Action == "grant") && (o.ClusterReadOnly || u.Role != "admin" || !u.MFA) {
+		if r.Method != "POST" || decodeJSON(w, r, &in) != nil || (in.Action == "create" || in.Action == "role" || in.Action == "grant") && (o.AccessReadOnly || u.Role != "admin" || !u.MFA) {
 			writeError(w, 403, "ACCESS_DENIED", "Access denied.")
 			return
 		}
-		project := o.Auth.k3sSocial["id"]
+		project := "manager"
 		if in.Action == "create" || in.Action == "grant" {
-			// Older single-cluster clients had no project selector.
-			if in.Project == "" && in.Action == "create" {
-				in.Project = project
-			}
 			choices, err := accessProjects(r, o, u)
 			if err == nil {
 				for _, p := range choices {
@@ -55,9 +51,6 @@ func registerAccess(public *http.ServeMux, o RouterOptions) {
 				return
 			}
 		}
-		if project == "" {
-			project = "manager"
-		}
 		answer, e := o.Auth.Service.Access(r.Context(), u, in, project)
 		if e != nil {
 			writeError(w, 403, "ACCESS_DENIED", "Check the password, account and a fresh authenticator code.")
@@ -71,7 +64,7 @@ func registerAccess(public *http.ServeMux, o RouterOptions) {
 		w.Header().Set("Cache-Control", "no-store")
 		user, _ := IdentityFromContext(r.Context())
 		projects, err := accessProjects(r, o, user)
-		if err != nil || o.ClusterAudit == nil {
+		if err != nil || o.AuditStore == nil {
 			writeError(w, 403, "ACCESS_DENIED", "Verified project access required.")
 			return
 		}
@@ -81,9 +74,6 @@ func registerAccess(public *http.ServeMux, o RouterOptions) {
 			return
 		}
 		id := query.Get("project")
-		if id == "" && !query.Has("project") {
-			id = o.Auth.k3sSocial["id"]
-		}
 		var selected auth.ProjectGrant
 		for _, p := range projects {
 			if p.ID == id {
@@ -100,35 +90,26 @@ func registerAccess(public *http.ServeMux, o RouterOptions) {
 				writeError(w, 403, "ACCESS_DENIED", "Audit access required.")
 				return
 			}
-			if selected.Kind == "compose" {
-				composeAudit(w, r, o, id)
-				return
-			}
-			auditHistory(w, r, o.ClusterAudit, id)
+			composeAudit(w, r, o, id)
 			return
 		}
 		if selected.Kind == "compose" {
 			var status, health, updated string
-			if o.ClusterAudit.DB().QueryRowContext(r.Context(), "SELECT status,health,updated_at FROM projects WHERE id=?", id).Scan(&status, &health, &updated) != nil {
+			if o.AuditStore.DB().QueryRowContext(r.Context(), "SELECT status,health,updated_at FROM projects WHERE id=?", id).Scan(&status, &health, &updated) != nil {
 				writeError(w, 503, "UNAVAILABLE", "Project sample unavailable.")
 				return
 			}
 			writeJSON(w, 200, map[string]string{"status": status, "health": health, "updatedAt": updated})
 			return
 		}
-		h, err := sampleHealth(r.Context(), o)
-		if err != nil {
-			writeError(w, 503, "UNAVAILABLE", "Cluster sample unavailable.")
-			return
-		}
-		writeJSON(w, 200, h)
+		writeError(w, 403, "ACCESS_DENIED", "Unsupported deployment.")
 	})))
 }
 
 // Exclude raw operation payloads, errors and step logs from read-only exports.
 func composeAudit(w http.ResponseWriter, r *http.Request, o RouterOptions, id string) {
 	fail := func() { writeError(w, 503, "UNAVAILABLE", "Audit history unavailable.") }
-	rows, e := o.ClusterAudit.DB().QueryContext(r.Context(), `
+	rows, e := o.AuditStore.DB().QueryContext(r.Context(), `
  SELECT id,type,status,coalesce(unixepoch(created_at),0) t FROM operations WHERE project_id=?
  UNION ALL SELECT id,action,outcome,started FROM cluster_audit WHERE project=?
  ORDER BY t DESC,id DESC LIMIT 500`, id, id)

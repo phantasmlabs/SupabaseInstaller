@@ -5,9 +5,8 @@ import type { SessionResponse } from '../../api/session'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Alert } from '../../components/ui/alert'
-import { ClusterHealth, type HealthSample } from '../ha/ClusterHealth'
 
-type Scope = { id:string; name:string; role:string; kind:'compose'|'cluster' }
+type Scope = { id:string; name:string; role:string; kind:'compose' }
 type Member = { username: string; role: string; mfa: boolean; revision:number; grants:Scope[] }
 type Account = Pick<SessionResponse, 'role' | 'mfa' | 'username'>
 const selectStyle='mt-1 block w-full rounded border bg-background p-2'
@@ -104,7 +103,7 @@ export function ObserverPage({account}:{account:Account}) {
   const projects=useProjects(account)
   const current=projects.data?.find(p=>p.id===id)??projects.data?.[0]
   const path='/api/observer?project='+encodeURIComponent(current?.id??'')
-  const health=useQuery({queryKey:['observer',account.username,current?.id],queryFn:()=>apiFetch<HealthSample|{status:string;health:string;updatedAt:string}>(path),
+  const health=useQuery({queryKey:['observer',account.username,current?.id],queryFn:()=>apiFetch<{status:string;health:string;updatedAt:string}>(path),
     enabled:!!account.mfa&&!!current,refetchInterval:30000,retry:false,gcTime:0})
   const [failed,setFailed]=useState(false)
   return <main className="page narrow-page">
@@ -119,9 +118,8 @@ export function ObserverPage({account}:{account:Account}) {
         {projects.data?.map(p=><option key={p.id} value={p.id}>{p.name} · {p.role}</option>)}
       </select></label>}
       {health.isError&&<Alert variant="destructive">Project sample unavailable.</Alert>}
-      {current&&!health.isError&&health.data&&('updatedAt' in health.data?
-        <section className="my-5 space-y-2 rounded-xl border p-5"><h2>{current.name}</h2><p>{health.data.status} · {health.data.health}</p><p>Last recorded update {health.data.updatedAt}</p></section>:
-        <ClusterHealth data={{readOnly:true,health:health.data,busy:false,ssh:false,cluster:'',nodes:[]}}/>)}
+      {current&&!health.isError&&health.data&&'updatedAt' in health.data &&
+        <section className="my-5 space-y-2 rounded-xl border p-5"><h2>{current.name}</h2><p>{health.data.status} · {health.data.health}</p><p>Last recorded update {health.data.updatedAt}</p></section>}
       {current?.role==='auditor'&&<a className="underline" href={path+'&view=audit&download=1'} download>Export latest 500 audit events</a>}
     </>}
   </main>

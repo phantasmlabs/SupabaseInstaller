@@ -20,6 +20,7 @@ type LoginRequest struct {
 }
 
 type SessionResponse struct {
+	ViewID             string `json:"viewId,omitempty"`
 	Role               string `json:"role,omitempty"`
 	MFA                bool   `json:"mfa,omitempty"`
 	Username           string `json:"username"`

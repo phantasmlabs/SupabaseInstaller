@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,41 +29,11 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "backup-ha-seat" || os.Args[1] == "restore-ha-seat") {
-		if seatSnapshot(os.Args[1:], os.Stdin, os.Stdout) != nil {
-			slog.Error("HA seat snapshot unavailable or invalid")
+	for _, setting := range os.Environ() {
+		if strings.HasPrefix(setting, "NODE_HA_") && !strings.HasSuffix(setting, "=") {
+			slog.Error("legacy HA agent requires its original provisioner")
 			os.Exit(1)
 		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "verify-next-term" {
-		if err := nodeagent.VerifyNextTerm(os.Stdin); err != nil {
-			slog.Error("next term verification failed")
-			os.Exit(1)
-		}
-		fmt.Println("ha-next-term-v1-ready")
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "prepare-next-controller" {
-		if err := nodeagent.PrepareNextController(os.Stdin, os.Stdout); err != nil {
-			slog.Error("next controller enrollment unavailable")
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "prepare-next-term" {
-		if err := nodeagent.PrepareNextTerm(os.Stdin, os.Stdout); err != nil {
-			slog.Error("next term enrollment unavailable")
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "prepare-writer-confirmation" {
-		if err := nodeagent.PrepareWriterConfirmation(context.Background(), os.Stdout); err != nil {
-			slog.Error("writer recovery unconfirmed")
-			os.Exit(1)
-		}
-		return
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "restore-database" || os.Args[1] == "restore-point" || os.Args[1] == "recovery-db" || os.Args[1] == "export-backup" || os.Args[1] == "compare-objects" || os.Args[1] == "sync-project" || os.Args[1] == "sync-backup" || os.Args[1] == "prune-backup" || os.Args[1] == "review-retention") {
 		if err := offlineRecovery(os.Args[1], os.Args[2:]); err != nil {
@@ -114,21 +84,6 @@ func main() {
 			var server *http.Server
 			var closeRoot func()
 			server, closeRoot, err = nodeagent.Server()
-			if err == nil && action == "check" && os.Getenv("NODE_HA_TAKEOVER_DIR") != "" {
-				_, err = os.Stdout.WriteString("ha-takeover-v1-ready\n")
-			}
-			if err == nil && action == "check" && os.Getenv("NODE_HA_CONFIRM_WRITER") == "1" && os.Getenv("NODE_HA_WRITER_INGRESS") == "1" {
-				_, err = os.Stdout.WriteString("ha-confirm-writer-v1-ready\n")
-			}
-			if err == nil && action == "check" && os.Getenv("NODE_HA_WRITER_GATES") != "" {
-				_, err = os.Stdout.WriteString("ha-writer-gates-v1-ready\n")
-			}
-			if err == nil && action == "check" && os.Getenv("NODE_HA_SINGLETON_GATES") != "" {
-				_, err = os.Stdout.WriteString("ha-singleton-gates-v1-ready\n")
-			}
-			if err == nil && action == "check" && os.Getenv("NODE_HA_S3_GATE") != "" {
-				_, err = os.Stdout.WriteString("ha-s3-gate-v1-ready\n")
-			}
 			if err == nil && action == "check" && os.Getenv("NODE_RUNTIME") == "enabled" && os.Getenv("DATABASE_BACKUP_ROOT") != "" {
 				_, err = os.Stdout.WriteString("node-backup-v1-ready\n")
 			}

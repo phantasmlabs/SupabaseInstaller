@@ -64,25 +64,7 @@ func NewAgentHandler(id string, generation int64, host Host, root string, runtim
 	// Never route HA checks or staging through a project handler, which can
 	// acquire project locks or run containers.
 	if runtime != nil {
-		runtimes := workloadRuntimes{app: dockerAppRuntime, gateway: dockerGatewayRuntime}
-		ha := runtimes.haEndpoint(id, generation, nodeidentity.Capabilities(version), host, root)
-		mux.HandleFunc("POST "+nodeidentity.HAPreparePath, ha)
-		mux.HandleFunc("POST "+nodeidentity.HAStagePath, ha)
-		mux.HandleFunc("POST "+HATrustPath, ha)
-		mux.HandleFunc("POST "+HATrustRotationPath, ha)
-		mux.HandleFunc("POST "+HAPostgresReloadPath, ha)
-		mux.HandleFunc("POST "+HAWorkspacePath, ha)
-		mux.HandleFunc("POST "+HADCSPath, ha)
-		mux.HandleFunc("POST "+HASeedPath, ha)
-		mux.HandleFunc("POST "+HAPurgePath, ha)
-		mux.HandleFunc("POST "+HAPrimaryPath, ha)
-		mux.HandleFunc("POST "+HAStandbyPath, ha)
-		mux.HandleFunc("POST "+HASwitchPath, ha)
-		mux.HandleFunc("POST "+HAWriterPath, ha)
-		mux.HandleFunc("POST "+HAAppPath, ha)
-		mux.HandleFunc("POST "+HALoginPath, ha)
-		mux.HandleFunc("POST "+HAAppLogPath, ha)
-		mux.HandleFunc("POST "+HAGatewayPath, ha)
+		mux.HandleFunc("POST "+HALoginPath, loginHandler(id, generation, nodeidentity.Capabilities(version), root))
 	}
 	mux.HandleFunc("GET "+nodeidentity.HeartbeatPath, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(nodeidentity.Heartbeat{NodeID: id, Generation: generation, Capabilities: nodeidentity.Capabilities(version)})
@@ -136,15 +118,8 @@ func NewAgentHandler(id string, generation int64, host Host, root string, runtim
 			return
 		}
 		limit := 2500 * time.Millisecond
-		if runtime != nil && (r.URL.Path == HAPurgePath || r.URL.Path == HASeedPath || r.URL.Path == HAPrimaryPath || r.URL.Path == HAStandbyPath || r.URL.Path == HASwitchPath || r.URL.Path == HAWriterPath || r.URL.Path == HALoginPath || r.URL.Path == HAAppLogPath || r.URL.Path == HAAppPath || r.URL.Path == HAGatewayPath) {
+		if runtime != nil && r.URL.Path == HALoginPath {
 			limit = 145 * time.Second
-		}
-		if runtime != nil && r.URL.Path == HAPostgresReloadPath {
-			limit = 32 * time.Second
-		}
-		if runtime != nil && r.URL.Path == HADCSPath {
-			// etcd may transfer leadership during shutdown before Docker can remove the member.
-			limit = 20 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()

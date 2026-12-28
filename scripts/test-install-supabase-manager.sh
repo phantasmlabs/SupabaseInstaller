@@ -40,25 +40,12 @@ HELP_OUTPUT=$(bash "$TEST_REPOSITORY/scripts/install-supabase-manager.sh" --help
 printf '%s\n' "$HELP_OUTPUT" | grep -F -- 'Existing valid secrets and server data are kept.'
 printf '%s\n' "$HELP_OUTPUT" | grep -F -- '--project-root ABSOLUTE_PATH    Host directory for Supabase server data.'
 printf '%s\n' "$HELP_OUTPUT" | grep -F -- '--mode standalone|cluster'
-printf '%s\n' "$HELP_OUTPUT" | grep -F -- '--ha-app-services LIST'
 
 cat >"$TEST_BIN/docker" <<'SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
 # Compose prioritizes the process environment over --env-file.
 test "$MANAGER_MODE" = "$(sed -n 's/^MANAGER_MODE=//p' "$SUPABASE_MANAGER_TEST_ENV_FILE")"
-if [[ "$MANAGER_MODE" == cluster ]]; then
-  test "$HA_APP_SERVICES" = "$(sed -n 's/^HA_APP_SERVICES=//p' "$SUPABASE_MANAGER_TEST_ENV_FILE")"
-else
-  test -z "$HA_APP_SERVICES"
-fi
-for key in HA_STORAGE_S3_ENDPOINT HA_STORAGE_S3_BUCKET HA_STORAGE_S3_REGION; do
-  if [[ ",$HA_APP_SERVICES," == *,storage,* ]]; then
-    test "${!key}" = "$(sed -n "s/^$key=//p" "$SUPABASE_MANAGER_TEST_ENV_FILE")"
-  else
-    test -z "${!key}"
-  fi
-done
 printf 'docker %s\n' "$*" >>"$SUPABASE_MANAGER_TEST_LOG"
 SCRIPT
 chmod 0755 "$TEST_BIN/docker"
@@ -184,8 +171,7 @@ reject_mode '--mode must be standalone or cluster' --mode Cluster --force
 reject_mode '--mode may only be specified once' --mode standalone --mode standalone
 reject_mode '--mode may only be specified once' --mode standalone --mode cluster --force
 reject_mode 'MANAGER_MODE already has a different value' --mode cluster
-reject_mode 'require cluster mode' --ha-app-services auth
-reject_mode 'require cluster mode' --ha-storage-s3-bucket foo --force
+reject_mode 'unknown option' --ha-app-services auth
 
 # A legacy .env has no recorded mode. Its first upgrade keeps all settings
 # and writes the default, even when the calling shell requests cluster.
@@ -219,52 +205,6 @@ MANAGER_MODE=standalone run_test_installer --mode cluster --project-root "$TEMPO
 grep -qx 'MANAGER_MODE=cluster' "$ENVIRONMENT_FILE"
 assert_compose_mode cluster
 
-# Enabling shared storage requires the same non-secret namespace as the Agents.
-reject_mode '--ha-app-services requires a value' --ha-app-services
-reject_mode 'only be specified once' --ha-app-services auth --ha-app-services storage
-reject_mode 'invalid --ha-app-services' --ha-app-services auth,unknown
-reject_mode 'duplicate service' --ha-app-services auth,auth
-reject_mode 'S3 settings require storage' --ha-app-services supavisor --ha-storage-s3-bucket foo
-reject_mode '--ha-storage-s3-endpoint' --ha-app-services storage
-for endpoint in http://s3.internal https://s3.internal/path https://s3.internal:0 https://s3.internal:65536 https://localhost https://127.0.0.1 https://user@s3.internal https://s3..internal; do
-  reject_mode '--ha-storage-s3-endpoint' --ha-app-services storage --ha-storage-s3-endpoint "$endpoint"
-done
-shared=(--ha-app-services auth,storage,supavisor --ha-storage-s3-endpoint https://s3.internal:9000)
-reject_mode '--ha-storage-s3-bucket' "${shared[@]}" --ha-storage-s3-bucket 'abc..def'
-shared+=(--ha-storage-s3-bucket ha-objects)
-reject_mode '--ha-storage-s3-region' "${shared[@]}" --ha-storage-s3-region $'us-east-1\nOTHER=value'
-run_test_installer "${shared[@]}" --ha-storage-s3-region us-east-1
-grep -qx 'HA_APP_SERVICES=auth,storage,supavisor' "$ENVIRONMENT_FILE"
-grep -Fxq 'HA_STORAGE_S3_ENDPOINT=https://s3.internal:9000' "$ENVIRONMENT_FILE"
-grep -Fxq 'HA_STORAGE_S3_BUCKET=ha-objects' "$ENVIRONMENT_FILE"
-grep -Fxq 'HA_STORAGE_S3_REGION=us-east-1' "$ENVIRONMENT_FILE"
-docker compose -f "$TEST_REPOSITORY/deploy/docker-compose.yml" --env-file "$ENVIRONMENT_FILE" config --format json |
-  python3 -c '
-import json, sys
-services=json.load(sys.stdin)["services"]
-manager=services["manager"]["environment"]
-assert manager["HA_APP_SERVICES"]=="auth,storage,supavisor"
-assert manager["HA_STORAGE_S3_ENDPOINT"]=="https://s3.internal:9000"
-assert manager["HA_STORAGE_S3_BUCKET"]=="ha-objects"
-assert manager["HA_STORAGE_S3_REGION"]=="us-east-1"
-assert "HA_APP_SERVICES" not in services["provisioner"]["environment"]
-assert not any(k.startswith("HA_STORAGE_S3_") for k in services["provisioner"]["environment"])
-'
-cp "$ENVIRONMENT_FILE" "$snapshot/services.env"
-HA_APP_SERVICES=auth HA_STORAGE_S3_BUCKET=other-bucket run_test_installer
-cmp -s "$snapshot/services.env" "$ENVIRONMENT_FILE"
-reject_mode 'HA_STORAGE_S3_BUCKET already has a different value' --ha-storage-s3-bucket changed
-reject_mode 'HA_APP_SERVICES already has a different value' --ha-app-services off
-printf 'HA_APP_SERVICES=auth\n' >>"$ENVIRONMENT_FILE"
-reject_mode 'duplicate or malformed HA application settings'
-cp "$snapshot/services.env" "$ENVIRONMENT_FILE"
-run_test_installer --mode standalone --force
-run_test_installer --mode cluster --force
-cmp -s "$snapshot/services.env" "$ENVIRONMENT_FILE"
-run_test_installer --ha-app-services off --force
-grep -qx 'HA_APP_SERVICES=' "$ENVIRONMENT_FILE"
-run_test_installer --ha-app-services auth,supavisor
-grep -qx 'HA_APP_SERVICES=auth,supavisor' "$ENVIRONMENT_FILE"
 diff -qr "$snapshot/bee" "$project"
 
 # A repository must be explicitly configured, and only Provisioner may see

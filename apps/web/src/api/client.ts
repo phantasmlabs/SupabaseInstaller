@@ -13,6 +13,12 @@ export class APIError extends Error {
   }
 }
 
+// Do not keep showing a prior successful read after a denial or a
+// binding conflict. Transport failures have separate per-page handling.
+export function displayBlocked(error: unknown) {
+  return error instanceof APIError && ([401, 403, 409].includes(error.status) || error.code === 'WORKER_UNVERIFIED')
+}
+
 export function setCSRFToken(token: string) {
   csrfToken = token
 }

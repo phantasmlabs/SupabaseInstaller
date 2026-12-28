@@ -1,4 +1,3 @@
-import { saveRuntime } from '../../ha/runtimeConfiguration'
 import { useMutation } from '@tanstack/react-query'
 import { useQueryClient } from '@tanstack/react-query'
 import { APIError, apiFetch } from '../../../api/client'
@@ -38,7 +37,6 @@ export function useConfigurationMutation(projectId: string, _revision: number, o
           method: 'POST', body: JSON.stringify({ expectedRevision: pending.migrateTwitterRevision }),
         })
       }
-      if (projectId.startsWith('ha.k3s-')) return saveRuntime(projectId,_revision,pending)
       const endpoint = sectionEndpoint(pending.section, pending.provider)
       return apiFetch<ConfigurationOperation>(`/api/projects/${projectId}/configuration/${endpoint}`, { method: 'PATCH', body: JSON.stringify({ value: normalizeConfigurationValue(pending.value) }) })
     },

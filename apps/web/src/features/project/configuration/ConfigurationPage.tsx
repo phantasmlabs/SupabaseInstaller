@@ -1,6 +1,3 @@
-import { sessionQueryOptions } from '@/api/session'
-import { applyRuntimeBatch, readConfiguration } from '../../ha/runtimeConfiguration'
-import { ProjectWorkerAccess } from '../WorkerAccess'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -62,7 +59,6 @@ import { useConfigurationMutation } from "./useConfigurationMutation";
 
 type Snapshot = {
   readOnlyValues?: Record<string, string>;
-  workerLimitsEnabled?: boolean;
   projectId: string;
   revision: number;
   lastGoodRevision: number;
@@ -155,9 +151,6 @@ export function ConfigurationPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const cluster = projectId.startsWith("ha.k3s-");
-  const binding = useQuery({ ...sessionQueryOptions(), enabled: false }).data?.k3sSocial
-  const studioPort = binding?.id === projectId ? Number(binding.studioPort || 0) : 0
   const requested = params.get("section") ?? "general";
   const authenticationRedirect =
     requested === "smtp"
@@ -173,7 +166,10 @@ export function ConfigurationPage() {
   const configuration = useQuery({
     queryKey: ["project-configuration", projectId],
     queryFn: () =>
-      readConfiguration(projectId) as Promise<Snapshot>,
+      apiFetch<Snapshot>("/api/projects/" + encodeURIComponent(projectId) + "/configuration").then(value => {
+        if (value.readOnlyValues) throw new Error("This deployment requires its original Manager.")
+        return value
+      }),
     enabled: Boolean(projectId) && !authenticationRedirect,
     refetchInterval: query => maintenance(query.state.error) ? 5000 : false,
   });
@@ -199,7 +195,6 @@ export function ConfigurationPage() {
     operationId: string;
   }) => {
     setPending(undefined);
-    if (cluster && !result.operationId) setReloadNonce(value => value + 1);
     if (result.operationId) setOperation({
       projectId: result.projectId,
       operationId: result.operationId,
@@ -226,11 +221,6 @@ export function ConfigurationPage() {
   );
   const uploadTLS = useMutation({
     mutationFn: async (input: TLSUpload) => {
-      if (cluster) {
-        if (!input.certificate || !input.privateKey || !configuration.data) throw new Error("Choose a certificate and matching private key.")
-        const pair = { certificateName: input.certificateName.trim(), certificate: await input.certificate.text(), privateKey: await input.privateKey.text() }
-        return applyRuntimeBatch(projectId, configuration.data.revision, new Map([["networkTLS", JSON.stringify(pair)]]))
-      }
       const body = new FormData();
       body.set("certificateName", input.certificateName);
       if (input.certificate) body.set("certificate", input.certificate);
@@ -242,8 +232,7 @@ export function ConfigurationPage() {
     },
     onSuccess: (result) => {
       handleConfigurationQueued(result);
-      if (cluster) void queryClient.invalidateQueries({ queryKey: ["project-configuration", projectId] })
-      toast.success(cluster ? "TLS certificate applied" : "TLS certificate update queued");
+      toast.success("TLS certificate update queued");
     },
     onError: (error) =>
       handleConfigurationError(
@@ -259,8 +248,7 @@ export function ConfigurationPage() {
     onSuccess: (result) => {
       setRotateOpen(false);
       setRotatePassword("");
-      if (!cluster) setOperation(result)
-      else void queryClient.invalidateQueries({ queryKey: ["project-configuration",projectId] })
+      setOperation(result)
       toast.success("Database password rotation queued");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -356,9 +344,7 @@ export function ConfigurationPage() {
               <p className="eyebrow">Installed project</p>
               <h1>{SECTION_LABELS[section]}</h1>
               <p className="muted">
-                {configuration.data.readOnlyValues ? cluster && ["general","functions","storage","realtime"].includes(section)
-                    ? "Cluster settings · Project Worker permissions are shown below." : "Read-only · These settings cannot be changed here." :
-                  cluster ? "Cluster settings · Changes apply to all workers." : "Typed settings for this Supabase host. Secrets remain encrypted and redacted."}
+                Typed settings for this Supabase host. Secrets remain encrypted and redacted.
               </p>
             </div>
             <Badge variant="outline">
@@ -395,15 +381,9 @@ export function ConfigurationPage() {
               </ul>
             </Alert>
           )}
-          {configuration.data.readOnlyValues ? (
-            <>
-              {cluster && ["general","functions","storage","realtime"].includes(section) && <ProjectWorkerAccess projectId={projectId}
-                revision={configuration.data.revision} section={section} refreshing={paused || configuration.fetchStatus !== "idle"} />}
-              <ClusterSettingsView section={section} values={configuration.data.readOnlyValues} />
-            </>
-          ) : <div key={`${section}-${reloadNonce}`}>
+          <div key={`${section}-${reloadNonce}`}>
             {section === "general" && (
-              <GeneralSection cluster={cluster}
+              <GeneralSection
                 revision={configuration.data.revision}
                 initial={config.general}
                 onSave={save}
@@ -411,7 +391,7 @@ export function ConfigurationPage() {
               />
             )}
             {section === "services" && (
-              <ServicesSection cluster={cluster}
+              <ServicesSection
                 revision={configuration.data.revision}
                 initial={config.services}
                 onSave={save}
@@ -435,8 +415,6 @@ export function ConfigurationPage() {
             )}
             {section === "functions" && (
               <FunctionsSection
-                workerLimitsEnabled={configuration.data.workerLimitsEnabled}
-                cluster={cluster}
                 revision={configuration.data.revision}
                 initial={config.functions as FunctionsConfig}
                 enabled={config.services.functions}
@@ -464,9 +442,9 @@ export function ConfigurationPage() {
               />
             )}
             {section === "network" && (
-              <NetworkSection cluster={cluster}
+              <NetworkSection
                 revision={configuration.data.revision}
-                initial={cluster ? { ...config.network, studioPort: config.services.studio ? studioPort : 0 } : config.network}
+                initial={config.network}
                 siteURL={config.general.siteUrl}
                 onSave={save}
                 onUploadTLS={(input) => uploadTLS.mutate(input)}
@@ -474,7 +452,7 @@ export function ConfigurationPage() {
               />
             )}
             {section === "secrets" && (
-              <SecretsSection projectName={binding?.id === projectId ? binding.name : undefined}
+              <SecretsSection
                 projectId={projectId}
                 projectUrl={
                   configuration.data.projectUrl ??
@@ -485,7 +463,7 @@ export function ConfigurationPage() {
                 anonKey={configuration.data.anonKey ?? ""}
               />
             )}
-          </div>}
+          </div>
           <AlertDialog
             open={Boolean(pending)}
             onOpenChange={(open) => !open && setPending(undefined)}
@@ -532,8 +510,7 @@ export function ConfigurationPage() {
               <AlertDialogFooter>
                 <AlertDialogCancel>Keep editing</AlertDialogCancel>
                 <AlertDialogAction
-                  disabled={update.isPending} onClick={(event) => {
-                  if (projectId.startsWith("ha.k3s-")) event.preventDefault()
+                  disabled={update.isPending} onClick={() => {
                   if (pending) update.mutate(pending)
                 }}
                 >
@@ -602,43 +579,4 @@ function serviceImpact(
   if (changed.some((key) => baseline[key] && !current[key])) return "stop";
   if (changed.some((key) => !baseline[key] && current[key])) return "start";
   return "recreate";
-}
-
-// Keep read-only installations out of the editable forms. In particular,
-// never present a form default as a value read from a live cluster.
-function ClusterSettingsView({ section, values }: { section: ConfigurationSection; values: Record<string, string> }) {
-  const labels: Record<string, string> = {
-    apiOrigin: "API URL", site: "Site URL", redirect: "Redirect URLs",
-    fileLimit: "Maximum upload size (MiB)", verifyJWT: "Verify JWT",
-    workerTimeoutMs: "Worker lifetime (ms)", memoryLimitMb: "Worker memory (MB)",
-    "network.apiPort": "HTTPS port", "network.poolerPort": "Pooler port",
-    "database.maxConnections": "Maximum connections", "database.sharedBuffers": "Shared buffers",
-    "realtime.maxConnections": "Server connection setting", "realtime.databasePoolSize": "Database pool size",
-    "realtime.logLevel": "Log level", "pooler.kind": "Connection pooler",
-    "pooler.transactionPort": "Transaction port", "pooler.sessionPort": "Session port",
-  };
-  const fields: Record<ConfigurationSection, string[]> = {
-    general: ["apiOrigin", "site", "redirect"],
-    services: ["gateway", "database", "auth", "rest", "storage", "functions", "realtime"].map(k => "services." + k),
-    storage: ["fileLimit"], functions: ["verifyJWT", "workerTimeoutMs", "memoryLimitMb"],
-    realtime: ["realtime.maxConnections", "realtime.databasePoolSize", "realtime.logLevel"],
-    network: ["apiOrigin", "network.apiPort", "network.poolerPort"],
-    database: ["database.maxConnections", "database.sharedBuffers"],
-    pooler: ["pooler.kind", "pooler.transactionPort", "pooler.sessionPort"],
-    secrets: [],
-  };
-  const keys = fields[section].filter(k => values[k] !== undefined && values[k] !== "");
-  if (!keys.length) return <Alert>These settings are unavailable through the read-only connection.</Alert>;
-  return (
-    <dl className="divide-y rounded-lg border px-5">
-      {keys.map(key => (
-        <div key={key} className="flex flex-wrap justify-between gap-3 py-4 text-sm">
-          <dt className="font-medium capitalize">{labels[key] ?? key.slice("services.".length)}</dt>
-          <dd className="break-all text-muted-foreground">
-            {values[key] === "true" ? "Enabled" : values[key] === "false" ? "Disabled" : values[key]}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
 }

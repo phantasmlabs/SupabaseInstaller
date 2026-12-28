@@ -561,35 +561,3 @@ it('distinguishes a failed load from an empty history and disables writes after 
   expect(screen.getByText(backup.backupId)).toBeVisible()
   expect(createButton()).toBeDisabled()
 })
-
-it('confirms joint actions and restores only the verified point using its opaque ID', async () => {
-  const user = userEvent.setup()
-  setCSRFToken('joint-csrf')
-  const point = 'b'.repeat(32)
-  const job = { operationId: point, scope: 'joint', point, verified: true, status: 'SUCCEEDED',
-    createdAt: backup.createdAt, target: backup.createdAt, objects: 2 }
-  const jobs = [job, { ...job, point: 'c'.repeat(32), operationId: 'c'.repeat(32), verified: false },
-    { operationId: 'legacy', backupId: 'set-ffffffffffffffff', status: 'SUCCEEDED', verified: true, createdAt: backup.createdAt }]
-  const requests: unknown[] = []
-  const id = 'ha.k3s-' + 'a'.repeat(32)
-  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-    expect(url).toBe('/api/projects/' + id + '/backups')
-    if (init?.method === 'POST') {
-      requests.push(JSON.parse(init.body as string))
-      return json({ projectId: id, operationId: point }, 202)
-    }
-    return json({ ...ready, jointEnabled: true, jointRestoreEnabled: true, jobs })
-  })
-  mount(fetcher, id)
-  await user.click(await screen.findByRole('button', { name: 'Create joint recovery point' }))
-  expect(await screen.findByText(/Writes resume automatically/)).toBeVisible()
-  expect(requests).toEqual([])
-  await user.click(screen.getByRole('button', { name: 'Create recovery point' }))
-  await waitFor(() => expect(requests).toEqual([{ scope: 'joint' }]))
-  const restore = screen.getByRole('button', { name: 'Restore isolated copy' })
-  await waitFor(() => expect(restore).toBeEnabled())
-  await user.click(restore)
-  expect(await screen.findByText(/The database stays read-only/)).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Start isolated restore' }))
-  await waitFor(() => expect(requests[1]).toEqual({ scope: 'jointRestore', point }))
-})

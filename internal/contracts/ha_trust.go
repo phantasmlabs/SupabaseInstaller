@@ -1,13 +1,9 @@
 package contracts
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -49,13 +45,6 @@ type HATrustRequest struct {
 	ExpiresAt       time.Time         `json:"expiresAt"`
 	RequirePostgres bool              `json:"requirePostgres,omitempty"`
 	Files           map[string][]byte `json:"files,omitempty"`
-}
-
-func (HATrustRequest) Format(w fmt.State, _ rune) {
-	_, _ = w.Write([]byte("[redacted HA certificate request]"))
-}
-func (HATrustRequest) LogValue() slog.Value {
-	return slog.StringValue("[redacted HA certificate request]")
 }
 
 var HATrustFiles = [...]string{"server-ca.crt", "peer-ca.crt", "client-ca.crt", "server.crt", "server.key", "peer.crt", "peer.key", "gateway.crt", "gateway.key", "client.crt", "client.key"}
@@ -122,18 +111,4 @@ func (r HATrustRequest) ValidAt(now time.Time) bool {
 		return r.Files == nil
 	}
 	return false
-}
-
-func DecodeHATrustRequest(raw []byte, now time.Time) (HATrustRequest, bool) {
-	var req HATrustRequest
-	if jsonv2.Unmarshal(raw, &req, jsonv2.RejectUnknownMembers(true)) != nil || !req.ValidAt(now) {
-		return HATrustRequest{}, false
-	}
-	// Reject explicit null values and alternate encodings in this private protocol.
-	expected, err := json.Marshal(req)
-	defer clear(expected)
-	if err != nil || !bytes.Equal(expected, raw) {
-		return HATrustRequest{}, false
-	}
-	return req, true
 }

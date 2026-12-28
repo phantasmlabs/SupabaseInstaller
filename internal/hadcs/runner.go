@@ -1,5 +1,3 @@
-// Package hadcs controls only the local etcd member. The caller validates
-// the delivery and holds the workspace and trust locks throughout Apply.
 package hadcs
 
 import (
@@ -58,14 +56,6 @@ func (r Runner) Apply(ctx context.Context, root string, req contracts.HADCSReque
 		return errUnavailable
 	}
 	return nil
-}
-
-// CheckMember is only for takeover paths that independently prove an etcd
-// quorum via linearizable reads. It verifies the running local member and
-// its immutable bindings. Apply("check") continues to require all three
-// members, which is appropriate for installation and planned operations.
-func (r Runner) CheckMember(ctx context.Context, root string, req contracts.HADCSRequest) error {
-	return r.applyMember(ctx, root, req, docker, true)
 }
 
 type mount struct {

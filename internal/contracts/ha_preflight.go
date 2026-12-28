@@ -1,9 +1,6 @@
 package contracts
 
 import (
-	"encoding/json"
-	"errors"
-	"reflect"
 	"time"
 )
 
@@ -71,33 +68,6 @@ type HABudget struct {
 	FreeDiskGiB     int `json:"freeDiskGiB"`
 }
 
-// Every input member is mandatory, including booleans, zeroes and empty
-// placeholders. Require the exact JSON shape in any key order. This catches
-// nulls, case aliases and truncated or overlong fixed arrays that encoding/json
-// otherwise accepts. The HTTP handler bounds the body before decoding.
-func DecodeHAPreflightPlan(data []byte) (HAPreflightPlan, error) {
-	var plan HAPreflightPlan
-	var supplied, canonical any
-	invalid := errors.New("invalid HA preflight plan")
-	if rejectDuplicateJSONKeys(data) != nil || json.Unmarshal(data, &plan) != nil || json.Unmarshal(data, &supplied) != nil {
-		return HAPreflightPlan{}, invalid
-	}
-	raw, err := json.Marshal(plan)
-	if err != nil || json.Unmarshal(raw, &canonical) != nil || !reflect.DeepEqual(supplied, canonical) {
-		return HAPreflightPlan{}, invalid
-	}
-	return plan, nil
-}
-
-type HAInventory struct {
-	AppServices []string          `json:"appServices,omitempty"`
-	Nodes       []HAInventoryNode `json:"nodes"`
-	Sources     []HASource        `json:"sources"`
-	MinPort     int               `json:"minPort"`
-	MaxPort     int               `json:"maxPort"`
-	Example     HAPreflightPlan   `json:"example"`
-}
-
 type HAInventoryNode struct {
 	ID                string    `json:"id"`
 	Generation        int64     `json:"generation"`
@@ -107,12 +77,6 @@ type HAInventoryNode struct {
 	CapabilityVersion int       `json:"capabilityVersion"`
 	Capabilities      []string  `json:"capabilities"`
 	LastSeen          time.Time `json:"lastSeen,omitzero"`
-}
-
-type HASource struct {
-	ID       string `json:"id"`
-	Slug     string `json:"slug"`
-	Revision int64  `json:"revision"`
 }
 
 type HAProblem struct {
@@ -218,4 +182,19 @@ type HAPoolReconnect struct {
 	SurvivingCapacity int `json:"survivingCapacity"`
 	OverlapSlots      int `json:"overlapSlots"`
 	Waves             int `json:"waves"`
+}
+
+func (p HAPreflightPlan) MemberPorts(index int) map[string]int {
+	m, i := p.Members[index], p.Ingress
+	ports := map[string]int{}
+	if m.HTTP {
+		ports["http"] = i.HTTPPort
+	}
+	if m.SQL {
+		ports["session"], ports["transaction"] = i.SessionPort, i.TransactionPort
+	}
+	if m.Writer {
+		ports["writer"] = i.WriterPort
+	}
+	return ports
 }

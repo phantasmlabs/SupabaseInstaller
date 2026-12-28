@@ -78,9 +78,14 @@ func TestFactorRolesAndRecovery(t *testing.T) {
 	if !u.MFA || u.Role != "admin" {
 		t.Fatal("missing administrator")
 	}
-	_, e = db.Exec("INSERT INTO k3s_social_bindings VALUES('lab',zeroblob(32)),('private',randomblob(32))")
-	must(e)
-	access(u, AccessRequest{Action: "create", Project: "lab", ProjectKind: "cluster", Role: "viewer", Username: "reader", Password: pass, NewPassword: initial, Code: fresh(seed)})
+	for _, id := range []string{"lab", "private"} {
+		_, e = db.Exec(`INSERT INTO projects(id,name,slug,domain,site_url,status,health,supabase_version,
+          preset,services_json,created_at,updated_at,config_revision,last_good_revision)
+          VALUES(?,?,?,?,'https://shop.example.test','STOPPED',
+            'UNKNOWN','v0.8.7','compact','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',47,47)`, id, id, id, id+".example.test")
+		must(e)
+	}
+	access(u, AccessRequest{Action: "create", Project: "lab", ProjectKind: "compose", Role: "viewer", Username: "reader", Password: pass, NewPassword: initial, Code: fresh(seed)})
 	_, reader := login("reader", initial, "")
 	_, e = s.Access(ctx, reader, AccessRequest{Action: "role", Username: "admin", Role: "disabled", Password: initial}, "lab")
 	reject(e)
@@ -92,9 +97,9 @@ func TestFactorRolesAndRecovery(t *testing.T) {
 	if v.Role != "viewer" || !v.MFA {
 		t.Fatal("incorrect viewer identity")
 	}
-	projects, e := s.ProjectDirectory(ctx, v, "private", "private")
+	projects, e := s.ProjectDirectory(ctx, v)
 	must(e)
-	if len(projects) != 0 {
+	if len(projects) != 1 || projects[0].ID != "lab" {
 		t.Fatal("ungranted project listed")
 	}
 	rev := int64(0)
@@ -105,18 +110,18 @@ func TestFactorRolesAndRecovery(t *testing.T) {
 	if v.Role != "auditor" {
 		t.Fatal("incorrect role")
 	}
-	projects, e = s.ProjectDirectory(ctx, v, "lab", "test")
+	projects, e = s.ProjectDirectory(ctx, v)
 	must(e)
 	if len(projects) != 1 || projects[0].Role != "viewer" {
 		t.Fatal("promotion broadened existing grant")
 	}
-	grant := AccessRequest{Action: "grant", Revision: &rev, Username: "reader", Project: "lab", ProjectKind: "cluster", Role: "none", Password: pass, Code: fresh(seed)}
+	grant := AccessRequest{Action: "grant", Revision: &rev, Username: "reader", Project: "lab", ProjectKind: "compose", Role: "none", Password: pass, Code: fresh(seed)}
 	_, e = s.Access(ctx, u, grant, "lab")
 	reject(e)
 	rev = 1
 	grant.Code = fresh(seed)
 	access(u, grant)
-	projects, e = s.ProjectDirectory(ctx, v, "lab", "test")
+	projects, e = s.ProjectDirectory(ctx, v)
 	must(e)
 	if len(projects) != 0 {
 		t.Fatal("grant still active")

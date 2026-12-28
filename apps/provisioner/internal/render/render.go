@@ -29,9 +29,6 @@ type Input struct {
 	// A selected runtime may already own files under an empty prefix.
 	// This hint comes from the Provisioner and never selects a host path.
 	PreviousFilePrefix *string
-	// FunctionsViaPool selects the tenant session pool for cluster Functions only.
-	FunctionsViaPool bool
-	ClusterPools     map[string]int
 }
 
 type OutputFiles struct {
@@ -50,10 +47,6 @@ var testTemplateEnv []byte
 var testTemplateFiles map[string][]byte
 
 func Project(input Input) (OutputFiles, error) {
-	return renderProject(input, nil)
-}
-
-func renderProject(input Input, writer *contracts.HAWriterEndpoint) (OutputFiles, error) {
 	if input.Configuration.Services.Functions && input.ProvisionerImageRef == "" && testTemplateCompose != nil {
 		input.ProvisionerImageRef = "supabase-provisioner:test"
 		if input.ProjectID == "" {
@@ -232,20 +225,14 @@ func renderProject(input Input, writer *contracts.HAWriterEndpoint) (OutputFiles
 	if input.Configuration.Services.Functions {
 		injectFunctionLogCollection(filtered, input)
 	}
-	if writer != nil {
-		compose["name"] = "supabase-ha-app-" + input.Slug
-		if err := bindClusterWriter(compose, filtered, *writer, input.FunctionsViaPool, input.ClusterPools); err != nil {
-			return OutputFiles{}, err
-		}
-	}
-	if err := applyCapacity(filtered, input, writer != nil); err != nil {
+	if err := applyCapacity(filtered, input); err != nil {
 		return OutputFiles{}, err
 	}
 	encoded, err := yaml.Marshal(compose)
 	if err != nil {
 		return OutputFiles{}, fmt.Errorf("encode Compose: %w", err)
 	}
-	env, functionsEnv, err := renderEnvironment(input, writer)
+	env, functionsEnv, err := renderEnvironment(input)
 	if err != nil {
 		return OutputFiles{}, err
 	}

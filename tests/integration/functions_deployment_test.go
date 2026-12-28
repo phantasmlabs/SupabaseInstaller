@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -54,7 +55,7 @@ func functionZIP(t *testing.T, body string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = file.Write([]byte("export const marker = '" + body + "'"))
+	_, _ = file.Write([]byte("Deno.serve(() => new Response('" + body + "'))"))
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,4 +91,46 @@ func multipartRequest(t *testing.T, rawURL string, archive []byte, cookie, csrf 
 		t.Fatal(err)
 	}
 	return result["operationId"].(string)
+}
+
+func TestStandaloneFunctions(t *testing.T) {
+	if os.Getenv("SUPABASE_MANAGER_E2E_DISPOSABLE_FUNCTIONS") != "1" {
+		t.Skip("use scripts/run-acceptance.sh --functions")
+	}
+	base := os.Getenv("SUPABASE_MANAGER_E2E_URL")
+	if !strings.HasPrefix(base, "http://127.0.0.1:") {
+		t.Fatal("local Manager required")
+	}
+	user, password := os.Getenv("SUPABASE_MANAGER_E2E_USERNAME"), os.Getenv("SUPABASE_MANAGER_E2E_PASSWORD")
+	client := &http.Client{Timeout: 30 * time.Second}
+	ensureSetup(t, client, base, user, password)
+	csrf, cookie := loginAcceptance(t, client, base, user, password)
+	created := createCustomSMTPFunctionsProject(t, client, base, cookie, csrf)
+	id := created["projectId"].(string)
+	recordRuntimeProject(t, created["_runtimeProject"].(string))
+	defer cleanupRuntimeProject(t, client, base, id, cookie, csrf)
+	waitOperation(t, client, base, created["operationId"].(string), cookie, csrf)
+	path := base + "/api/projects/" + id
+	project := getJSON(t, client, path, cookie, csrf)
+	if project["deployment"].(map[string]any)["mode"] != "standalone" {
+		t.Fatal("expected standalone placement")
+	}
+	config := getJSON(t, client, path+"/configuration", cookie, csrf)["configuration"].(map[string]any)
+	gateway := fmt.Sprintf("http://127.0.0.1:%d", int(config["network"].(map[string]any)["apiPort"].(float64)))
+	anon := requestJSON(t, client, http.MethodPost, path+"/secrets/anonKey/reveal", map[string]any{"password": password}, cookie, csrf)["value"].(string)
+	verify := func(operation, want string) {
+		t.Helper()
+		waitOperation(t, client, base, operation, cookie, csrf)
+		waitForFunctionRuntime(t, project["slug"].(string))
+		code, body, err := postFunction(client, gateway, anon, "demo", "")
+		if err != nil || code != 200 || body != want {
+			t.Fatalf("function %s: HTTP %d, unexpected result (error %v)", want, code, err)
+		}
+		t.Logf("verified demo response %q", want)
+	}
+	for _, version := range []string{"one", "two"} {
+		verify(multipartRequest(t, path+"/functions/demo/deploy", functionZIP(t, version), cookie, csrf), version)
+	}
+	rollback := requestJSON(t, client, http.MethodPost, path+"/functions/demo/rollback", map[string]any{}, cookie, csrf)
+	verify(rollback["operationId"].(string), "one")
 }

@@ -881,13 +881,19 @@ func (e *serverCaptureExecutor) RunInput(_ context.Context, _ string, args, _ []
 
 func seedReconcileTemplate(t *testing.T, root *projectfs.Root, slug string) {
 	t.Helper()
-	fixture := os.DirFS(filepath.Join("..", "..", "..", "..", "tests", "testdata", "runtime"))
-	cache := filepath.Join(root.BasePath(), ".manager-template-cache", "self-hosted_v0.0.0")
+	// Use a separately cached, reviewed Docker release. The miniature
+	// renderer fixture does not have production deployment provenance.
+	cacheRoot := os.Getenv("SBI_TEST_TEMPLATE_CACHE")
+	if cacheRoot == "" {
+		t.Skip("set SBI_TEST_TEMPLATE_CACHE to the reviewed Supabase template cache")
+	}
+	fixture := os.DirFS(filepath.Join(cacheRoot, "self-hosted_v0.8.7"))
+	cache := filepath.Join(root.BasePath(), ".manager-template-cache", "self-hosted_v0.8.7")
 	if err := os.CopyFS(cache, fixture); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.UpdateMetadata(slug, func(metadata *projectfs.Metadata) error {
-		metadata.TemplateRef = "self-hosted/v0.0.0"
+		metadata.TemplateRef = "self-hosted/v0.8.7"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
