@@ -1,5 +1,6 @@
 """Standard two-data-node installation. No topology, workload or controller changes."""
 from contextlib import contextmanager
+import copy
 import hmac
 import os
 from pathlib import Path
@@ -58,26 +59,83 @@ def rpc(address, request, *, peer=None):
 def member_check(root, r, target, nodes):
     layout = r["identity"]
     state = r["database"]["failover"]
-    need(root["evolution"]["phase"]=="complete" and r==root["evolution"]["ha"] and
+    witness = layout["witness"]
+    armed = state.get("armed")
+    need(root.get("installed") and r.get("installed") and root["identity"].get("single") and
+         root["evolution"]["phase"]=="complete" and r==root["evolution"]["ha"] and
          v3_recovery.bind(root)==v3_recovery.bind(r)==target["identity"] and
-         layout.get("starterRole") in ("mixed","standby") and layout["witness"] is None and
-         not root.get("pairedController") and not state.get("armed") and not state.get("generation") and
-         not state.get("failures") and state["phase"]=="watch" and not r.get("migration") and
+         layout.get("starterRole") in ("mixed","standby") and
+         root["identity"]["db"]==layout["db"]==state["anchor"] and
+         not checkpoint.unresolved(root) and not root.get("migration") and
+         type(state["generation"]) is int and state["generation"]==0 and
+         not any(state.get(k) for k in ("failures","suspected","retiring","external")) and
+         state["phase"]=="watch" and not r.get("migration") and
          r["database"]["replication"]["identity"]["system"]==target["system"],
          "unsupported takeover state or changed project identity")
     v3_recovery.registered_receivers(r)
     pins = [layout["db"],*layout["replicas"]]
-    need(len(nodes)==len(pins)==2 and
-         all(n["ready"] and n["control"] and
-             any(all(n[k]==p[k] for k in ("name","ip","uid")) for p in pins) for n in nodes) and
-         len({n["uid"] for n in nodes})==2, "expected exactly two registered Ready servers")
+    if witness is None:
+        need(not root.get("pairedController") and not armed,"unexpected pair controller")
+    else:
+        need(layout["starterRole"]=="mixed" and root.get("pairedController") and armed and
+             armed["system"]==target["system"] and set(armed["uids"])==set(armed["started"])==set(state["receiverNames"])
+             and set(witness)=={"name","ip","uid"} and all(witness.values()),
+             "missing paired controller or independent witness")
+        pins.append(witness)
+    need(len(nodes)==len(pins) and all(len({p[k] for p in pins})==len(pins) for k in ("name","ip","uid"))
+         and all(n["ready"] and n["control"] and not n.get("cordoned") for n in nodes)
+         and all(sum(all(n[k]==p[k] for k in ("name","ip","uid")) for n in nodes)==1 for p in pins),
+         "expected exactly the registered Ready servers")
 
 
-def health_check(health,writer):
-    need(not health.get("blocked") and health["writer"]==writer and health["controller"]=="disabled" and
-         health["quorum"]=="ready" and health["voters"]==2 and health["sync"]==health["expected"]==1 and
+def health_check(health,writer,witness=False):
+    need(not health.get("blocked") and health["writer"]==writer and
+         health["controller"]==("recorded" if witness else "disabled") and
+         all(type(health[k]) is int for k in ("voters","sync","expected")) and
+         health["quorum"]=="ready" and health["voters"]==(3 if witness else 2) and
+         health["sync"]==health["expected"]==1 and
          health["gateway"] in ("absent","ready") and health["external"] in ("unknown","ready"),
          "quorum, writer, TLS replica, gateway or external probe conflict")
+    if witness:
+        need(type(health.get("term")) is int and health["term"]>0 and health.get("holder") and
+             type(health.get("heartbeat")) is int and -5<=time.time()-health["heartbeat"]<=60,
+             "unconfirmed controller term or heartbeat")
+
+
+def topology_pin(call,root,r,health,lease):
+    """Pin all journal bytes except advancing WAL, plus both controller identities."""
+    import runtime_topology
+    witness = r["identity"]["witness"]
+    health_check(health,r["database"]["failover"]["anchor"]["name"],witness is not None)
+    if witness is None:
+        need(lease.controller_pin() is None,"unexpected live controller")
+        return digest(root)
+    result = controller_check(call,root,r,lease,health=health)
+    runtime_topology.observe(call,r)
+    return result
+
+
+def controller_check(call,root,r,lease,expected=None,*,health=None):
+    import runtime_topology
+    epoch = lease.controller_pin()
+    need(epoch and re.fullmatch("[a-f0-9]{64}",epoch),"missing controller lease")
+    observed = {}
+    member = project_health.controller(call,root,r,observed)
+    binding, _ = runtime_topology.controller_scope(member)
+    need(health is None or all(observed[k]==health[k] for k in ("holder","term","controller")),
+         "elected controller changed")
+    need(lease.controller_pin()==epoch,"controller restarted")
+    stable = copy.deepcopy(root)
+    del runtime_topology.active(stable)["database"]["failover"]["armed"]["floor"]
+    result = digest([stable,epoch,binding])
+    need(expected is None or result==expected,"controller identity or journal changed")
+    return result
+
+
+def stable_snapshot(previous,current):
+    import runtime_topology
+    return (runtime_topology.same_observation(previous,current)
+            if previous.get("pairedController") else previous==current)
 
 
 def validate_worker(raw, binding, target, policy):
@@ -279,16 +337,25 @@ class Standard:
             need(result.get("control")==self.control and type(result["control"]["protocol"]) is int,
                  "project server and node guard did not attest the selected release")
         state=result["starter"]
+        witness = state.get("witness")
+        protected = witness is not None
+        if protected:
+            layout = checkpoint.snapshot(project_starter._state(self.args))["evolution"]["ha"]["identity"]
+            need(witness==layout["witness"]["name"] and state["primary"]==layout["db"]["name"]
+                 and state.get("standby")==layout["replicas"][0]["name"] and len({state["primary"],state["standby"],witness})==3
+                 and state["phase"]=="protected" and state["automatic"] is True,
+                 "unconfirmed protected starter")
+            health_check(result["health"],state["primary"],True)
         need(result["cluster"]==self.args.cluster and result["busy"] is False and
-             result["phase"] in ("idle","joined","drained") and state["phase"]=="awaiting-witness" and
-             state["synchronous"] is True and state["automatic"] is False,
+             result["phase"] in ("idle","joined","drained") and (protected or state["phase"]=="awaiting-witness") and
+             state["synchronous"] is True and state["automatic"] is protected,
              "unexpected cluster state or management operation")
         if self.layout.root:
             # inventory, starterStatus, lifecycleStatus and (newer servers) healthStatus
             need("runtimeState" in result,"missing lifecycle inspection")
             units.finish_inspection(self.layout,server,before,3+int("health" in result))
         if candidate:
-            health_check(result["health"],state["primary"])
+            health_check(result["health"],state["primary"],protected)
             if self.view:
                 if self.layout.root:
                     before=units.before_inspection(self.layout,server)
@@ -355,14 +422,16 @@ class Standard:
         need(report["binding"]==self.project and not report["projects"], "different Manager catalog binding")
         call,nodes,_=cluster_join._cluster(self.args)
         path=project_starter._state(self.args)
-        with checkpoint.runtime_reader(path):
+        with checkpoint.runtime_preview(path) as lease:
             root=checkpoint.snapshot(path)
-            r=v3_recovery.snapshot(path)
+            r=root["evolution"]["ha"]
             member_check(root,r,self.target,nodes)
             health=project_health.sample(self.args,call,root)
-            health_check(health,r["database"]["failover"]["anchor"]["name"])
+            health["journalPin"]=topology_pin(call,root,r,health,lease)
             yield call,root,r,health
-            need(root==checkpoint.snapshot(path),"project journal changed during inspection")
+            if root.get("pairedController"):
+                controller_check(call,root,r,lease,health["journalPin"])
+            need(stable_snapshot(root,checkpoint.snapshot(path)),"project journal changed during inspection")
 
     def audit(self):
         """Service discovery only. No approval, registration, or recovery attestation."""
@@ -373,7 +442,7 @@ class Standard:
         with self.topology(report) as (_,_,_,health):
             result=dict(authorized=False,databaseVerified=False,recoveryVerified=False,services=self.names,
                         servicesSHA256=digest(before),control=str(self.layout.control),project=self.args.project,
-                        quorum=health["quorum"],synchronous=health["sync"],automatic=False,schema=64)
+                        quorum=health["quorum"],synchronous=health["sync"],automatic=health["voters"]==3,schema=64)
         need(before==self.describe(),"project service changed during audit")
         return result
 
@@ -406,9 +475,9 @@ class Standard:
                     c,_,_,_,values,_=v3_worker_limits.source(p,deps["functions"])
                     v3_worker_limits.arguments(c,self.worker,values or {"workerTimeoutMs":"60000"})
             return dict(project=self.project,system=t["system"],writer=health["writer"],quorum=health["quorum"],
-                        synchronous=1,automatic=False,api="ready",assets=digest(assets),
+                        synchronous=1,automatic=health["voters"]==3,api="ready",assets=digest(assets),
                         functionsSHA256=assets["functions"]["sha256"],
-                        journal=digest(root),revision=revision,records=self.local_records(),
+                        journal=health["journalPin"],revision=revision,records=self.local_records(),
                         configuration="read-only" if self.view else "existing-worker",
                         workerLimits=self.can_edit_limits())
 
@@ -484,3 +553,16 @@ class Standard:
                  (not self.worker or self.worker_socket.is_socket()),"project services unavailable")
         self.status(candidate)
         system("start",MANAGER)
+
+
+def pair_origin(root):
+    """Reconstruct only the inverse of starter_evolve.start + first arm."""
+    previous = copy.deepcopy(root)
+    need(previous.pop("pairedController",None),"missing controller binding")
+    r = previous["evolution"]["ha"]
+    need(r["identity"]["witness"] and r["identity"]["starterRole"]=="mixed","not a witnessed mixed pair")
+    r["identity"]["witness"] = None
+    state = r["database"]["failover"]
+    need(state.pop("armed",None) and state.pop("failures",None)==0 and state["generation"]==0
+         and state["phase"]=="watch","not the original armed writer")
+    return digest(previous)

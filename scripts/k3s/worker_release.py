@@ -32,6 +32,43 @@ def check_point(target, cfg, state, *, fresh):
     return proof
 
 
+def carry_witness(scope,handoffs):
+    # A signed upgrade can add exactly one voter, never change it again.
+    changes = [h["witness"] for h in handoffs if "witness" in h]
+    if not changes:
+        return
+    proof, = changes
+    need(scope["journal"]==proof["origin"] and not scope["baseRuntime"]["automatic"]
+         and proof["journal"]!=proof["origin"],"unexpected witness handoff chain")
+    scope.update(witness=proof,journal=proof["journal"])
+
+
+def witness_transition(service,scope,activation,uid):
+    """The only accepted join delta is one named witness and first controller arm."""
+    import project_starter
+    import checkpoint
+    need("projectControl" in scope and not scope.get("witness") and
+         scope["baseRuntime"]["automatic"] is False and scope["journal"]==scope["baseRuntime"]["journal"]
+         and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",uid),
+         "expected an unmodified pair and explicit witness UID")
+    path = project_starter._state(service.args)
+    with checkpoint.runtime_preview(path) as lease:
+        root = lease.read()
+        r = root["evolution"]["ha"]
+        node = r["identity"]["witness"]
+        need(node and node["uid"]==uid and standard.pair_origin(root)==scope["journal"],
+             "witness or predecessor journal changed")
+        call,nodes,_ = standard.cluster_join._cluster(service.args)
+        standard.member_check(root,r,scope["target"],nodes)
+        health = standard.project_health.sample(service.args,call,root)
+        pin = standard.topology_pin(call,root,r,health,lease)
+        old = scope["baseRuntime"]["records"]
+        records = dict(old,**{"join.json":digest(dict(phase="joined",node=node))})
+        need(activation["active"]["records"] in (old,records) and service.local_records()==records
+             and standard.stable_snapshot(root,lease.read()),"unrelated service or join record change")
+        return dict(node=node,origin=scope["journal"],journal=pin,records=records)
+
+
 def verify_handoff(host,files,scope):
     pin = digest(scope)
     folder = trusted(files.home/("release-"+pin),directory=True,private=True)
@@ -95,6 +132,7 @@ def registered(host,files,manifest,pin):
     if scope.get("handoffs"):
         verify_handoff(host,files,scope)
         expected["handoffs"] = scope["handoffs"]
+        carry_witness(expected,scope["handoffs"])
     need(scope==expected and log.current==ledger.pins(current) and log.head==current["head"],
          "Worker definition or release changed")
     return scope,event,activation,service,log,current
@@ -302,13 +340,28 @@ def handoff(host,old,new,args,*,supervised=False):
         target.bind_control()
     need("projectControl" not in scope or target.control,"refusing a control service downgrade")
     successor = worker.make_scope(new,host,standard.Standard(host),target,scope["baseRuntime"],args.manifest)
+    adoption = getattr(args,"witness_uid",None)
+    if adoption:
+        entry["witness"] = witness_transition(source,scope,activation,adoption)
     successor.update(projection=scope["projection"],handoffs=[*scope.get("handoffs",[]),entry])
+    carry_witness(successor,successor["handoffs"])
+
+    def observed(binding):
+        # The old on-disk scope stays invalid for writes until the signed
+        # handoff commits. Only this locked verification uses the new pins.
+        if adoption:
+            return dict(binding,witness=entry["witness"],journal=entry["witness"]["journal"])
+        return binding
+
+    current = observed(current)
     pin = digest(successor)
     future = ledger.Ledger(new,successor)
     need(future.current==log.current and future.head==pin and future.sources==log.sources
          and future.tenant==log.tenant and future.realtime==log.realtime,
          "cannot preserve signed runtime history")
     before = activation["active"]
+    if adoption:
+        before = dict(before,records=entry["witness"]["records"])
     folder = new.home/("release-"+pin)
     prior = definitions(old,scope,source)
     desired = definitions(new,successor,target)
@@ -361,7 +414,7 @@ def handoff(host,old,new,args,*,supervised=False):
         fence = dict(boot=boot,started=first["ActiveEnterTimestampMonotonic"],listeners=None)
     control = None
     if "projectControl" in successor:
-        control = controls.Transition(source,target,activation,
+        control = controls.Transition(source,target,dict(activation,active=before),
                      resume=record["record"]["control"] if resume else None)
 
     def expected_services(manager=None):
@@ -379,7 +432,7 @@ def handoff(host,old,new,args,*,supervised=False):
         stopped_state(fence)
 
     def writer_check(binding):
-        return worker_executor.check_grant(binding,current,event["budget"],event["allow"],sources=log.sources)
+        return worker_executor.check_grant(observed(binding),current,event["budget"],event["allow"],sources=log.sources)
 
     writer = writer_check(bound)
     proof = dict(binding=host.binding,previous=scope,activation=activation,target=pin,
@@ -445,11 +498,11 @@ def handoff(host,old,new,args,*,supervised=False):
     def confirmed(files,binding,service,peer):
         if control:
             control.check(service)
-        active,actual = worker.check_ready(host,service,current=ledger.active(files,binding))
+        active,actual = worker.check_ready(host,service,current=observed(ledger.active(files,binding)))
         expected = dict(before,services=expected_services(peer[2]))
         need(active==expected and active!=before and actual==runtime and service.describe()==active and
              guard.manager_peer(binding)==peer,"unexpected service, topology or runtime after handoff")
-        guard.observe(ledger.active(files,binding),True)
+        guard.observe(observed(ledger.active(files,binding)),True)
         recheck(files,binding)
         if control:
             control.check(service)
@@ -519,6 +572,8 @@ def handoff(host,old,new,args,*,supervised=False):
                   proof=seal,synchronous=runtime["synchronous"],automatic=runtime["automatic"])
     if control:
         result["projectControl"] = target.control
+    if adoption:
+        result["witness"] = entry["witness"]["node"]
     if resume:
         result.update(managerRunning=online,unitsSwitched=switched,handoff=sha(evidence[receipt]))
         if attest:

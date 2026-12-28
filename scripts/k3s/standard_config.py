@@ -66,5 +66,7 @@ def view(args, call, permission):
                 v3_recovery.bind(root)==v3_recovery.bind(r))
         v3_recovery.verify_bound_writer(call,r)
         result = read(call,r,permission)
-        require(checkpoint.snapshot(path)==root)
+        import runtime_topology
+        current = checkpoint.snapshot(path)
+        require(runtime_topology.same_observation(root,current) if root.get("pairedController") else current==root)
         return result

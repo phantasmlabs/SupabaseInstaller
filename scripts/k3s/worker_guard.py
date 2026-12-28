@@ -258,11 +258,42 @@ def project(scope,*,exclusive=False):
         namespace_uid=ident["namespaceUID"],operation=ident["operation"],server=scope["server"])
     check_inputs(scope)
     path = project_starter._state(args)
-    with (worker_ledger.project_lock(path) if exclusive else checkpoint.runtime_reader(path)), \
+    # Protected controllers keep their shared tick lock. Serialize config
+    # writers via the repository and Worker locks, never pause the election.
+    protected = scope.get("witness") or scope.get("baseRuntime",{}).get("automatic")
+    with (worker_ledger.project_lock(path,protected=bool(protected)) if exclusive else checkpoint.runtime_reader(path)), \
          (worker_ledger.project_lock(target["repository"]) if exclusive else nullcontext()):
         call,root,r = validate(scope,args)
         yield args,call,root,r
-        need(checkpoint.snapshot(path)==root,"project changed during Worker operation")
+        unchanged(args,root)
+        if protected:
+            confirm_controller(call,root,scope["journal"],path)
+
+
+def unchanged(args,root):
+    need(standard.stable_snapshot(root,checkpoint.snapshot(project_starter._state(args))),
+         "project changed during Worker operation")
+
+
+def before_write(scope,args,call,root):
+    unchanged(args,root)
+    if root.get("pairedController"):
+        confirm_controller(call,root,scope["journal"],project_starter._state(args),write_args=args)
+
+
+def confirm_controller(call,root,pin,path,*,write_args=None):
+    with checkpoint.runtime_preview(path) as lease:
+        current = lease.read()
+        need(standard.stable_snapshot(root,current),"project changed during controller check")
+        r = current["evolution"]["ha"]
+        if write_args is not None:
+            # Capacity sampling and dry runs can outlive a witness lease.
+            health = project_health.sample(write_args,call,current)
+            standard.health_check(health,r["database"]["failover"]["anchor"]["name"],True)
+            standard.controller_check(call,current,r,lease,pin,health=health)
+        else:
+            standard.controller_check(call,current,r,lease,pin)
+        need(standard.stable_snapshot(current,lease.read()),"project changed during controller check")
 
 
 def validate(scope,args):
@@ -270,16 +301,24 @@ def validate(scope,args):
     ident = target["identity"]
     path = project_starter._state(args)
     root = checkpoint.snapshot(path)
-    r = v3_recovery.snapshot(path)
+    r = root["evolution"]["ha"]
     call,nodes,_ = cluster_join._cluster(args)
     standard.member_check(root,r,target,nodes)
-    need(digest(root)==scope["journal"],"project journal changed")
+    need(bool(r["identity"]["witness"])==bool(scope.get("witness") or scope.get("baseRuntime",{}).get("automatic")),
+         "Worker topology requires an approved handoff")
     registration = checkpoint.snapshot(trusted(Path(target["repository"])/"database-identity",
                                                 directory=True,private=True))
     need(registration==dict(identity=ident,system=target["system"],version=1),
          "database registration changed")
     health = project_health.sample(args,call,root)
-    standard.health_check(health,r["database"]["failover"]["anchor"]["name"])
+    if r["identity"]["witness"] is None:
+        # A two-node writer already owns an exclusive directory lock.
+        standard.health_check(health,r["database"]["failover"]["anchor"]["name"])
+        need(digest(root)==scope["journal"],"project journal changed")
+    else:
+        with checkpoint.runtime_preview(path) as lease:
+            need(standard.topology_pin(call,root,r,health,lease)==scope["journal"],"project journal changed")
+            unchanged(args,root)
     v3_recovery.verify_bound_writer(call,r)
     return call,root,r
 

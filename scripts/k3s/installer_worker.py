@@ -202,6 +202,11 @@ def release_lease(host):
 def registered_runtime(host,current):
     base = current["baseRuntime"]
     need(base==host.journal["review"]["runtime"],"different original runtime")
+    if current.get("witness"):
+        proof = current["witness"]
+        need(not base["automatic"] and proof["origin"]==base["journal"] and
+             current["journal"]==proof["journal"],"invalid witness predecessor")
+        base = dict(base,automatic=True,journal=proof["journal"],records=proof["records"])
     return dict(base,assets=current["assets"],revision=current["revision"],functionsSHA256=current["functions"])
 
 
@@ -413,6 +418,7 @@ def verify(files,host,manifest):
             import worker_release
             worker_release.verify_handoff(host,files,scope)
             expected["handoffs"] = scope["handoffs"]
+            worker_release.carry_witness(expected,scope["handoffs"])
         observe(current,True)
         import installer_control
         installer_control.verify_activation(host,files,scope,activation,new,online=True)
@@ -578,6 +584,8 @@ def execute(args):
     files = Files(args.operation)
     need(args.action=="resume-upgrade" or not any(getattr(args,k,None) for k in
          ("attest_invocation","interrupted_kit","interrupted_manifest")),"unexpected continuation arguments")
+    need(not getattr(args,"witness_uid",None) or args.action in ("upgrade","resume-upgrade"),
+         "witness migration requires an approved Worker upgrade")
     if args.action in ("upgrade","resume-upgrade"):
         import worker_release
         return worker_release.run(args)
@@ -625,6 +633,7 @@ def main():
     parser.add_argument("--current-kit",type=Path)
     parser.add_argument("--current-manifest")
     parser.add_argument("--current-scope")
+    parser.add_argument("--witness-uid",help="Explicitly approve a registered witness by Kubernetes node UID")
     parser.add_argument("--recovery-profile",type=Path)
     parser.add_argument("--recovery-sha256")
     parser.add_argument("--installed-kit",type=Path)

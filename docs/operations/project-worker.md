@@ -1,6 +1,6 @@
-# 双节点项目 Worker 接入与授权
+# 双数据节点项目 Worker 接入与授权
 
-适用于已通过 [Installer 升级](installer-upgrade.md) 验收、具有 schema 68 签名回执、已登记数据库身份及联合恢复点的双数据节点项目。支持标准服务布局和 BGS 使用的项目独立服务布局。已有通用 Worker、无验收回执、见证节点、接管已开启或正在演进的项目均停止办理。常规升级不会自动授予新权限。
+适用于已通过 [Installer 升级](installer-upgrade.md) 验收、具有 schema 68 签名回执、已登记数据库身份及联合恢复点的双数据节点项目。支持标准服务布局和 BGS 使用的项目独立服务布局。已有通用 Worker、无验收回执、正在演进或已经换主的项目停止办理。常规升级不会自动授予新权限。
 
 接入由主机管理员单独批准。Installer 自动生成项目专属的 systemd 套接字、按需服务、受保护的授权记录及 Manager 启动覆盖。首次接入和恢复原版会短暂停止并重新启动该项目的 Manager，选择管理操作空闲的时间执行。不会重启服务器管理服务、接管控制器、K3s 或 Supabase 工作负载。授权和撤销无需重启，也不修改项目配置、函数源、数据库或对象存储。
 
@@ -38,7 +38,7 @@ project_worker_release install --approve "$INSTALL_APPROVAL"
 project_worker_release verify
 ```
 
-Installer 核对原进程、受管服务、主机和集群绑定、联合恢复证据、数据库写入口、两个登记投票节点、一条 TLS 同步流和禁用自动接管的状态。核验 Functions 的 Deployment UID、默认参数、JWT 校验、不可变 ConfigMap、挂载及历史指针。切换前后复验身份，初次启动还须通过真实零权限握手。只有全部成功才允许单独授权。第一次成功应显示 `install`、修订 1 和空权限。
+Installer 核对原进程、受管服务、主机和集群绑定、联合恢复证据、数据库写入口、登记的投票节点、一条 TLS 同步流和对应的接管状态。核验 Functions 的 Deployment UID、默认参数、JWT 校验、不可变 ConfigMap、挂载及历史指针。切换前后复验身份，初次启动还须通过真实零权限握手。只有全部成功才允许单独授权。第一次成功应显示 `install`、修订 1 和空权限。
 
 ## 升级已授权的协议 2 Worker
 
@@ -55,6 +55,19 @@ project_worker_upgrade
 project_worker_upgrade --approve "$UPGRADE_APPROVAL"
 project_worker_release verify
 ```
+
+### 已授权项目首次加入见证后的交接
+
+仅适用于已登记独立控制服务、原主库未切换的 mixed 双数据节点项目。先独立核对见证节点的 Kubernetes UID。等加入流程完成、三个投票节点 Ready、见证隔离和租约正常、控制器已持有有效任期且自动接管就绪后，为当前修订完成联合恢复演练。此时用下列命令替代上面的普通交接。旧 Worker 在拓扑变化后会拒绝写入。
+
+```sh
+project_worker_upgrade --witness-uid "$WITNESS_UID"
+# 核对返回的 witness 名称、私网地址和 UID，并确认 automatic 为 true
+project_worker_upgrade --witness-uid "$WITNESS_UID" --approve "$UPGRADE_APPROVAL"
+project_worker_release verify
+```
+
+同次中断续办须传入相同的 `--witness-uid`。成功后常规升级省略该参数。原回执和授权历史保留，新签名范围绑定见证、控制器实例和任期。控制器正常续约及 WAL 前进不会改变授权。换主、重新选举、控制器重启、节点替换或其他配置变化均须停止并单独复核。切回旧程序不会删除见证或恢复旧范围的写权限。
 
 独立控制服务布局还要求新版包标有 `projectControl=1`。预检会从原安装回执重建旧服务定义，并分别检查原包、当前包和目标包。核对输出的 `projectControl` 协议、发布摘要和能力列表。确认后短暂停止该项目的 Manager 和服务器管理服务，将两者、按需启动的节点守卫模板和 Worker 执行程序切到同一包。守卫监听套接字一直保留。控制服务启动后须先通过对端身份、状态和只读配置检查，再启动 Manager。常规共享服务布局沿用原有切换范围。
 
@@ -234,7 +247,7 @@ project_worker_access recover-realtime
 project_worker_access recover-realtime --approve "$RT_RECOVERY_APPROVAL"
 ```
 
-两条路径都核对原 Manager 服务实例、项目锁、回执链、数据库身份、双节点仲裁、一条 TLS 同步流、禁用自动接管、网关和函数源。必须是同一 Deployment、ReplicaSet、镜像和服务路由下的新进程，且租户与唯一 CDC 扩展在该次官方初始化期间重建。核对启动完成日志、凭据、租户及扩展属性、默认上限、缓存、复制槽和连接余量。不会主动重启 Pod、创建租户、修改启动脚本或开启接管。
+两条路径都核对原 Manager 服务实例、项目锁、回执链、数据库身份、登记拓扑的仲裁、一条 TLS 同步流和原接管状态、网关和函数源。必须是同一 Deployment、ReplicaSet、镜像和服务路由下的新进程，且租户与唯一 CDC 扩展在该次官方初始化期间重建。核对启动完成日志、凭据、租户及扩展属性、默认上限、缓存、复制槽和连接余量。不会主动重启 Pod、创建租户、修改启动脚本或开启接管。
 
 租户被原地修改、上限偏离默认值、其他属性漂移、日志已轮转、无法证明启动顺序、身份或授权冲突时停止。旧版回执缺少重建证据时不自动认领。先查阅 `journalctl -u "sbi-realtime-$OP.service"` 和原回执，勿手改注解、凭据或租户表。已有未完成意图时按下方回执流程处理。
 
@@ -243,7 +256,7 @@ project_worker_access recover-realtime --approve "$RT_RECOVERY_APPROVAL"
 ## 在后台预检和执行
 
 1. 在 Edge Functions 或 Project Settings 的 General、Storage、Realtime、Functions 页查看授权和当前版本。需要有效的管理员会话、可用的审计库、可写的集群策略。恢复会话不能写入。
-2. 选择 Review change。核对目标、原值和新值或模块摘要、下一修订号及影响范围。执行端复核集群、命名空间、双节点、数据库身份、写入口、同步复制、仲裁和网关。滚动发布需要就绪探针、固定节点、零不可用策略和 1 个额外 Pod 的调度余量。HPA 已接管、资源不足或其他操作占用时停止。Kubernetes 服务端试运行不保存变更。
+2. 选择 Review change。核对目标、原值和新值或模块摘要、下一修订号及影响范围。执行端复核集群、命名空间、登记节点、数据库身份、写入口、同步复制、仲裁和网关。滚动发布需要就绪探针、固定节点、零不可用策略和 1 个额外 Pod 的调度余量。HPA 已接管、资源不足或其他操作占用时停止。Kubernetes 服务端试运行不保存变更。
 3. 在 5 分钟内用当前管理员密码确认。凭据只在 Manager 验证。计划绑定项目、会话、授权、实际资源版本和本次请求，不能换包或跨人使用。执行程序重新预检、创建或校验不可变源，并用 UID 和 resourceVersion 条件更新指定服务的 Deployment。保留原镜像、鉴权规则、未授权字段、其他用户源码和历史指针。与升级、备份和恢复共用项目及仓库锁。
 4. 等待确认。发布后复验身份、服务、所有就绪 Pod、路由、实际镜像、挂载源和联合恢复资产。公网只探测 Auth 健康、无密钥访问函数健康入口被拒绝、匿名项目密钥访问健康入口成功。自定义业务逻辑需要独立验收。回退也必须经过全套审核，不能以回退跳过冲突。
 

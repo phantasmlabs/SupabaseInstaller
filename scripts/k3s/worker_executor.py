@@ -11,7 +11,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import checkpoint
 from installer_host import decode, digest, encode, need
-import project_starter
 import standard_config
 import standard_gateway
 import standard_manager_install as manager
@@ -258,6 +257,7 @@ def execute(files,scope,event,req,check):
         ledger.approval(log.secret,review,proof)
         check()
         # Persist before the first mutation. Never replay an uncertain API call.
+        guard.before_write(scope,args,call,root)
         log.begin(review,proof)
         saved = change.config(call,scope["target"],item,dry=False,expected=review["existing"])
         need(review["existing"] is None or digest(saved)==review["existing"],"replaced target source")
@@ -272,13 +272,14 @@ def execute(files,scope,event,req,check):
              change.capacity_check(call,r,dep,proposal["want"])==review["seat"],"project changed before patch")
         change.probes(call,r,scope["target"])
         check()
-        need(current_map(call,item)==digest(saved) and checkpoint.snapshot(project_starter._state(args))==root,
+        need(current_map(call,item)==digest(saved),
              "source or project changed before patch")
         for ref,pin in variables.items():
             obj = decode(call("get","secret/"+ref,"-o","json",timeout=6))
             need(not obj["metadata"].get("deletionTimestamp") and obj["immutable"] is True and
                  digest(dict(uid=obj["metadata"]["uid"],data=obj["data"]))==pin,"variable changed before patch")
         ledger.approval(log.secret,review,proof)
+        guard.before_write(scope,args,call,root)
         applied = change.patch(call,dep,proposal,dry=False)
         name = dep["metadata"]["name"]
         call("rollout","status","deployment/"+name,"--timeout=100s",timeout=110)

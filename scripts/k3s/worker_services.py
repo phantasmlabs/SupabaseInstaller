@@ -9,11 +9,9 @@ import re
 
 import business_signals
 import capacity
-import checkpoint
 import core_pg
 import elastic_services
 from installer_host import decode, digest, encode, need
-import project_starter
 import realtime_pair
 import runtime_catalog
 import runtime_image
@@ -298,13 +296,14 @@ def drain(call,r,dep,role):
 
 
 def writer_check(call,r):
-    # Both registered pair layouts keep all application replicas on the
-    # original host. Never enable mixed placement or arm a controller.
+    # Worker guard independently verifies the protected controller and its lease.
     layout = r["identity"]
     state = r["database"]["failover"]
-    need(layout["starterRole"] in ("mixed","standby") and layout["witness"] is None and
+    need(layout["starterRole"] in ("mixed","standby") and
          layout["app"]==layout["db"]==state["anchor"] and layout["config"]["shared"] and
-         not state.get("armed") and not state["generation"],"unregistered application seat")
+         (layout["witness"] is None or (layout["starterRole"]=="mixed" and state["phase"]=="watch"
+          and not state.get("suspected") and not state.get("failures"))) and
+         bool(state.get("armed"))==(layout["witness"] is not None) and not state["generation"],"unregistered application seat")
     v3_recovery.source(call,r)
     need(core_pg.sql(call,state["primary"],"supabase_admin",
          """SELECT NOT pg_is_in_recovery() AND current_setting('fsync')='on'
@@ -452,13 +451,14 @@ def execute(files,scope,args,call,root,r,state,capture,req,event,log,check,*,res
         need(recovery.proof(call,r,dep,seat,route,row,recovering=recovering)==review["seed"],
              "Realtime startup evidence changed before authorization")
     need(latest==state and again.get("tenant")==capture.get("tenant") and again["upstreams"]==review["upstreams"] and
-         inspect(call,r,dep,role,plan["after"])==(route,seat,row) and deployment(call,r,role)==dep and
-         checkpoint.snapshot(project_starter._state(args))==root,"service review expired")
+         inspect(call,r,dep,role,plan["after"])==(route,seat,row) and deployment(call,r,role)==dep,"service review expired")
+    writer.guard.before_write(scope,args,call,root)
     ledger.approval(log.secret,review,proof)
     check()
     log.begin(review,proof)
     if role!="realtime":
         log.prepare(capture["maps"][capture["source"]][0])
+    writer.guard.before_write(scope,args,call,root)
     change.patch(call,dep,plan,dry=False)
     resource = "deployment/"+m["name"]
     call("rollout","status",resource,"--timeout=90s",timeout=100)
@@ -475,6 +475,7 @@ def execute(files,scope,args,call,root,r,state,capture,req,event,log,check,*,res
             check()
             need(recovery.proof(call,r,live,seat,route,row,recovering=recovering)==review["seed"],
                  "Realtime startup evidence changed before restoration")
+            writer.guard.before_write(scope,args,call,root)
             updated = row if plan["after"]==row["value"] else set_limit(call,r,seat,row,plan["after"],review["seed"])
             log.prepare(capture["maps"][capture["source"]][0],tenant=digest(updated))
         else:

@@ -43,18 +43,18 @@ def approval(secret,review,provided=None):
 
 
 @contextmanager
-def project_lock(path):
+def project_lock(path,*,protected=False):
     # Same inode as checkpoint.locked/runtime_reader or v3_recovery.lock.
     # Never create the target, clean interrupted files or change its record.
     path = trusted(Path(path),directory=True,private=True)
     fd = os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.flock(fd,(fcntl.LOCK_SH if protected else fcntl.LOCK_EX)|fcntl.LOCK_NB)
         need(os.path.samestat(os.fstat(fd),path.lstat()) and not os.path.lexists(path/".checkpoint.tmp"),
              "unfinished or replaced project journal")
         # An idle watch now releases the directory between ticks. This Worker
         # has no authority over its controller term or maintenance interlock.
-        need(not os.path.lexists(path/"controller.lock"),"project controller owns this journal")
+        need(os.path.lexists(path/"controller.lock")==protected,"unexpected project controller ownership")
         yield
     finally:
         os.close(fd)

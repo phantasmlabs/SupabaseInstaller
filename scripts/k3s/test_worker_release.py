@@ -174,7 +174,10 @@ class Release(unittest.TestCase):
             with self.subTest(phase=phase):
                 self.exercise(phase,dedicated=True)
 
-    def exercise(self,phase,dedicated=False):
+    def test_witness_handoff_preserves_signed_grants_and_history(self):
+        self.exercise("normal",dedicated=True,adopt=True)
+
+    def exercise(self,phase,dedicated=False,adopt=False):
         # Use real grants, change MACs, scope and unit bytes. Substitute the
         # host trust boundary, live probes, Linux service manager and renameat2.
         with ExitStack() as stack:
@@ -197,6 +200,11 @@ class Release(unittest.TestCase):
             h.mac.side_effect = lambda record:ledger.signature(b"key",b"host",record)
             base = dict(configuration="read-only",workerLimits=False,revision=1,assets="before",functionsSHA256="before",synchronous=1,automatic=False)
             runtime = dict(base,revision=2,assets="after",functionsSHA256="after")
+            if adopt:
+                base.update(journal="pair",records={})
+                runtime.update(journal="protected",automatic=True,records={})
+                proof = dict(origin="pair",journal="protected",records={},node=dict(uid="witness"))
+                replace(release,"witness_transition",return_value=proof)
             report = dict(schema=68,binding="shop")
             h.inspect.return_value = report
             h.journal = dict(review=dict(runtime=base),identity=ih.digest([upgrade.equivalent(report),base]),pin="gate")
@@ -206,6 +214,8 @@ class Release(unittest.TestCase):
                 result = dict(protocol=2,realtimeRecovery=1,kit=str(f.kit),manifest=manifest,source=h.binding,
                             gid=301,target=h.target,machine="machine",baseRuntime=base,receipt=ih.sha(b"receipt"),
                             revision=1,assets="before",functions="before")
+                if adopt:
+                    result["journal"]="pair"
                 if dedicated and f is new:
                     result["projectControl"] = service.control
                 return result
@@ -380,6 +390,8 @@ class Release(unittest.TestCase):
             ih.publish(cfg,b"{}")
             args = SimpleNamespace(current_manifest="old",manifest="new",current_scope=pin,approve=None,
                                    recovery_profile=cfg,recovery_sha256=ih.file_sha(cfg))
+            if adopt:
+                args.witness_uid="witness"
             plan = release.handoff(h,old,new,args)
             args.approve = plan["approval"]
             writer.return_value = "drift"
@@ -512,6 +524,10 @@ class Release(unittest.TestCase):
             for p,d in checks.items():
                 self.assertEqual(ih.file_sha(p),d)
             successor = new.read_scope(result["scope"])
+            if adopt:
+                self.assertEqual(successor["witness"],proof)
+                self.assertEqual(successor["journal"],"protected")
+                self.assertEqual(successor["baseRuntime"],base)
             if dedicated:
                 self.assertEqual(successor["projectControl"],capability)
                 self.assertNotEqual(initial,instance)
