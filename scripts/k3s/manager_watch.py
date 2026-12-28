@@ -242,7 +242,7 @@ def accept(cfg, message, directory, now):
 if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("serve","probe","emit","accept"))
+    parser.add_argument("action",choices=("serve","probe","emit","accept","accept-project"))
     parser.add_argument("config",type=Path)
     parser.add_argument("state",type=Path,nargs="?")
     args=parser.parse_args()
@@ -254,10 +254,14 @@ if __name__=="__main__":
             write(args.state,probe(settings,int(time.time())))
         elif args.action=="emit":
             sys.stdout.buffer.write(envelope(settings,probe(settings,int(time.time()))))
-        elif args.action=="accept":
+        elif args.action in ("accept","accept-project"):
             import cluster_join
             check(os.geteuid()==0)
-            accept(settings,sys.stdin.buffer.read(8193),cluster_join.STARTER_STATE,int(time.time()))
+            directory=cluster_join.STARTER_STATE
+            if args.action=="accept-project":
+                import public_entry
+                directory=public_entry.receiver(settings)
+            accept(settings,sys.stdin.buffer.read(8193),directory,int(time.time()))
         else:
             serve(settings,args.state)
     except (ValueError, KeyError, TypeError, OSError, RecursionError, AttributeError):

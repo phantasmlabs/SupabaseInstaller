@@ -9,6 +9,8 @@ OWNER = 'supabase-manager.io/elastic-install'
 ENTRY = 'supabase-manager.io/entry'
 SLOT = ENTRY+'-slot'
 HASH = ENTRY+'-revision'
+NLB = ENTRY+'-nlb'
+TLS_PORT, HEALTH_PORT = 19443, 19404
 
 
 def require(ok):
@@ -73,7 +75,7 @@ def binding(record):
     return name, ns, op
 
 
-def render(record, image, api_host, port=443):
+def render(record, image, api_host, port=443, *, nlb=False):
     name, ns, op = binding(record)
     evolution = record['evolution']
     layout = evolution['ha']['identity']
@@ -92,12 +94,18 @@ def render(record, image, api_host, port=443):
         obj = dict(apiVersion='apps/v1' if kind=='Deployment' else 'v1',kind=kind,metadata=meta,**fields)
         meta['annotations'][HASH] = hashlib.sha256(json.dumps(obj,sort_keys=True).encode()).hexdigest()
         objects.append(obj)
-    add('Service', '-c', base, spec=dict(type='ClusterIP', selector={**base,SLOT:'c'},ports=[
-        dict(name='tls',port=8443,targetPort=8443), dict(name='health',port=8404,targetPort=8404)]))
-    for slot, node in zip('abc', nodes):
+    if nlb:
+        require(port==18443)
+        for slot in 'ab':
+            add('Service','-'+slot,base,spec=dict(type='ClusterIP',selector={**base,SLOT:slot},
+                ports=[dict(name='health',port=8404,targetPort=8404)]))
+    else:
+        add('Service', '-c', base, spec=dict(type='ClusterIP', selector={**base,SLOT:'c'},ports=[
+            dict(name='tls',port=8443,targetPort=8443), dict(name='health',port=8404,targetPort=8404)]))
+    for slot, node in zip('ab' if nlb else 'abc', nodes):
         labels = {**base,SLOT:slot}
         cfg = config(api_host, [nodes[0]['ip'], nodes[1]['ip']],
-                     None if slot=='c' else name+'-c',port)
+                     None if nlb or slot=='c' else name+'-c',port)
         suffix = '-'+slot
         add('ConfigMap',suffix,labels,data={'haproxy.cfg':cfg})
         container = dict(name='entry',image=image,imagePullPolicy='IfNotPresent',
@@ -108,6 +116,9 @@ def render(record, image, api_host, port=443):
                                 failureThreshold=2,timeoutSeconds=1,initialDelaySeconds=8),
             resources=dict(requests=dict(cpu='25m',memory='24Mi'),limits=dict(memory='96Mi')),
             volumeMounts=[dict(name='cfg',mountPath='/config',readOnly=True)])
+        if nlb:
+            container['ports'] = [dict(containerPort=p,hostIP=node['ip'],hostPort=h)
+                                  for p,h in ((8443,TLS_PORT),(8404,HEALTH_PORT))]
         pod = dict(nodeName=node['name'],enableServiceLinks=True,automountServiceAccountToken=False,
                    securityContext=dict(runAsNonRoot=True,runAsUser=99,seccompProfile=dict(type='RuntimeDefault')),
                    containers=[container], volumes=[dict(name='cfg',configMap=dict(name=name+suffix))])
@@ -117,7 +128,7 @@ def render(record, image, api_host, port=443):
         add('Deployment',suffix,labels,spec=dict(replicas=1,selector=dict(matchLabels=labels),
             template=dict(metadata=dict(labels=labels,annotations={OWNER:op,HASH:objects[-1]['metadata']['annotations'][HASH]}),
                           spec=pod)))
-    add('Service','',base,spec=dict(type='ClusterIP',selector=base,ports=[
+    add('Service','',{**base,NLB:'true'} if nlb else base,spec=dict(type='ClusterIP',selector=base,ports=[
         dict(name='tls',port=443,targetPort=8443)]))
     return objects
 
@@ -174,10 +185,13 @@ def verify_object(old,obj):
                 and not spec['containers'][0]['securityContext'].get('privileged'))
 
 
-def deploy(call, record, *, image, api_host, preview=False, port=443):
+def deploy(call, record, *, image, api_host, preview=False, port=443, nlb=False):
     name, ns, op = binding(record)
     todo, restart = [], []
-    for obj in render(record, image, api_host, port):
+    if nlb:
+        for kind in ('service','deployment','configmap'):
+            require(not fetch(call,kind+'/'+name+'-c',ns,op))
+    for obj in render(record, image, api_host, port,nlb=nlb):
         ref = obj['kind'].lower()+'/'+obj['metadata']['name']
         old = fetch(call, ref, ns, op)
         if old:
@@ -206,6 +220,37 @@ def status(call, record):
         return result
     require(svc['spec']['selector']=={ENTRY:op} and svc['spec']['type']=='ClusterIP')
     result.update(phase='starting', address=svc['spec']['clusterIP'])
+    if svc['metadata']['labels'].get(NLB)=='true':
+        layout = record['evolution']['ha']['identity']
+        ready=0
+        for slot,node in zip('ab',(layout['db'],layout['replicas'][0])):
+            ref=name+'-'+slot
+            obj=fetch(call,'deployment/'+ref,ns,op)
+            health=fetch(call,'service/'+ref,ns,op)
+            if not obj or not health or _stalled(obj):
+                result['phase']='degraded'
+                continue
+            if obj.get('status',{}).get('readyReplicas')!=1:
+                continue
+            if obj.get('status',{}).get('observedGeneration')!=obj['metadata']['generation']:
+                result['phase']='degraded'
+                continue
+            ready+=1
+            pod=obj['spec']['template']['spec']
+            require(pod['nodeName']==node['name'] and health['spec']['selector']=={ENTRY:op,SLOT:slot}
+                    and _matches(pod['containers'][0]['ports'],[dict(containerPort=p,hostIP=node['ip'],hostPort=h)
+                        for p,h in ((8443,TLS_PORT),(8404,HEALTH_PORT))]))
+            try:
+                if call('get',f'--raw=/api/v1/namespaces/{ns}/services/http:{ref}:health/proxy/paired').strip()==b'paired':
+                    result['backups']+=1
+            except RuntimeError:
+                pass
+        if result['backups']==2:
+            result['phase']='ready'
+        elif ready==2:
+            result['phase']='degraded'
+        result['nlb']=True
+        return result
     for slot in 'abc':
         obj = fetch(call,'deployment/'+name+'-'+slot,ns,op)
         if not obj or _stalled(obj):

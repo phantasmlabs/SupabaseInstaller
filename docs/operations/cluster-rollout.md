@@ -118,6 +118,26 @@ realtime_plan pair --apply "$REVIEWED_SHA256"
 - 每次由运维已有的安全传输通道把 `python3 -IB manager_watch.py emit "$PROBE_CONFIG"` 的标准输出送入管理节点的 `python3 -IB /opt/sbi/scripts/k3s/manager_watch.py accept "$TRUST_CONFIG"`。限制为固定接收命令，不授予探测机任意 shell。接收端从本地配置选择目标文件，拒绝跨项目、过期、重复和未来时间。建议 30 秒一次，超过 60 秒显示过期。该回执不参与接管或数据库身份判断。
 - 外部探测请求只访问配置好的 HTTPS 域名的 /auth/v1/health，使用公共 API 密钥并校验证书。独立监控未配置时显示未知。部署 Installer 不会配置外部收件人、加入计划任务或开放公网端口。
 
+### 独立项目的双入口和阿里云 NLB
+
+仅用于使用独立控制套接字、配对控制器和项目专属 starter 目录的三投票人项目。主机仍保留原 443 站点。守卫沿用只读信任文件与专属目录映射，不得解除对共享 /etc/sbi 的隔离。部署前须核对两个数据节点的私网端口占用、入站来源、网络策略、镜像和容量。仅允许受审 NLB 转发及健康检查来源访问 TCP 19443 与 19404。18443 仅供两台代理访问 HTTPS 网关。不要对公网开放以上端口。见证机不承载入口 Pod。
+
+1. 提供 root 独占的 0600 配置。identity 使用已登记的六字段恢复身份，system 使用登记的 PostgreSQL 系统标识，control 为 Manager 独立控制套接字，api 与 Manager HTTPS 域名完全相同。nodes 按原主、混合节点、见证顺序填写 name、uid、ip。vpc 填 VPC ID，zones 为两个不同可用区的 ZoneId、VSwitchId 对象。opaqueSHA256 填该 operation 的受信任密钥映射文件摘要，只有确认从未启用映射且文件确实不存在时才填 absent。不得复用另一个项目的映射。
+2. 在受信任 Installer 包的 scripts/k3s 目录执行 `python3 -IB public_entry.py "$CONFIG"`。只预检。应用必须已有 Auth、Storage、REST、Functions 各自跨双节点的就绪端点。主机预检复验已授权 Worker 的作用域、签名链、套接字、网关预算和配置投影。单副本或旧 Worker 绑定不符时停止，禁止手改 Deployment、签名回执和授权头。记录模板和应用的变动会改变审核结果。
+3. 核对后用同一配置及 `--approve "$REVIEW"` 存入独立目录，输出 ROS JSON，仅生成模板。不会购买资源、调整安全组或切换 DNS。已存在的不同绑定、证书和密钥不会被覆盖。证书续期须另行审核并协调两侧轮换，不能删除原文件强制重建。
+4. 由 Manager 管理员在 Standard Elastic HA 确认部署。守卫核对原任期、凭据、应用及路由，按 B、A 顺序创建 HTTPS 网关，再创建两台 HAProxy。各自的 /paired 要求两台网关均健康，供部署验收使用。NLB 使用 /ready 判定单台代理仍有可用网关。后者检查 TLS 与未认证请求的 401，不能代替真实业务检查。
+5. 仅在两侧直连、原认证、WebSocket 和业务验证通过后，另行审批 ROS 模板，核对地域、私网 IP、两可用区及费用。先验证 NLB 的两个健康目标和使用原 Host/SNI 的请求，再单独审批 DNS 变更。保留原解析及站点供回退。若云端资源不可用或任一身份有变化，停止切流。不得从入口健康推断数据库已完成隔离、同步或接管。Realtime 单实例仍须满足现有安全交接条件。
+
+#### 本机入口验收范围
+
+使用本机镜像执行 `python3 -IB public_entry_smoke.py`。脚本在独立的 Docker 内部网络创建三台 K3s 节点和集群外四层代理，按模板的目标、权重和健康检查参数转发。暂停原主节点后，要求剩余控制面 etcd 就绪、原节点失去 Ready、同一 HTTPS 域名通过 B 返回、有效和无效密钥分别得到 200 和 401，并且故障前后两次 Auth 健康探测的签名均通过。应用上游为确定性测试服务。该实验不测现有连接保持、数据库故障期间的写入可用性或云端实际切换时长。
+
+#### 外部探测
+
+可选模板 `deploy/sbi-external-probe@.service` 和同名 timer 放在集群外独立主机。每个实例使用 /etc/sbi-probes/实例名 下独立的 probe.json、identity（专用 SSH 私钥）、known_hosts（独立核验的目标指纹）、ssh_config（仅配置 Host receiver 及 HostName、User、Port）。文件由 root 独占，systemd 以凭据方式交付。不要使用运维登录私钥。
+
+接收端另设受保护的信任 JSON，含上文 host、identity、probeKey 和独立 control 路径。只允许固定命令 `/usr/bin/python3 -IB /opt/sbi/scripts/k3s/manager_watch.py accept-project /受保护目录/信任文件.json`，由受限制的传输通道以 root 执行。禁止 shell、PTY、转发和调用者传参。确认绑定和指纹后才启用定时器。独立探测机不能访问集群凭据。管理节点失联时回执无法送达，必须依赖独立监测端记录失败，不能将缺失的回执解释为成功。
+
 #### 已登记 Worker 的双副本调度
 
 带独立见证的混合部署应使用已核验的当前安装包，逐个审批服务。用 `installer_worker.py place-dual --operation "$OP" --manifest "$MANIFEST" --role functions` 取得预检结果。核对服务、两台数据节点的名称、UID 和私网地址后，用相同参数附加 `--approve "$APPROVAL"`。可选角色为 rest、functions、auth、storage。见证节点不承载业务。不要在同一部署并行启用会改写副本数或调度策略的控制器。

@@ -176,6 +176,10 @@ def entry_binding(args, record, *, preview=False):
     _bound(args, record)
     if not preview:
         require(record["evolution"]["ha"]["identity"].get("starterRole") == "mixed")
+    import public_entry
+    if public_entry.dedicated(args):
+        api,_,_=public_entry.load(args,record)
+        return urlsplit(api).hostname,None,None,False
     import standard_binding
     source = standard_binding.path(args.operation)
     try:
@@ -248,12 +252,26 @@ def entry_deploy(args, call, nodes, req):
     starter_evolve.live_witness(call,layout)
     require(layout["witness"]["uid"]==witness["uid"] and layout["replicas"][0]["uid"]==peer["uid"])
     managed = standard_entry.managed(call,record)
+    import public_entry
+    dedicated=public_entry.dedicated(args)
     options = dict(image="haproxy:3.0",api_host=host,port=18443 if managed else 443)
+    extra={}
+    if dedicated:
+        require(managed and not table and not vip)
+        options["nlb"]=True
+        import standard_gateway
+        from installer_host import digest
+        api,extra["inputs"],approval=public_entry.load(args,record)
+        require(api=="https://"+host)
+        with checkpoint.runtime_preview(_state(args)) as lease:
+            proof=public_entry.verify(args,call,record,lease)
+        app_pin=public_entry.applications(call,record)
+        require(approval==dict(controller=proof,applications=app_pin,
+                routes=digest(standard_gateway.upstreams(call,record))),"reviewed entry inputs changed")
     standard_entry.deploy(call,record,preview=True,**options)
     if vip is not None:
         driver = entry_driver(call,record,havip)
         driver.deploy(call,record,vip,preview=True)
-    extra={}
     if table:
         import standard_redis, standard_cache
         require(managed,"Caching requires managed HTTPS")
@@ -263,6 +281,13 @@ def entry_deploy(args, call, nodes, req):
     if managed:
         import standard_gateway
         standard_gateway.deploy(call,record,api_host=host,**extra)
+    if dedicated:
+        with checkpoint.runtime_preview(_state(args)) as lease:
+            current=lease.read()
+            require(public_entry.verify(args,call,current,lease)==proof and
+                    public_entry.load(args,current)==(api,extra["inputs"],approval),"entry identity changed")
+        require(public_entry.applications(call,current)==app_pin
+                and digest(standard_gateway.upstreams(call,current))==approval["routes"],"application binding changed")
     standard_entry.deploy(call,record,**options)
     if vip is not None:
         driver.deploy(call,record,vip)

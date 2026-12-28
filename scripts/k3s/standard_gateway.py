@@ -80,7 +80,7 @@ def upstreams(call, record):
     return addresses
 
 
-def configuration(host, slot, keys, addresses, cache=None, *, tus=True):
+def configuration(host, slot, keys, addresses, cache=None, *, tus=True, dedicated=False):
     require(dns(host) and slot in ('a','b'))
     text = f'''worker_processes 1;
 pid /tmp/nginx.pid;
@@ -185,6 +185,8 @@ http {{
         upgrade = '""' if role == 'rest' else '$http_upgrade'
         # Preserve the HTTP /api prefix. Phoenix WebSocket uses /socket.
         rewrite = ('rewrite ^/realtime/v1/(?!api/)(.*)$ /socket/$1 break;' if role=='realtime' else '')
+        timeouts = ("proxy_connect_timeout 75s; proxy_send_timeout 75s; proxy_read_timeout 75s;"
+                    if dedicated and role=="functions" else "proxy_read_timeout 3600s;")
         text += f''' location /{role}/v1/ {{
   if ($sbi_valid = 0) {{ return 401; }}
   proxy_next_upstream off;
@@ -198,7 +200,7 @@ http {{
   proxy_set_header Authorization $sbi_auth;
   proxy_set_header apikey $sbi_forward_key;
   proxy_hide_header X-Gate;
-  proxy_read_timeout 3600s;
+  {timeouts}
   proxy_pass http://{addr}/;
  }}
 '''
@@ -305,18 +307,21 @@ def managed_variant(current,host,slot,keys,addresses):
     raise ValueError("Unrecognized managed gateway configuration")
 
 
-def sources(call, record, api_host, cache):
+def sources(call, record, api_host, cache, *, inputs=None):
     """Resolve the managed ingress once for both initial install and release."""
     layout = record['evolution']['ha']['identity']
     require(record['evolution']['phase']=='complete' and layout['starterRole']=='mixed'
             and len(layout['replicas'])==1 and layout['witness'])
-    chain, key = certificate(api_host,record['operation'])
+    if inputs is not None:
+        chain,key,rules=inputs
+    else:
+        chain,key=certificate(api_host,record['operation'])
+        path = auth.include_path(record)
+        rules = auth.rules(None)
+        if path.exists():
+            auth.check(path)
+            rules = path.read_bytes()
     verify_tls(api_host,chain,key)
-    path = auth.include_path(record)
-    rules = auth.rules(None)
-    if path.exists():
-        auth.check(path)
-        rules = path.read_bytes()
     keys = legacy_keys(call,record)
     addresses = upstreams(call,record)
     sidecar=None
@@ -331,20 +336,26 @@ def sources(call, record, api_host, cache):
         observed[slot] = old
         if old:
             current = base64.b64decode(old['data']['nginx.conf'],validate=True)
-            variants.add(managed_variant(current,api_host,slot,keys,addresses))
+            if inputs is not None:
+                require(current==configuration(api_host,slot,keys,addresses,dedicated=True))
+                variants.add(True)
+            else:
+                variants.add(managed_variant(current,api_host,slot,keys,addresses))
     require(len(variants)<=1)
     tus = next(iter(variants),True)
     values = {slot:{'tls.crt':chain,'tls.key':key,'opaque.conf':rules,
-                    'nginx.conf':configuration(api_host,slot,keys,addresses,cache,tus=tus)}
+                    'nginx.conf':configuration(api_host,slot,keys,addresses,cache,tus=tus,dedicated=inputs is not None)}
               for slot in observed}
     return dict(keys=keys,addresses=addresses,sidecar=sidecar,observed=observed,values=values)
 
 
-def deploy(call, record, *, api_host, preview=False, cache=None):
+def deploy(call, record, *, api_host, preview=False, cache=None, inputs=None):
     layout = record['evolution']['ha']['identity']
-    source = sources(call,record,api_host,cache)
+    source = sources(call,record,api_host,cache,inputs=inputs)
     plans = []
     for slot,node in [('b',layout['replicas'][0]),('a',layout['db'])]:
         plans.append(plan(call,record,slot,node,source['values'][slot],source['sidecar'],
                           observed=source['observed'][slot]))
+    if inputs is not None:
+        require(all(action=="create" for _,changes in plans for action,_ in changes))
     return apply(call,plans,preview)
