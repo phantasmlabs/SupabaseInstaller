@@ -74,7 +74,10 @@ class Registration(unittest.TestCase):
     def test_register_verified_pending(self):
         self.exercise(self.uid)
 
-    def exercise(self,uid):
+    def test_register_fleet(self):
+        self.exercise(None,fleet=True)
+
+    def exercise(self,uid,fleet=False):
         with ExitStack() as stack:
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             starter = folder/"starter"
@@ -92,6 +95,8 @@ class Registration(unittest.TestCase):
             scope = dict(kit="/opt/kit",projectControl={},journal=digest(self.root),target=dict(identity={},system="1"),
                          inputs={str(original):file_sha(original)},baseRuntime=dict(automatic=False,journal=digest(self.root)))
             cfg = dict(hosts=self.hosts,pendingUID=uid,scope=digest(scope),primarySHA256="2"*64,peerSHA256="3"*64)
+            if fleet:
+                cfg.update(fleetSHA256="8"*64,peerSHA256=digest({"test":True}))
             profile = folder/"profile"
             profile.write_bytes(encode(cfg))
             cli = SimpleNamespace(pair_profile=profile,pair_sha256=file_sha(profile),manifest="4"*64,approve=None)
@@ -119,6 +124,14 @@ class Registration(unittest.TestCase):
             mock("cluster_join.ssh.scan",return_value=(self.hosts[1]["fingerprint"],None))
             mock("cluster_join.ssh.connect",side_effect=lambda *a:nullcontext(Mock()))
             mock("installer_trust.peer_probe",return_value=dict(code=cfg["peerSHA256"],reuse=False))
+            if fleet:
+                local=mock("installer_fleet.primary",return_value=cfg["primarySHA256"])
+                mock("installer_fleet.payload",return_value={"test":True})
+                def remote(run,args,node,package,uid,**kw):
+                    if kw:
+                        return dict(code=cfg["peerSHA256"],staged=True)
+                    return dict(code=cfg["peerSHA256"],shared=None)
+                probe=mock("installer_fleet.peer",side_effect=remote)
             staged=mock("starter_controller.stage_peer",side_effect=stage)
             call=lambda *a:encode(self.secret) if live[0] else b""
             mock("worker_guard.project",side_effect=lambda *a,**k:nullcontext((self.args,call,self.root,self.root["evolution"]["ha"])))
@@ -131,7 +144,15 @@ class Registration(unittest.TestCase):
             with patch.dict(event,revision=23),self.assertRaises(Stop):
                 run()
             staged.assert_not_called()
+            if fleet:
+                self.assertFalse(any(c.kwargs.get("install_pin") or c.kwargs.get("install") for c in local.call_args_list+probe.call_args_list))
+                with patch("installer_fleet.primary",return_value="0"*64),self.assertRaises(Stop):
+                    run()
+                staged.assert_not_called()
             self.assertTrue(run()["registered"])
+            if fleet:
+                self.assertTrue(staged.call_args.kwargs["dedicated"])
+                self.assertEqual(sum(bool(c.kwargs.get("install_pin")) for c in local.call_args_list),1)
             self.assertEqual(staged.call_count,int(uid is None))
             self.assertEqual(original.read_bytes(),encode(self.config))
             self.assertEqual(event,dict(revision=22,action="grant"))

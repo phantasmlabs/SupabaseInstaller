@@ -230,9 +230,11 @@ def peer(argv):
     watch(Member(call,bind,node['name']),core_fence.management(args.management) if args.management else None)
 
 
-def stage_peer(call,run,args,hostname,*,reuse_template=False):
+def stage_peer(call,run,args,hostname,*,reuse_template=False,dedicated=False):
     """Pin the pending object on B while the approved one-shot SSH session is alive."""
     require(re.fullmatch('[a-z][a-z0-9-]{0,47}',args.project),'invalid controller project')
+    if dedicated:
+        require(not reuse_template and re.fullmatch("[0-9a-f]{32}",args.operation),"invalid dedicated peer")
     binding=dict(cluster=args.cluster,namespace=args.namespace,name=args.project,operation=args.operation)
     meta=dict(name=args.project+'-controller',namespace=args.namespace,annotations={KEY:args.operation})
     obj=dict(apiVersion='v1',kind='Secret',metadata=meta,type='Opaque',data=_payload(dict(pending=hostname)))
@@ -247,8 +249,11 @@ install -m 0644 sbi-starter-peer@.service "$tmp"
 ln -T "$tmp" "$unit"
 systemctl daemon-reload
 """
+    directory = "/opt/sbi-peer-"+args.operation if dedicated else "/opt/sbi/scripts/k3s"
+    if dedicated:
+        template = f'test "$(systemctl show sbi-starter-peer@{args.project}.service -p FragmentPath --value)" = "/etc/systemd/system/sbi-starter-peer@{args.project}.service"'
     run(f"""
-cd /opt/sbi/scripts/k3s
+cd {directory}
 test -s starter_controller.py
 python3 -IB v3.py controller-peer --help >/dev/null
 if ! test -d /etc/sbi/manager; then

@@ -29,7 +29,7 @@ def unpack_source(commit, target):
     with subprocess.Popen(["git", "archive", commit, "apps", "internal", "scripts", "deploy",
             "go.mod", "go.sum", "package.json", "package-lock.json", "docs/operations"],
             cwd=ROOT, stdout=subprocess.PIPE) as archive:
-        subprocess.run(["tar", "-xf", "-"], cwd=target, stdin=archive.stdout, check=True)
+        subprocess.run(["tar", "--no-same-owner", "-xf", "-"], cwd=target, stdin=archive.stdout, check=True)
         if archive.wait():
             raise ValueError("Could not read release source")
     deps = next((p / "node_modules" for p in (ROOT, *ROOT.parents) if (p / "node_modules/.bin/vite").is_file()), None)
@@ -67,7 +67,7 @@ import envoy_release, project_runtime, runtime_topology, runtime_baseline
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)
-    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker","control","trust"):
+    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker","control","trust","fleet","fleet_peer"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
     for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_realtime","worker_executor","worker_gateway","worker_release"):
@@ -130,7 +130,7 @@ def build(arch, output):
 
 def verify_kit(archive, directory):
     directory.mkdir()
-    subprocess.run(["tar", "-xf", archive], cwd=directory, check=True)
+    subprocess.run(["tar", "--no-same-owner", "-xf", archive], cwd=directory, check=True)
     metadata=json.loads((directory/"release.json").read_bytes())
     adapter=directory/"metrics-adapter/adapter"
     if not os.access(adapter,os.X_OK) or full.bundle.transfer(adapter)!=metadata["adapterSHA256"]:
@@ -142,7 +142,7 @@ def verify_kit(archive, directory):
     subprocess.run([sys.executable, "-IB", "-c", """
 import sys
 sys.path.insert(0, "scripts/k3s")
-import project_worker, project_servers, project_services, project_health, project_node_guard, project_control, installer_control, installer_trust
+import project_worker, project_servers, project_services, project_health, project_node_guard, project_control, installer_control, installer_trust, installer_fleet, installer_fleet_peer
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import installer_source, installer_recovery, installer_history, installer_worker, worker_guard, worker_inventory
 import worker_ledger, worker_change, worker_services, worker_realtime, worker_executor, worker_gateway, worker_release

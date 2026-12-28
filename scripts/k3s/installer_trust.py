@@ -203,13 +203,20 @@ cat "$f"
     return dict(code=lines[0],reuse=lines[1]=="shared")
 
 
+def registered_primary(args,scope,rec,installed):
+    if "fleetSHA256" in rec:
+        import installer_fleet
+        return installer_fleet.primary(args,scope,rec["fleetSHA256"],installed=installed)
+    return primary(args)
+
+
 def admission(args,rec):
     from worker_guard import Files
     files = Files(args.operation)
     scope = files.read_scope(rec["worker"])
     need(scope["journal"]==rec["journal"] and digest(files.access(rec["worker"]))==rec["grant"] and
          digest(files.confirmed(rec["worker"]))==rec["activation"] and
-         ledger.active(files,scope)["head"]==rec["head"] and primary(args)==rec["primary"],
+         ledger.active(files,scope)["head"]==rec["head"] and registered_primary(args,scope,rec,True)==rec["primary"],
          "Worker, primary controller or configuration changed since registration")
     need(absent(join.STARTER_STATE/("controller-"+args.operation+".json")),
          "competing peer registration")
@@ -241,7 +248,12 @@ def register(host,files,cli,key):
     raw = profile.read_bytes()
     need(sha(raw)==cli.pair_sha256,"pair profile changed")
     cfg = decode(raw)
-    need(set(cfg)=={"hosts","pendingUID","primarySHA256","peerSHA256","scope"} and
+    fleet = "fleetSHA256" in cfg
+    if fleet:
+        import installer_fleet
+        need(re.fullmatch("[0-9a-f]{64}",cfg["fleetSHA256"]),"missing historical controller pin")
+    need(set(cfg)==({"hosts","pendingUID","primarySHA256","peerSHA256","scope"} |
+                    ({"fleetSHA256"} if fleet else set())) and
          all(re.fullmatch("[0-9a-f]{64}",cfg[k]) for k in ("primarySHA256","peerSHA256","scope")) and
          (cfg["pendingUID"] is None or re.fullmatch("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",cfg["pendingUID"])),
          "invalid controller or Worker pins")
@@ -269,12 +281,21 @@ def register(host,files,cli,key):
                    journal=scope["journal"],target={k:scope["target"][k] for k in ("identity","system")},
                    grant=digest(event),activation=digest(activation),head=current["head"],worker=pin,
                    primary=cfg["primarySHA256"])
+        installed = fleet and cfg["pendingUID"] is not None
+        if fleet:
+            rec["fleetSHA256"] = cfg["fleetSHA256"]
+            package = installer_fleet.payload(args,scope)
+            need(digest(package)==cfg["peerSHA256"],"unexpected Fleet peer package")
+        def probe(uid):
+            if fleet:
+                return installer_fleet.peer(run,args,peer,package,uid)
+            return peer_probe(run,args,peer,uid)
         def recheck():
             host.release_check()
             installer_units.idle_guard(layout)
             guard.check_inputs(scope)
             need(not os.listdir(folder) and file_sha(profile)==cli.pair_sha256 and
-                 primary(args)==rec["primary"] and service.describe()==activation["active"] and
+                 registered_primary(args,scope,rec,installed)==rec["primary"] and service.describe()==activation["active"] and
                  files.read_scope(pin)==scope and files.access(pin)==event and files.confirmed(pin)==activation and
                  ledger.active(files,scope)==current and host.read()==host.journal,
                  "registration, controller code, approval or active Worker changed")
@@ -285,26 +306,42 @@ def register(host,files,cli,key):
         need(join.ssh.scan(witness["host"],witness["port"])[0]==witness["fingerprint"],
              "witness SSH fingerprint mismatch")
         with join.ssh.connect(mixed,key,Path("/run")) as run:
-            observed = peer_probe(run,args,peer,uid)
+            observed = probe(uid)
             need(observed["code"]==cfg["peerSHA256"],"unexpected peer controller code")
             plan = dict(action="register-pair",registration=dict(rec),peer=observed,uid=uid,version=rv,
                         profile=cli.pair_sha256,manifest=cli.manifest)
             token = installer_upgrade.token(plan,int(time.time()),cli.approve)
             result = dict(project=args.project,hosts=cfg["hosts"],scope=pin,createPeer=uid is None,
                           pendingUID=uid,registered=False,automatic=False)
+            if fleet:
+                result["fleet"] = {k:cfg[k] for k in ("fleetSHA256","primarySHA256","peerSHA256")}
             if cli.approve is None:
                 return dict(result,approval=token,expires=int(token[:10])+600)
             recheck()
             need(join.ssh.scan(witness["host"],witness["port"])[0]==witness["fingerprint"] and
-                 peer_probe(run,args,peer,uid)==observed and pending(call,args,peer["name"],uid)==rv,
+                 probe(uid)==observed and pending(call,args,peer["name"],uid)==rv,
                  "controller changed before registration")
             if uid is None:
-                controller = pair.stage_peer(call,run,args,peer["name"],reuse_template=observed["reuse"])
+                if fleet:
+                    need(installer_fleet.primary(args,scope,cfg["fleetSHA256"],install_pin=rec["primary"])==rec["primary"],
+                         "Fleet controller target changed")
+                    installed = True
+                    recheck()
+                    staged = installer_fleet.peer(run,args,peer,package,None,install=True,expected=observed["shared"])
+                    need(staged==dict(code=cfg["peerSHA256"],staged=True) and
+                         installer_fleet.peer(run,args,peer,package,None,staged=True)==staged,
+                         "different staged Fleet peer")
+                    recheck()
+                    pending(call,args,peer["name"],None)
+                    installer_upgrade.token(plan,int(time.time()),cli.approve)
+                    controller = pair.stage_peer(call,run,args,peer["name"],dedicated=True)
+                else:
+                    controller = pair.stage_peer(call,run,args,peer["name"],reuse_template=observed["reuse"])
                 uid = controller["uid"]
                 need(controller==binding(args,uid),"wrong staged peer")
                 rv = pending(call,args,peer["name"],uid)
-                observed = peer_probe(run,args,peer,uid)
-            need(observed["code"]==cfg["peerSHA256"] and peer_probe(run,args,peer,uid)==observed,
+                observed = probe(uid)
+            need(observed["code"]==cfg["peerSHA256"] and probe(uid)==observed,
                  "peer changed during registration")
             rec.update(controller=binding(args,uid),resourceVersion=rv,remote=observed)
             recheck()
