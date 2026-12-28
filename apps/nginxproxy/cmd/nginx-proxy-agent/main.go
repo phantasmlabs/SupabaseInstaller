@@ -43,11 +43,12 @@ func run() error {
 		settings.AuthDirectory,
 		site.NewSystemRunner(site.OSExecutor{}, settings.NginxBinary, settings.SystemctlBinary),
 	)
-	if err := store.RefreshOAuth(context.Background(), settings.ProjectOAuthPort); err != nil {
+	localAdmin := os.Getenv("SBI_LOCAL_AUTH_SOCKET") == "1"
+	if err := store.RefreshOAuth(context.Background(), settings.ProjectOAuthPort, localAdmin); err != nil {
 		return err
 	}
 	handler := server.New(settings.Token, site.NewRenderer(site.TLSPaths{
-		ProjectOAuthPort: settings.ProjectOAuthPort, CertificateFile: settings.CertificateFile, CertificateKeyFile: settings.CertificateKeyFile, AuthDirectory: settings.AuthDirectory,
+		LocalAdmin: localAdmin, ProjectOAuthPort: settings.ProjectOAuthPort, CertificateFile: settings.CertificateFile, CertificateKeyFile: settings.CertificateKeyFile, AuthDirectory: settings.AuthDirectory,
 	}), store, site.NewCertificateStore("/etc/nginx/ssl"))
 	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 

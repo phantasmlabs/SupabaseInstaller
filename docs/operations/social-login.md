@@ -298,3 +298,9 @@ python3 -I -B scripts/check-social-ha-live.py "$ssh_config" \
 - 第二条使用已核准的 Manager HTTPS 源地址，在交互终端隐藏输入现有短期管理员会话的 Cookie 值。禁止将会话写入命令行、聊天、配置或验收日志。使用私有 CA 时追加 `--ca "$ca_file"`。不跟随重定向。只核对绑定 Server 的 GET 报表，要求响应禁止缓存，检查字段、日期、渠道和计数，不输出用户或报表内容。
 - `aggregate_json` 是用同一项目的[只读 SQL](../../apps/web/src/features/authentication/social-audit.sql)独立取得的 JSON 数组。在没有新登录的短窗口比较。空数组或结果不符返回 3，连接、权限或格式异常返回 1。省略 `--compare` 时仅检查接口，无法证明统计一致。每次记录使用的参数模式，单独清点成功不能算全链路通过。
 - 仅在 HA 实测安排已有的计划切换前后重复对照，不主动触发切主。记录选举中暂不可用时段和恢复后的结果。真实渠道凭据无需参与此检查。
+
+### 管理器到项目 Auth 的内部连接
+
+受管安装通过 `deploy/docker-compose.auth-admin.yml` 将宿主机的 `/var/lib/sbi-auth` 只读挂载到 Manager 的 `/run/sbi-auth`。Nginx 为每个项目创建 `{slug}-{apiPort}.sock`，仅转发 Auth 管理接口。目录由 root 持有，组 10001 仅可读取和遍历。项目 API 继续绑定宿主机回环地址。升级时同时更新代理和 Manager，并保留此 Compose 覆盖文件。远程节点仍使用节点通道。
+
+若保存时提示 Authentication service is unavailable，检查代理服务、对应项目的套接字、Manager 挂载和项目 API 容器。不要将项目管理端口开放到公网。

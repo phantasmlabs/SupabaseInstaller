@@ -245,6 +245,9 @@ func main() {
 	operations := operation.NewService(database, randomID, now)
 	projects := project.NewServiceWithCipher(database, randomID, now, cipher)
 	authAdmin := authadmin.New(database, cipher, &http.Client{Timeout: 20 * time.Second}, authadmin.GatewayAtHost("host.docker.internal"))
+	if os.Getenv("SBI_LOCAL_AUTH_SOCKET") == "1" {
+		authAdmin.LocalAdminDir = "/run/sbi-auth"
+	}
 	provisionerHTTP := &http.Client{Timeout: provisioner.DefaultRequestTimeout}
 	provisionerClient := provisioner.NewClient(cfg.ProvisionerURL, cfg.ProvisionerToken, provisionerHTTP)
 	authAdmin.Reporter = provisionerClient

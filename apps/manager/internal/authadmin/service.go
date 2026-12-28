@@ -67,6 +67,7 @@ type CreateOAuthClientInput struct {
 type GatewayURL func(contracts.NetworkConfig) string
 
 type Service struct {
+	LocalAdminDir    string
 	Reporter         LoginReporter
 	SocialOrigin     string
 	ProjectSocial    bool
@@ -190,6 +191,13 @@ func (s *Service) request(ctx context.Context, projectID, method, path string, i
 		origin = nodes.RemoteOrigin + nodeapi.AuthPrefix
 	} else {
 		origin = strings.TrimRight(s.gateway(snapshot.Configuration.Network), "/")
+		if s.LocalAdminDir != "" {
+			client, err = localAdminClient(s.LocalAdminDir, route.Target.Slug, snapshot.Configuration.Network.APIPort)
+			if err != nil {
+				return err
+			}
+			origin = "http://localhost/auth/v1"
+		}
 		envelope, err := s.store.GetSecret(ctx, projectID, "service-role-key")
 		if err != nil {
 			return &Error{Status: http.StatusServiceUnavailable, Code: "AUTH_ADMIN_UNAVAILABLE", Message: "Server administrator credentials are unavailable"}

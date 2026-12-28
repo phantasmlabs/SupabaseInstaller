@@ -21,6 +21,7 @@ TEST_LOG="$TEMPORARY_DIRECTORY/commands.log"
 mkdir -p "$TEST_REPOSITORY/deploy" "$TEST_REPOSITORY/scripts" "$TEST_BIN"
 cp "$REPOSITORY_ROOT/deploy/.env.example" "$TEST_REPOSITORY/deploy/.env.example"
 cp "$REPOSITORY_ROOT/deploy/docker-compose.yml" "$TEST_REPOSITORY/deploy/docker-compose.yml"
+cp "$REPOSITORY_ROOT/deploy/docker-compose.auth-admin.yml" "$TEST_REPOSITORY/deploy/docker-compose.auth-admin.yml"
 cp "$REPOSITORY_ROOT/deploy/docker-compose.social.yml" "$TEST_REPOSITORY/deploy/docker-compose.social.yml"
 cp "$REPOSITORY_ROOT/deploy/docker-compose.backups.yml" "$TEST_REPOSITORY/deploy/docker-compose.backups.yml"
 cp "$REPOSITORY_ROOT/scripts/install-supabase-manager.sh" "$TEST_REPOSITORY/scripts/install-supabase-manager.sh"
@@ -124,9 +125,10 @@ grep -Eq '^NGINX_PROXY_TOKEN=.{32,}$' "$ENVIRONMENT_FILE"
 grep -qx 'NGINX_PROXY_MODE=managed' "$ENVIRONMENT_FILE"
 grep -qx 'project-oauth 18081' "$TEST_LOG"
 grep -q 'docker-compose.social.yml .* up -d --build --wait' "$TEST_LOG"
-docker compose -f "$TEST_REPOSITORY/deploy/docker-compose.yml" -f "$TEST_REPOSITORY/deploy/docker-compose.social.yml" --env-file "$ENVIRONMENT_FILE" config --format json |
+docker compose -f "$TEST_REPOSITORY/deploy/docker-compose.yml" -f "$TEST_REPOSITORY/deploy/docker-compose.social.yml" -f "$TEST_REPOSITORY/deploy/docker-compose.auth-admin.yml" --env-file "$ENVIRONMENT_FILE" config --format json |
  python3 -c 'import json,sys
 services=json.load(sys.stdin)["services"]
+assert services["manager"]["environment"]["SBI_LOCAL_AUTH_SOCKET"]=="1"
 assert services["manager"]["environment"]["SOCIAL_PROJECT_DOMAINS"]=="1"
 assert services["oauth-gateway"]["ports"][0]["host_ip"]=="127.0.0.1"'
 grep -q '^agent ' "$TEST_LOG"

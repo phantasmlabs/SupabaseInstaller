@@ -420,6 +420,7 @@ resolve_backups() {
 }
 
 install_agent() {
+  SBI_LOCAL_AUTH_SOCKET=1 \
   NGINX_PROJECT_OAUTH_PORT="$PROJECT_OAUTH_PORT" \
   NGINX_CERTIFICATE_FILE="$CERTIFICATE_FILE" \
   NGINX_CERTIFICATE_KEY_FILE="$CERTIFICATE_KEY_FILE" \
@@ -457,6 +458,10 @@ main() {
   fi
   resolve_manager_failover
   prepare_environment
+  COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.auth-admin.yml")
+  if [[ "$TEST_MODE" != 1 ]]; then
+    install -d -m 0750 -o root -g 10001 /var/lib/sbi-auth
+  fi
   # Activate project routes only once Compose owns the loopback port.
   if [[ -z "$PROJECT_OAUTH_PORT" ]]; then
     install_agent

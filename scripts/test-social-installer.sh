@@ -5,7 +5,7 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root"/{scripts,deploy,bin}
 cp scripts/{install-supabase-manager,social-gateway-install}.sh "$root/scripts/"
-cp deploy/.env.example deploy/docker-compose{,.social,.social-ha,.grant-quorum,.manager-ha}.yml "$root/deploy/"
+cp deploy/.env.example deploy/docker-compose{,.auth-admin,.social,.social-ha,.grant-quorum,.manager-ha}.yml "$root/deploy/"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=login.example.test \
  -addext 'subjectAltName=DNS:login.example.test,DNS:other.example.test,DNS:manager.example.test' \
  -keyout "$root/key.pem" -out "$root/cert.pem" 2>/dev/null

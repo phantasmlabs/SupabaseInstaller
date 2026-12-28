@@ -264,24 +264,25 @@ func TestOAuthUpgrade(t *testing.T) {
 		}
 	}
 	runner.testErrors = []error{errors.New("invalid")}
-	if store.RefreshOAuth(ctx, 18081) == nil {
+	if store.RefreshOAuth(ctx, 18081, true) == nil {
 		t.Fatal("validation failure ignored")
 	}
 	check(old.Contents)
 	tls.ProjectOAuthPort = 18081
+	tls.LocalAdmin = true
 	current, err := NewRenderer(tls).RenderApply(req)
 	if err != nil || current.Contents == old.Contents {
 		t.Fatal("route missing", err)
 	}
-	if err := store.RefreshOAuth(ctx, 18081); err != nil {
+	if err := store.RefreshOAuth(ctx, 18081, true); err != nil {
 		t.Fatal(err)
 	}
 	check(current.Contents)
 	runner.calls = nil
-	if err := store.RefreshOAuth(ctx, 18081); err != nil || len(runner.calls) > 0 {
+	if err := store.RefreshOAuth(ctx, 18081, true); err != nil || len(runner.calls) > 0 {
 		t.Fatal("not idempotent", err)
 	}
-	if err := store.RefreshOAuth(ctx, 0); err != nil {
+	if err := store.RefreshOAuth(ctx, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	check(old.Contents)

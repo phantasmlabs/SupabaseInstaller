@@ -41,7 +41,7 @@ func withOAuth(name string, port int, contents string) string {
 
 // Refresh only active Agent links. Keep certificates, Studio credentials
 // and the rest of each site intact. Apply validates and rolls back per site.
-func (s Store) RefreshOAuth(ctx context.Context, port int) error {
+func (s Store) RefreshOAuth(ctx context.Context, port int, localAdmin bool) error {
 	entries, err := os.ReadDir(s.enabledDirectory)
 	if err != nil {
 		return err
@@ -66,7 +66,10 @@ func (s Store) RefreshOAuth(ctx context.Context, port int) error {
 		if strings.Count(original, apiAnchor) != 1 || !strings.Contains(original, "    location /rest { proxy_pass http://127.0.0.1:") {
 			continue
 		}
-		contents := original
+		contents, err := updateAdmin(name, original, false)
+		if err != nil {
+			return err
+		}
 		if before, after, ok := strings.Cut(contents, oauthStart); ok {
 			_, rest, found := strings.Cut(after, oauthEnd)
 			if !found || !strings.HasPrefix(rest, apiAnchor) {
@@ -75,6 +78,12 @@ func (s Store) RefreshOAuth(ctx context.Context, port int) error {
 			contents = strings.TrimPrefix(before, oauthZone(name)) + rest
 		}
 		contents = withOAuth(name, port, contents)
+		if localAdmin {
+			contents, err = updateAdmin(name, contents, true)
+			if err != nil {
+				return err
+			}
+		}
 		if contents != original {
 			if err := s.Apply(ctx, RenderedSite{AvailableName: name, Contents: contents}); err != nil {
 				return fmt.Errorf("refresh OAuth for %s: %w", name, err)
