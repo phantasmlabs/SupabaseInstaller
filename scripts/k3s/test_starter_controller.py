@@ -137,6 +137,39 @@ class PairTest(unittest.TestCase):
         self.a.obj["metadata"]["labels"]={"foreign":"value"}
         self.assertNotEqual(runtime.controller_scope(self.a)[0],scope)
 
+    def test_direct_api_pins_ownership_across_controller_updates(self):
+        import datetime
+        import runtime_topology as runtime
+        self.assertTrue(self.a.elect())
+        self.a._load()
+        meta = self.a.obj["metadata"]
+        def stamp(delta):
+            at = int(meta["annotations"][pair.KEY+"-observed"]) + delta
+            return datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        writer = dict(manager="kubectl-replace", operation="Update", apiVersion="v1",
+                      fieldsType="FieldsV1", time=stamp(0), fieldsV1={
+                          "f:data": {"f:journal": {}}, "f:metadata": {"f:annotations": {
+                              "f:"+pair.KEY+"-beat": {}, "f:"+pair.KEY+"-observed": {}}}})
+        creator = dict(manager="kubectl-create", time=stamp(-20))
+        meta["managedFields"] = [creator, writer]
+        pin = runtime.controller_scope(self.a)[0]
+        self.assertEqual(writer["time"], stamp(0))
+        writer["time"] = stamp(1)
+        self.assertEqual(runtime.controller_scope(self.a)[0], pin)
+        creator["time"] = stamp(-10)
+        self.assertNotEqual(runtime.controller_scope(self.a)[0], pin)
+        creator["time"] = stamp(-20)
+        for change in (dict(time=stamp(-30)), dict(fieldsV1={}), dict(operation="Apply")):
+            meta["managedFields"] = [creator, dict(writer, **change)]
+            with self.assertRaises(ValueError):
+                runtime.controller_scope(self.a)
+        meta["managedFields"] = [creator, writer, writer]
+        with self.assertRaises(ValueError):
+            runtime.controller_scope(self.a)
+        meta["managedFields"] = [creator, writer]
+        self.a.state["term"] += 1
+        self.assertNotEqual(runtime.controller_scope(self.a)[0], pin)
+
     def test_peer_pending_until_pair_activation_and_idempotent_restart(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

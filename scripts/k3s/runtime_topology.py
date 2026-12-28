@@ -1,5 +1,6 @@
 """Reviewed V3 runtime targets and the interlock with writer elections / reader placement."""
 import copy
+import datetime
 import hashlib
 import json
 import re
@@ -156,6 +157,29 @@ def observe(call,r,*,restarted=()):
     return new
 
 
+def _heartbeat_metadata(meta, observed):
+    # The direct K3s API includes managedFields, unlike kubectl get. A controller
+    # replace renews this server timestamp even when the election is unchanged.
+    # Keep manager identity, ownership, order and every other entry in the pin.
+    entries = meta.get("managedFields", [])
+    require(isinstance(entries, list) and all(isinstance(e, dict) for e in entries),
+            "invalid controller metadata")
+    writers = [e for e in entries if e.get("manager") == "kubectl-replace"]
+    if not writers:
+        return
+    require(len(writers) == 1, "ambiguous controller field manager")
+    writer = writers[0]
+    owned = {"f:data": {"f:journal": {}}, "f:metadata": {"f:annotations": {
+        "f:" + starter_controller.KEY + suffix: {} for suffix in ("-beat", "-observed")}}}
+    require(writer.get("operation") == "Update" and writer.get("apiVersion") == "v1"
+            and writer.get("fieldsType") == "FieldsV1" and writer.get("fieldsV1") == owned
+            and "subresource" not in writer, "unexpected controller ownership")
+    stamp = writer.pop("time", None)
+    require(isinstance(stamp, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", stamp)
+            and abs(datetime.datetime.fromisoformat(stamp[:-1] + "+00:00").timestamp() - observed) <= 5,
+            "controller update time differs from heartbeat")
+
+
 def controller_scope(member):
     """Only a live leader may advance its own heartbeat before a reservation."""
     obj=copy.deepcopy(member.obj)
@@ -172,6 +196,7 @@ def controller_scope(member):
             and re.fullmatch("[0-9]{1,11}",heartbeat) and -5<=time.time()-int(heartbeat)<=60
             and meta.pop("resourceVersion")==member.rv and member.rv and set(obj.pop("data"))=={"journal"},
             "unconfirmed paired controller")
+    _heartbeat_metadata(meta, int(heartbeat))
     fields={k:v for k,v in state.items() if k!="record"}
     return hashlib.sha256(checkpoint._encode([fields,obj])).hexdigest(),int(heartbeat)
 

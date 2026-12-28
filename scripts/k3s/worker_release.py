@@ -361,9 +361,8 @@ def handoff(host,old,new,args,*,supervised=False):
              encode(dict(successor,projection=scope["projection"],handoffs=scope["handoffs"]))==encode(scope),
              "same-kit transition requires an unchanged registered pair")
     if adoption:
-        entry["witness"] = witness_transition(source,scope,activation,adoption,require_pair=same)
-        if same:
-            need(entry["witness"]["node"]["uid"]==adoption,"wrong witness identity")
+        entry["witness"] = witness_transition(source,scope,activation,adoption,require_pair=True)
+        need(entry["witness"]["node"]["uid"]==adoption,"wrong witness identity")
     successor.update(projection=scope["projection"],handoffs=[*scope.get("handoffs",[]),entry])
     carry_witness(successor,successor["handoffs"])
 
@@ -614,7 +613,8 @@ def handoff(host,old,new,args,*,supervised=False):
         host.check_inputs()
         if same:
             verify_kit(worker.KIT,args.topology_verifier)
-            need(witness_transition(source,scope,activation,adoption,require_pair=same)==entry["witness"],
+        if adoption:
+            need(witness_transition(source,scope,activation,adoption,require_pair=True)==entry["witness"],
                  "witness or controller changed after approval")
         if hasattr(args,"verifier_manifest"):
             verify_kit(worker.KIT,args.verifier_manifest)
@@ -706,7 +706,7 @@ def handoff(host,old,new,args,*,supervised=False):
             if online and switched:
                 raise
             rollback(peer)
-        if same:
+        if adoption:
             check_kits()
             need(check_point(host.target,cfg,log.current,fresh=True)==seal and
                  writer_check(successor)==writer,"topology recovery or writer proof changed")

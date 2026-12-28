@@ -465,6 +465,8 @@ class Release(unittest.TestCase):
             if adopt:
                 args.witness_uid="witness"
             plan = release.handoff(h,old,new,args)
+            if adopt:
+                self.assertTrue(release.witness_transition.call_args.kwargs["require_pair"])
             args.approve = plan["approval"]
             writer.return_value = "drift"
             with self.assertRaisesRegex(ih.Stop,"expired plan"):
