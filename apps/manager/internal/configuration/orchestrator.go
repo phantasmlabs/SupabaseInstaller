@@ -119,6 +119,10 @@ func randomID() string {
 // runtime operation is started. A per-project lock plus the durable active
 // operation check serializes concurrent edits without client revision guards.
 func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch contracts.ConfigurationPatch) (operation.Operation, store.ConfigurationSnapshot, error) {
+	return o.queuePatch(ctx, projectID, patch, false)
+}
+
+func (o *Orchestrator) queuePatch(ctx context.Context, projectID string, patch contracts.ConfigurationPatch, migrateX bool) (operation.Operation, store.ConfigurationSnapshot, error) {
 	ctx, route, err := deployment.Resolve(ctx, o.store, o.Nodes, projectID, "")
 	if err != nil {
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
@@ -138,10 +142,18 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, err
 	}
+	if migrateX && (patch.ExpectedRevision != canonical.Revision || canonical.Revision != canonical.LastGoodRevision) {
+		o.release(projectID)
+		return operation.Operation{}, store.ConfigurationSnapshot{}, store.ErrStaleConfiguration
+	}
 	if active, found, activeErr := o.store.FindActiveOperation(ctx, projectID, operation.TypeUpdateConfig); activeErr != nil {
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, activeErr
 	} else if found {
+		if migrateX {
+			o.release(projectID)
+			return operation.Operation{}, store.ConfigurationSnapshot{}, store.ErrConfigurationBusy
+		}
 		if o.now().Sub(active.CreatedAt) > time.Hour {
 			// A worker that has been RUNNING for longer than the durable apply
 			// budget cannot safely keep blocking edits (this is how old 70%
@@ -157,6 +169,13 @@ func (o *Orchestrator) QueuePatch(ctx context.Context, projectID string, patch c
 			// second candidate and producing a queue of workers stuck at 70%.
 			o.release(projectID)
 			return active, canonical, nil
+		}
+	}
+	if migrateX {
+		patch.Auth, err = o.xMigration(ctx, projectID, canonical)
+		if err != nil {
+			o.release(projectID)
+			return operation.Operation{}, store.ConfigurationSnapshot{}, err
 		}
 	}
 	patch.ExpectedRevision = canonical.Revision

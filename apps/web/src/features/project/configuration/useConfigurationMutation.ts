@@ -32,6 +32,12 @@ export function useConfigurationMutation(projectId: string, _revision: number, o
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (pending: PendingConfigurationSave) => {
+      if (pending.migrateTwitterRevision !== undefined) {
+        if (projectId.startsWith('ha.') || pending.section !== 'oauth' || pending.provider !== 'x') throw new Error('Unsupported X configuration change')
+        return apiFetch<ConfigurationOperation>(`/api/projects/${encodeURIComponent(projectId)}/configuration/oauth/x/migrate-twitter`, {
+          method: 'POST', body: JSON.stringify({ expectedRevision: pending.migrateTwitterRevision }),
+        })
+      }
       if (projectId.startsWith('ha.k3s-')) return saveRuntime(projectId,_revision,pending)
       const endpoint = sectionEndpoint(pending.section, pending.provider)
       return apiFetch<ConfigurationOperation>(`/api/projects/${projectId}/configuration/${endpoint}`, { method: 'PATCH', body: JSON.stringify({ value: normalizeConfigurationValue(pending.value) }) })

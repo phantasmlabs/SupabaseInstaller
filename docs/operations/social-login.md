@@ -4,7 +4,11 @@
 
 ## X 与 Twitter
 
-Supabase Auth v2.200.0 使用两套独立配置。X OAuth 2.0 对应 `provider=x` 和 `GOTRUE_EXTERNAL_X_*`，旧 Twitter 对应 `provider=twitter` 和 `GOTRUE_EXTERNAL_TWITTER_*`。两者均使用项目的 `/auth/v1/callback`，无需独立网关。旧版 Manager 曾把 Twitter 显示为 X OAuth 2.0。升级后原有记录仍归 Twitter，避免在不确认凭据类型的情况下切换协议。请在 X 中保存 OAuth 2.0 Client ID 和 Client Secret，验证登录和既有用户的身份关联后，再决定是否关闭旧 Twitter。
+Supabase Auth v2.200.0 使用两套独立配置。X OAuth 2.0 对应 `provider=x` 和 `GOTRUE_EXTERNAL_X_*`，旧 Twitter 对应 `provider=twitter` 和 `GOTRUE_EXTERNAL_TWITTER_*`。两者均使用项目的 `/auth/v1/callback`，无需独立网关。旧版 Manager 曾把 Twitter 显示为 X OAuth 2.0。升级后原有记录仍归 Twitter，避免在不确认凭据类型的情况下切换协议。
+
+在独立部署中，如果 Twitter 已启用且 X 尚未配置，进入 Sign In / Providers → review X settings。确认旧表单里填写的是 OAuth 2.0 Client ID 和 Client Secret 后，选择 Use saved credentials for X 并确认。系统会为 X 重新加密凭据、停用 Twitter 并重建 Auth，保留原来的 Twitter 凭据。需要继续使用 Twitter OAuth 1.0a 时，请在 X 表单单独填写新凭据。管理员也可在独立 Manager 容器内运行 `/usr/local/bin/manager correct-x-oauth PROJECT_ID APPLIED_REVISION --confirm-oauth2`，使用相同的配置操作。已有 X 配置、版本过期或配置尚未成功应用时，系统拒绝切换。
+
+应用时 Provisioner 会比对 Auth 容器中各内置 OAuth 提供商的启用状态、客户端 ID 和密钥。验证 X 时请检查 `/auth/v1/authorize?provider=x` 的授权跳转、回调地址以及既有用户的身份关联。[Auth v2.200.0 的 settings 接口](https://github.com/supabase/auth/blob/v2.200.0/internal/api/settings.go) 未返回 x 字段。
 
 v2.200.0 的 `/auth/v1/settings` 没有单独列出 X。可请求项目的 `/auth/v1/authorize?provider=x`，关闭自动跟随重定向，确认返回 302 且目标是 `https://x.com/i/oauth2/authorize`，并核对目标参数中的回调地址。不要记录完整授权 URL 或 state。302 只验证发起授权，完整验收还需真实用户完成授权并返回应用。
 

@@ -20,6 +20,7 @@ import (
 )
 
 type LifecycleRunner interface {
+	OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error)
 	Pull(ctx context.Context, project compose.ProjectRef) error
 	UpDatabase(ctx context.Context, project compose.ProjectRef) error
 	StorageObjectCount(ctx context.Context, project compose.ProjectRef) (int64, error)

@@ -214,3 +214,7 @@ func RemoteDockerHandler(t *testing.T, base, node string) http.Handler {
 	project := server.NewNodeRuntime(server.Options{ProjectFS: fs, Backend: backend}, node, false)
 	return nodeapi.NewAgentHandler(node, 1, &Agent{Root: base}, base, project, false)
 }
+
+func (*Agent) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+	return true, nil
+}

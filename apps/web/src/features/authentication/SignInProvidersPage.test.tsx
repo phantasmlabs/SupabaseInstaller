@@ -45,7 +45,7 @@ function renderSignInProviders(oauthOverrides: Record<string, unknown> = {}) {
     if (path.endsWith('/session')) return new Response(JSON.stringify({ username: 'admin', mustChangePassword: false, csrfToken: 'csrf-token' }), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration')) return new Response(JSON.stringify(configuration(revision, googleEnabled, oauthOverrides)), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/configuration/auth')) { revision += 1; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'auth-operation', revision }), { headers: { 'Content-Type': 'application/json' } }) }
-    if (path.includes('/configuration/oauth/google')) { revision += 1; googleEnabled = true; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'operation-1', revision }), { headers: { 'Content-Type': 'application/json' } }) }
+    if (path.includes('/configuration/oauth/google') || path.includes('/configuration/oauth/x')) { revision += 1; googleEnabled = true; return new Response(JSON.stringify({ projectId: 'bee', operationId: 'operation-1', revision }), { headers: { 'Content-Type': 'application/json' } }) }
     if (path.endsWith('/operations/auth-operation')) return new Response(JSON.stringify({ id: 'auth-operation', projectId: 'bee', type: 'UPDATE_CONFIG', status: 'SUCCEEDED', currentStep: 'MARK_CONFIGURATION_GOOD', progress: 100 }), { headers: { 'Content-Type': 'application/json' } })
     if (path.endsWith('/operations/operation-1')) return new Response(JSON.stringify({ id: 'operation-1', projectId: 'bee', type: 'UPDATE_CONFIG', status: 'SUCCEEDED', currentStep: 'MARK_CONFIGURATION_GOOD', progress: 100 }), { headers: { 'Content-Type': 'application/json' } })
     throw new Error(`Unexpected request: ${path} ${init?.method ?? 'GET'}`)
@@ -304,5 +304,32 @@ it('shows X OAuth 2.0 separately from the saved Twitter configuration', async ()
   await user.click(screen.getByRole('button', { name: /X \(OAuth 2\.0\).*Disabled/ }))
   expect(screen.getByLabelText('Client ID')).toHaveValue('')
   expect(screen.getByRole('switch', { name: 'Enable X (OAuth 2.0)' })).not.toBeChecked()
+  router.dispose()
+})
+
+it('only reuses saved Twitter credentials on explicit revision-bound confirmation', async () => {
+  const { router, fetchMock } = renderSignInProviders({
+    twitter: { enabled: true, clientId: 'legacy', secretSet: true, secret: { action: '' }, fields: {} },
+  })
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'review X settings' }))
+  await user.click(screen.getByRole('button', { name: 'Use saved credentials for X' }))
+  const request = () => fetchMock.mock.calls.find(([path]) => String(path).endsWith('/configuration/oauth/x/migrate-twitter'))
+  expect(request()).toBeUndefined()
+  await user.click(screen.getByRole('button', { name: 'Confirm and apply' }))
+  await waitFor(() => expect(request()?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ expectedRevision: 7 }) }))
+  router.dispose()
+})
+
+it('saves new X credentials only to the X endpoint', async () => {
+  const { router, fetchMock } = renderSignInProviders()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: /X \(OAuth 2\.0\).*Disabled/ }))
+  await user.click(screen.getByRole('switch', { name: 'Enable X (OAuth 2.0)' }))
+  await user.type(screen.getByLabelText('Client ID'), 'x-client')
+  await user.type(screen.getByLabelText('X (OAuth 2.0) client secret'), 'secret')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Confirm and apply' }))
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([path]) => String(path))).toEqual([expect.stringMatching(/configuration\/oauth\/x$/)]))
   router.dispose()
 })

@@ -21,6 +21,8 @@ export function SignInProvidersPage() {
   const [params] = useSearchParams()
   const initial = params.get('social')
   const { projectId, auth, revision, general, requestSave } = useAuthenticationWorkspace()
+  const twitter = auth.oauth.twitter
+  const canCorrectX = !projectId.startsWith('ha.') && !auth.oauth.x && twitter?.enabled && twitter.secretSet && !!twitter.clientId.trim()
   const [provider, setProvider] = useState<Provider>()
   const form = useForm<AuthConfig>({ resolver: zodResolver(authSchema) as Resolver<AuthConfig>, defaultValues: auth })
   const policy = form.watch()
@@ -50,6 +52,7 @@ export function SignInProvidersPage() {
         </form>
         <section className="dashboard-section">
           <div><h2>Auth Providers</h2><p className="muted mt-1">Authenticate your users through a suite of providers and login methods.</p></div>
+          {canCorrectX && <p className="text-sm">Older versions labeled Twitter as X. If you entered OAuth 2.0 credentials, <button type="button" className="underline" onClick={() => setProvider('x')}>review X settings</button>.</p>}
           <div className="auth-settings-card auth-provider-list">
             {(['email', 'phone', ...OAUTH_PROVIDERS] as Provider[]).map((item) => <ProviderRow key={item} item={item} label={providerLabel(item)} enabled={status(item)} onClick={() => setProvider(item)} />)}
           </div>
@@ -59,7 +62,7 @@ export function SignInProvidersPage() {
         <SocialProviders k3s={projectId.startsWith('ha.k3s-')} projectId={projectId} initial={initial} />
       </TabsContent>
     </Tabs>
-    <ProviderSheet key={provider ?? 'closed'} provider={provider} auth={auth} revision={revision} general={general} onClose={() => setProvider(undefined)} onSave={requestSave} />
+    <ProviderSheet canCorrectX={canCorrectX} key={provider ?? 'closed'} provider={provider} auth={auth} revision={revision} general={general} onClose={() => setProvider(undefined)} onSave={requestSave} />
   </main>
 }
 

@@ -820,3 +820,64 @@ func TestPreRuntimeFailureRestoresAdmittedConfigurationState(t *testing.T) {
 		t.Fatal("typed unknown runtime outcome must remain recoverable")
 	}
 }
+
+func TestConfirmedXCorrection(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	now := time.Now().UTC()
+	cfg := projectservice.DefaultConfiguration(contracts.PresetLightweight)
+	cfg.General = contracts.GeneralConfig{Domain: "direct.example.com", SiteURL: "https://direct.example.com", SupabaseVersion: "self-hosted/v0.8.0"}
+	cfg.Auth.OAuth = map[string]contracts.OAuthProviderConfig{
+		"twitter": {Enabled: true, ClientID: "old-client", SecretSet: true},
+		"google":  {Enabled: true, ClientID: "google-client", SecretSet: true},
+	}
+	proj := contracts.Project{ID: "direct-project", Name: "Direct", Slug: "direct", Domain: cfg.General.Domain, SiteURL: cfg.General.SiteURL, SupabaseVersion: cfg.General.SupabaseVersion, Services: cfg.Services, CreatedAt: now, UpdatedAt: now}
+	if err := database.CreateProject(context.Background(), proj, cfg); err != nil {
+		t.Fatal(err)
+	}
+	ops := operation.NewService(database, func() string { return "direct-op" }, time.Now)
+
+	ctx := context.Background()
+	cipher, err := managersecrets.NewCipher(bytes.Repeat([]byte{4}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := NewOrchestrator(database, ops, cipher)
+	for _, kind := range []string{"oauth.twitter.secret", "oauth.google.secret"} {
+		env, err := cipher.Encrypt(proj.ID, kind, []byte("saved-"+kind))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = database.PutSecret(ctx, proj.ID, kind, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err = o.QueueXMigration(ctx, proj.ID, 2); !errors.Is(err, store.ErrStaleConfiguration) {
+		t.Fatalf("stale: %v", err)
+	}
+	_, next, err := o.QueueXMigration(ctx, proj.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := next.Configuration.Auth.OAuth
+	if providers["twitter"].Enabled || !providers["twitter"].SecretSet || !providers["x"].Enabled || providers["x"].ClientID != "old-client" || providers["x"].Secret.Value != "" || !providers["google"].Enabled {
+		t.Fatal("incorrect provider state")
+	}
+	for _, name := range []string{"x", "twitter", "google"} {
+		kind := "oauth." + name + ".secret"
+		env, err := database.GetSecret(ctx, proj.ID, kind)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		key, err := cipher.Decrypt(proj.ID, kind, env)
+		if err != nil || string(key) != "saved-"+strings.Replace(kind, "oauth.x.", "oauth.twitter.", 1) {
+			t.Fatal("wrong credential", name)
+		}
+	}
+	if _, err = o.xMigration(ctx, proj.ID, next); err == nil {
+		t.Fatal("overwrote X")
+	}
+}

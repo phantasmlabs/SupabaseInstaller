@@ -327,6 +327,10 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 				return &contracts.ReconcileFailure{Cause: errors.Join(cause, cleanupErr), RollbackSucceeded: cleanupErr == nil}
 			}
 			rollbackServices := append(affectedServices(previousConfig, request.Configuration), disabled...)
+			// Secret-only replacements are invisible to affectedServices.
+			if contains(recreated, "auth") {
+				rollbackServices = append(rollbackServices, "auth")
+			}
 			if prefixChanged {
 				rollbackServices = append(rollbackServices, "storage")
 			}
@@ -421,6 +425,18 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		if err := backend.runner.RemoveStopped(ctx, previousProject, disabled...); err != nil {
 			return fail(rollback(err))
 		}
+		// A replacement secret is hidden by the redacted configuration diff.
+		// Compare the running container before deciding a recreation is unnecessary.
+		verifyOAuth := contains(newServices, "auth") && (len(request.Configuration.Auth.OAuth) > 0 || len(previousConfig.Auth.OAuth) > 0)
+		if verifyOAuth && !initial && !contains(recreated, "auth") && !contains(added, "auth") {
+			matches, checkErr := backend.runner.OAuthMatches(ctx, currentProject, request.Configuration.Auth.OAuth, request.RuntimeSecrets)
+			if checkErr != nil {
+				return fail(rollback(checkErr))
+			}
+			if !matches {
+				recreated = append(recreated, "auth")
+			}
+		}
 		if initial {
 			slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "bootstrap_database")
 			if err := initialDB.VerifyEmpty(); err != nil {
@@ -468,6 +484,15 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		slog.Info("runtime reconciliation stage", "project_id", request.ProjectID, "slug", request.Slug, "operation_id", request.OperationID, "stage", "wait_healthy", "services", newServices)
 		if err := backend.waitHealthy(ctx, request.Slug, newServices); err != nil {
 			return fail(rollback(err))
+		}
+		if verifyOAuth {
+			matches, checkErr := backend.runner.OAuthMatches(ctx, currentProject, request.Configuration.Auth.OAuth, request.RuntimeSecrets)
+			if checkErr != nil {
+				return fail(rollback(checkErr))
+			}
+			if !matches {
+				return fail(rollback(errors.New("running Auth OAuth providers do not match the requested configuration")))
+			}
 		}
 		if err := candidateRef.VerifyTemplate(); err != nil {
 			return fail(rollback(err))

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -141,7 +142,12 @@ func main() {
 		slog.Error("cluster mode required: manager prepare-ha-workload realtime|singleton SERVER_ID NEW_ABSOLUTE_FILE")
 		os.Exit(1)
 	}
-	if len(os.Args) > 1 && !prepare && os.Args[1] != "plan-ha-seat-backup" && os.Args[1] != "rotate-ha-password" {
+	correctX := len(os.Args) > 1 && os.Args[1] == "correct-x-oauth"
+	if correctX && (cfg.Mode != "standalone" || len(os.Args) != 5 || os.Args[4] != "--confirm-oauth2") {
+		slog.Error("usage in standalone mode: correct-x-oauth PROJECT_ID APPLIED_REVISION --confirm-oauth2")
+		os.Exit(1)
+	}
+	if len(os.Args) > 1 && !prepare && !correctX && os.Args[1] != "plan-ha-seat-backup" && os.Args[1] != "rotate-ha-password" {
 		slog.Error("unknown Manager command")
 		os.Exit(1)
 	}
@@ -250,6 +256,31 @@ func main() {
 	}
 	provisionerHTTP := &http.Client{Timeout: provisioner.DefaultRequestTimeout}
 	provisionerClient := provisioner.NewClient(cfg.ProvisionerURL, cfg.ProvisionerToken, provisionerHTTP)
+	if correctX {
+		revision, parseErr := strconv.ParseInt(os.Args[3], 10, 64)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+		defer cancel()
+		current, lookupErr := projects.Get(ctx, os.Args[2])
+		if parseErr != nil || revision < 1 || lookupErr != nil {
+			slog.Error("invalid project or revision")
+			os.Exit(1)
+		}
+		allocator := ports.NewAllocatorWithContextProbe(database, cfg.PortRangeStart, cfg.PortRangeEnd, ports.NetworkProbe{}, provisionerClient)
+		orchestrator := managerconfiguration.NewOrchestrator(database, operations, allocator, provisionerClient, cipher, now)
+		op, snapshot, err := orchestrator.QueueXMigration(ctx, current.ID, revision)
+		if err != nil {
+			slog.Error("X correction rejected. Check the applied revision, provider configuration and active operations.")
+			os.Exit(1)
+		}
+		slog.Info("X correction queued", "operation", op.ID)
+		result, err := orchestrator.Run(ctx, current, op, snapshot)
+		if err != nil || result.Status != operation.Succeeded {
+			slog.Error("X correction did not complete. Check operation details.", "operation", op.ID)
+			os.Exit(1)
+		}
+		slog.Info("X correction applied", "operation", op.ID)
+		return
+	}
 	authAdmin.Reporter = provisionerClient
 	functionSpool, err := managerfunctions.NewSpool(cfg.FunctionUploadSpoolDir)
 	if err != nil {

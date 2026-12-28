@@ -247,3 +247,7 @@ func (staticInspector) Project(context.Context, health.ProjectRef) (health.Repor
 func (*recordingRunner) EnsureBackupIdentity(context.Context, compose.ProjectRef, string, string, string) (string, error) {
 	return "123", nil
 }
+
+func (*recordingRunner) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+	return true, nil
+}

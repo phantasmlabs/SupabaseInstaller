@@ -1807,3 +1807,54 @@ func TestHealthyRuntimeWithChangedMountCannotPublish(t *testing.T) {
 		t.Fatal("wrong rollback or external edit lost")
 	}
 }
+
+func (*fakeReconcileRunner) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+	return true, nil
+}
+
+type driftRunner struct {
+	*fakeReconcileRunner
+	checks []bool
+}
+
+func (r *driftRunner) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+	if len(r.checks) == 0 {
+		return false, errors.New("unexpected check")
+	}
+	ok := r.checks[0]
+	r.checks = r.checks[1:]
+	return ok, nil
+}
+func TestReconcileOAuthSecretOnly(t *testing.T) {
+	for _, verified := range []bool{true, false} {
+		root, err := projectfs.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &driftRunner{&fakeReconcileRunner{}, []bool{true, false, verified}}
+		b := NewBackend(root, r, &sequenceInspector{})
+		cfg := baseConfig()
+		cfg.Auth.OAuth = map[string]contracts.OAuthProviderConfig{"x": {Enabled: true, ClientID: "client", SecretSet: true}}
+		first := reconcileRequest(cfg, 0, 1)
+		first.RuntimeSecrets["oauth.x.secret"] = "old"
+		if _, err = b.Reconcile(context.Background(), first); err != nil {
+			t.Fatal(err)
+		}
+		next := reconcileRequest(cfg, 1, 2)
+		next.RuntimeSecrets["oauth.x.secret"] = "new"
+		result, err := b.Reconcile(context.Background(), next)
+		if len(r.checks) != 0 || !contains(r.recreated, "auth") {
+			t.Fatal("did not recreate and verify Auth")
+		}
+		if verified {
+			if err != nil || !contains(result.RecreatedServices, "auth") {
+				t.Fatal("not applied", err)
+			}
+		} else {
+			var failure *contracts.ReconcileFailure
+			if !errors.As(err, &failure) || !failure.RollbackSucceeded || !strings.Contains(failure.Cause.Error(), "OAuth") || strings.Count(strings.Join(r.recreated, ","), "auth") != 2 {
+				t.Fatal("not rolled back", err)
+			}
+		}
+	}
+}

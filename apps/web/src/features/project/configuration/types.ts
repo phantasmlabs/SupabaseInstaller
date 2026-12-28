@@ -18,6 +18,7 @@ type AuthenticationConfigurationSection = 'auth' | 'smtp' | 'oauth'
 export type PendingConfigurationSave = {
   section: ConfigurationSection | AuthenticationConfigurationSection
   provider?: string
+  migrateTwitterRevision?: number
   value: unknown
   labels: string[]
   services: string[]
