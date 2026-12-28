@@ -22,6 +22,7 @@ func adminSite(slug string, port int) string {
     error_log /dev/null;
     client_max_body_size 1m;
     location ~ ^/auth/v1/admin/(users|invite|oauth/clients|custom-providers(/custom:[a-z]+)?)$ {
+        proxy_http_version 1.1;
         proxy_connect_timeout 3s;
         proxy_read_timeout 18s;
         proxy_set_header Cookie "";

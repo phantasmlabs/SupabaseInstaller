@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -271,7 +272,7 @@ func TestOAuthUpgrade(t *testing.T) {
 	tls.ProjectOAuthPort = 18081
 	tls.LocalAdmin = true
 	current, err := NewRenderer(tls).RenderApply(req)
-	if err != nil || current.Contents == old.Contents {
+	if err != nil || current.Contents == old.Contents || !strings.Contains(current.Contents, "listen unix:/var/lib/sbi-auth/bee-8001.sock;") || !strings.Contains(current.Contents, "proxy_http_version 1.1;\n        proxy_connect_timeout 3s;") {
 		t.Fatal("route missing", err)
 	}
 	if err := store.RefreshOAuth(ctx, 18081, true); err != nil {
