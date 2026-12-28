@@ -107,15 +107,25 @@ def start(args,call,nodes,req):
     witness, peer = _members(nodes)
     members = [n for n in (witness,peer) if n]
     require(peer and any(n["uid"]==req["uid"] for n in members))
-    hosts = cluster_join.starter_hosts(args)
+    config = cluster_join.starter_config(args)
+    registration = config.get("registration")
+    hosts = config.get("hosts",[])
     require({(n["ip"],n["role"]) for n in members} <= {(h["host"],h["role"]) for h in hosts})
     import starter_evolve
     with checkpoint.locked(_state(args),reader_journal=True) as journal:
         _bound(args,journal.read())
+        options = {}
+        if registration:
+            import installer_trust
+            def register(record,target):
+                installer_trust.before_start(args,call,registration,record,peer,witness,req["uid"])
+                require(target["witness"]=={k:witness[k] for k in ("name","ip","uid")})
+                record["pairedController"]=registration["controller"]
+            options["registration"]=register
         params = (call,journal,peer["name"],witness["name"] if witness else None,peer["role"])
-        starter_evolve.start(*params,preview=True)
-        require(starter_evolve.start(*params)["stage"]=="complete")
-        if witness and peer["role"]=="mixed":
+        starter_evolve.start(*params,preview=True,**options)
+        require(starter_evolve.start(*params,**options)["stage"]=="complete")
+        if not registration and witness and peer["role"]=="mixed":
             path=cluster_join.STARTER_STATE/("controller-"+args.operation+".json")
             if path.exists():
                 binding=cluster_join._root_json(path)
@@ -126,7 +136,9 @@ def start(args,call,nodes,req):
                 record["pairedController"]=binding
                 journal.write(record)
     def capacity():
-        if peer["role"]=="mixed":
+        # A legacy pair already owns its placement policy. Do not enable a
+        # shared capacity unit that could be bound to another project.
+        if peer["role"]=="mixed" and not registration:
             subprocess.run(["systemctl","enable","--now","sbi-mixed-capacity@"+args.project+".service"],
                            check=True, timeout=60, stdout=subprocess.DEVNULL)
 

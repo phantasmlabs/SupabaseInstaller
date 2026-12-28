@@ -157,7 +157,15 @@ class Starter(unittest.TestCase):
             with patch.dict(self.inventory[1][0],uid="other"),self.assertRaises(ValueError):
                 ev.start(*args)
             journal.write.assert_not_called()
-            self.assertEqual(ev.start(*args)["stage"],"complete")
+            with self.assertRaisesRegex(ValueError,"controller changed"):
+                ev.start(*args,registration=Mock(side_effect=ValueError("controller changed")))
+            journal.write.assert_not_called()
+            self.assertIsNone(self.record["identity"]["witness"])
+            def register(record,target):
+                self.assertEqual(target["witness"],self.w)
+                record["pairedController"]={"uid":"registered"}
+            self.assertEqual(ev.start(*args,registration=register)["stage"],"complete")
+            self.assertEqual(root["pairedController"],{"uid":"registered"})
             journal.write.assert_called_once_with(root)
             self.assertEqual(self.record["identity"],dict(self.layout,witness=self.w))
             self.assertIs(state,self.record["database"]["failover"])

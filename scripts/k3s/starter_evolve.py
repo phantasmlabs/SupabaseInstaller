@@ -77,7 +77,7 @@ def checked_voters(call, layout, operation, *, offline=None, allow_pair=False):
     return inventory
 
 
-def start(call, journal, standby, witness, role="standby", preview=False):
+def start(call, journal, standby, witness, role="standby", preview=False, *, registration=None):
     r = journal.read()
     require(not (r or {}).get("evolution",{}).get("ha",{}).get("realtimePair"),
             "return Realtime to its registered singleton before changing voters")
@@ -94,6 +94,10 @@ def start(call, journal, standby, witness, role="standby", preview=False):
         target["compactMixed"] = True
     target["replicationHBA"] = v3_sync.hba(call, target)
     old = r.get("evolution")
+    if registration is not None:
+        require(old and old["phase"]=="complete" and role=="mixed" and witness and
+                old["ha"]["identity"]==dict(target,witness=None) and "pairedController" not in r,
+                "expected original pair before controller binding")
     if old and old["phase"] != "cancelled":
         ha = old["ha"]
         if (old["phase"] == "complete" and witness is not None and
@@ -107,6 +111,10 @@ def start(call, journal, standby, witness, role="standby", preview=False):
                     "invalid two-copy state")
             if preview:
                 return dict(stage="preview", target=target, freeze=False)
+            if registration is not None:
+                # Publish the paired controller and third voter in one journal
+                # write. An interrupted activation cannot run the legacy watch.
+                registration(r,target)
             ha["identity"] = target
             journal.write(r)
             return dict(stage="complete")

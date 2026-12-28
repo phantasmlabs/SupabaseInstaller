@@ -56,6 +56,42 @@ project_worker_upgrade --approve "$UPGRADE_APPROVAL"
 project_worker_release verify
 ```
 
+### 历史独立项目的节点信任登记
+
+仅用于原来 `binding.json` 的 `hosts` 为空、没有 `autoCIDRs`、独立 Starter 目录为空的项目。先在无见证状态下按上节升级到包含 `register-pair` 的版本并完成 `verify`。以下命令使用刚刚验收的运行包。不能用新程序代替旧包执行登记，不能改写原绑定、原授权或原数据库账本。
+
+1. 独立核对现有 mixed 备用节点和计划加入的 witness 的私网 IP、SSH 端口及 Ed25519 主机指纹。核对当前 Worker scope、两端已审核的软件包和主机上的控制器版本。不要以本次扫描结果作为授权依据。
+2. 为本项目单独准备 root 所有、权限 0600 的 JSON 文件。下面的地址仅作示例。若已在备用机登记待命服务，`pendingUID` 必须来自原登记证据，且与备用机绑定及集群中的待激活 Secret 完全一致。仅当两边都没有登记时才可使用 null。
+3. `primarySHA256` 取经审核的主机 `sbi-starter-ha@.service`、`v3.py`、`starter_controller.py`、`starter_evolve.py` 四个文件的 SHA-256 小写十六进制串，按此顺序组成无空格、无换行的 JSON 数组后再计算 SHA-256。`peerSHA256` 在经审核的备用机代码目录中用 `sha256sum v3.py starter_controller.py starter_evolve.py sbi-starter-peer@.service | sha256sum` 得到。两端控制器必须支持配对协议。
+4. 将文件及其独立核对的摘要分别提供给 `PAIR_PROFILE` 和 `PAIR_SHA`。通过标准输入提供 mixed 节点的 SSH 私钥，使用受保护的临时来源。不要把私钥放进 JSON、命令行参数或环境变量。
+
+```json
+{
+  "scope": "<当前 Worker scope SHA256>",
+  "pendingUID": null,
+  "primarySHA256": "<主控制器摘要>",
+  "peerSHA256": "<备用控制器摘要>",
+  "hosts": [
+    {"role":"mixed","host":"10.0.0.2","port":22,"user":"root","fingerprint":"SHA256:<备用节点指纹>"},
+    {"role":"witness","host":"10.0.0.3","port":22,"user":"root","fingerprint":"SHA256:<见证节点指纹>"}
+  ]
+}
+```
+
+```sh
+register_pair() {
+  project_worker_release register-pair --pair-profile "$PAIR_PROFILE" --pair-sha256 "$PAIR_SHA" "$@" < "$MIXED_KEY_FILE"
+}
+register_pair
+# 人工核对项目、scope、两台主机、createPeer 和 pendingUID。计划有效期十分钟。
+register_pair --approve "$PAIR_APPROVAL"
+project_worker_release verify
+```
+
+预览仅检查，不签发节点令牌。批准且 `createPeer=true` 才会创建待激活 Secret、在备用机写入项目绑定并启用待命服务。共享模板仅可按原字节复用，不替换其他项目的服务。若中途失败，保留现场并独立核对 UID、服务和绑定，不能按名称重新认领。成功后独立 Starter 目录内的 `pair-trust.json` 由 Worker 原签名密钥认证。登记不会接入见证、开启接管、调整调度、改变授权或开放端口。
+
+后续加入仍需单独授权。见证接入前要重新确认备用服务在线，并在后台对同一见证执行预览和确认。变更 Worker 授权、配置修订、服务实例或控制器登记会使原审批失效。守卫复验双节点仲裁、同步流和数据库身份，再核对新节点的 UID、隔离和租约。见证和配对绑定在同一次项目账本写入中生效。完成后按下节用独立的目标包办理 Worker 交接。
+
 ### 已授权项目首次加入见证后的交接
 
 仅适用于已登记独立控制服务、原主库未切换的 mixed 双数据节点项目。先独立核对见证节点的 Kubernetes UID。等加入流程完成、三个投票节点 Ready、见证隔离和租约正常、控制器已持有有效任期且自动接管就绪后，为当前修订完成联合恢复演练。此时用下列命令替代上面的普通交接。旧 Worker 在拓扑变化后会拒绝写入。

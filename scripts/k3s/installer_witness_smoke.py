@@ -4,17 +4,18 @@ import json
 import os
 import secrets
 import tempfile
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import checkpoint
 import compute_nodes
 import installer_standard as standard
+import installer_trust as trust
 import p8_control as lab
 import project_health
 import starter_controller
 import starter_evolve
 import standard_config
-import v3
 import v3_evolve
 import v3_recovery
 import v3_smoke
@@ -31,15 +32,35 @@ def prepare(call,args,journal,join):
     args.target = dict(identity=v3_recovery.bind(original),
                        system=original["evolution"]["ha"]["database"]["replication"]["identity"]["system"])
     standard.member_check(original,original["evolution"]["ha"],args.target,compute_nodes.discover(call))
+    cfg = SimpleNamespace(project=original["name"],namespace=original["namespace"],
+                          cluster=original["identity"]["cluster"],operation=original["operation"])
+    peer = original["evolution"]["ha"]["identity"]["replicas"][0]
+    trust.review_pair(original,peer)
+    trust.pending(call,cfg,b,None)
+    staged = []
+    def capture(script,*,data,timeout):
+        assert "systemctl enable --now sbi-starter-peer@" in script
+        staged.append(json.loads(data))
+    binding = starter_controller.stage_peer(call,capture,cfg,b)
+    assert staged==[binding]
+    rec = dict(controller=binding,peer=peer,resourceVersion=trust.pending(call,cfg,b,binding["uid"]))
+    trust.check_pending(cfg,call,rec)
+    assert standard.digest(journal.read())==args.pair
+    print("Verified pending peer UID, payload and unchanged pair",flush=True)
     join("witness")
-    starter_evolve.start(call,journal,b,w,role="mixed")
-    active = v3_evolve.active(journal)
     # Ready can precede the first NodeLease. Wait only for creation,
     # never retry a mismatched or expired lease or an election.
     lab.wait(lambda: bool(call("get","lease/"+w,"-n","kube-node-lease","--ignore-not-found","-o","name")),60)
-    starter_evolve.live_witness(call,active.read()["identity"])
-    v3.reconcile(call,active)
-    starter_controller.initialize(call,journal,active)
+    nodes = {n["name"]:n for n in compute_nodes.discover(call)}
+    rec.update(journal=args.pair,hosts=[dict(host=peer["ip"]),dict(host=nodes[w]["ip"])])
+    def register(record,target):
+        with patch.object(trust,"admission"):  # systemd/Worker host is outside the K3s lab
+            trust.before_start(cfg,call,rec,record,dict(peer,role="mixed"),nodes[w],nodes[w]["uid"])
+        record["pairedController"]=binding
+    starter_evolve.start(call,journal,b,w,role="mixed",registration=register)
+    active = v3_evolve.active(journal)
+    assert journal.read()["pairedController"]==binding
+    starter_controller.activate(call,binding,active.read())
     print("Pair evolved, controller bound",flush=True)
 
 

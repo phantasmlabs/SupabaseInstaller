@@ -230,7 +230,7 @@ def peer(argv):
     watch(Member(call,bind,node['name']),core_fence.management(args.management) if args.management else None)
 
 
-def stage_peer(call,run,args,hostname):
+def stage_peer(call,run,args,hostname,*,reuse_template=False):
     """Pin the pending object on B while the approved one-shot SSH session is alive."""
     require(re.fullmatch('[a-z][a-z0-9-]{0,47}',args.project),'invalid controller project')
     binding=dict(cluster=args.cluster,namespace=args.namespace,name=args.project,operation=args.operation)
@@ -239,17 +239,29 @@ def stage_peer(call,run,args,hostname):
     uid=call('create','-f','-','-o','jsonpath={.metadata.uid}',body=checkpoint._encode(obj)).decode().strip()
     require(uid,'missing peer registration')
     binding['uid']=uid
+    # Never replace another project's template, even if it appeared after preview.
+    template = 'cmp -s sbi-starter-peer@.service "$unit"' if reuse_template else """
+tmp=$(mktemp /etc/systemd/system/.sbi-peer.XXXXXXXX)
+trap 'rm -f "$tmp"' EXIT
+install -m 0644 sbi-starter-peer@.service "$tmp"
+ln -T "$tmp" "$unit"
+systemctl daemon-reload
+"""
     run(f"""
 cd /opt/sbi/scripts/k3s
 test -s starter_controller.py
 python3 -IB v3.py controller-peer --help >/dev/null
-install -d -m 0700 /etc/sbi/manager
+if ! test -d /etc/sbi/manager; then
+  install -d -m 0700 /etc/sbi/manager
+fi
+test "$(realpath /etc/sbi/manager)" = /etc/sbi/manager
+test "$(stat -c %u /etc/sbi/manager)" = 0
+test -z "$(find /etc/sbi/manager -maxdepth 0 -perm /022 -print)"
 f=/etc/sbi/manager/{args.project}-controller.json
 test ! -e "$f" && test ! -L "$f" || exit 1
 (umask 077; set -C; cat >"$f")
-test ! -e /etc/systemd/system/sbi-starter-peer@.service || exit 1
-install -m 0644 sbi-starter-peer@.service /etc/systemd/system/
-systemctl daemon-reload
+unit=/etc/systemd/system/sbi-starter-peer@.service
+{template}
 systemctl enable --now sbi-starter-peer@{args.project}.service
 """,data=checkpoint._encode(binding),timeout=60)
     return binding

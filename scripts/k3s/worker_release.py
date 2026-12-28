@@ -58,6 +58,8 @@ def witness_transition(service,scope,activation,uid):
         node = r["identity"]["witness"]
         need(node and node["uid"]==uid and standard.pair_origin(root)==scope["journal"],
              "witness or predecessor journal changed")
+        import installer_trust
+        installer_trust.verify_transition(service,scope,activation,root,node)
         call,nodes,_ = standard.cluster_join._cluster(service.args)
         standard.member_check(root,r,scope["target"],nodes)
         health = standard.project_health.sample(service.args,call,root)

@@ -71,8 +71,12 @@ def starter_config(args):
     if not TRUST.exists():
         return {}
     config = _root_json(TRUST)
+    require('registration' not in config,'unsigned Starter registration')
     require(config['cluster'] == args.cluster and config['operation'] == args.operation
             and re.fullmatch('[a-f0-9]{64}', config['digest']))
+    if os.path.lexists(STARTER_STATE/"pair-trust.json"):
+        import installer_trust
+        config = installer_trust.load(args,config)
     if config.get("autoCIDRs"):
         require(type(config["autoCIDRs"]) is list and config["hosts"] == [])
         for raw in config["autoCIDRs"]:
@@ -89,6 +93,10 @@ def starter_config(args):
 
 def _authorized(args,config,target,digest):
     hosts = config.get("hosts",[])
+    if "registration" in config:
+        require(target==hosts[1] and target["role"]=="witness" and digest==config["digest"],
+                "only the approved witness may join this existing pair")
+        return
     if config.get("autoCIDRs") and digest == config["digest"]:
         _validate_hosts(args,hosts if target in hosts else hosts+[target])
         if any(ipaddress.IPv4Address(target["host"]) in ipaddress.IPv4Network(net)
@@ -142,7 +150,15 @@ def starter_request(args, req, nodes):
         local.digest = config['digest']
         call, live, identity = _cluster(local)
         _topology(live,target)
-        if config.get("autoCIDRs") and target["role"]=="witness" and not future:
+        migrated = "registration" in config
+        if migrated:
+            import installer_trust
+            import checkpoint
+            import project_starter
+            require(not future and target["role"]=="witness")
+            local.registration = config["registration"]
+            installer_trust.ready(args,call,local.registration,checkpoint.snapshot(project_starter._state(args)))
+        if (config.get("autoCIDRs") or migrated) and target["role"]=="witness" and not future:
             # The privileged socket must enforce the same order as Manager.
             import project_starter
             if not any(n.get("role") in ("mixed","standby") for n in live):
@@ -155,10 +171,12 @@ def starter_request(args, req, nodes):
             if node["control"] and node["ip"] != args.server:
                 require(any(h["role"]==node.get("role") and h["host"]==node["ip"] for h in config["hosts"]))
                 local.other_voters.append(node["ip"])
-        dynamic = bool(config.get("autoCIDRs"))
+        dynamic = bool(config.get("autoCIDRs")) or migrated
         if dynamic:
             binding = dict(scope=_scope(args,config),identity=list(identity),target=target,
                            voters=sorted(n["uid"] for n in live if n["control"]))
+        if migrated:
+            binding["registration"] = config["registration"]
         if not apply:
             report = {"networkPreview": True} if pending else {}
             name = preview(local,target,req['key'],report=report)
@@ -170,7 +188,7 @@ def starter_request(args, req, nodes):
             require(ticket["binding"]==binding and ticket["hostname"]==req["hostname"]
                     and time.time()<ticket["expires"],"HA preview changed or expired")
             (STARTER_STATE/"preview.json").unlink()
-            if target not in config["hosts"]:
+            if not migrated and target not in config["hosts"]:
                 local.pending_trust = dict(scope=binding["scope"],hosts=config["hosts"]+[target])
         worker = join(local,target,req['key'],req['hostname'])
         if target['role']=='mixed':
@@ -470,6 +488,15 @@ def join(args, target, key, hostname):
             _save_trust("hosts.json",args.pending_trust)
         if role!="worker":
             require(target in starter_hosts(args))
+            if hasattr(args,"registration") or os.path.lexists(STARTER_STATE/"pair-trust.json"):
+                fresh = starter_config(args)
+                require(fresh["registration"]==args.registration and target==fresh["hosts"][1])
+                import installer_trust
+                import checkpoint
+                import project_starter
+                call, _, current = _cluster(args)
+                require(current==identity)
+                installer_trust.ready(args,call,args.registration,checkpoint.snapshot(project_starter._state(args)))
         run(f"""
 exec 9>/run/sbi-install.lock
 flock -n 9

@@ -586,18 +586,26 @@ def execute(args):
          ("attest_invocation","interrupted_kit","interrupted_manifest")),"unexpected continuation arguments")
     need(not getattr(args,"witness_uid",None) or args.action in ("upgrade","resume-upgrade"),
          "witness migration requires an approved Worker upgrade")
+    need(args.action=="register-pair" or not (getattr(args,"pair_profile",None) or getattr(args,"pair_sha256",None)),
+         "unexpected pair registration options")
     if args.action in ("upgrade","resume-upgrade"):
         import worker_release
         return worker_release.run(args)
     need(not any(getattr(args,k,None) for k in ("current_kit","current_manifest","recovery_profile","current_scope","recovery_sha256")),
          "unexpected Worker upgrade arguments")
-    if args.action in ("install","restore","verify"):
+    if args.action in ("install","restore","verify","register-pair"):
         need(args.installed_kit and args.installed_manifest and args.profile,
              "supply the verified active kit, manifest and original profile")
         host = Host(args.installed_kit,args.installed_manifest,args.profile)
         host.journal = host.read()
         need(host.kind=="standard" and host.target["identity"]["operation"]==files.op,
              "different deployment or project")
+        if args.action=="register-pair":
+            import installer_trust
+            need(args.pair_profile and args.pair_sha256 and not sys.stdin.isatty(),
+                 "supply a pinned profile and the mixed peer SSH key on stdin")
+            key = sys.stdin.buffer.read(32768).decode()
+            return installer_trust.register(host,files,args,key)
         if args.action=="verify":
             need(args.approve is None,"verify is read-only")
             with release_lease(host):
@@ -618,7 +626,7 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    parser.add_argument("action",choices=("upgrade","resume-upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
+    parser.add_argument("action",choices=("register-pair","upgrade","resume-upgrade","install","names","versions","grant","revoke","status","verify","restore","reconcile","recover-realtime"))
     parser.add_argument("--allow",action="append",choices=WRITES)
     parser.add_argument("--parallelism",type=int)
     parser.add_argument("--total-ms",type=int)
@@ -633,6 +641,8 @@ def main():
     parser.add_argument("--current-kit",type=Path)
     parser.add_argument("--current-manifest")
     parser.add_argument("--current-scope")
+    parser.add_argument("--pair-profile",type=Path)
+    parser.add_argument("--pair-sha256")
     parser.add_argument("--witness-uid",help="Explicitly approve a registered witness by Kubernetes node UID")
     parser.add_argument("--recovery-profile",type=Path)
     parser.add_argument("--recovery-sha256")

@@ -70,7 +70,7 @@ class Protected(unittest.TestCase):
         base=dict(automatic=False,journal=self.origin,records=old)
         scope=dict(journal=self.origin,projectControl={},target=self.target,baseRuntime=base)
         activation=dict(active=dict(records=old))
-        service=SimpleNamespace(args=SimpleNamespace(project="shop"),local_records=lambda:records)
+        service=SimpleNamespace(args=SimpleNamespace(project="shop"),layout=SimpleNamespace(root=None),local_records=lambda:records)
         with patch("checkpoint.runtime_preview") as lease, patch("cluster_join._cluster",return_value=(None,self.live,None)), \
              patch("project_health.sample",return_value=self.health),patch.object(standard,"topology_pin",return_value="new"):
             lease.return_value.__enter__.return_value.read.return_value=self.root
