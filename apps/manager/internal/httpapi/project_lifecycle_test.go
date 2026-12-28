@@ -34,6 +34,8 @@ func TestClusterLifecycleAllowlist(t *testing.T) {
 		`{"action":"lifecycleApply","operation":"envoyInspect","approval":"` + token + `"}`,
 		`{"action":"lifecycleApply","operation":"envoyConfigure","envoyTotal":600,"envoyIdle":200,"approval":"` + token + `"}`,
 		`{"action":"lifecyclePlan","operation":"services","image":"other"}`,
+		`{"action":"lifecyclePlan","operation":"services","controlProtocol":1}`,
+		`{"action":"lifecycleApply","operation":"restart","approval":"` + token + `","controlRelease":"` + token + `"}`,
 		`{"action":"lifecycleApply","operation":"rollback"}`,
 		`{"action":"lifecyclePlan","operation":"shell"}`,
 		`{"action":"lifecyclePlan","operation":"stop","operation":"start"}`,

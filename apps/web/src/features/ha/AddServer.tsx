@@ -17,6 +17,7 @@ type Plan = {
   host?: string; port?: number; user?: string; fingerprint?: string
 }
 export type ProjectServersState = {
+  control?: {protocol:number; release:string; features:string[]}
   readOnly?: boolean
   health?: import('./ClusterHealth').HealthSample
   runtimeState?: 'running' | 'stopped' | 'deleted'

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,8 @@ func TestK3sReady(t *testing.T) {
 	}
 	defer l.Close()
 	project := map[string]string{"cluster": "test", "name": "shop", "namespace": "lab", "id": "ha.k3s-x"}
+	pin := strings.Repeat("a", 64)
+	matched := `{"cluster":"test","nodes":[{}],"control":{"protocol":1,"release":"` + pin + `","features":["lifecycle","releases","realtime","envoy"]}}`
 	for _, test := range []struct {
 		body string
 		want bool
@@ -24,7 +27,14 @@ func TestK3sReady(t *testing.T) {
 		{`{"cluster":"wrong","nodes":[{}]}`, false},
 		{`{"cluster":"test","nodes":[]}`, false},
 		{`{"cluster":"test","error":"stopped"}`, false},
+		{matched, true},
+		{strings.Replace(matched, pin, strings.Repeat("b", 64), 1), false},
+		{strings.Replace(matched, "realtime", "unknown", 1), false},
+		{`{"cluster":"test","nodes":[{}],"control":null}`, false},
 	} {
+		if strings.Contains(test.body, "control") {
+			t.Setenv("SBI_PROJECT_CONTROL", pin)
+		}
 		go func() {
 			c, e := l.Accept()
 			if e != nil {

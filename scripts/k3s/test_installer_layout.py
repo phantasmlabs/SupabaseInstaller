@@ -17,6 +17,8 @@ import installer_standard as standard
 import installer_units as units
 import installer_upgrade as upgrade
 import installer_recovery as recovery
+import installer_worker
+import project_control
 
 
 class Dedicated(unittest.TestCase):
@@ -85,6 +87,36 @@ class Dedicated(unittest.TestCase):
                   "BindPaths=/var/lib/sbi-shop-starter:/var/lib/sbi-starter-join\n" \
                   "ReadWritePaths=/var/lib/sbi/v3/shop /var/lib/sbi-starter-join\n"
         return names,[text]
+
+    def test_unified_release_replaces_both_commands_and_keeps_the_guard_view(self):
+        x = self.layout
+        service = standard.Standard.__new__(standard.Standard)
+        service.layout,service.view,service.worker,service.control = x,"policy",None,None
+        service.inventory_kit = Path("/opt/current")
+        service.host = SimpleNamespace(kit=Path("/opt/legacy"),journal=dict(pin="gate"))
+        service.args = SimpleNamespace(operation=self.identity["operation"])
+        service.services = {}
+        service.variables = {x.servers:{},x.guard:{"SBI_STANDARD_VIEW":"policy"}}
+        for name,kind in ((units.MANAGER,"manager"),(x.servers,"project_servers"),(x.guard,"project_node_guard")):
+            paths,parts = self.fragments(name)
+            with patch.object(units,"files",return_value=paths), \
+                 patch.object(units,"trusted",side_effect=lambda p:SimpleNamespace(read_text=lambda:parts[paths.index(p)])), \
+                 patch.object(units.Unit,"original",return_value="pinned"):
+                service.services[name] = units.Unit(service.host,name,kind,x)
+        previous = installer_worker.overrides(service)
+        descriptor = project_control.local()
+        with patch.object(standard,"trusted",side_effect=lambda p:p), \
+             patch.object(Path,"stat",return_value=SimpleNamespace(st_mode=0o755)), \
+             patch.object(project_control,"descriptor",return_value=descriptor):
+            service.bind_control()
+        active = installer_worker.overrides(service)
+        self.assertEqual(active.keys(),previous.keys())
+        for name in (x.servers,x.guard):
+            path = service.services[name].path
+            self.assertEqual(active[path],previous[path].replace(b"/opt/legacy/",b"/opt/current/").replace(
+                b"\nEnvironment=SBI_STANDARD_VIEW=policy",b"").rstrip()+b"\nEnvironment=SBI_PROJECT_CONTROL="+
+                descriptor["release"].encode()+b"\n"+(b"Environment=SBI_STANDARD_VIEW=policy\n" if name==x.guard else b""))
+        self.assertIn(b"SBI_PROJECT_CONTROL=",active[service.services[units.MANAGER].path])
 
     def test_scoped_overrides_and_mixed_service_rejection(self):
         x=self.layout

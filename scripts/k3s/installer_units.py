@@ -154,7 +154,7 @@ class Unit:
         need(len(lines)==1 and lines[0] and not re.search(
             r"(?m)^(Exec(StartPre|StartPost|Stop|StopPost|Condition)|RootDirectory|RootImage|StandardInputData)=",text),
             "custom hooks or service layout require review")
-        need(not any(s in text for s in ("SBI_STANDARD_VIEW","SBI_UPGRADE_GATE","SBI_WORKER_BUDGET","SBI_STAGE_CREDENTIAL")),
+        need(not any(s in text for s in ("SBI_STANDARD_VIEW","SBI_UPGRADE_GATE","SBI_WORKER_BUDGET","SBI_STAGE_CREDENTIAL","SBI_PROJECT_CONTROL")),
              "preexisting Installer controls")
         self.old = lines[0]
         self.new,self.executable = replace_command(self.old,name,self.target,layout)

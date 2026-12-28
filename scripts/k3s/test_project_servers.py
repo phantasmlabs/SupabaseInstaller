@@ -31,9 +31,31 @@ class ProjectServers(unittest.TestCase):
         ps.cluster_join._guard.assert_not_called()
         self.service.record = dict(phase="planned", plan=dict(expires=1))
         ps.cluster_join._guard.return_value = dict(proof="proof", operation="stop", count=5)
-        result = self.request(action="lifecyclePlan", operation="stop")
+        result = self.request(action="lifecyclePlan", operation="stop",controlProtocol=1)
         self.assertEqual(result["phase"], "idle")
         self.assertEqual(len(result["lifecycle"]["approval"]), 64)
+
+    def test_negotiation_reuses_status_and_blocks_foreign_manager_or_guard(self):
+        self.service.args.guard_socket = "guard"
+        good = self.service.control
+        for descriptor in (None, good, dict(good,release="0"*64)):
+            health = dict(at=1)
+            if descriptor:
+                health["control"] = descriptor
+            ps.cluster_join._guard.side_effect = [dict(phase="awaiting-witness"),"running",health]
+            if descriptor and descriptor!=good:
+                with self.assertRaises(ValueError):
+                    self.request(action="status")
+            else:
+                reply = self.request(action="status")
+                self.assertEqual(reply.get("control"),descriptor)
+                self.assertEqual(reply["health"],dict(at=1))
+        ps.cluster_join._guard.reset_mock()
+        for invalid in ({},dict(controlProtocol=True),dict(controlProtocol=2),
+                        dict(controlProtocol=1,controlRelease="f"*64)):
+            with self.assertRaises(ValueError):
+                self.request(action="lifecyclePlan",operation="clean",**invalid)
+        ps.cluster_join._guard.assert_not_called()
 
     def test_reject_wrong_project_and_self(self):
         with self.assertRaises(ValueError):

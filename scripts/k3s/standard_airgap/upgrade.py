@@ -67,7 +67,7 @@ import envoy_release, project_runtime, runtime_topology, runtime_baseline
 standard_envoy.official()
 supabase_sql.read()
 """], cwd=source, check=True)
-    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker"):
+    for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker","control"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
     for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_realtime","worker_executor","worker_gateway","worker_release"):
@@ -114,7 +114,7 @@ def build(arch, output):
             files[rel] = source / rel
         metadata = dict(commit=commit, platform="linux/" + arch, catalogSHA256=digest,
                         selectedRelease=release, sourceSchema=64, managerSchema=68, runtimeUpgrade=False, inventoryProtocol=2, controlledServices=1, realtimeRecovery=1, workerRelease=1,
-                        adapterSHA256=full.bundle.transfer(files["metrics-adapter/adapter"]))
+                        projectControl=1,adapterSHA256=full.bundle.transfer(files["metrics-adapter/adapter"]))
         files["release.json"] = work / "release.json"
         files["release.json"].write_bytes(full.bundle.encode(metadata))
         if revision() != commit:
@@ -142,7 +142,7 @@ def verify_kit(archive, directory):
     subprocess.run([sys.executable, "-IB", "-c", """
 import sys
 sys.path.insert(0, "scripts/k3s")
-import project_worker, project_servers, project_services, project_health, project_node_guard
+import project_worker, project_servers, project_services, project_health, project_node_guard, project_control, installer_control
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import installer_source, installer_recovery, installer_history, installer_worker, worker_guard, worker_inventory
 import worker_ledger, worker_change, worker_services, worker_realtime, worker_executor, worker_gateway, worker_release

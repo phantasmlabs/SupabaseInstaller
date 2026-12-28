@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -61,6 +63,9 @@ func validHATargets(targets []haTarget) bool {
 }
 
 type joinRequest struct {
+	// Private socket fields. Never accept these in readJoinRequest.
+	ControlProtocol int            `json:"controlProtocol,omitempty"`
+	ControlRelease  string         `json:"controlRelease,omitempty"`
 	AdminPassword   string         `json:"-"`
 	EnvoyTotal      *uint          `json:"envoyTotal,omitempty"`
 	EnvoyIdle       *uint          `json:"envoyIdle,omitempty"`
@@ -229,7 +234,21 @@ func (s joinState) validHealth() bool {
 		(h.Blocked != "" || (h.Quorum != "" && h.Controller != "" && h.Sync != nil && h.Gateway != "" && h.External != ""))
 }
 
+// ProjectControl is emitted only after the project server and node guard agree.
+// An older installation can still report inventory without this handshake.
+type ProjectControl struct {
+	Protocol int      `json:"protocol"`
+	Release  string   `json:"release"`
+	Features []string `json:"features"`
+}
+
+func (c *ProjectControl) Matches(pin string) bool {
+	return c != nil && c.Protocol == 1 && aliyunApproval.MatchString(c.Release) &&
+		(pin == "" || c.Release == pin) && slices.Equal(c.Features, []string{"lifecycle", "releases", "realtime", "envoy"})
+}
+
 type joinState struct {
+	Control      *ProjectControl  `json:"control,omitempty"`
 	ReadOnly     bool             `json:"readOnly,omitempty"`
 	Health       *clusterHealth   `json:"health,omitempty"`
 	RuntimeState string           `json:"runtimeState,omitempty"`
@@ -415,9 +434,15 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		fail := func() {
 			writeError(w, 503, "JOIN_OFFLINE", "Project server management unavailable. Check the cluster binding.")
 		}
-		if !filepath.IsAbs(socket) {
+		pin := os.Getenv("SBI_PROJECT_CONTROL")
+		if !filepath.IsAbs(socket) || (pin != "" && !aliyunApproval.MatchString(pin)) {
 			fail()
 			return
+		}
+		// Old consoles require an exact request shape and reject the additional
+		// protocol field before dispatch. The guard checks the release again on apply.
+		if req.Action == "lifecyclePlan" || req.Action == "lifecycleApply" {
+			req.ControlProtocol, req.ControlRelease = 1, pin
 		}
 		dial := net.Dialer{Timeout: 2 * time.Second}
 		conn, err := dial.DialContext(r.Context(), "unix", socket)
@@ -447,6 +472,10 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		var s joinState
 		if json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&s) != nil || s.Cluster != b["cluster"] || !s.validHealth() || !safeAliyunMessage(s.Error) || !safeAliyunMessage(s.Progress) {
 			fail()
+			return
+		}
+		if (s.Control != nil || req.ControlProtocol != 0 || (pin != "" && req.Action == "status" && !s.Busy)) && !s.Control.Matches(pin) {
+			writeError(w, 409, "CONTROL_MISMATCH", "Project server and node guard capabilities could not be verified. Check the Installer release.")
 			return
 		}
 		if s.Lifecycle != nil && s.Lifecycle.Compensation != "" {

@@ -1,4 +1,4 @@
-"""Rotate a protocol-2 Manager and its local executors without replaying a grant."""
+"""Rotate a protocol-2 Manager, project controls and executors without replaying a grant."""
 import copy
 import hmac
 import os
@@ -8,6 +8,7 @@ import time
 from types import SimpleNamespace
 
 import installer_recovery as recovery
+import installer_control as controls
 import installer_standard as standard
 import installer_units as units
 import installer_upgrade as upgrade
@@ -51,9 +52,26 @@ def verify_handoff(host,files,scope):
         stop = decode(trusted(folder/"stopped.json",private=True).read_bytes())
         need(stop["record"]["handoff"]==digest(doc) and start["record"]["stopped"]==digest(stop),
              "unrelated service checkpoints")
-        checkpoint(folder,{folder/"handoff.json":signed(host,proof),
+        evidence = {folder/"handoff.json":signed(host,proof),
                            folder/"stopped.json":signed(host,stop["record"]),
-                           folder/"started.json":signed(host,start["record"])})
+                           folder/"started.json":signed(host,start["record"])}
+        if "control" in proof:
+            control = proof["control"]
+            pause = controls.read(host,folder/"control-stopped.json")
+            launch = controls.read(host,folder/"control-started.json")
+            evidence[folder/"control-stopped.json"] = signed(host,pause)
+            evidence[folder/"control-started.json"] = signed(host,launch)
+            need(control["target"]==scope["projectControl"] and
+                 control["previous"]==proof["previous"].get("projectControl") and
+                 control["original"]["invocation"]==proof["activation"]["active"]["services"][control["unit"]]
+                 and pause["state"]["peer"]==control["original"] and pause["stopped"]==digest(stop) and
+                 launch["stopped"]==sha(evidence[folder/"control-stopped.json"]) and
+                 launch["peer"]["invocation"]!=control["original"]["invocation"] and
+                 start["record"]["control"]==sha(evidence[folder/"control-started.json"]),
+                 "unrelated control service checkpoints")
+        checkpoint(folder,evidence)
+    need(("control" in proof)==("projectControl" in scope) and
+         ("projectControl" not in scope or "fence" in proof),"missing control service handoff")
     need(check_point(host.target,entry["recovery"],entry["state"],fresh=False)==entry["proof"],
          "Worker recovery baseline changed")
 
@@ -70,7 +88,8 @@ def registered(host,files,manifest,pin):
     need(absent(files.socket.with_suffix(".enrolling")),"unexpected Worker enrollment")
     log = ledger.Ledger(files,scope)
     current = ledger.active(files,scope)
-    service = standard.Standard(host,inventory_kit=files.kit)
+    service = worker.registered_service(host,files,scope)
+    controls.verify_activation(host,files,scope,activation,service)
     expected = worker.make_scope(files,host,standard.Standard(host),service,scope["baseRuntime"],manifest)
     expected["projection"] = scope["projection"]
     if scope.get("handoffs"):
@@ -96,7 +115,7 @@ def private_swap(path,expected,replacement):
 
 def definitions(files,scope,service):
     result = {worker.SYSTEM/name:data for name,data in files.definitions(scope).items()}
-    result[service.services[units.MANAGER].path] = worker.override(service)
+    result.update(worker.overrides(service))
     return result
 
 
@@ -279,6 +298,9 @@ def handoff(host,old,new,args,*,supervised=False):
                  grant=digest(event),sequence=log.sequence,head=log.head,state=log.current,
                  recovery=cfg,proof=seal)
     target = standard.Standard(host,inventory_kit=new.kit)
+    if target.layout.root and not getattr(args,"legacy_interruption",False):
+        target.bind_control()
+    need("projectControl" not in scope or target.control,"refusing a control service downgrade")
     successor = worker.make_scope(new,host,standard.Standard(host),target,scope["baseRuntime"],args.manifest)
     successor.update(projection=scope["projection"],handoffs=[*scope.get("handoffs",[]),entry])
     pin = digest(successor)
@@ -322,6 +344,8 @@ def handoff(host,old,new,args,*,supervised=False):
     receipt = folder/"handoff.json"
     closed = folder/"stopped.json"
     started = folder/"started.json"
+    control_closed = folder/"control-stopped.json"
+    control_started = folder/"control-started.json"
     evidence = {}
     need(attest is None or (resume and switched and online and absent(started) and
          first["InvocationID"]==attest),"wrong interrupted Manager invocation")
@@ -335,6 +359,14 @@ def handoff(host,old,new,args,*,supervised=False):
              "new boot or Worker listener during interruption")
     else:
         fence = dict(boot=boot,started=first["ActiveEnterTimestampMonotonic"],listeners=None)
+    control = None
+    if "projectControl" in successor:
+        control = controls.Transition(source,target,activation,
+                     resume=record["record"]["control"] if resume else None)
+
+    def expected_services(manager=None):
+        services = control.services(stopped) if control else stopped
+        return dict(services,**{units.MANAGER:manager})
     if online:
         previous_peer = guard.manager_peer(bound)
         need(first["InvocationID"]==previous_peer[2] and not first["Job"] and
@@ -353,6 +385,8 @@ def handoff(host,old,new,args,*,supervised=False):
     proof = dict(binding=host.binding,previous=scope,activation=activation,target=pin,
                  issuer=sha(log.secret),writer=writer,
                  units={str(p):[sha(prior[p]),sha(desired[p])] for p in paths})
+    if control:
+        proof["control"] = control.proof
     candidate = copy.copy(host)
     candidate.kit = new.kit
 
@@ -380,7 +414,10 @@ def handoff(host,old,new,args,*,supervised=False):
         units.idle_guard(source.layout)
 
     def offline(service):
-        need(service.snapshot(True,service.names[1:])==stopped and service.local_records()==before["records"],
+        if control:
+            control.check(service)
+        running = [] if control and not control.peer else service.names[1:]
+        need(service.snapshot(True,running)==expected_services() and service.local_records()==before["records"],
              "concurrent cluster operation")
         need(inactive(old,scope,locked_at)==fence["listeners"],"Worker listener changed during handoff")
 
@@ -395,6 +432,8 @@ def handoff(host,old,new,args,*,supervised=False):
 
     def peer_record(peer):
         item = dict(stopped=sha(evidence[closed]),peer=list(peer))
+        if control:
+            item["control"] = sha(evidence[control_started])
         if witness:
             item["attestation"] = witness
         return signed(host,item)
@@ -404,12 +443,16 @@ def handoff(host,old,new,args,*,supervised=False):
                                previous_peer,source.db)
 
     def confirmed(files,binding,service,peer):
+        if control:
+            control.check(service)
         active,actual = worker.check_ready(host,service,current=ledger.active(files,binding))
-        expected = dict(before,services=dict(stopped,**{units.MANAGER:peer[2]}))
+        expected = dict(before,services=expected_services(peer[2]))
         need(active==expected and active!=before and actual==runtime and service.describe()==active and
              guard.manager_peer(binding)==peer,"unexpected service, topology or runtime after handoff")
         guard.observe(ledger.active(files,binding),True)
         recheck(files,binding)
+        if control:
+            control.check(service)
         need(guard.manager_peer(binding)==peer and service.describe()==active,"concurrent Manager activation")
         return active
 
@@ -419,6 +462,8 @@ def handoff(host,old,new,args,*,supervised=False):
             stamp = decode(trusted(closed,private=True).read_bytes())["record"]
             need(stamp["handoff"]==sha(evidence[receipt]),"different stopped handoff")
             evidence[closed] = signed(host,stamp)
+            if control:
+                control.load(folder,evidence,switched)
             if attest:
                 checkpoint(folder,evidence)
                 witness = attest_launch()
@@ -429,6 +474,8 @@ def handoff(host,old,new,args,*,supervised=False):
                 evidence[started] = peer_record(previous_peer)
         elif not online and (switched or not absent(closed)):
             evidence[closed] = signed(host,stopped_proof())
+            if control:
+                control.load(folder,evidence,switched)
         checkpoint(folder,evidence)
         host.check_inputs()
         host.check_recovery(time.time(),False,scope["baseRuntime"])
@@ -440,7 +487,9 @@ def handoff(host,old,new,args,*,supervised=False):
                  guard.manager_peer(scope)==previous_peer,"Worker invocation or release changed")
         inspect_catalog(source.db)
         recheck(files,bound)
-        need(service.describe()==dict(before,services=dict(stopped,**{units.MANAGER:previous_peer[2]})) and
+        if control:
+            control.check(service)
+        need(service.describe()==dict(before,services=expected_services(previous_peer[2])) and
              guard.manager_peer(bound)==previous_peer,"Manager changed during inspection")
         if resume and switched:
             # Until scope publication an interrupted candidate's timer
@@ -468,6 +517,8 @@ def handoff(host,old,new,args,*,supervised=False):
     result = dict(worker.result(old,event),action="resume-upgrade" if resume else "upgrade",
                   currentScope=args.current_scope,scope=pin,configurationRevision=runtime["revision"],
                   proof=seal,synchronous=runtime["synchronous"],automatic=runtime["automatic"])
+    if control:
+        result["projectControl"] = target.control
     if resume:
         result.update(managerRunning=online,unitsSwitched=switched,handoff=sha(evidence[receipt]))
         if attest:
@@ -493,16 +544,36 @@ def handoff(host,old,new,args,*,supervised=False):
         evidence[path] = data
         checkpoint(folder,evidence)
 
+    def activation_record(files,binding,base,path):
+        if not control:
+            return base
+        return controls.activation(host,files,binding,base,control.peer,
+                                   dict(target=pin,name=path.name,sha256=sha(evidence[path])))
+
     def restore_original():
+        if control:
+            if control.peer is None:
+                with upgrade.stopped(source.db):
+                    offline(source)
+                    control.start(source)
+                    offline(source)
+            control.probe(source)
         units.system("start",units.MANAGER)
         peer = launched_peer(scope)
         active = confirmed(old,scope,source,peer)
-        replacement = dict(activation,active=active)
-        append(folder/"rollback.json",signed(host,dict(handoff=sha(evidence[receipt]),activation=replacement)))
+        base = dict(active=active,scope=args.current_scope,identity=host.journal["identity"])
+        rollback_path = folder/"rollback.json"
+        record = dict(handoff=sha(evidence[receipt]),activation=base)
+        if control:
+            record.update(control=control.peer,checkpoints={p.name:sha(data) for p,data in evidence.items()})
+        append(rollback_path,signed(host,record))
+        replacement = activation_record(old,scope,base,rollback_path)
+        controls.verify_activation(host,old,scope,replacement,source,online=True)
         private_swap(old.home/"activation.json",encode(activation),encode(replacement))
         need(old.confirmed(args.current_scope)==replacement and old.access(args.current_scope)==event
              and guard.manager_peer(scope)==peer,"rollback activation not confirmed")
-        raise Stop("Installer upgrade failed, previous Manager and Worker restored and verified")
+        raise Stop("Installer upgrade failed, previous Manager and Worker restored and verified" +
+                   (" with project server and node guard" if control else ""))
 
     def rollback(failed_peer=None):
         # Only a failed start with *no* new invocation, or a readiness timeout
@@ -513,7 +584,7 @@ def handoff(host,old,new,args,*,supervised=False):
              "rollback evidence changed")
         if failed_peer:
             need(evidence[started]==peer_record(failed_peer) and guard.manager_peer(successor)==failed_peer and
-                 target.describe()==dict(before,services=dict(stopped,**{units.MANAGER:failed_peer[2]})) and
+                 target.describe()==dict(before,services=expected_services(failed_peer[2])) and
                  target.runtime(inspect_catalog(target.db))==runtime and
                  inactive(old,scope,locked_at)==fence["listeners"] and guard.manager_peer(successor)==failed_peer,
                  "unrecognized candidate during recovery")
@@ -530,6 +601,9 @@ def handoff(host,old,new,args,*,supervised=False):
             recheck(new,successor)
             offline(target)
             need(manager_state()==observed,"Manager changed during rollback")
+            if control and control.peer:
+                control.stop(target)
+                offline(target)
             for path in reversed(paths):
                 worker.exchange(path,desired[path],prior[path])
             units.system("daemon-reload")
@@ -547,12 +621,13 @@ def handoff(host,old,new,args,*,supervised=False):
         verify_handoff(host,new,successor)
         need(ledger.Ledger(new,successor).head==pin and old.access(args.current_scope)==event
              and target.describe()==active,"concurrent grant or activation")
+        replacement = activation_record(new,successor,dict(active=active,scope=pin,identity=host.journal["identity"]),started)
+        controls.verify_activation(host,new,successor,replacement,target,online=True)
         private_swap(new.scope,encode(scope),encode(successor))
-        private_swap(new.home/"activation.json",encode(activation),
-                     encode(dict(active=active,scope=pin,identity=host.journal["identity"])))
+        private_swap(new.home/"activation.json",encode(activation),encode(replacement))
         private_swap(new.home/"ready",args.current_scope.encode(),pin.encode())
         need(new.read_scope(pin)==successor and new.access(pin)==event and
-             new.confirmed(pin)["active"]==active and guard.manager_peer(successor)==peer,
+             new.confirmed(pin)==replacement and guard.manager_peer(successor)==peer,
              "handoff not confirmed")
         return dict(result,verified=True,newRecoveryRequired=False)
 
@@ -575,6 +650,8 @@ def handoff(host,old,new,args,*,supervised=False):
         stamp = decode(trusted(closed,private=True).read_bytes())["record"]
         need(stamp["handoff"]==sha(evidence[receipt]),"unrelated stopped Manager")
         evidence[closed] = signed(host,stamp)
+        if control:
+            control.load(folder,evidence,all(trusted(p).read_bytes()==desired[p] for p in desired))
         check_kits()
         if not absent(started):
             peer = guard.manager_peer(successor)
@@ -603,6 +680,8 @@ def handoff(host,old,new,args,*,supervised=False):
 
     def commit(interrupted):
         if online and not switched:
+            if control:
+                control.check(source)
             need(source.describe()==before and guard.manager_peer(scope)==previous_peer,
                  "Manager changed before handoff")
             if not resume:
@@ -633,6 +712,12 @@ def handoff(host,old,new,args,*,supervised=False):
                 need(stamp==stopped_proof(),"Manager changed before service exchange")
                 cancel = bool(interrupted) and not switched
                 if not switched and not cancel:
+                    if control and control.peer:
+                        pause = control.stop(source)
+                        append(control_closed,signed(host,dict(stopped=sha(evidence[closed]),state=pause)))
+                        offline(source)
+                        recheck(old,scope)
+                        need(stamp==stopped_proof(),"Manager changed during control stop")
                     for path in paths:
                         worker.exchange(path,prior[path],desired[path])
                     units.system("daemon-reload")
@@ -640,6 +725,21 @@ def handoff(host,old,new,args,*,supervised=False):
                     recheck(new,successor)
             if cancel:
                 restart_original(stamp)
+            if control:
+                try:
+                    with upgrade.stopped(source.db):
+                        offline(target)
+                        need(stamp==stopped_proof(),"Manager changed before control launch")
+                        if not control.peer:
+                            launched = control.start(target)
+                            append(control_started,signed(host,dict(stopped=sha(evidence[control_closed]),peer=launched)))
+                        offline(target)
+                        control.probe(target)
+                        recheck(new,successor)
+                        offline(target)
+                        need(stamp==stopped_proof(),"Manager changed during control launch")
+                except controls.NotStarted:
+                    rollback()
             try:
                 units.system("start",units.MANAGER)
             except Stop:
@@ -671,8 +771,9 @@ def run(args):
     need(all((args.current_kit,args.current_manifest,args.current_scope,args.installed_kit,
               args.installed_manifest,args.profile,args.recovery_profile,args.recovery_sha256))
          and args.current_kit!=worker.KIT,"supply distinct verified releases, scope and recovery evidence")
+    release = verify_kit(worker.KIT,args.manifest)
     need(verify_kit(args.current_kit,args.current_manifest).get("realtimeRecovery")==1 and
-         verify_kit(worker.KIT,args.manifest).get("workerRelease")==1,
+         release.get("workerRelease")==1 and release.get("projectControl")==1,
          "missing controlled Worker, timer or release verifier")
     host = Host(args.installed_kit,args.installed_manifest,args.profile)
     host.journal = host.read()
@@ -687,6 +788,7 @@ def run(args):
              "supply the exact interrupted Worker kit and manifest")
         args = copy.copy(args)
         args.verifier_manifest,args.manifest = args.manifest,args.interrupted_manifest
+        args.legacy_interruption = "projectControl" not in verify_kit(kit,args.manifest)
     new = guard.Files(args.operation,kit=kit)
     old = guard.Files(args.operation,kit=args.current_kit)
     with worker.release_lease(host):

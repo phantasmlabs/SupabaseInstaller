@@ -536,8 +536,11 @@ func projectReady(ctx context.Context, path string, project map[string]string) b
 	var reply struct {
 		Cluster string
 		Nodes   []json.RawMessage
+		Control *httpapi.ProjectControl
 	}
-	return json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&reply) == nil && reply.Cluster == project["cluster"] && len(reply.Nodes) > 0
+	pin := os.Getenv("SBI_PROJECT_CONTROL")
+	return json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&reply) == nil && reply.Cluster == project["cluster"] && len(reply.Nodes) > 0 &&
+		(pin == "" || reply.Control.Matches(pin))
 }
 
 func provisionerReady(ctx context.Context, baseURL string, client *http.Client) bool {

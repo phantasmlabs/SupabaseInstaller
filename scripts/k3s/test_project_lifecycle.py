@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import project_lifecycle as lifecycle
 import project_node_guard
+import project_control
 
 
 class Lifecycle(unittest.TestCase):
@@ -87,10 +88,23 @@ class Lifecycle(unittest.TestCase):
     def test_witness_requires_live_services(self):
         with patch.object(lifecycle.cluster_join, "_cluster", return_value=(self.call,[dict(role="witness")],self.identity)):
             with self.assertRaises(ValueError):
-                project_node_guard.handle(self.args, dict(action="lifecycleCheck", operation="stop"))
+                project_node_guard.handle(self.args, dict(action="lifecycleCheck", operation="stop",control=project_control.local()))
+
+    def test_guard_requires_the_exact_release_for_preview_and_apply(self):
+        good = project_control.local()
+        with patch.object(lifecycle.cluster_join,"_cluster",return_value=(self.call,[],self.identity)), \
+             patch.object(lifecycle,"guard",return_value="ok") as run:
+            for action in ("lifecycleCheck","lifecycleDeploy"):
+                request = dict(action=action,operation="clean")
+                for bad in (None,dict(good,release="0"*64),dict(good,features=["lifecycle"]),dict(good,protocol=True)):
+                    with self.assertRaises(ValueError):
+                        project_node_guard.handle(self.args,dict(request,control=bad))
+                self.assertEqual(project_node_guard.handle(self.args,dict(request,control=good)),"ok")
+                self.assertEqual(run.call_args.args[-1],request)
+            self.assertEqual(run.call_count,2)
 
     def test_one_use_preview(self):
-        console = SimpleNamespace(args=self.args)
+        console = SimpleNamespace(args=self.args,control=project_control.local())
         with patch.object(lifecycle.cluster_join, "_guard", side_effect=[dict(proof="proof"),dict(count=5)]) as guard:
             plan = lifecycle.request(console,dict(action="lifecyclePlan",operation="delete"))
             req = dict(action="lifecycleApply",operation="delete",approval=plan["approval"],confirmation="other")

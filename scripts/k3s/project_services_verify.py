@@ -15,6 +15,7 @@ def exercise(call,args,journal,*,coordinated=False):
     import checkpoint
     import cluster_join
     import project_node_guard
+    import project_control
     import project_starter
     import socket
     from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +30,8 @@ def exercise(call,args,journal,*,coordinated=False):
                 result = project_node_guard.handle(bound,req)
                 conn.sendall(json.dumps(result).encode()+b"\n")
         def request(bound,action,**params):
+            if action in ("lifecycleCheck","lifecycleDeploy"):
+                params["control"]=project_control.local()
             job = pool.submit(serve,listener,bound)
             try:
                 return cluster_join._guard(client,action,**params)

@@ -19,6 +19,7 @@ import network_review
 import p8_control as lab
 import project_lifecycle
 import project_node_guard
+import project_control
 import project_scaling
 import project_services
 import project_starter
@@ -46,7 +47,7 @@ class ReleaseLab:
         self.bound=SimpleNamespace(project="shop",namespace="lab",operation=installed["operation"],
                 namespace_uid=installed["identity"]["namespaceUID"],cluster=args.authorize_cluster,
                 server=server["ip"],kubeconfig="disposable")
-        self.console=SimpleNamespace(args=SimpleNamespace(guard_socket=self.work/"managed.sock"))
+        self.console=SimpleNamespace(args=SimpleNamespace(guard_socket=self.work/"managed.sock"),control=project_control.local())
         self.orders=0
         self.session=None
 

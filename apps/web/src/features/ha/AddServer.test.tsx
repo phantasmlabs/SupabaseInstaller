@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { CapacityProject } from './HAClustersPage'
 
 const project = 'ha.k3s-shop'
+const control = {protocol:1,release:'a'.repeat(64),features:['lifecycle','releases','realtime','envoy']}
 const fingerprint = 'SHA256:' + 'a'.repeat(43)
 const approval = 'f'.repeat(64)
 const ssh = { host:'10.0.0.12', user:'root', port:22, fingerprint }
@@ -23,7 +24,7 @@ function mount(enabled = true, cloud = false, starter?:object, mixed = false, he
   const commands: object[] = []
   const policy = {enabled:false,minReplicas:1,maxReplicas:3,cpuPercent:70,maxWorkers:0,budgetCents:0}
   let preview = {...policy, approval, expires:Math.floor(Date.now()/1000)+120}
-  const base = { runtimeState:'running', starter, health, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
+  const base = { control, runtimeState:'running', starter, health, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
   vi.stubGlobal('fetch', vi.fn(async (url:string, init:RequestInit) => {
     if (cloud && url === '/api/host/aliyun') return Response.json({
       connected:true,region:'cn-hangzhou',inventory:['primary','spare','paused'].map((name,i)=>({
@@ -302,6 +303,22 @@ it('keeps manual joins available when HA entry prerequisites are missing', async
   expect(await screen.findByRole('menuitem',{name:'Add Server'})).toBeEnabled()
 })
 
+it('blocks lifecycle and managed actions on legacy or incomplete control services',async()=>{
+  const {client,commands} = mount(true,false,undefined,true)
+  await screen.findByText(/10.0.0.11/)
+  const live = client.getQueryData<object>(['project-servers',project])
+  for (const unverified of [undefined,{...control,features:['lifecycle']}]) {
+    client.setQueryData(['project-servers',project],{...live,control:unverified})
+    await click('Actions')
+    expect(await screen.findByText(/node guard not verified/)).toBeVisible()
+    for (const name of ['Update Supabase runtime','Realtime cluster','Restart Project','Delete Project']) {
+      expect(screen.getByRole('menuitem',{name})).toHaveAttribute('aria-disabled','true')
+    }
+    await user.keyboard('{Escape}')
+  }
+  expect(commands).toEqual([])
+})
+
 it('groups bound cluster actions and requires a preview and exact name before soft deletion',async()=>{
   const {commands} = mount()
   await screen.findByText(/10.0.0.11/)
@@ -328,7 +345,7 @@ it.each([['stopped','Start Project','start'],['deleted','Restore Project','resto
   'offers recovery for a %s cluster without changing membership',async(runtimeState,label,operation)=>{
     const {client,commands} = mount()
     await screen.findByText(/10.0.0.11/)
-    client.setQueryData(['project-servers',project],{runtimeState,cluster:'east',nodes:[],busy:false})
+    client.setQueryData(['project-servers',project],{control,runtimeState,cluster:'east',nodes:[],busy:false})
     await screen.findByText(runtimeState === 'stopped' ? 'Stopped' : 'Soft-deleted')
     await menu(label)
     await click('Preview changes')

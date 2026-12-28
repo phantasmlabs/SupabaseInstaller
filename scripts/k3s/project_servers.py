@@ -20,6 +20,7 @@ import aliyun_boot
 from aliyun_console import private, read
 import project_scaling
 import project_lifecycle
+import project_control
 import project_departure
 import project_network
 import project_ha
@@ -92,6 +93,7 @@ class Console:
     def __init__(self, args):
         self.args = args
         self.lock = threading.RLock()
+        self.control = project_control.local()
         self.nonce = secrets.token_bytes(32)
         self.ha_auth = b""
         self.binding = dict(cluster=args.cluster, namespace=args.namespace, project=args.project,
@@ -297,10 +299,13 @@ class Console:
                         pass  # A legacy guard cannot authorize lifecycle changes.
                     try:
                         health = cluster_join._guard(args, "healthStatus")
-                        if isinstance(health,dict) and "at" in health:
-                            result["health"] = health
                     except (ValueError,OSError):
-                        pass  # Legacy guards have no independent observations.
+                        health = None  # Legacy guards have no independent observations.
+                    if isinstance(health,dict) and "at" in health:
+                        if "control" in health:
+                            project_control.match(health.pop("control"),self.control)
+                            result["control"] = self.control
+                        result["health"] = health
                 return result
             require(self.record["phase"] not in ("joining","draining"))
             if req == {"action":"configurationView"}:
@@ -314,7 +319,10 @@ class Console:
                 require(action in ("drainFinish","scalingStatus"))
             if action in ("lifecyclePlan", "lifecycleApply"):
                 require(self.record["phase"] in ("idle","joined","drained") and not self.record.get("stopped"))
-                return dict(cluster=args.cluster, nodes=nodes, phase=self.record["phase"],
+                protocol = req.pop("controlProtocol",None)
+                require(type(protocol) is int and protocol==self.control["protocol"] and
+                        req.pop("controlRelease",self.control["release"])==self.control["release"])
+                return dict(cluster=args.cluster, nodes=nodes, phase=self.record["phase"], control=self.control,
                             lifecycle=project_lifecycle.request(self, req))
             if action in ("drain","drainFingerprint","drainFinish"):
                 return project_departure.start(self,nodes,req)

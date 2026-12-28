@@ -170,6 +170,7 @@ class Worker(unittest.TestCase):
         path = self.root/"override.conf"
         previous,candidate = Mock(host=h,project=BINDING["project"]),Mock(host=h)
         for service,content,description in ((previous,b"old",before),(candidate,b"new",active)):
+            service.layout.root = None
             unit = Mock(path=path)
             unit.content.return_value = content
             service.services = {installer.MANAGER:unit}

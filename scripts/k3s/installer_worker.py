@@ -129,6 +129,24 @@ def override(service):
     return service.services[MANAGER].content(service.settings(MANAGER,service.host.journal["pin"]))
 
 
+def overrides(service):
+    result = {service.services[MANAGER].path:override(service)}
+    if service.layout.root:
+        for name in (service.layout.servers, service.layout.guard):
+            unit = service.services[name]
+            result[unit.path] = unit.content(service.settings(name,service.host.journal["pin"]))
+    return result
+
+
+def registered_service(host, files, scope):
+    service = standard.Standard(host,inventory_kit=files.kit)
+    if "projectControl" in scope:
+        service.bind_control()
+        need(scope.get("handoffs") and encode(scope["projectControl"])==encode(service.control),
+             "unrecognized project control registration")
+    return service
+
+
 def check_launch(host, service):
     need(host.journal["phase"]=="ready" and service.view and not service.worker and
          "repository" in host.target and "SBI_PROJECT_INVENTORY" not in service.env,
@@ -224,14 +242,21 @@ def make_scope(files,host,old,new,runtime,manifest):
     paths.extend((files.kit/"scripts/k3s").glob("*.py"))
     paths.extend((host.kit/"scripts/k3s").glob("*.py"))
     checks = {str(p):file_sha(trusted(p)) for p in paths}
-    checks[str(old.services[MANAGER].path)] = sha(override(new))
-    return dict(kit=str(files.kit),manifest=manifest,machine=file_sha(Path("/etc/machine-id")),
+    # Reconstruct both sides even after an interrupted exchange. Never sign
+    # whatever happens to be in the loaded drop-ins.
+    for path,content in overrides(new).items():
+        need(str(path) in checks,"missing registered Installer override")
+        checks[str(path)] = sha(content)
+    scope = dict(kit=str(files.kit),manifest=manifest,machine=file_sha(Path("/etc/machine-id")),
                 protocol=2,realtimeRecovery=1,assets=runtime["assets"],baseRuntime=runtime,
                 target=host.target,binding=old.worker_binding,view=old.view,server=old.args.server,
                 control=str(old.layout.control),gate=host.journal["pin"],unitFiles=definitions,
                 gid=old.gid,starter=str(old.layout.starter),inputs=checks,binary=file_sha(files.kit/"bin/manager"),
                 source=host.binding,receipt=file_sha(host.state/"receipt.json"),original=sha(override(old)),
                 journal=runtime["journal"],functions=runtime["functionsSHA256"],revision=runtime["revision"])
+    if new.control:
+        scope["projectControl"] = new.control
+    return scope
 
 
 def check_paths(files):
@@ -371,7 +396,7 @@ def verify(files,host,manifest):
         activation = files.confirmed(pin)
         event = files.access(pin)
         old = standard.Standard(host)
-        new = standard.Standard(host,inventory_kit=files.kit)
+        new = registered_service(host,files,scope)
         files.verify_files(scope)
         check_gateway(event)
         need(scope["manifest"]==manifest and scope["source"]==host.binding and
@@ -389,13 +414,16 @@ def verify(files,host,manifest):
             worker_release.verify_handoff(host,files,scope)
             expected["handoffs"] = scope["handoffs"]
         observe(current,True)
-        need(activation==dict(active=active,scope=pin,identity=host.journal["identity"]) and
+        import installer_control
+        installer_control.verify_activation(host,files,scope,activation,new,online=True)
+        need(activation["active"]==active and activation["identity"]==host.journal["identity"] and
              scope==dict(expected,projection=scope["projection"]) and new.describe()==active and
              files.access(pin)==event and files.read_scope(pin)==scope and host.read()==host.journal,
              "Worker activation or project changed")
         return dict(result(files,event),verified=True,schema=68,automatic=runtime["automatic"],
                     newRecoveryRequired=changed,configurationRevision=runtime.get("revision"),
-                    synchronous=runtime["synchronous"],configuration=runtime["configuration"])
+                    synchronous=runtime["synchronous"],configuration=runtime["configuration"],
+                    **({"projectControl":scope["projectControl"]} if "projectControl" in scope else {}))
     finally:
         os.close(fd)
 

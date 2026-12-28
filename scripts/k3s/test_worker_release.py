@@ -168,14 +168,20 @@ class Release(unittest.TestCase):
     def test_preserve_history_and_revoke_after_exchange(self):
         self.exercise("normal")
 
-    def exercise(self,phase):
+    def test_dedicated_migration_resume_conflict_and_rollback(self):
+        for phase in ("normal","control-stopped","control-started","guard-drift",
+                      "control-rejected","unhealthy","control-conflict","auto-control-started"):
+            with self.subTest(phase=phase):
+                self.exercise(phase,dedicated=True)
+
+    def exercise(self,phase,dedicated=False):
         # Use real grants, change MACs, scope and unit bytes. Substitute the
         # host trust boundary, live probes, Linux service manager and renameat2.
         with ExitStack() as stack:
             root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
             def replace(module,name,**kw):
                 return stack.enter_context(patch.object(module,name,**kw))
-            for module in (release,ledger,guard,units,worker):
+            for module in (release,ledger,guard,units,worker,release.controls):
                 replace(module,"trusted",side_effect=lambda p,**kw:Path(p))
             replace(guard,"file_sha",return_value="machine")
             replace(worker,"SYSTEM",new=root)
@@ -197,12 +203,16 @@ class Release(unittest.TestCase):
             h.read.return_value = h.journal
             ih.publish(root/"installer-original.json",b"receipt")
             def make(f,h,original,service,runtime,manifest):
-                return dict(protocol=2,realtimeRecovery=1,kit=str(f.kit),manifest=manifest,source=h.binding,
+                result = dict(protocol=2,realtimeRecovery=1,kit=str(f.kit),manifest=manifest,source=h.binding,
                             gid=301,target=h.target,machine="machine",baseRuntime=base,receipt=ih.sha(b"receipt"),
                             revision=1,assets="before",functions="before")
+                if dedicated and f is new:
+                    result["projectControl"] = service.control
+                return result
             scope = dict(make(old,h,None,None,base,"old"),projection="initial")
             pin = ih.digest(scope)
             before = dict(source="source",candidate=True,services={units.MANAGER:"a"*32,"server":"d"*32},records={})
+            h.journal["active"] = before
             after = dict(before,services=dict(before["services"],**{units.MANAGER:"c"*32}))
             ih.publish(old.scope,ih.encode(scope))
             ih.publish(root/"activation.json",ih.encode(dict(active=before,scope=pin,identity=h.journal["identity"])))
@@ -224,6 +234,7 @@ class Release(unittest.TestCase):
             db = root/"catalog"
             ih.publish(db,b"same catalog")
             for service,active,content in ((source,before,b"old"),(target,after,b"new")):
+                service.layout.root = service.control = None
                 service.host,service.db,service.base = h,db,"source"
                 service.names = [units.MANAGER,"server"]
                 service.services = {units.MANAGER:Mock(path=path)}
@@ -232,6 +243,58 @@ class Release(unittest.TestCase):
                 service.snapshot.return_value = dict(before["services"],**{units.MANAGER:None})
                 service.local_records.return_value = {}
                 service.runtime.return_value = runtime
+            if dedicated:
+                layout = SimpleNamespace(root=root,servers="server",guard="guard",socket="listener",
+                                         control=root/"controller.sock")
+                layout.control.touch()
+                capability = dict(protocol=1,release="1"*64,features=["lifecycle","releases","realtime","envoy"])
+                accepted = [13]
+                instance = dict(invocation="d"*32,since="51",pid="50")
+                initial = instance.copy()
+                node = dict(ActiveState="active",MainPID="50",InvocationID=instance["invocation"],Result="success",
+                            ActiveEnterTimestampMonotonic="51",InactiveEnterTimestampMonotonic="0",
+                            SubState="running",Job="",NRestarts="0")
+                for service,version in ((source,"old"),(target,"new")):
+                    service.layout = layout
+                    service.names = [units.MANAGER,"server","guard"]
+                    for name in ("server","guard"):
+                        unit = service.services[name] = Mock(path=root/(name+".conf"))
+                        unit.content.return_value = (name+version).encode()
+                    service.snapshot.side_effect = lambda candidate,running: {
+                        units.MANAGER:None,"server":instance.get("invocation") if "server" in running else None}
+                    service.describe.side_effect = lambda s=service:dict(before,services={
+                        units.MANAGER:s.describe.return_value["services"][units.MANAGER],
+                        "server":instance.get("invocation")})
+                    def inspect(candidate,s=service):
+                        if phase=="control-conflict" and s is target:
+                            raise ih.Stop("capability conflict")
+                        accepted[0] += 6
+                    service.status.side_effect = inspect
+                target.bind_control.side_effect = lambda:setattr(target,"control",capability)
+                replace(release.controls,"listener",side_effect=lambda layout:(["e"*32,10,100],accepted[0]))
+                replace(release.controls,"live",side_effect=lambda service:instance.copy())
+                replace(release.controls,"state",side_effect=lambda layout:node.copy())
+
+                def server_job(action):
+                    if action=="stop":
+                        layout.control.unlink()
+                        node.update(ActiveState="inactive",MainPID="0",SubState="dead",
+                                    InactiveEnterTimestampMonotonic=str(int(instance["since"])+1))
+                        instance.clear()
+                        if phase=="guard-drift":
+                            accepted[0]+=1
+                        return
+                    self.assertEqual(action,"start")
+                    version = path.read_bytes().decode()
+                    for name in ("server","guard"):
+                        self.assertEqual((root/(name+".conf")).read_bytes(),(name+version).encode())
+                    if version=="new" and phase=="control-rejected":
+                        raise ih.Stop("candidate start refused")
+                    instance.update(invocation=("8" if version=="new" else "9")*32,pid="61",
+                                    since=str(int(node["InactiveEnterTimestampMonotonic"])+1))
+                    node.update(ActiveState="active",MainPID="61",InvocationID=instance["invocation"],
+                                ActiveEnterTimestampMonotonic=instance["since"],SubState="running")
+                    layout.control.touch()
             for p,raw in release.definitions(old,scope,source).items():
                 ih.publish(p,raw)
             replace(release.standard,"Standard",side_effect=lambda h,inventory_kit=None:
@@ -274,6 +337,8 @@ class Release(unittest.TestCase):
             interrupted = False
             def control(action,*args):
                 nonlocal interrupted
+                if dedicated and args==("server",):
+                    return server_job(action)
                 if action=="stop":
                     if phase=="hangup":
                         signal.raise_signal(signal.SIGHUP)
@@ -297,7 +362,8 @@ class Release(unittest.TestCase):
                 if phase=="attest" and saved.name=="started.json":
                     raise KeyboardInterrupt
                 ih.publish(saved,data,*args)
-                if phase.startswith("auto-") and saved.name==("started.json" if phase=="auto-started" else "stopped.json"):
+                if phase.startswith("auto-") and saved.name=={"auto-started":"started.json",
+                        "auto-control-started":"control-started.json"}.get(phase,"stopped.json"):
                     if phase=="auto-drift":
                         db.write_bytes(b"replaced")
                     raise InterruptedError
@@ -322,6 +388,15 @@ class Release(unittest.TestCase):
             system.assert_not_called()
             writer.return_value = "evidence"
             folder = root/("release-"+plan["scope"])
+            if dedicated:
+                self.assertEqual(plan["projectControl"],capability)
+            if phase in ("control-conflict","guard-drift"):
+                with self.assertRaisesRegex(ih.Stop,"capability conflict|guard changed"):
+                    release.handoff(h,old,new,args)
+                self.assertEqual(old.read_scope(pin),scope)
+                self.assertFalse((folder/"rollback.json").exists())
+                self.assertEqual(system.call_args.args,("start","server") if phase=="control-conflict" else ("stop","server"))
+                return
             if phase.startswith("auto-"):
                 def supervise(apply,abort):
                     try:
@@ -337,8 +412,10 @@ class Release(unittest.TestCase):
                         message = "stop changed" if phase=="auto-drift" else "restored and verified"
                         with self.assertRaisesRegex(ih.Stop,message):
                             release.handoff(h,old,new,args,supervised=True)
-                        self.assertEqual([c.args[0] for c in system.call_args_list],
-                                         ["stop"] if phase=="auto-drift" else ["stop","start"])
+                        expected = ["stop"] if phase=="auto-drift" else ["stop","start"]
+                        if dedicated:
+                            expected = ["stop","stop","daemon-reload","start","stop","daemon-reload","start","start"]
+                        self.assertEqual([c.args[0] for c in system.call_args_list],expected)
                         self.assertEqual(old.read_scope(pin),scope)
                 return
             if phase=="conflict":
@@ -348,7 +425,7 @@ class Release(unittest.TestCase):
                 self.assertEqual(old.read_scope(pin),scope)
                 self.assertEqual(len(system.call_args_list),3)
                 return
-            if phase in ("hangup","failed","unhealthy"):
+            if phase in ("hangup","failed","unhealthy","control-rejected"):
                 with self.assertRaisesRegex(ih.Stop,"restored and verified"):
                     release.handoff(h,old,new,args)
                 self.assertEqual(path.read_bytes(),b"old")
@@ -356,6 +433,15 @@ class Release(unittest.TestCase):
                 self.assertEqual(old.access(pin),ev)
                 self.assertEqual(old.confirmed(pin)["active"]["services"][units.MANAGER],"f"*32)
                 self.assertTrue((folder/"rollback.json").is_file())
+                if dedicated:
+                    self.assertEqual(instance["invocation"],"9"*32)
+                    self.assertEqual((root/"guard.conf").read_bytes(),b"guardold")
+                    self.assertEqual(set(old.confirmed(pin)),{"active","identity","scope"})
+                    release.controls.verify_activation(h,old,scope,old.confirmed(pin),source)
+                    self.assertEqual(release.registered(h,old,"old",pin)[0],scope)
+                    (folder/"rollback.json").write_bytes(b'{"record":{}}')
+                    with self.assertRaises(ih.Stop):
+                        release.registered(h,old,"old",pin)
                 self.assertEqual({p:ih.file_sha(p) for p in preserved},checks)
                 self.assertEqual(db.read_bytes(),b"same catalog")
                 return
@@ -384,7 +470,7 @@ class Release(unittest.TestCase):
                     release.handoff(h,old,new,args)
                 args.approve = None
                 fresh = release.handoff(h,old,new,args)
-                self.assertEqual(fresh["unitsSwitched"],phase!="stopped")
+                self.assertEqual(fresh["unitsSwitched"],phase not in ("stopped","control-stopped"))
                 self.assertEqual(fresh["managerRunning"],phase in ("attest","started"))
                 args.approve = fresh["approval"]
                 calls = system.call_count
@@ -406,6 +492,8 @@ class Release(unittest.TestCase):
                     db.write_bytes(b"same catalog")
                 writer.return_value = "drift"
                 message = "different stopped handoff" if phase in ("attest","started") else "evidence changed"
+                if phase in ("control-stopped","control-started"):
+                    message = "unrelated project server stop"
                 with self.assertRaisesRegex(ih.Stop,message):
                     release.handoff(h,old,new,args)
                 writer.return_value = "evidence"
@@ -413,6 +501,9 @@ class Release(unittest.TestCase):
                 self.assertEqual(ih.file_sha(folder/"handoff.json"),existing)
             result = release.handoff(h,old,new,args)
             expected = [("stop",units.MANAGER),("daemon-reload",),("start",units.MANAGER)]
+            if dedicated:
+                expected = [("stop",units.MANAGER),("stop","server"),("daemon-reload",),
+                            ("start","server"),("start",units.MANAGER)]
             if phase=="switched":
                 expected.append(("start",units.MANAGER))
             self.assertEqual([c.args for c in system.call_args_list],expected)
@@ -421,6 +512,20 @@ class Release(unittest.TestCase):
             for p,d in checks.items():
                 self.assertEqual(ih.file_sha(p),d)
             successor = new.read_scope(result["scope"])
+            if dedicated:
+                self.assertEqual(successor["projectControl"],capability)
+                self.assertNotEqual(initial,instance)
+                self.assertEqual(new.confirmed(result["scope"])["active"]["services"]["server"],"8"*32)
+                self.assertEqual(release.registered(h,new,"new",result["scope"])[0],successor)
+                for name in ("control-stopped.json","control-started.json","activation.json"):
+                    document = (root if name=="activation.json" else folder)/name
+                    raw = document.read_bytes()
+                    row = ih.decode(raw)
+                    row.get("record",row.get("controlActivation"))["foreign"] = True
+                    document.write_bytes(ih.encode(row))
+                    with self.assertRaises(ih.Stop):
+                        release.registered(h,new,"new",result["scope"])
+                    document.write_bytes(raw)
             self.assertEqual(new.access(result["scope"]),ev)
             log = ledger.Ledger(new,successor)
             self.assertEqual(log.current,previous.current)

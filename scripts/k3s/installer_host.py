@@ -191,6 +191,12 @@ def verify_kit(kit, expected):
         seen.add(name)
     need(seen == entries.keys(), "kit member missing")
     doc = decode((kit/"release.json").read_bytes())
+    if "projectControl" in doc:
+        import project_control
+        need(type(doc["projectControl"]) is int and doc["projectControl"]==1 and
+             doc.get("workerRelease")==1 and
+             {"scripts/k3s/"+name+".py" for name in (*project_control.MODULES,"installer_control")} <= seen,
+             "incomplete project server and guard release")
     if "workerRelease" in doc:
         need(doc["workerRelease"]==1 and doc.get("realtimeRecovery")==1 and
              "scripts/k3s/worker_release.py" in seen,"missing Worker release verifier")

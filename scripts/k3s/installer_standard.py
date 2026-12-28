@@ -19,6 +19,7 @@ import checkpoint
 import cluster_join
 import manager_watch
 import project_health
+import project_control
 import project_starter
 import project_worker
 import standard_config
@@ -117,7 +118,7 @@ class Standard:
              self.env["MANAGER_MODE"]=="cluster" and self.env["MANAGER_PROJECT_ONLY"]=="1" and
              self.env["MANAGER_DATABASE_PATH"]==str(DATA/"manager.db") and
              self.env["CLUSTER_PROJECT_BINDING_FILE"]==str(units.CREDENTIALS/"binding") and
-             "SBI_UPGRADE_GATE" not in self.env and
+             "SBI_UPGRADE_GATE" not in self.env and "SBI_PROJECT_CONTROL" not in self.env and
              "SBI_EXPECT_EXISTING_MANAGER" not in self.env and "SBI_STAGE_CREDENTIAL" not in self.env and
              not os.path.samefile(host.cfg["masterFile"],manager.ROOT/"master") and
              hmac.compare_digest(self.env["MASTER_ENCRYPTION_KEY"].encode(),host.master),
@@ -167,6 +168,7 @@ class Standard:
             self.variables[layout.guard] = dict(SBI_STANDARD_VIEW=self.view)
         self.names = list(self.services)
         self.inventory_kit = inventory_kit
+        self.control = None
         if inventory_kit is not None:
             need(self.view and not self.worker and re.fullmatch(units.ABS,str(inventory_kit))
                  and str(inventory_kit).startswith("/opt/"), "conflicting Worker or invalid inventory kit")
@@ -180,6 +182,23 @@ class Standard:
         self.base = self.original()
         need(host.journal.get("original",self.base)==self.base,
              "service files, cluster access or existing Worker settings changed")
+
+    def bind_control(self):
+        """Only a signed handoff can move the independently installed service pair."""
+        need(self.layout.root and self.inventory_kit and self.view and not self.worker and not self.control,
+             "expected a dedicated project control release")
+        directory = self.inventory_kit/"scripts/k3s"
+        for path in [self.inventory_kit/"SHA256SUMS",*(directory/(k+".py") for k in project_control.MODULES)]:
+            need(trusted(path).stat().st_mode & 0o004,"project services cannot read control release inputs")
+        self.control = project_control.descriptor(directory)
+        for name in (self.layout.servers,self.layout.guard):
+            unit = self.services[name]
+            unit.target = trusted(directory/(unit.name+".py"))
+            need(unit.target.stat().st_mode & 0o004 and
+                 all(d.stat().st_mode & 0o001 for d in unit.target.parents),
+                 "project service cannot read the verified kit")
+            unit.new,_ = units.replace_command(unit.old,unit.name,unit.target,self.layout)
+            self.variables[name]["SBI_PROJECT_CONTROL"] = self.control["release"]
 
     def original(self):
         layout=self.layout
@@ -212,6 +231,8 @@ class Standard:
             values = dict(SBI_EXPECT_EXISTING_MANAGER="1",SBI_UPGRADE_GATE=pin)
             if self.inventory_kit is not None:
                 values["SBI_PROJECT_INVENTORY"] = self.args.operation
+            if self.control:
+                values["SBI_PROJECT_CONTROL"] = self.control["release"]
             return values
         return self.variables[unit]
 
@@ -254,6 +275,9 @@ class Standard:
         if self.layout.root:
             before=units.before_inspection(self.layout,server)
         result=rpc(path,dict(self.query,request=dict(action="status")),peer=server)
+        if self.control:
+            need(result.get("control")==self.control and type(result["control"]["protocol"]) is int,
+                 "project server and node guard did not attest the selected release")
         state=result["starter"]
         need(result["cluster"]==self.args.cluster and result["busy"] is False and
              result["phase"] in ("idle","joined","drained") and state["phase"]=="awaiting-witness" and

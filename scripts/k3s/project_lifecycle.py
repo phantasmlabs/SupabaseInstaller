@@ -27,7 +27,7 @@ def request(console, req):
         require(set(req) == {"action", "operation"}|fields)
         options={k:req[k] for k in fields}
         console.lifecycle_plan = None
-        result = cluster_join._guard(args, "lifecycleCheck", operation=op,**options)
+        result = cluster_join._guard(args, "lifecycleCheck", operation=op,control=console.control,**options)
         token = secrets.token_hex(32)
         console.lifecycle_plan = (op, token, time.monotonic()+120, result.pop("proof"),options)
         return dict(result, approval=token)
@@ -40,7 +40,7 @@ def request(console, req):
     require(plan and plan[0] == op and time.monotonic() < plan[2]
             and secrets.compare_digest(plan[1], req["approval"]))
     console.lifecycle_plan = None
-    return cluster_join._guard(args, "lifecycleDeploy", operation=op, proof=plan[3],**plan[4])
+    return cluster_join._guard(args, "lifecycleDeploy", operation=op, proof=plan[3],control=console.control,**plan[4])
 
 
 def inventory(args, call):

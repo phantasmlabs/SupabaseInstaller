@@ -10,6 +10,7 @@ import cluster_join as join
 import project_balance
 import project_drain
 import project_scaling
+import project_control
 
 
 def handle(args, req):
@@ -17,6 +18,12 @@ def handle(args, req):
     if req.get("action") in ("lifecycleStatus", "lifecycleCheck", "lifecycleDeploy"):
         import project_lifecycle
         import project_runtime
+        if req["action"]=="lifecycleStatus":
+            if req!={"action":"lifecycleStatus"}:
+                raise ValueError("Invalid lifecycle status request")
+        else:
+            req = req.copy()
+            project_control.match(req.pop("control",None),project_control.local())
         # A fenced mixed pair needs a live Realtime singleton during election
         # (v3_relocate.realtime). Do not disable its failover prerequisites.
         if req.get("operation") in ("stop", "delete") and any(n.get("role") == "witness" for n in nodes):
@@ -71,7 +78,7 @@ def handle(args, req):
             return dict(busy=True)
     if req == {"action":"healthStatus"}:
         import project_health
-        return project_health.observe(args,call)
+        return dict(project_health.observe(args,call),control=project_control.local())
     if req == {"action":"starterStatus"} or req.get("action")=="starterStart":
         import project_starter
         if req["action"]=="starterStatus":

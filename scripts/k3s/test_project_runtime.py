@@ -3,15 +3,17 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import project_lifecycle
+import project_control
 import project_runtime as runtime
 
 
 class ManagedApproval(TestCase):
     def test_budget_is_retained_only_on_the_host_and_consumed_once(self):
-        console=SimpleNamespace(args=SimpleNamespace(project="shop"))
+        console=SimpleNamespace(args=SimpleNamespace(project="shop"),control=project_control.local())
         op="envoyConfigure"
         params=dict(envoyTotal=540,envoyIdle=180)
         def guard(args,action,**fields):
+            self.assertEqual(fields.pop("control"),console.control)
             request=dict(action=action,**fields)
             runtime.request(request)
             if action=="lifecycleCheck":

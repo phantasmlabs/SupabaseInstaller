@@ -67,8 +67,11 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
   const unsafe=!!live?.readOnly || (protectedHA && healthBlocked(live)) || !!h && (!!h.blocked || h.quorum==='failed' || Date.now()-h.at*1000>60000 || h.at*1000>Date.now()+5000 ||
     h.controller==='recorded' && !h.heartbeat || !!h.heartbeat && (Date.now()-h.heartbeat*1000>60000 || h.heartbeat*1000>Date.now()+5000) || h.controller==='busy'||h.controller==='vacant'||h.sync!==h.expected)
   const blocked = unsafe || !live || live.busy || !!live.resumeUID
-  const disabled = blocked || !runtime || live?.phase === 'planned' || live?.phase === 'failed'
-  const managedDisabled = blocked || inactive || live?.phase === 'planned' || live?.phase === 'failed'
+  const control = live?.control
+  const negotiated = control?.protocol === 1 && /^[a-f0-9]{64}$/.test(control.release) &&
+    JSON.stringify(control.features) === JSON.stringify(['lifecycle','releases','realtime','envoy'])
+  const disabled = blocked || !negotiated || !runtime || live?.phase === 'planned' || live?.phase === 'failed'
+  const managedDisabled = blocked || !negotiated || inactive || live?.phase === 'planned' || live?.phase === 'failed'
   const mixed=live?.nodes.some(n=>n.role==='mixed')
   return <>
     {inactive && <span role="status">{runtime === 'deleted' ? 'Soft-deleted' : 'Stopped'}</span>}
@@ -79,6 +82,9 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
         <DropdownMenuItem disabled={inactive || unsafe} onClick={()=>setDialog('scale')}><SlidersHorizontal /> Autoscaling</DropdownMenuItem>
         <DropdownMenuItem disabled={inactive || blocked} onClick={()=>setDialog('add')}><Plus /> Add Server</DropdownMenuItem>
         <DropdownMenuSeparator />
+        {live && !live.busy && <p className="px-3 py-2 text-xs text-muted-foreground">{negotiated
+          ? `Project server + node guard · v1 · ${control.release.slice(0,8)}`
+          : 'Project server and node guard not verified. Check the Installer version.'}</p>}
         {live && !live.busy && !runtime && <p className="px-3 py-2 text-xs text-muted-foreground">Check the lifecycle controller and project binding.</p>}
         {protectedHA && <p className="px-3 py-2 text-xs text-muted-foreground">Witness failover requires active services.</p>}
         {inactive
@@ -99,7 +105,7 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
     </DropdownMenu>
     {dialog === 'add' ? <AddServer {...{projectId,name,state,cloud}} onClose={close} />
       : dialog === 'scale' ? <ProjectScaling {...{projectId,name,refresh}} onClose={close} />
-      : dialog && <Review {...{projectId,name,refresh,close}} disabled={dialog in realtimeActions || dialog in envoyActions ? managedDisabled : disabled} operation={dialog} />}
+      : dialog && <Review key={control?.release} {...{projectId,name,refresh,close}} disabled={dialog in realtimeActions || dialog in envoyActions ? managedDisabled : disabled} operation={dialog} />}
   </>
 }
 

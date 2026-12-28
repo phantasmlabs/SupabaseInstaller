@@ -221,6 +221,7 @@ def manager_peer(scope, peer=None):
          os.path.samefile(proc/"exe",trusted(Path(scope["kit"])/"bin/manager")) and
          file_sha(proc/"exe")==scope["binary"] and
          env.get("SBI_PROJECT_INVENTORY")==scope["target"]["identity"]["operation"] and
+         env.get("SBI_PROJECT_CONTROL")==scope.get("projectControl",{}).get("release") and
          env.get("MANAGER_PROJECT_ONLY")=="1" and env.get("MANAGER_MODE")=="cluster" and
          env.get("PROJECT_SERVERS_SOCKET")==scope["control"] and not env.get("CLUSTER_PROJECT_SOCKET_DIR") and
          env.get("SBI_EXPECT_EXISTING_MANAGER")=="1" and env.get("SBI_UPGRADE_GATE")==scope["gate"] and
