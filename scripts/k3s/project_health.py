@@ -349,6 +349,7 @@ def node_disks(call):
 def telemetry(call,root):
     import shutil
     import v3_pool
+    import v3_metrics
     record=root.get("evolution",{}).get("ha") or root
     result=resources(call,record)
     result["nodeDisks"]=node_disks(call)
@@ -368,7 +369,7 @@ def telemetry(call,root):
         coalesce(current_setting('reserved_connections',true)::int,0),
         count(*) FILTER (WHERE usename NOT IN ('authenticator','supabase_auth_admin','supabase_storage_admin')),
         (SELECT count(*) FROM pg_stat_replication), count(*),
-        (SELECT max(pg_wal_lsn_diff(pg_current_wal_flush_lsn(),replay_lsn)) FROM pg_stat_replication))
+        (SELECT max(pg_wal_lsn_diff(pg_current_wal_flush_lsn(),replay_lsn)) FROM ("""+v3_metrics.REPLICAS+""") replicas))
         FROM pg_stat_activity WHERE backend_type='client backend' HAVING NOT pg_is_in_recovery()""")
     maximum,reserved,direct,streams,used,lag=json.loads(raw)
     disk=shutil.disk_usage("/")

@@ -45,6 +45,10 @@ CHECK = """SELECT pg_is_in_recovery() AND pg_get_wal_replay_pause_state()='pause
   AND system_identifier::text=current_setting('sbi.expected')
   AND current_setting('transaction_read_only')='on' AND current_setting('fsync')='on'
   AND current_setting('primary_conninfo')='' AND current_setting('listen_addresses')=''
+  AND current_setting('hba_file')='/work/hba'
+  AND (SELECT count(*)=1 AND bool_and(error IS NULL AND type='local'
+       AND database=ARRAY['all'] AND user_name=ARRAY['supabase_admin']
+       AND auth_method='trust' AND options IS NULL) FROM pg_hba_file_rules)
   AND NOT EXISTS (SELECT FROM pg_stat_wal_receiver)
   AND pg_last_wal_replay_lsn() IS NOT NULL
   AND coalesce(pg_last_xact_replay_timestamp()<=current_setting('recovery_target_time')::timestamptz,true)

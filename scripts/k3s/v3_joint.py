@@ -1,5 +1,6 @@
 """Offline operator command for a coordinated V3 backup or an isolated restore."""
 import argparse
+import checkpoint
 import hashlib
 import hmac
 import json
@@ -69,6 +70,8 @@ def encode(a,root,doc,entries,key):
             for name,p in entries.items()),"archive input changed or manifest too large")
     if hasattr(a,"guard"):
         a.guard()
+    elif hasattr(a,"observation"):
+        a.observation.check()
     os.link(sealed,a.bundle)
     sealed.unlink()
     fd = os.open(a.bundle.parent,os.O_RDONLY|os.O_DIRECTORY)
@@ -195,8 +198,9 @@ def capture(call,a,r,root,keys):
     require(recovery.utc(item["start"])<=recovery.utc(target)<=recovery.utc(item["end"]),"unsealed point")
     a.phase = "versioned object capture"
     blobs = objects.download(request,before["catalog"]["objects"],root,versions)
+    a.observation.check()
     require(snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket)
-            and recovery.snapshot(a.state)==r and recovery.source(call,r)==current
+            and recovery.source(call,r)==current
             and realtime_events.present(call,current)==events
             and before==objects.inventory(call,current,meta,statement),"source changed during capture")
     members = {str(p.relative_to(a.repo)):p for p in files(a.repo,item)}
@@ -297,7 +301,7 @@ def restore(call,a,r,root,keys):
         a.phase = "restored application catalog"
         require(objects.inventory(isolated,r,item["meta"],query(a,"events" in doc["inventory"]),pod,doc["target"],a.node,doc["querySHA256"],uid)==doc["inventory"],
                 "replayed catalog or business references differ")
-        require(recovery.snapshot(a.state)==r,"ledger changed")
+        a.observation.check()
         verify_inputs(call,a,r,doc["assets"])
         if hasattr(a,"guard"):
             a.guard()
@@ -305,7 +309,8 @@ def restore(call,a,r,root,keys):
         versions = objects.stage(request,doc["objects"],root,a.destination)
         recovery.check(call,r)
         verify_inputs(call,a,r,doc["assets"])
-        require(v3_restore._pod(isolated,r,pod)["metadata"]["uid"]==uid and recovery.snapshot(a.state)==r,
+        a.observation.check()
+        require(v3_restore._pod(isolated,r,pod)["metadata"]["uid"]==uid,
                 "restore pod or ledger changed")
         if hasattr(a,"guard"):
             a.guard()
@@ -326,14 +331,91 @@ def restore(call,a,r,root,keys):
         raise
 
 
+class SourceGuard:
+    """One operation, two monotonic journals and one immutable controller epoch."""
+    def __init__(self,call,state,record):
+        import runtime_topology as topology
+        self.call,self.state = call,state
+        self.record = record
+        self.root = checkpoint.snapshot(state)
+        self.remote = None
+        self.pin = None
+        require(self.root and self.root.get("installed"),"missing joint source")
+        self.paired = "pairedController" in self.root
+        if self.paired:
+            topology.controller_source(self.root,record["identity"]["cluster"])
+            require(topology.same_observation(record,topology.active(self.root)),
+                    "foreign joint source")
+        else:
+            require(checkpoint._encode(topology.active(self.root))==checkpoint._encode(record),
+                    "changed joint source")
+
+    def check(self):
+        if not self.paired:
+            require(checkpoint._encode(checkpoint.snapshot(self.state))==checkpoint._encode(self.root),
+                    "joint ledger changed")
+            return
+        import runtime_topology as topology
+        import project_health
+        import db_promote
+        with checkpoint.runtime_preview(self.state) as lease:
+            root = lease.read()
+            require(topology.same_observation(self.root,root),"joint controller ledger changed")
+            epoch = lease.controller_pin()
+            require(epoch and root["pairedController"],"paired controller unavailable")
+
+            def sample(snapshot):
+                r = topology.active(snapshot)
+                member = project_health.controller(self.call,snapshot,r,{})
+                binding,_ = topology.controller_scope(member)
+                remote = member.state["record"]
+                status = remote["database"]["failover"]
+                require(status["phase"]=="watch" and status.get("armed") and
+                        not status.get("failures") and not status.get("suspected"),
+                        "unhealthy joint writer")
+                return (epoch,binding),remote
+
+            pin,remote = sample(root)
+            require(self.pin in (None,pin) and
+                    (self.remote is None or topology.same_observation(self.remote,remote)),
+                    "controller election or WAL regression")
+            # A private sample verifies voter UIDs, the witness lease, writer,
+            # timeline, container, standby starts and synchronous streams.
+            live = topology.observe(self.call,remote)
+            end = lease.read()
+            require(topology.same_observation(root,end),"ledger changed during joint verification")
+            final,current = sample(end)
+            require(final==pin and topology.same_observation(remote,current),
+                    "paired controller changed during joint verification")
+            status = current["database"]["failover"]
+            floor = db_promote._lsn(status["armed"]["floor"])
+            if floor>db_promote._lsn(live["floor"]):
+                # A tick raced the database probe. Check the newer floor on
+                # that exact system and timeline, never trust the journal alone.
+                row = core_pg.sql(self.call,status["primary"],"supabase_admin",
+                    "SELECT system_identifier, left(pg_walfile_name(pg_current_wal_flush_lsn()),8),"
+                    "pg_current_wal_flush_lsn() FROM pg_control_system() WHERE NOT pg_is_in_recovery()")
+                system,timeline,flush = row.split("|")
+                require(system==live["system"] and int(timeline,16)==live["timeline"] and
+                        db_promote._lsn(flush)>=floor,"unverified controller WAL")
+            require(lease.controller_pin()==epoch,"controller restarted during joint verification")
+            self.root,self.remote,self.pin = end,current,pin
+
+
 def execute(call,a):
     keys = assets.keys([a.key,a.control_key,a.master_key])
     require(a.manager.is_absolute() and a.manager.is_file(),"use trusted Manager binary")
     require(a.state.resolve()==a.state and a.bundle.resolve()==a.bundle,"unsafe paths")
-    r = recovery.snapshot(a.state)
-    require(r["identity"]["cluster"]==a.authorize_cluster,"wrong cluster")
+    if not hasattr(a,"observation"):
+        import copy
+        a = copy.copy(a)
+        a.observation = SourceGuard(call,a.state,recovery.snapshot(a.state))
+    r = a.observation.record
+    require(r["identity"]["cluster"]==a.authorize_cluster and a.state==a.observation.state,"wrong cluster")
     if hasattr(a,"guard"):
         a.guard()
+    else:
+        a.observation.check()
     if a.action=="pack":
         require((getattr(a,"coordinate",False) or a.writers_drained) and not os.path.lexists(a.bundle),"quiesce writers and choose a new bundle")
         parent = a.bundle.parent

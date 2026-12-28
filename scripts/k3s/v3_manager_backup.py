@@ -191,8 +191,10 @@ class Backups:
             with checkpoint.runtime_reader(self.state):
                 r = self.record()
                 call = release.kubectl(self.kubeconfig,r["namespace"])
-                details = self.joint.run(call,r,job)
-                require(self.record()==r)
+                import v3_joint
+                observation = v3_joint.SourceGuard(call,self.state,r)
+                details = self.joint.run(call,r,job,observation=observation)
+                observation.check()
                 result.update(details,status="SUCCEEDED",verified=True)
         except Exception:
             # Never include subprocess output, keys or archive contents in HTTP history.
@@ -212,12 +214,16 @@ class Backups:
             with checkpoint.runtime_reader(self.state), recovery.lock(self.repo):
                 r = self.record()
                 call = release.kubectl(self.kubeconfig,r['namespace'])
+                import v3_joint
+                observation = v3_joint.SourceGuard(call,self.state,r)
+                observation.check()
                 item = recovery.create(call,r,self.repo)
                 ref = item['ref']
                 require(recovery.catalog(self.repo,r,ref)==item and item['end'])
                 proof = v3_archive.verify(self.repo/ref,item['meta'])
                 require(proof==item['archive'] and proof['segments']>0)
                 self.record()
+                observation.check()
                 result.update(backupId=ref,status='SUCCEEDED',verified=True)
         except Exception:
             # Never expose credentials, command output, filesystem paths or PostgreSQL diagnostics.

@@ -180,7 +180,9 @@ def make_point(root,run,shell,manager):
     with checkpoint.locked(repo/"joint-points"/point) as journal:
         journal.write(dict(identity=item["identity"],point=point,ref=ref,sha256=pin,objects=1,target=target,phase="sealed"))
     profile = {k:str(root/k) for k in ("binding","key","control_key","master_key")}
-    platform = drill.version(call,r)["platform"]
+    # This transport fixture has no CRI. The watched K3s drill runs version()
+    # against the live local containerd and verifies every blob.
+    platform = drill.runtime.platform(sql("SELECT version()"))
     profile.update(database=str(root/"manager.db"),directory=str(root/"points"),tenant="lab",bucket="fixture",
                    docker_platform=platform,
                    manager=str(manager),identity=item["identity"],references=str(a.references),references_sha256=a.references_sha256)
@@ -199,7 +201,11 @@ def main():
     manager = Path(os.environ["SBI_JOINT_MANAGER"]).resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=Path("/tmp").resolve()) as tmp, source() as (run,shell):
         call,snapshot,cfg,worker,system = make_point(Path(tmp),run,shell,manager)
-        with patch.object(rec,"source",side_effect=lambda call,r:r),patch.object(release,"kubectl",return_value=call), \
+        def synthetic_writer(call,r):
+            binding,_,_ = drill.writer_binding(call,r)
+            drill.runtime.verify_postgres(binding["platform"],binding["image"])
+            return dict(binding,manifest=None)
+        with patch.object(drill,"version",synthetic_writer),patch.object(rec,"source",side_effect=lambda call,r:r),patch.object(release,"kubectl",return_value=call), \
                 patch.object(assets,"collect",return_value=snapshot),ThreadPoolExecutor(1) as pool:
             with patch.object(joint.objects,"store") as store,patch.object(rec,"create") as create:
                 store.return_value.side_effect = [dict(versioned=True),dict(id="v1"),dict(id="v1")]

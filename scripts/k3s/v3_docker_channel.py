@@ -76,7 +76,7 @@ def verify(cert, pin, evidence, signature):
 
 
 @contextmanager
-def connect(config, *, server):
+def connect(config, *, server, ready=None):
     require(set(config) == {"port","certificate","key","peer","peerSHA256"} and
             type(config["port"]) is int and 1024 <= config["port"] <= 65535, "invalid drill channel")
     cert, key, peer = (private(Path(config[k])) for k in ("certificate","key","peer"))
@@ -93,6 +93,8 @@ def connect(config, *, server):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(address)
             listener.listen(1)
+            if ready is not None:
+                ready.set()
             listener.settimeout(180)
             stream, _ = listener.accept()
     else:

@@ -33,6 +33,21 @@ class TestBackup(unittest.TestCase):
         self.assertIn("-X stream",b.SNAPSHOT)
         self.assertNotIn("--no-parse-wal",b.SNAPSHOT)
 
+    def test_watched_capture_never_uses_registered_receiver_role(self):
+        for armed,witness in ((True,False),(False,True),(True,True),(False,False)):
+            with self.subTest(armed=armed,witness=witness):
+                self.record["identity"]=dict(witness={"uid":"w"} if witness else None)
+                self.record["database"]["failover"]["armed"]={"floor":"0/1"} if armed else None
+                b.backup(self.call,self.record,"joint",before_capture=lambda system:None)
+                self.assertEqual(self.commands[-1][-1],"peer" if armed or witness else "direct")
+        peer=b.SNAPSHOT.split("peer_backup() (")[1].split('if test -d "$dest"')[0]
+        self.assertIn("local replication postgres peer",peer)
+        self.assertIn("pg_basebackup -w -h /tmp -U postgres -X stream",peer)
+        self.assertNotIn("-U sbi_stream",peer)
+        self.assertNotIn("ALTER ROLE",peer)
+        self.assertIn("trap restore EXIT",peer)
+        self.assertIn('test "$hba" -ef "$dir/peer"',peer)
+
     def test_committed_build_tracks_rollback_before_enrollment(self):
         tag="supabase/postgres:17.6.1.136"
         enroll=unittest.mock.Mock()

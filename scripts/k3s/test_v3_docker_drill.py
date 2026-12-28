@@ -60,11 +60,35 @@ class DockerDrill(unittest.TestCase):
         def inspect(first,metadata,last):
             with patch.object(drill,"_local_cri",side_effect=[response(first),response(metadata),raw.encode(),response(last)]):
                 return drill.converted_manifest(pod,status,image,pin)
-        self.assertEqual(inspect(state,info,state),raw)
+        with patch.object(drill.runtime_image,"verify_blob") as verify:
+            self.assertEqual(inspect(state,info,state),raw)
+            self.assertEqual([c.args[0]["digest"] for c in verify.call_args_list],
+                             [pin["config"],"sha256:"+"a"*64,"sha256:"+"b"*64])
+            with patch.object(drill.runtime_image,"verify_blob",side_effect=ValueError("changed blob")),self.assertRaisesRegex(ValueError,"changed blob"):
+                inspect(state,info,state)
+            with self.assertRaises(ValueError):
+                drill.converted_manifest(pod,dict(status,imageID=pin["config"]),pin["config"],pin)
+            with self.assertRaises(ValueError):
+                inspect(dict(state,image=dict(image="foreign")),info,state)
         for first,metadata,last in [(dict(state,labels={"io.kubernetes.pod.uid":"foreign"}),info,state),
                                     (state,dict(info,id="other"),state),(state,info,dict(state,startedAt=124))]:
             with self.assertRaises(ValueError):
-                inspect(first,metadata,last)
+                with patch.object(drill.runtime_image,"verify_blob"):
+                    inspect(first,metadata,last)
+
+    def test_target_platform_manifest_is_required_even_for_source_index(self):
+        tag = runtime.elastic_pg.IMAGE
+        pin = runtime.postgres_pin("linux/arm64",tag)
+        desc = dict(platform=dict(os="linux",architecture="arm64"),mediaType="application/vnd.oci.image.manifest.v1+json",
+                    size=123,digest=pin["manifest"])
+        for key in ("manifest","config","index"):
+            item = dict(Id=pin[key],Descriptor=desc)
+            self.assertEqual(runtime.postgres_descriptor(item,"linux/arm64",tag),pin["manifest"])
+            for bad in (dict(desc,digest=pin["config"]),dict(desc,platform=dict(os="linux",architecture="amd64"))):
+                with self.assertRaises(ValueError):
+                    runtime.postgres_descriptor(dict(item,Descriptor=bad),"linux/arm64",tag)
+        with self.assertRaises(ValueError):
+            runtime.postgres_descriptor(dict(Id=pin["config"]),"linux/arm64",tag)
 
     def test_docker_image_conflict_precedes_first_registration(self):
         a = SimpleNamespace(docker_platform="linux/amd64",binding=None,bucket="b",tenant="t",references=None,

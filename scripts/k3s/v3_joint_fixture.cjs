@@ -26,6 +26,7 @@ async function run(){
     const got = await api("object/orders/invoice.bin",undefined,"GET")
     assert.equal(await got.text(),"after")
     const list = await client.send(new S.ListObjectsV2Command({Bucket:target}))
+    if(phase==="external") return assert.equal(list.KeyCount,0)
     assert.equal(list.Contents.length,2)
     const row = list.Contents.find(x=>x.Key.includes("/invoice.bin/"))
     assert.equal(await (await client.send(new S.GetObjectCommand({Bucket:target,Key:row.Key}))).Body.transformToString(),"before")

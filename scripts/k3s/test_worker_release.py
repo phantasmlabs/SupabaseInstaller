@@ -216,7 +216,7 @@ class Release(unittest.TestCase):
             with self.subTest(stage=stage):
                 self.exercise("normal",dedicated=True,same_stage=stage)
 
-    def exercise(self,phase,dedicated=False,adopt=False,same_stage=None):
+    def exercise(self,phase,dedicated=False,adopt=False,same_stage=None,*,lab=None):
         # Use real grants, change MACs, scope and unit bytes. Substitute the
         # host trust boundary, live probes, Linux service manager and renameat2.
         with ExitStack() as stack:
@@ -227,7 +227,7 @@ class Release(unittest.TestCase):
                 replace(module,"trusted",side_effect=lambda p,**kw:Path(p))
             replace(guard,"file_sha",return_value="machine")
             replace(worker,"SYSTEM",new=root)
-            op = "b"*32
+            op = lab["target"]["identity"]["operation"] if lab else "b"*32
             old,new = [guard.Files(op,kit=Path("/opt")/name) for name in ("old","new")]
             for f in (old,new):
                 f.home,f.scope,f.current = root,root/"scope.json",root/"current.json"
@@ -235,17 +235,21 @@ class Release(unittest.TestCase):
                     self.assertEqual((root/n).read_bytes(),data)
                     for n,data in (new if scope["kit"]==str(new.kit) else old).definitions(scope).items()])
             ledger.initialize(old)
-            h = Mock(binding="host",target=dict(identity=dict(operation=op)),kit=Path("/opt/base"),manifest="original")
+            h = Mock(binding="host",target=lab["target"] if lab else dict(identity=dict(operation=op)),kit=Path("/opt/base"),manifest="original")
             h.mac.side_effect = lambda record:ledger.signature(b"key",b"host",record)
             base = dict(configuration="read-only",workerLimits=False,revision=1,assets="before",functionsSHA256="before",synchronous=1,automatic=False)
             runtime = dict(base,revision=2,assets="after",functionsSHA256="after")
+            if lab:
+                self.assertTrue(dedicated and same_stage=="normal" and not adopt)
+                runtime.update(assets=lab["assets"],functionsSHA256=lab["functions"])
             if adopt or same_stage:
-                base.update(journal="pair",records={})
-                runtime.update(journal="pair",records={})
+                proof = dict(lab["change"],records={}) if lab else dict(origin="pair",journal="protected",records={},node=dict(uid="witness"))
+                base.update(journal=proof["origin"],records={})
+                runtime.update(journal=proof["origin"],records={})
                 if adopt:
                     runtime.update(journal="protected",automatic=True,records={})
-                proof = dict(origin="pair",journal="protected",records={},node=dict(uid="witness"))
-                replace(release,"witness_transition",return_value=proof)
+                if not lab:
+                    replace(release,"witness_transition",return_value=proof)
             report = dict(schema=68,binding="shop")
             h.inspect.return_value = report
             h.journal = dict(review=dict(runtime=base),identity=ih.digest([upgrade.equivalent(report),base]),pin="gate")
@@ -256,7 +260,7 @@ class Release(unittest.TestCase):
                             gid=301,target=h.target,machine="machine",baseRuntime=base,receipt=ih.sha(b"receipt"),
                             revision=1,assets="before",functions="before")
                 if adopt or same_stage:
-                    result["journal"]="pair"
+                    result["journal"]=proof["origin"]
                 if dedicated and f is new:
                     result["projectControl"] = service.control
                 return result
@@ -269,13 +273,25 @@ class Release(unittest.TestCase):
             ih.publish(root/"activation.json",ih.encode(dict(active=before,scope=pin,identity=h.journal["identity"])))
             ih.publish(root/"ready",pin.encode())
             ev = None
-            for action,allow in (("install",None),("versions",None),("grant",["deploy"])):
-                ev = worker.record(old,pin,ev,worker.plan(action,op,pin,{},None,allow))
+            grants = [("install",None),("versions",None),("grant",["deploy"])]
+            if lab:
+                import worker_inventory
+                grants.append(("grant",sorted(worker_inventory.WRITES)))
+            for action,allow in grants:
+                extra = {}
+                if lab and allow and len(allow)>1:
+                    gateway = root/"gateway"
+                    ih.publish(gateway,b"lab gateway")
+                    extra = dict(budget=dict(parallelism=1,totalMs=65000,idleMs=65000),
+                                 gateway=dict(file=str(gateway),sha256="machine"))
+                ev = worker.record(old,pin,ev,worker.plan(action,op,pin,{},None,allow,**extra))
+            if lab:
+                self.assertEqual((ev["revision"],len(ev["permissions"])),(4,22))
             log = ledger.Ledger(old,scope)
             item = dict(metadata=dict(uid="uid"))
             log.begin(dict(kind="enableDispatcher",head=pin,source="config",references={"original":"pin"}),"ok")
             log.prepare(item)
-            log.finish(dict(revision=2,assets="after",functions="after",projection="confirmed"),
+            log.finish(dict(revision=2,assets=runtime["assets"],functions=runtime["functionsSHA256"],projection="confirmed"),
                        dict(configUID="uid",source=ih.digest(item)))
             previous = ledger.Ledger(old,scope)
             preserved = [old.current,root/"issuer",*root.glob("[0-9].json"),*(root/"changes").iterdir()]
@@ -314,7 +330,7 @@ class Release(unittest.TestCase):
                         unit.content.return_value = (name+version).encode()
                     service.snapshot.side_effect = lambda candidate,running: {
                         units.MANAGER:None,"server":instance.get("invocation") if "server" in running else None}
-                    service.describe.side_effect = lambda s=service:dict(before,services={
+                    service.describe.side_effect = lambda s=service:dict(before,records=s.local_records(),services={
                         units.MANAGER:s.describe.return_value["services"][units.MANAGER],
                         "server":instance.get("invocation")})
                     def inspect(candidate,s=service):
@@ -349,6 +365,7 @@ class Release(unittest.TestCase):
                     layout.control.touch()
             for p,raw in release.definitions(old,scope,source).items():
                 ih.publish(p,raw)
+            local_records = release.standard.Standard.local_records
             replace(release.standard,"Standard",side_effect=lambda h,inventory_kit=None:
                     target if inventory_kit==new.kit else source)
             replace(worker,"make_scope",side_effect=make)
@@ -365,7 +382,18 @@ class Release(unittest.TestCase):
             replace(guard,"check_inputs")
             replace(guard,"observe")
             writer = replace(release.worker_executor,"check_grant",return_value="evidence")
-            replace(release,"check_point",return_value="proof")
+            if lab:
+                import v3_archive
+                def private(path,*,directory=False,private=False):
+                    path = Path(path)
+                    self.assertEqual(path.resolve(strict=True),path)
+                    v3_archive._private(path,directory)
+                    return path
+                # The lab owns its private evidence as the invoking user.
+                # Keep the full production report, signature and bundle checks.
+                replace(release.recovery,"trusted",side_effect=private)
+            else:
+                replace(release,"check_point",return_value="proof")
             replace(release,"verify_kit")
             replace(release,"boot_id",return_value="machine-boot")
             state = dict(ActiveState="active",InvocationID="a"*32,ActiveEnterTimestampMonotonic="123",
@@ -431,7 +459,7 @@ class Release(unittest.TestCase):
             if sys.platform!="linux":
                 replace(upgrade,"atomic_swap",side_effect=swap)
             cfg = root/"recovery.json"
-            ih.publish(cfg,b"{}")
+            ih.publish(cfg,ih.encode(lab["receipt"]) if lab else b"{}")
             args = SimpleNamespace(current_manifest="old",manifest="new",current_scope=pin,approve=None,
                                    recovery_profile=cfg,recovery_sha256=ih.file_sha(cfg))
             if adopt:
@@ -595,11 +623,16 @@ class Release(unittest.TestCase):
                 args.approve=None
                 with self.assertRaises(ih.Stop):
                     release.handoff(h,new,new,args)
-                args.witness_uid="other"
-                with self.assertRaisesRegex(ih.Stop,"wrong witness"):
+                if lab:
+                    import installer_witness_smoke
+                    transition = installer_witness_smoke.signed_transition(new,successor,target,lab,local_records)
+                    replace(release,"witness_transition",new=transition)
+                    proof["records"]=target.local_records()
+                args.witness_uid="00000000-0000-0000-0000-000000000001"
+                with self.assertRaisesRegex(ih.Stop,"witness or predecessor" if lab else "wrong witness"):
                     release.handoff(h,new,new,args)
-                args.witness_uid="witness"
-                runtime.update(journal="protected",automatic=True,records={})
+                args.witness_uid=proof["node"]["uid"]
+                runtime.update(journal=proof["journal"],automatic=True,records=proof["records"])
                 same_plan=release.handoff(h,new,new,args)
                 self.assertTrue(same_plan["topologyOnly"] and same_plan["automatic"])
                 args.approve=same_plan["approval"]

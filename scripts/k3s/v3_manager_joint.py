@@ -66,9 +66,14 @@ class Policy:
         return (database,*(hashlib.sha256(data).digest() for data in
                 [*keys,assets.private(cfg["binding"]).read_bytes(),cfg["manager"].read_bytes()]))
 
-    def unchanged(self,r):
+    def unchanged(self,r,observation=None):
+        if observation is None:
+            require(recovery.snapshot(self.cfg["state"])==r,"joint ledger changed")
+        else:
+            require(observation.record is r and observation.state==self.cfg["state"],"wrong joint observation")
+            observation.check()
         require(assets.private(self.path).read_bytes()==self.raw and recovery.bind(r)==self.identity
-                and recovery.snapshot(self.cfg["state"])==r and self.inputs(self.cfg)==self.pins,
+                and self.inputs(self.cfg)==self.pins,
                 "joint policy, credentials or identity changed")
 
     def bundle(self,point):
@@ -123,12 +128,13 @@ class Policy:
                 nodes[0]["uid"]==self.target["uid"] and not nodes[0]["control"] and nodes[0]["ready"] and nodes[0]["schedulable"],
                 "recovery node unavailable or not isolated")
 
-    def run(self,call,r,job,*,drill=None):
+    def run(self,call,r,job,*,drill=None,observation=None):
         self.phase = "policy validation"
-        self.unchanged(r)
+        observation = observation or joint.SourceGuard(call,self.cfg["state"],r)
+        self.unchanged(r,observation)
         op = identifier(job["operationId"])
         point = identifier(job["point"])
-        a = SimpleNamespace(**self.cfg,bundle=self.bundle(point),guard=lambda:self.unchanged(r))
+        a = SimpleNamespace(**self.cfg,bundle=self.bundle(point),observation=observation,guard=lambda:self.unchanged(r,observation))
         if drill:
             a.drill = drill
         try:
@@ -138,6 +144,7 @@ class Policy:
             self.phase = getattr(a,"phase","identity validation")
 
     def execute(self,call,r,job,a,point,op):
+        observation = a.observation
         if job["scope"]=="joint":
             require(op==point,"wrong capture operation")
             a.action,a.coordinate,a.writers_drained = "pack",True,False
@@ -145,7 +152,7 @@ class Policy:
             a.phase = "archive readback"
             require(seal["phase"]=="sealed" and v3_archive._digest(a.bundle)==seal["sha256"],
                     "joint archive readback failed")
-            self.unchanged(r)
+            self.unchanged(r,observation)
             self.register(point,seal)
             return dict(target=seal["target"],objects=seal["objects"])
         require(job["scope"]=="jointRestore" and self.target,"isolated recovery disabled")
@@ -169,7 +176,7 @@ class Policy:
                 a.drill.observe(call,live,a,proof)
             snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
             def guard():
-                self.unchanged(r)
+                self.unchanged(r,observation)
                 self.check_node(call,r)
                 require(self.point(point)==proof and recovery.source(call,r)==live,"joint receipt or source changed")
                 recovery.verify_writer(call,live,a.repo,live["database"]["replication"]["identity"]["system"])

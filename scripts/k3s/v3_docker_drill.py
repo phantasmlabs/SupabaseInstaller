@@ -34,23 +34,103 @@ BINDING = ("operation","identity","target","point","sha256","limits","functionsS
 BACKEND = "docker-v1"
 
 
-def converted_manifest(pod, status, image, pin,tag=elastic_pg.IMAGE):
-    with runtime_image.local_manifest(pod,status,image,pin,"postgres",(tag,),_local_cri) as raw:
+def refs(tag,pin):
+    repo = runtime_catalog.canonical(tag).rsplit(":",1)[0]
+    return tuple(dict.fromkeys([tag,runtime_catalog.canonical(tag)]+[
+        name+"@"+pin[key] for key in ("index","manifest") for name in (repo,tag,runtime_catalog.canonical(tag))]))
+
+
+def verify_layers(entries):
+    import time
+    deadline = time.monotonic()+120
+    for entry in entries:
+        runtime_image.verify_blob(entry,deadline)
+
+
+def converted_manifest(pod,status,image,pin,tag=elastic_pg.IMAGE):
+    require(image!=pin["config"],"bare PostgreSQL configuration is not a manifest")
+    with runtime_image.local_manifest(pod,status,image,pin,"postgres",refs(tag,pin),_local_cri) as raw:
+        verify_layers(runtime_image.verify_conversion(pin,image,raw))
         return raw
 
 
-def version(call, live):
+def official_layers(raw,pin):
+    require("sha256:"+wire.sha(raw)==pin["manifest"],"unverified platform manifest")
+    doc = json.loads(raw,object_pairs_hook=unique)
+    require(doc["schemaVersion"]==2 and doc["config"]["digest"]==pin["config"] and
+            doc["mediaType"] in ("application/vnd.oci.image.manifest.v1+json",
+                                 "application/vnd.docker.distribution.manifest.v2+json") and
+            isinstance(doc["layers"],list) and doc["layers"],"invalid PostgreSQL manifest")
+    entries = [doc["config"],*doc["layers"]]
+    for i,entry in enumerate(entries):
+        media = ("application/vnd.oci.image.config.v1+json","application/vnd.docker.container.image.v1+json") if not i else (
+                 "application/vnd.oci.image.layer.v1.tar+gzip","application/vnd.docker.image.rootfs.diff.tar.gzip")
+        require(entry["mediaType"] in media and type(entry["size"]) is int and entry["size"]>0 and
+                re.fullmatch("sha256:[0-9a-f]{64}",entry["digest"]),"invalid PostgreSQL blob descriptor")
+    return entries
+
+
+def verify_official(pod,status,image,pin,tag,source):
+    with runtime_image.local_manifest(pod,status,image,pin,"postgres",refs(tag,pin),_local_cri) as raw:
+        data = raw.encode("ascii")
+        require("sha256:"+wire.sha(data)==image,"PostgreSQL target content changed")
+        if image==pin["index"]:
+            index = json.loads(data,object_pairs_hook=unique)
+            require(index["schemaVersion"]==2 and index["mediaType"] in
+                    ("application/vnd.oci.image.index.v1+json","application/vnd.docker.distribution.manifest.list.v2+json"),
+                    "invalid PostgreSQL index")
+            entry, = [item for item in index["manifests"] if
+                      "/".join(item.get("platform",{}).get(k,"") for k in ("os","architecture"))==source]
+            require(entry["digest"]==pin["manifest"] and type(entry["size"]) is int and 0<entry["size"]<=65536,
+                    "unexpected PostgreSQL platform")
+            data = _local_cri("ctr","content","get",pin["manifest"])
+            require(len(data)==entry["size"] and json.loads(data,object_pairs_hook=unique)["mediaType"]==entry["mediaType"],
+                    "wrong PostgreSQL platform descriptor")
+        verify_layers(official_layers(data,pin))
+
+
+def version(call,live):
+    seat = live["database"]["failover"]["anchor"]
+    def sample():
+        result,pod,status = writer_binding(call,live)
+        node = json.loads(call("get","node/"+seat["name"],"-o","json"),object_pairs_hook=unique)
+        info = node["status"]["nodeInfo"]
+        require(node["metadata"]["uid"]==seat["uid"] and node["metadata"]["name"]==seat["name"]
+                and topology._ready(node) and not node["metadata"].get("deletionTimestamp")
+                and info["operatingSystem"]+"/"+info["architecture"]==result["platform"],"writer node conflict")
+        cid = status["containerID"]
+        require(re.fullmatch("containerd://[a-f0-9]{64}",cid),"non-containerd PostgreSQL container")
+        require("@" in status["imageID"],"unregistered bare PostgreSQL image ID")
+        rows = [line.split() for line in _local_cri("ctr","images","ls").decode().splitlines() if line.strip()]
+        target, = [row[2] for row in rows if row[0]==status["imageID"]]
+        require(target==result["image"],"local PostgreSQL target conflict")
+        if "@" not in result["specImage"]:
+            tag_digest, = [row[2] for row in rows if row[0]==runtime_catalog.canonical(result["build"])]
+            require(tag_digest==target,"PostgreSQL tag changed")
+        result.update(node=seat["uid"],started=status["state"]["running"]["startedAt"],observed=status["imageID"])
+        return result,pod,status
+    result,pod,status = sample()
+    image,tag,source = result["image"],result["build"],result["platform"]
+    pin = runtime.postgres_pin(source,tag)
+    manifest = None
+    if image in (pin["manifest"],pin["index"]):
+        verify_official(pod,status,image,pin,tag,source)
+    else:
+        manifest = converted_manifest(pod,status,image,pin,tag)
+    runtime.verify_postgres(source,image,manifest,tag=tag)
+    require(sample()[0]==result,"writer changed during image verification")
+    return dict(result,manifest=manifest)
+
+
+def writer_binding(call,live):
     writer = live["database"]["failover"]["primary"]
     dep = recovery.v3_evolve._get(call,live,"deployment/"+writer)
     pg, = [c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"]=="postgres"]
     tag=elastic_pg.reviewed_image(live)
-    require(dep["metadata"]["uid"]==live["database"]["failover"]["uid"] and
-            dep["spec"]["replicas"]==1 and pg["image"].split("@")[0] in (tag,tag.rsplit(":",1)[0]),
-            "writer binding changed")
     source = runtime.platform(core_pg.sql(call,writer,"supabase_admin","SELECT version()"))
-    ref=runtime.images_for(source,tag)["postgres"]
-    require(pg["image"] in (tag,ref,tag+"@"+ref.split("@")[1]),
-            "unreviewed writer image")
+    pin = runtime.postgres_pin(source,tag)
+    require(dep["metadata"]["uid"]==live["database"]["failover"]["uid"] and
+            pg["image"] in refs(tag,pin),"unreviewed writer image")
     labels = dep["spec"]["selector"]["matchLabels"]
     require(labels and dep["spec"]["replicas"]==1,"ambiguous writer")
     selector = ",".join(k+"="+v for k,v in sorted(labels.items()))
@@ -63,12 +143,9 @@ def version(call, live):
             and status["imageID"] in (image,runtime_catalog.canonical(tag).rsplit(":",1)[0]+"@"+image)
             and pod["spec"]["nodeName"]==live["database"]["failover"]["anchor"]["name"]
             and re.fullmatch("sha256:[a-f0-9]{64}",image), "writer container changed")
-    pin = runtime.postgres_pin(source,tag)
-    manifest = None
-    if image not in (pin["manifest"],pin["index"]):
-        manifest = converted_manifest(pod,status,image,pin,tag)
-    runtime.verify_postgres(source,image,manifest,tag=tag)
-    return dict(platform=source,build=tag,image=image,manifest=manifest,pod=pod["metadata"]["uid"],container=status["containerID"])
+    return dict(platform=source,build=tag,image=image,pod=pod["metadata"]["uid"],container=status["containerID"],
+                deployment=dep["metadata"]["uid"],specImage=pg["image"],template=wire.digest(dep["spec"]["template"]),
+                podSpec=wire.digest(pod["spec"])),pod,status
 
 
 def prepare(report, root, doc, secret, r, writer):
@@ -185,9 +262,10 @@ def execute(call, policy, r, proof, drill, channel):
     sock,peer,pin = channel
     policy.phase = "live writer identity"
     a = SimpleNamespace(**policy.cfg,bundle=policy.bundle(proof["point"]),sha256=proof["sha256"])
+    observation = joint.SourceGuard(call,a.state,r)
     with recovery.lock(a.repo), tempfile.TemporaryDirectory(dir=policy.root) as tmp:
         root = Path(tmp)
-        policy.unchanged(r)
+        policy.unchanged(r,observation)
         live = recovery.source(call,r)
         system = live["database"]["replication"]["identity"]["system"]
         recovery.verify_writer(call,live,a.repo,system)
@@ -207,7 +285,7 @@ def execute(call, policy, r, proof, drill, channel):
         require(snapshot["functions"]["sha256"]==report["functionsSHA256"],"live functions changed")
         def guard():
             policy.phase = "source recheck"
-            policy.unchanged(r)
+            policy.unchanged(r,observation)
             require(drills.latest(policy)==proof and recovery.source(call,r)==live and version(call,live)==writer
                     and snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket), "source changed during drill")
             recovery.verify_writer(call,live,a.repo,system)
@@ -240,7 +318,7 @@ def work(sock,config):
     runtime.verify_postgres(task["platform"],task["sourceImage"],task.get("sourceManifest"),tag=build)
     target = runtime.Docker(config["docker"],task["platform"])
     pin = runtime.postgres_pin(task["platform"],build)
-    require(task["sourceImage"]==pin["index"] or target.digests["postgres"]==pin["manifest"],
+    require(target.digests["postgres"]==pin["manifest"],
             "writer and recovery images differ")
     evidence = binding(task)
     wire.send(sock,dict(ready=evidence["taskSHA256"]))
@@ -278,6 +356,8 @@ def check(config):
         require(not policy.target and getattr(a,"docker_platform",None) and a.references,
                 "explicit Docker source profile required")
         call = release.kubectl(str(kube),r["namespace"])
+        observation = joint.SourceGuard(call,state,r)
+        observation.check()
         live = recovery.source(call,r)
         writer = joint.docker_writer(call,a,live)
         snapshot = assets.collect(call,r,a.binding,a.tenant,a.bucket)
@@ -288,7 +368,7 @@ def check(config):
             initial = joint.storage_check(call,a,live,joint.query(a),request)
             drills.business(initial["references"])
             assets.dbcheck(db,snapshot)
-        policy.unchanged(r)
+        policy.unchanged(r,observation)
         require(recovery.source(call,r)==live and version(call,live)==writer
                 and snapshot==assets.collect(call,r,a.binding,a.tenant,a.bucket),"source changed during check")
         return dict(authorized=False,sourceEligible=True,platform=writer["platform"],

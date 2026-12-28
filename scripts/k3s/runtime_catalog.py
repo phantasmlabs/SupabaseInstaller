@@ -96,7 +96,7 @@ def rollback_image(archive,digest):
     return dict(manifest=row["digest"],config=manifest["config"]["digest"])
 
 
-def register(run, platform, *, nginx=None):
+def register(run, platform, *, nginx=None, postgres_only=None):
     """Publish verified repo digests to kubelet for offline imports. Never replace an alias."""
     import metrics
     import workloads
@@ -115,6 +115,10 @@ def register(run, platform, *, nginx=None):
     tags.add("edoburu/pgbouncer:v1.24.1-p1")
     tags.update(tag for pair in workloads.APP_PAIRS.values() for tag in pair)
     tags.add(metrics.ENVOY)
+    if postgres_only is not None:
+        require(nginx is None and postgres_only in SERVICE_PAIRS["postgres"] and canonical(postgres_only) in rows,
+                "missing lab PostgreSQL image")
+        tags = {postgres_only}
     for tag in sorted(tags):
         name = canonical(tag)
         if name not in rows:

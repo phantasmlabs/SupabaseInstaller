@@ -10,16 +10,44 @@ import tempfile
 from types import SimpleNamespace
 
 import v3_smoke
+from contextlib import contextmanager
+
+
+@contextmanager
+def local_writer(node):
+    import re
+    import shutil
+    import runtime_image
+    import v3_docker_drill as drill
+    from unittest.mock import patch
+    assert re.fullmatch("sbi-v3-[a-f0-9]{8}-db",node)
+    prefix = [shutil.which("docker"),"exec",node]
+    def cri(*cmd):
+        return subprocess.check_output([*prefix,*cmd],timeout=15)
+    verify = runtime_image.verify_blob
+    def blob(entry,deadline):
+        verify(entry,deadline,prefix=prefix)
+    with patch.object(drill,"_local_cri",cri),patch.object(runtime_image,"verify_blob",blob):
+        yield drill
 
 
 def prepare(call,args,journal,join):
-    if "--witness" in sys.argv:
+    if "--watch" in sys.argv:
+        import installer_witness_smoke
+        import v3_recovery
+        with local_writer(args.database_node) as drill:
+            r = v3_recovery.source(call,journal.read())
+            args.writer_image = drill.version(call,r)
+            print("Verified registered PostgreSQL target, node, CRI and all blobs",args.writer_image["platform"],flush=True)
+        installer_witness_smoke.prepare(call,args,journal,join)
+    elif "--witness" in sys.argv:
         import starter_evolve
         join("mixed")
         starter_evolve.start(call,journal,args.replica_node[0],None,role="mixed")
         join("witness")
         starter_evolve.start(call,journal,*args.replica_node,role="mixed")
-    join("restore")
+    if "--watch" not in sys.argv:
+        join("restore")
 
 
 def fixtures(storage,host,sql):
@@ -63,7 +91,117 @@ def reload_lab_rest(call,r):
     assert live["spec"]["template"]["metadata"]["annotations"]==annotations
 
 
+def external_restore(call,policy,r,point,root,a):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    ready = Event()
+    import v3_docker_drill as drill
+    import v3_docker_smoke
+    import v3_joint_drill
+    import installer_recovery
+    import installer_host as host
+    source,client = v3_docker_smoke.certificates(root)
+    proof = policy.point(point)
+    worker = dict(identity=policy.identity,point=point,sha256=proof["sha256"],
+                  platform=policy.cfg["docker_platform"],references=str(a.references),
+                  references_sha256=a.references_sha256,channel=client,
+                  docker=dict(context=os.environ.get("SBI_DOCKER_CONTEXT","desktop-linux"),memoryMiB=1536,
+                              runtimePostgres=drill.elastic_pg.reviewed_image(r)))
+    def serve():
+        with drill.wire.connect(source,server=True,ready=ready) as (sock,peer):
+            report = v3_joint_drill.run(call,policy,r,None,dict(rpoSeconds=300,rtoSeconds=3600),
+                                        docker=(sock,peer,source["peerSHA256"]))
+            assert report["withinObjectives"]
+            drill.wire.send(sock,dict(accepted=report["docker"]["evidence"]["challenge"]))
+            return report
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(serve)
+        future.add_done_callback(lambda _:ready.set())
+        assert ready.wait(10)
+        if future.done():
+            future.result()
+        try:
+            with drill.wire.connect(client,server=False) as (sock,_):
+                drill.work(sock,worker)
+        except (EOFError,ConnectionError):
+            future.result()
+            raise
+        report = future.result()
+    system = r["database"]["replication"]["identity"]["system"]
+    drill.verify_report(report,system,source["peerSHA256"])
+    path = a.repo/"drills"/report["operation"]/"report.json"
+    assert report==host.decode(path.read_bytes()) and report["point"]==point
+    target = dict(identity=policy.identity,system=system,repository=str(a.repo))
+    receipt = dict(receipt=str(path),sha256=host.file_sha(path),bundle=str(policy.bundle(point)),
+                   verifiedAt=int(installer_recovery.stamp(report["verifiedAt"])),
+                   targetSHA256=host.digest(target),dockerPeerSHA256=source["peerSHA256"])
+    print("PASS signed external Docker restore, isolated PostgreSQL and object versions",flush=True)
+    return report,dict(target=target,receipt=receipt,assets=report["docker"]["evidence"]["assetsSHA256"],
+                       functions=report["functionsSHA256"])
+
+
 def run(call,args,state,installed):
+    if "--watch" not in sys.argv:
+        return exercise(call,args,state,installed)
+    import checkpoint
+    import starter_controller
+    import installer_witness_smoke
+    import v3_evolve
+    import db_promote
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    assert "--drill" in sys.argv and "--witness" in sys.argv
+    def voters():
+        items = json.loads(call("get","nodes","-o","json"))["items"]
+        assert len(items)==3
+        return {n["metadata"]["name"]:n["metadata"]["uid"] for n in items}
+    original_nodes = voters()
+    assert set(original_nodes)=={args.database_node,*args.replica_node}
+    binding = installed["pairedController"]
+    with checkpoint.controller(state) as root, ThreadPoolExecutor(1) as pool:
+        journal = v3_evolve.active(root)
+        member = starter_controller.Member(call,binding,args.database_node,journal)
+        stop = Event()
+        def tick():
+            with checkpoint.controller_tick(root):
+                assert member.step()=="watch"
+        def watch():
+            while not stop.wait(1):
+                tick()
+        def floor():
+            return db_promote._lsn(journal.read()["database"]["failover"]["armed"]["floor"])
+        tick()
+        start = floor()
+        def hba():
+            return call("exec","deployment/shop-pg","-c","postgres","--","sha256sum","/tmp/v3-hba")
+        original = hba()
+        def authorize(lab):
+            assert voters()==original_nodes and original==hba() and floor()>start and member.state["term"]==1
+            # Continue ticking while testing the signed host transition.
+            change = installer_witness_smoke.verify_handoff(checked,args,state,installed,root,member,watching=True)
+            import test_worker_release
+            test_worker_release.Release().exercise("normal",dedicated=True,same_stage="normal",lab=dict(lab,change=change,call=checked,path=state))
+            assert voters()==original_nodes
+            print("PASS signed same-kit grant and history using the recovered point and live voter UIDs",flush=True)
+        task = pool.submit(watch)
+        def checked(*cmd,**kw):
+            if task.done():
+                task.result()
+                raise AssertionError("controller stopped during joint recovery")
+            return call(*cmd,**kw)
+        try:
+            with local_writer(args.database_node) as drill:
+                writer = drill.version(checked,journal.read())
+                assert all(writer[k]==args.writer_image[k] for k in ("platform","build","observed","image","node"))
+                exercise(checked,args,state,root.read(),handoff=authorize)
+        finally:
+            stop.set()
+            task.result()
+        assert original==hba() and floor()>start and member.state["term"]==1
+        print("PASS paired controller advanced WAL in the original term",flush=True)
+
+
+def exercise(call,args,state,installed,*,handoff=None):
     import checkpoint
     if checkpoint.snapshot(state)!=installed:
         raise ValueError("lab binding changed")
@@ -116,15 +254,25 @@ def run(call,args,state,installed):
             import v3_joint_drill
             from v3_manager_joint import Policy
             a.repo.mkdir(mode=0o700)
+            if "--watch" in sys.argv:
+                with v3_recovery.lock(a.repo):
+                    observation = v3_joint.SourceGuard(call,state,r)
+                    observation.check()
+                    v3_recovery.create(call,r,a.repo)
+                    observation.check()
+                print("verified physical recovery set with live controller",flush=True)
             directory = root/"joint"
             directory.mkdir(mode=0o700)
             bucket = "sbi-restore-"+"a"*16
-            target = dict(node=args.restore_node,uid=get("node/"+args.restore_node)["metadata"]["uid"],
-                          destination=bucket)
+            if handoff:
+                destination = dict(docker_platform=args.writer_image["platform"])
+            else:
+                destination = dict(restore=dict(node=args.restore_node,uid=get("node/"+args.restore_node)["metadata"]["uid"],
+                                                destination=bucket))
             profile = root/"profile"
             cfg = {k:str(getattr(a,k)) for k in ("manager","database","binding","key","master_key","control_key",
                                                  "tenant","bucket","references","references_sha256")}
-            profile.write_text(json.dumps(dict(cfg,directory=str(directory),identity=v3_recovery.bind(r),restore=target)))
+            profile.write_text(json.dumps(dict(cfg,directory=str(directory),identity=v3_recovery.bind(r),**destination)))
             policy = Policy(SimpleNamespace(state=a.state,repo=a.repo,identity=v3_recovery.bind(r),binding=binding,
                                             kubeconfig="/lab"),profile)
             point = secrets.token_hex(16)
@@ -132,11 +280,18 @@ def run(call,args,state,installed):
             print("sealed business point",flush=True)
             storage("replace",host)
             sql("INSERT INTO invoices(id,path) VALUES(2,'after')")
-            report = v3_joint_drill.run(call,policy,r,[bucket],dict(rpoSeconds=300,rtoSeconds=3600))
+            if handoff:
+                report,lab = external_restore(call,policy,r,point,root,a)
+            else:
+                report = v3_joint_drill.run(call,policy,r,[bucket],dict(rpoSeconds=300,rtoSeconds=3600))
             assert report["status"]=="VERIFIED" and report["rows"]==1 and report["objects"]==2
             assert report["transactionGapSeconds"]>0 and sql("SELECT count(*) FROM invoices")=="2"
-            assert not call("get","namespace/"+report["namespace"],"--ignore-not-found","-o","json")
-            storage("check",host)
+            if handoff:
+                storage("external",host)
+                handoff(lab)
+            else:
+                assert not call("get","namespace/"+report["namespace"],"--ignore-not-found","-o","json")
+                storage("check",host)
             print("PASS", {k:report[k] for k in ("rpoSeconds","rtoSeconds","transactionGapSeconds","sessions")},flush=True)
             return
         if "--manager" in sys.argv:
@@ -214,11 +369,16 @@ def run(call,args,state,installed):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("assertions required")
+    if "--watch" in sys.argv:
+        import ssl
+        if not ssl.HAS_TLSv1_3 or not {"--witness","--drill"}<=set(sys.argv):
+            raise RuntimeError("watch requires TLS 1.3, --witness and --drill")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as temp:
         fn = Path(temp)/"invoice"
         fn.mkdir()
         (fn/"index.ts").write_text('Deno.serve(() => new Response("invoice-v1"))')
-        v3_smoke.run(prepare,after_evolution=run,evolving=True,starter=True,recovery=True,functions_dir=fn.parent,
+        v3_smoke.run(prepare,after_evolution=run,evolving=True,starter=True,recovery="--watch" not in sys.argv,functions_dir=fn.parent,
                      ssh_hosts={} if "--manager" in sys.argv or "--drill" in sys.argv else None,
-                     mixed_mib=3072 if "--witness" in sys.argv else None)
+                     mixed_mib=3072 if "--witness" in sys.argv else None,bind_images="--watch" in sys.argv,
+                     register_postgres="--watch" in sys.argv)

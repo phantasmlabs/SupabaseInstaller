@@ -145,7 +145,10 @@ class Joint(unittest.TestCase):
         bundle = self.private("existing",b"previous")
         opts = SimpleNamespace(action="pack",manager=bundle,bundle=bundle,state=self.root,
                                writers_drained=True,authorize_cluster="a",key=None,control_key=None,master_key=None)
-        with patch.object(assets,"keys"),patch.object(joint.recovery,"snapshot",return_value=dict(identity=dict(cluster="a"))), \
+        opts.state = self.root/"state"
+        with joint.checkpoint.locked(opts.state) as journal:
+            journal.write(dict(installed=True,identity=dict(cluster="a")))
+        with patch.object(assets,"keys"), \
                 patch.object(joint,"capture") as pack,self.assertRaises(ValueError):
             joint.execute(None,opts)
         pack.assert_not_called()
@@ -214,3 +217,72 @@ class Archive(unittest.TestCase):
         with self.assertRaises(ValueError):
             joint.decode(self.a,trial,self.key)
         self.assertFalse((trial/member).exists())
+
+
+class ControllerProgress(unittest.TestCase):
+    def setUp(self):
+        import copy
+        from contextlib import ExitStack
+        import runtime_topology
+        import project_health
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        ha = dict(installed=True,identity=dict(cluster="cluster"),database=dict(failover=dict(
+            phase="watch",primary="pg",generation=0,armed=dict(system="123",timeline=1,floor="0/10"))))
+        self.root = dict(installed=True,pairedController=dict(uid="controller"),
+                         evolution=dict(phase="complete",ha=ha))
+        self.record = copy.deepcopy(ha)
+        self.remote = copy.deepcopy(ha)
+        self.epoch = "epoch"
+        self.term = "holder-1"
+        self.lease = Mock()
+        self.lease.read.side_effect = lambda:copy.deepcopy(self.root)
+        self.lease.controller_pin.side_effect = lambda:self.epoch
+        stack.enter_context(patch.object(joint.checkpoint,"snapshot",side_effect=lambda path:self.lease.read()))
+        stack.enter_context(patch.object(joint.checkpoint,"runtime_preview")).return_value.__enter__.return_value=self.lease
+        stack.enter_context(patch.object(runtime_topology,"controller_source"))
+        def controller(call,root,r,out):
+            if not runtime_topology.same_observation(r,self.remote):
+                raise ValueError("controller journal mismatch")
+            return SimpleNamespace(state=dict(record=copy.deepcopy(self.remote)))
+        stack.enter_context(patch.object(project_health,"controller",side_effect=controller))
+        stack.enter_context(patch.object(runtime_topology,"controller_scope",side_effect=lambda m:(self.term,1)))
+        self.observe = stack.enter_context(patch.object(runtime_topology,"observe",
+            side_effect=lambda call,r:r["database"]["failover"]["armed"]))
+        self.guard = joint.SourceGuard(None,"state",self.record)
+        self.guard.check()
+
+    def move(self,local,remote):
+        self.root["evolution"]["ha"]["database"]["failover"]["armed"]["floor"]=local
+        self.remote["database"]["failover"]["armed"]["floor"]=remote
+
+    def test_monotonic_local_and_controller(self):
+        self.move("0/20","0/30")
+        self.guard.check()
+        for values in [("0/1F","0/30"),("0/20","0/2F"),("0/40","0/30"),("0/20","invalid")]:
+            self.move(*values)
+            with self.assertRaises(ValueError):
+                self.guard.check()
+        self.assertEqual(self.record["database"]["failover"]["armed"]["floor"],"0/10")
+
+    def test_epoch_holder_and_outer_identity(self):
+        for key in ("epoch","term"):
+            with patch.object(self,key,"changed"),self.assertRaises(ValueError):
+                self.guard.check()
+        with patch.dict(self.root["pairedController"],uid="other"),self.assertRaises(ValueError):
+            self.guard.check()
+        with patch.dict(self.remote["database"]["failover"],generation=1),self.assertRaises(ValueError):
+            self.guard.check()
+
+    def test_advancement_during_probe_requires_database_confirmation(self):
+        def race(call,r):
+            self.move("0/20","0/20")
+            return r["database"]["failover"]["armed"]
+        self.observe.side_effect=race
+        for result in ("123|00000001|0/1F","123|00000002|0/20","456|00000001|0/20"):
+            self.move("0/10","0/10")
+            with patch.object(joint.core_pg,"sql",return_value=result),self.assertRaises(ValueError):
+                self.guard.check()
+        self.move("0/10","0/10")
+        with patch.object(joint.core_pg,"sql",return_value="123|00000001|0/20"):
+            self.guard.check()

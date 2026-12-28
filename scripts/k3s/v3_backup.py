@@ -32,11 +32,95 @@ verify() {
     grep '"Timeline"' "$1/backup_manifest"
     sha256sum "$1/backup_manifest" | cut -d ' ' -f1
 }
+# A watched cluster must never open backup walsenders as sbi_stream.
+# Use the existing OS and database postgres identities, only on /tmp.
+peer_backup() (
+    set -eu
+    test "$(id -un)" = postgres
+    test "$(id -u)" = 100
+    test ! -e /store/v3-frozen
+    hba=/tmp/v3-hba
+    test -f "$hba" && test ! -L "$hba" || exit 1
+    test "$(stat -c '%u:%h' "$hba")" = '100:1'
+    dir=$(mktemp -d /tmp/sbi-physical.XXXXXXXX)
+    db() {
+        psql -XAtq -w -h /tmp -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -c "$1"
+    }
+    check() {
+        test "$(db "SELECT system_identifier FROM pg_control_system()
+          WHERE NOT pg_is_in_recovery() AND current_setting('hba_file')='/tmp/v3-hba'
+            AND NOT EXISTS (SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL)
+            AND (SELECT count(*) FROM pg_hba_file_rules WHERE type='local' AND 'replication'=ANY(database))=1
+            AND EXISTS (SELECT FROM pg_hba_file_rules WHERE type='local' AND database=ARRAY['replication']
+              AND user_name=ARRAY['$1'] AND auth_method='$2' AND options IS NULL)
+            AND EXISTS (SELECT FROM pg_roles WHERE rolname='postgres' AND rolcanlogin AND rolreplication)")" = "$system"
+    }
+    reload() {
+        stamp=$(db "SELECT extract(epoch FROM pg_conf_load_time())")
+        test "$(db 'SELECT pg_reload_conf()')" = t
+        for i in $(seq 1 40); do
+            if test "$(db "SELECT extract(epoch FROM pg_conf_load_time()) > $stamp")" = t; then
+                return 0
+            fi
+            sleep 0.1
+        done
+        return 1
+    }
+    system="$1"
+    if test -e /store/v3-rules; then
+        test -f /store/v3-rules
+        test ! -L /store/v3-rules
+        cp /store/v3-rules "$dir/expected"
+    else
+        printf '%s\n' "${V3_HBA:-${RULES:?}}" > "$dir/expected"
+    fi
+    cmp "$dir/expected" "$hba"
+    check sbi_stream trust
+    test "$(grep -cx 'local replication sbi_stream trust' "$hba")" = 1
+    sed 's/^local replication sbi_stream trust$/local replication postgres peer/' "$dir/expected" > "$dir/peer"
+    ln "$hba" "$dir/original"
+    ln "$dir/peer" "$dir/next"
+    applied=$(sha256sum "$dir/peer" | cut -d ' ' -f1)
+    original=$(sha256sum "$dir/expected" | cut -d ' ' -f1)
+    restore() {
+        rc=$?
+        trap - EXIT
+        trap '' HUP INT TERM
+        set -e
+        test "$(sha256sum "$dir/original" | cut -d ' ' -f1)" = "$original"
+        test ! -L "$hba"
+        if test "$hba" -ef "$dir/peer"; then
+            test "$(sha256sum "$hba" | cut -d ' ' -f1)" = "$applied"
+            mv -T "$dir/original" "$hba"
+            reload
+        else
+            test "$hba" -ef "$dir/original"
+            rc=1
+        fi
+        test "$(sha256sum "$hba" | cut -d ' ' -f1)" = "$original"
+        check sbi_stream trust
+        rm -f "$dir/original" "$dir/next" "$dir/peer" "$dir/expected"
+        rmdir "$dir"
+        exit "$rc"
+    }
+    trap restore EXIT
+    trap 'exit 1' HUP INT TERM
+    test "$hba" -ef "$dir/original"
+    cmp "$dir/expected" "$hba"
+    mv -T "$dir/next" "$hba"
+    reload
+    check postgres peer
+    PGAPPNAME=sbi_local_backup pg_basebackup -w -h /tmp -U postgres -X stream -c fast --manifest-checksums=SHA256 -D "$stage"
+)
 if test -d "$dest"; then
     verify "$dest" "$3"
 else
     stage=$(mktemp -d .base.XXXXXXXX)
-    pg_basebackup -w -h /tmp -U sbi_stream -X stream -c fast --manifest-checksums=SHA256 -D "$stage"
+    case "$4" in
+        peer) peer_backup "$3" ;;
+        direct) pg_basebackup -w -h /tmp -U sbi_stream -X stream -c fast --manifest-checksums=SHA256 -D "$stage" ;;
+        *) exit 1 ;;
+    esac
     verify "$stage" "$3"
     mv -T "$stage" "$dest"
     sync -f .
@@ -93,8 +177,11 @@ def backup(call,record,ref,*,before_capture=None):
     if before_capture:
         before_capture(system)
     dest=f"g{generation}-{ref}"
+    # Offline migration gates can deliberately freeze the HBA. Only live
+    # recovery captures run concurrently with a controller.
+    watched = before_capture is not None and (state.get("armed") or record.get("identity",{}).get("witness"))
     output=call("exec","deployment/"+writer,"-c","postgres","--","sh","-ec",SNAPSHOT,
-                "backup",record["operation"],dest,system,timeout=3600)
+                "backup",record["operation"],dest,system,"peer" if watched else "direct",timeout=3600)
     line,digest=output.decode().strip().splitlines()
     wal=json.loads(line)
     current,flush=inspect()

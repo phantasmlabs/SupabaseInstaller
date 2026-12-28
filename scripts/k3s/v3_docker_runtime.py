@@ -60,6 +60,22 @@ def platform(version):
     return "linux/" + {"x86_64":"amd64","aarch64":"arm64"}[match[1]]
 
 
+def postgres_descriptor(item,source,tag):
+    pin = postgres_pin(source,tag)
+    descriptor = item.get("Descriptor")
+    if descriptor is None:
+        require(item["Id"]==pin["manifest"],"missing Docker platform manifest")
+    else:
+        platform = descriptor["platform"]
+        require(descriptor["digest"]==pin["manifest"] and
+                descriptor["mediaType"] in ("application/vnd.oci.image.manifest.v1+json",
+                                             "application/vnd.docker.distribution.manifest.v2+json") and
+                type(descriptor["size"]) is int and descriptor["size"]>0 and
+                platform["os"]+"/"+platform["architecture"]==source and item["Id"] in pin.values(),
+                "Docker platform descriptor conflict")
+    return pin["manifest"]
+
+
 class Docker:
     def __init__(self, config, source):
         require(set(config)-{"runtimePostgres"} == {"context","memoryMiB"} and config["context"] in ("desktop-linux","default")
@@ -82,7 +98,7 @@ class Docker:
                     and actual in ("linux/amd64","linux/arm64")
                     and (role!="postgres" or actual == source), "incompatible Docker image")
             self.platforms[role] = actual
-            self.digests[role] = item["Id"]
+            self.digests[role] = postgres_descriptor(item,source,self.build) if role=="postgres" else item["Id"]
 
     def run(self,*args,data=None,env=None,timeout=60):
         return subprocess.run([*self.prefix,*args],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,

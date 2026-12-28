@@ -75,11 +75,11 @@ def local_manifest(pod, status, image, pin, role, tags, cri):
     require(inspect()==started,"container restarted during image verification")
 
 
-def verify_blob(entry, deadline):
+def verify_blob(entry, deadline, *, prefix=("k3s",)):
     """Stream only descriptors already authenticated by the platform manifest."""
     h = hashlib.sha256()
     remaining = entry["size"]
-    with subprocess.Popen(["k3s","ctr","content","get",entry["digest"]],env=ENV,
+    with subprocess.Popen([*prefix,"ctr","content","get",entry["digest"]],env=ENV,
                           stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                           bufsize=0) as proc:
         try:

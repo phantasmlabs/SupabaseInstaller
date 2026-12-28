@@ -24,7 +24,7 @@ import v3_metrics
 import workloads
 
 def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,worker_memory=None,mixed_mib=None,witness_mib=None,witness_cpus=2,version=lab.OLD,install_single=None,ssh_hosts=None,app_verify=None,extra_images=(),functions_dir=None,isolation=False,register_images=False,cpu_metrics=None,enable_dns=False,meter_worker=False,network_policy=False,after_evolution=None,meter_images=(),
-        bind_images=False,extra_data_images=(),after_install=None,reader_cooldown=2):
+        bind_images=False,register_postgres=False,extra_data_images=(),after_install=None,reader_cooldown=2):
     if after_evolution is not None and not evolving:
         raise ValueError("expected an evolving lab")
     if after_install is not None and (evolving or not ha_verify):
@@ -124,11 +124,12 @@ done
             if evolving and (node==db or starter and node==peers[0] and not mixed_mib or register_images and not starter and node in peers):
                 load(applications.result())
             load(images.result())
-            if register_images:
+            if register_images or (register_postgres and node in (db,peers[0])):
                 import runtime_catalog
                 arch = lab.docker("exec",cid,"uname","-m")
                 runtime_catalog.register(lambda *cmd:lab.docker("exec",cid,*cmd),
-                                         "linux/"+{"aarch64":"arm64","x86_64":"amd64"}[arch])
+                                         "linux/"+{"aarch64":"arm64","x86_64":"amd64"}[arch],
+                                         postgres_only=elastic_pg.IMAGE if register_postgres else None)
             print("loaded",node,flush=True)
         def call(*args,body=None,timeout=210):
             if isolation or network_policy or register_images:

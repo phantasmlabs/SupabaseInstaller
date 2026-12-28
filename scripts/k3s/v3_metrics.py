@@ -10,6 +10,13 @@ PROMETHEUS = metrics.PROMETHEUS
 PORT = 9187
 ROLE = "v3_monitor"
 
+# Telemetry only. Admission still checks every registered receiver against
+# its live Pod. Local base backups are senders, never network replicas.
+REPLICAS = """SELECT r.* FROM pg_stat_replication r JOIN pg_stat_ssl s USING(pid)
+ WHERE s.ssl AND r.client_addr IS NOT NULL AND r.state='streaming'
+   AND ((r.usename='sbi_stream' AND r.application_name IN ('sbi_b','sbi_c'))
+     OR (r.usename='sbi_read_stream' AND r.sync_state='async'))"""
+
 EXPORTER = r"""
 const {Client} = require('pg')
 const fs = require('node:fs')
@@ -27,6 +34,7 @@ async function query(port, user, key, database, collect) {
 }
 const pg = () => query(5432,'v3_monitor','monitor.password','postgres',async client=>{
   const {rows:[row]} = await client.query(`
+    WITH replicas AS (""" + REPLICAS + r""")
     SELECT xact_commit+xact_rollback AS transactions_total,
            xact_rollback AS rollbacks_total, blks_hit AS cache_hits_total,
            blks_read AS blocks_read_total, deadlocks AS deadlocks_total,
@@ -36,11 +44,10 @@ const pg = () => query(5432,'v3_monitor','monitor.password','postgres',async cli
            (SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'
               AND pid<>pg_backend_pid()) AS connections,
            (SELECT count(*) FROM pg_stat_activity WHERE state='active' AND wait_event_type='Lock') AS lock_waiting,
-           (SELECT count(*) FROM pg_stat_replication WHERE state='streaming') AS streaming_replicas,
-           (SELECT count(*) FROM pg_stat_replication WHERE sync_state IN ('sync','quorum')
-              AND state='streaming') AS synchronous_replicas,
+           (SELECT count(*) FROM replicas) AS streaming_replicas,
+           (SELECT count(*) FROM replicas WHERE sync_state IN ('sync','quorum')) AS synchronous_replicas,
            (SELECT max(pg_wal_lsn_diff(pg_current_wal_lsn(),replay_lsn))
-              FROM pg_stat_replication WHERE state='streaming') AS replay_lag_bytes
+              FROM replicas) AS replay_lag_bytes
     FROM pg_stat_database WHERE datname=current_database()`)
   return row
 })

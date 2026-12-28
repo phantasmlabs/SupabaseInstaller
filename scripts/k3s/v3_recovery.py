@@ -399,11 +399,18 @@ def main(argv):
         if a.action=="restore":
             pod=restore(call,r,a.repo,a.ref,a.target,a.node)
             return dict(pod=pod,target=a.target,paused=True,readOnly=True)
-        if a.action=="backup":
-            return create(call,r,a.repo)
-        if a.action=="archive":
-            return seal(call,r,a.repo,a.ref)
-        return cycle(call,r,a.repo,a.full_every)
+        import v3_joint
+        with checkpoint.runtime_reader(a.state):
+            observation = v3_joint.SourceGuard(call,a.state,r)
+            observation.check()
+            if a.action=="backup":
+                result = create(call,r,a.repo)
+            elif a.action=="archive":
+                result = seal(call,r,a.repo,a.ref)
+            else:
+                result = cycle(call,r,a.repo,a.full_every)
+            observation.check()
+            return result
     while True:
         try:
             with lock(a.repo):
