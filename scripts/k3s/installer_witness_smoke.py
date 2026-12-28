@@ -20,6 +20,8 @@ import v3_evolve
 import v3_recovery
 import v3_smoke
 import worker_services
+import worker_release
+import worker_guard
 import worker_change
 
 
@@ -89,6 +91,20 @@ def exercise(call,args,path,installed):
                 pins.append(standard.topology_pin(call,root,r,health,lease))
                 if not i:
                     assert standard.pair_origin(root)==args.pair
+                    # Use the real cluster epoch and witness UID for the three
+                    # pinned Worker units. No systemd changes on the Docker host.
+                    files = worker_guard.Files(cfg.operation,kit=Path("/opt/sbi-lab"))
+                    base = dict(journal=args.pair,baseRuntime=dict(automatic=False),
+                                protocol=2,realtimeRecovery=1,gid=301)
+                    change = dict(origin=args.pair,journal=pins[0],node=r["identity"]["witness"])
+                    following = dict(base,handoffs=[dict(witness=change)])
+                    worker_release.carry_witness(following,following["handoffs"])
+                    def units(scope):
+                        return {worker_release.worker.SYSTEM/k:v for k,v in files.definitions(scope).items()}
+                    worker_release.verify_repin(files,standard.digest(base),standard.digest(following),
+                                                units(base),units(following))
+                    assert following["witness"]["node"]["uid"]==next(
+                        n["uid"] for n in nodes if n["name"]==args.replica_node[1])
                     v3_recovery.verify_bound_writer(call,r)
                     worker_services.writer_check(call,r)
                     fn = json.loads(call("get","deployment/"+r["name"]+"-functions","-o","json"))

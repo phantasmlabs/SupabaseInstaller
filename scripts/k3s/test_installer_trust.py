@@ -170,7 +170,14 @@ class Registration(unittest.TestCase):
             trust.admission(self.args,rec)
             service.args=self.args
             joined=dict(self.root,pairedController=rec["controller"])
-            trust.verify_transition(service,scope,active,joined,dict(ip="10.0.0.3"))
+            def transition():
+                trust.verify_transition(service,scope,active,joined,dict(ip="10.0.0.3"),required=True)
+            transition()
+            for name in ("hosts.json","controller-"+self.args.operation+".json"):
+                (starter/name).touch()
+                with self.assertRaises(Stop):
+                    transition()
+                (starter/name).unlink()
             with self.assertRaises(Stop):
                 trust.verify_transition(service,scope,active,joined,dict(ip="10.0.0.8"))
             join._authorized(self.args,config,self.hosts[1],config["digest"])

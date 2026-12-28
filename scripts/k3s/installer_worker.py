@@ -584,6 +584,10 @@ def execute(args):
     files = Files(args.operation)
     need(args.action=="resume-upgrade" or not any(getattr(args,k,None) for k in
          ("attest_invocation","interrupted_kit","interrupted_manifest")),"unexpected continuation arguments")
+    need(not getattr(args,"topology_only",False) or
+         (args.action in ("upgrade","resume-upgrade") and getattr(args,"witness_uid",None)
+          and not getattr(args,"interrupted_kit",None) and not getattr(args,"interrupted_manifest",None)),
+         "topology-only requires a witnessed handoff without a release switch")
     need(not getattr(args,"witness_uid",None) or args.action in ("upgrade","resume-upgrade"),
          "witness migration requires an approved Worker upgrade")
     need(args.action=="register-pair" or not (getattr(args,"pair_profile",None) or getattr(args,"pair_sha256",None)),
@@ -643,6 +647,8 @@ def main():
     parser.add_argument("--current-scope")
     parser.add_argument("--pair-profile",type=Path)
     parser.add_argument("--pair-sha256")
+    parser.add_argument("--topology-only",action="store_true",
+                        help="Keep the verified deployed kit and adopt its first registered witness")
     parser.add_argument("--witness-uid",help="Explicitly approve a registered witness by Kubernetes node UID")
     parser.add_argument("--recovery-profile",type=Path)
     parser.add_argument("--recovery-sha256")

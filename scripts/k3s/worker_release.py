@@ -43,7 +43,7 @@ def carry_witness(scope,handoffs):
     scope.update(witness=proof,journal=proof["journal"])
 
 
-def witness_transition(service,scope,activation,uid):
+def witness_transition(service,scope,activation,uid,*,require_pair=False):
     """The only accepted join delta is one named witness and first controller arm."""
     import project_starter
     import checkpoint
@@ -59,7 +59,7 @@ def witness_transition(service,scope,activation,uid):
         need(node and node["uid"]==uid and standard.pair_origin(root)==scope["journal"],
              "witness or predecessor journal changed")
         import installer_trust
-        installer_trust.verify_transition(service,scope,activation,root,node)
+        installer_trust.verify_transition(service,scope,activation,root,node,required=require_pair)
         call,nodes,_ = standard.cluster_join._cluster(service.args)
         standard.member_check(root,r,scope["target"],nodes)
         health = standard.project_health.sample(service.args,call,root)
@@ -138,6 +138,15 @@ def registered(host,files,manifest,pin):
     need(scope==expected and log.current==ledger.pins(current) and log.head==current["head"],
          "Worker definition or release changed")
     return scope,event,activation,service,log,current
+
+
+def verify_repin(files,previous,pin,prior,desired):
+    expected = {worker.SYSTEM/name for name in
+                (files.service,files.writer+"@.service",files.recovery+".service")}
+    need(prior.keys()==desired.keys() and {p for p in prior if prior[p]!=desired[p]}==expected and
+         all(prior[p].count(previous.encode())==1 and
+             prior[p].replace(previous.encode(),pin.encode())==desired[p] for p in expected),
+         "unexpected service changes during witness handoff")
 
 
 def private_swap(path,expected,replacement):
@@ -343,8 +352,18 @@ def handoff(host,old,new,args,*,supervised=False):
     need("projectControl" not in scope or target.control,"refusing a control service downgrade")
     successor = worker.make_scope(new,host,standard.Standard(host),target,scope["baseRuntime"],args.manifest)
     adoption = getattr(args,"witness_uid",None)
+    same = old.kit==new.kit
+    if same:
+        need(adoption and args.manifest==args.current_manifest and
+             source.layout.root and source.control and scope.get("projectControl")==source.control and
+             "controlActivation" in activation and not scope.get("witness") and
+             not scope["baseRuntime"]["automatic"] and
+             encode(dict(successor,projection=scope["projection"],handoffs=scope["handoffs"]))==encode(scope),
+             "same-kit transition requires an unchanged registered pair")
     if adoption:
-        entry["witness"] = witness_transition(source,scope,activation,adoption)
+        entry["witness"] = witness_transition(source,scope,activation,adoption,require_pair=same)
+        if same:
+            need(entry["witness"]["node"]["uid"]==adoption,"wrong witness identity")
     successor.update(projection=scope["projection"],handoffs=[*scope.get("handoffs",[]),entry])
     carry_witness(successor,successor["handoffs"])
 
@@ -372,8 +391,12 @@ def handoff(host,old,new,args,*,supervised=False):
          "unexpected listener, timer or existing handoff, review before resume-upgrade")
     paths = [path for path in prior if prior[path]!=desired[path]]
 
+    if same:
+        # Only the three ExecStart scope pins move. Binary paths, unit
+        # hardening, permissions, control overrides and listeners stay fixed.
+        verify_repin(old,args.current_scope,pin,prior,desired)
     def clean():
-        need(all(absent(p.with_suffix(".inventory-pending")) for p in paths) and
+        need(all(absent(p.with_suffix(".inventory-pending")) for p in prior) and
              all(absent(new.home/(name+".pending")) for name in ("scope.json","activation.json","ready")),
              "existing handoff staging files")
     clean()
@@ -442,6 +465,8 @@ def handoff(host,old,new,args,*,supervised=False):
                  units={str(p):[sha(prior[p]),sha(desired[p])] for p in paths})
     if control:
         proof["control"] = control.proof
+    if same:
+        proof["topologyOnly"] = dict(verifier=args.topology_verifier,uid=adoption)
     candidate = copy.copy(host)
     candidate.kit = new.kit
 
@@ -576,6 +601,8 @@ def handoff(host,old,new,args,*,supervised=False):
         result["projectControl"] = target.control
     if adoption:
         result["witness"] = entry["witness"]["node"]
+    if same:
+        result.update(topologyOnly=True,manifest=args.current_manifest,verifier=args.topology_verifier)
     if resume:
         result.update(managerRunning=online,unitsSwitched=switched,handoff=sha(evidence[receipt]))
         if attest:
@@ -585,6 +612,10 @@ def handoff(host,old,new,args,*,supervised=False):
 
     def check_kits():
         host.check_inputs()
+        if same:
+            verify_kit(worker.KIT,args.topology_verifier)
+            need(witness_transition(source,scope,activation,adoption,require_pair=same)==entry["witness"],
+                 "witness or controller changed after approval")
         if hasattr(args,"verifier_manifest"):
             verify_kit(worker.KIT,args.verifier_manifest)
         for kit,checksum in ((host.kit,host.manifest),(old.kit,args.current_manifest),(new.kit,args.manifest)):
@@ -675,6 +706,10 @@ def handoff(host,old,new,args,*,supervised=False):
             if online and switched:
                 raise
             rollback(peer)
+        if same:
+            check_kits()
+            need(check_point(host.target,cfg,log.current,fresh=True)==seal and
+                 writer_check(successor)==writer,"topology recovery or writer proof changed")
         verify_handoff(host,new,successor)
         need(ledger.Ledger(new,successor).head==pin and old.access(args.current_scope)==event
              and target.describe()==active,"concurrent grant or activation")
@@ -825,9 +860,12 @@ def handoff(host,old,new,args,*,supervised=False):
 
 
 def run(args):
+    topology = getattr(args,"topology_only",False) or args.current_kit==worker.KIT
     need(all((args.current_kit,args.current_manifest,args.current_scope,args.installed_kit,
               args.installed_manifest,args.profile,args.recovery_profile,args.recovery_sha256))
-         and args.current_kit!=worker.KIT,"supply distinct verified releases, scope and recovery evidence")
+         and (not topology or (getattr(args,"witness_uid",None) and
+              not getattr(args,"interrupted_kit",None) and not getattr(args,"interrupted_manifest",None))),
+         "supply distinct releases or an explicit same-kit witness, scope and recovery evidence")
     release = verify_kit(worker.KIT,args.manifest)
     need(verify_kit(args.current_kit,args.current_manifest).get("realtimeRecovery")==1 and
          release.get("workerRelease")==1 and release.get("projectControl")==1,
@@ -837,6 +875,16 @@ def run(args):
     need(host.kind=="standard" and host.target["identity"]["operation"]==args.operation,
          "wrong project for Worker upgrade")
     kit = worker.KIT
+    if topology:
+        # A separately verified maintenance kit may drive older installations.
+        # Never substitute its manifest, binaries or service units for the deployed kit.
+        kit = args.current_kit
+        current = verify_kit(kit,args.current_manifest)
+        need(current.get("projectControl")==1 and current.get("workerRelease")==1 and
+             (kit!=worker.KIT or args.manifest==args.current_manifest),
+             "different active Worker manifest or missing control support")
+        args = copy.copy(args)
+        args.topology_verifier,args.manifest = args.manifest,args.current_manifest
     if getattr(args,"interrupted_kit",None) or getattr(args,"interrupted_manifest",None):
         kit = args.interrupted_kit
         need(args.action=="resume-upgrade" and kit and args.interrupted_manifest and

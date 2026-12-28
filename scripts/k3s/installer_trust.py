@@ -68,15 +68,20 @@ def load(args,config):
     return dict(config,hosts=rec["hosts"],registration=rec)
 
 
-def verify_transition(service,scope,activation,root,node):
+def verify_transition(service,scope,activation,root,node,*,required=False):
     """A migrated pair may hand off only its approved peer, witness and controller."""
     if not service.layout.root:
+        need(not required,"expected dedicated project trust")
         return
     path = service.layout.starter/NAME
-    if absent(path):
+    if not required and absent(path):
         return
     from worker_guard import Files
     args = service.args
+    if required:
+        need(absent(path.parent/"hosts.json") and
+             absent(path.parent/("controller-"+args.operation+".json")),
+             "competing Starter registration during topology handoff")
     cfg = decode(trusted(service.layout.root/"binding.json",private=True).read_bytes())
     files = Files(args.operation,kit=Path(scope["kit"]))
     rec = read(args,cfg,path,files)

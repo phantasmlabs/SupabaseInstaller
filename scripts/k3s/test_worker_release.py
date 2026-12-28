@@ -177,7 +177,46 @@ class Release(unittest.TestCase):
     def test_witness_handoff_preserves_signed_grants_and_history(self):
         self.exercise("normal",dedicated=True,adopt=True)
 
-    def exercise(self,phase,dedicated=False,adopt=False):
+    def test_only_three_scope_arguments_may_change(self):
+        files=guard.Files("b"*32,kit=Path("/opt/example"))
+        pair=dict(protocol=2,realtimeRecovery=1,gid=301)
+        joined=dict(pair,witness={"uid":"example"})
+        def units_for(scope):
+            return {worker.SYSTEM/k:v for k,v in files.definitions(scope).items()}
+        a,b=units_for(pair),units_for(joined)
+        release.verify_repin(files,ih.digest(pair),ih.digest(joined),a,b)
+        for name in (files.listener,files.service,files.recovery+".timer",files.recovery+".service"):
+            changed=b.copy()
+            changed[worker.SYSTEM/name]+=b"\n"
+            with self.assertRaisesRegex(ih.Stop,"unexpected service changes"):
+                release.verify_repin(files,ih.digest(pair),ih.digest(joined),a,changed)
+
+    def test_maintenance_verifier_never_replaces_deployed_worker(self):
+        from contextlib import nullcontext
+        args=SimpleNamespace(current_kit=Path("/opt/running"),current_manifest="running",current_scope="pin",
+                installed_kit=Path("/opt/installed"),installed_manifest="original",profile="profile",
+                recovery_profile="recovery",recovery_sha256="seal",operation="b"*32,manifest="tool",
+                action="upgrade",topology_only=True,witness_uid="candidate")
+        host=Mock(kind="standard",target={"identity":{"operation":args.operation}})
+        with patch.object(release,"verify_kit",return_value=dict(projectControl=1,workerRelease=1,realtimeRecovery=1)), \
+             patch.object(release,"Host",return_value=host), patch.object(worker,"release_lease",return_value=nullcontext()), \
+             patch.object(guard.Files,"lock",side_effect=lambda _:os.open(os.devnull,os.O_RDONLY)), \
+             patch.object(release,"handoff") as exchange:
+            release.run(args)
+            _,old,new,request=exchange.call_args.args
+            self.assertEqual((old.kit,new.kit),(args.current_kit,args.current_kit))
+            self.assertEqual((request.manifest,request.topology_verifier),("running","tool"))
+            for change in (dict(witness_uid=None),dict(interrupted_kit=Path("/opt/other")),dict(current_kit=worker.KIT)):
+                with self.assertRaises(ih.Stop):
+                    release.run(SimpleNamespace(**{**vars(args),**change}))
+            exchange.assert_called_once()
+
+    def test_same_kit_after_signed_dedicated_upgrade(self):
+        for stage in ("normal","control-stopped","started"):
+            with self.subTest(stage=stage):
+                self.exercise("normal",dedicated=True,same_stage=stage)
+
+    def exercise(self,phase,dedicated=False,adopt=False,same_stage=None):
         # Use real grants, change MACs, scope and unit bytes. Substitute the
         # host trust boundary, live probes, Linux service manager and renameat2.
         with ExitStack() as stack:
@@ -200,9 +239,11 @@ class Release(unittest.TestCase):
             h.mac.side_effect = lambda record:ledger.signature(b"key",b"host",record)
             base = dict(configuration="read-only",workerLimits=False,revision=1,assets="before",functionsSHA256="before",synchronous=1,automatic=False)
             runtime = dict(base,revision=2,assets="after",functionsSHA256="after")
-            if adopt:
+            if adopt or same_stage:
                 base.update(journal="pair",records={})
-                runtime.update(journal="protected",automatic=True,records={})
+                runtime.update(journal="pair",records={})
+                if adopt:
+                    runtime.update(journal="protected",automatic=True,records={})
                 proof = dict(origin="pair",journal="protected",records={},node=dict(uid="witness"))
                 replace(release,"witness_transition",return_value=proof)
             report = dict(schema=68,binding="shop")
@@ -214,7 +255,7 @@ class Release(unittest.TestCase):
                 result = dict(protocol=2,realtimeRecovery=1,kit=str(f.kit),manifest=manifest,source=h.binding,
                             gid=301,target=h.target,machine="machine",baseRuntime=base,receipt=ih.sha(b"receipt"),
                             revision=1,assets="before",functions="before")
-                if adopt:
+                if adopt or same_stage:
                     result["journal"]="pair"
                 if dedicated and f is new:
                     result["projectControl"] = service.control
@@ -258,6 +299,7 @@ class Release(unittest.TestCase):
                                          control=root/"controller.sock")
                 layout.control.touch()
                 capability = dict(protocol=1,release="1"*64,features=["lifecycle","releases","realtime","envoy"])
+                second = False
                 accepted = [13]
                 instance = dict(invocation="d"*32,since="51",pid="50")
                 initial = instance.copy()
@@ -300,7 +342,7 @@ class Release(unittest.TestCase):
                         self.assertEqual((root/(name+".conf")).read_bytes(),(name+version).encode())
                     if version=="new" and phase=="control-rejected":
                         raise ih.Stop("candidate start refused")
-                    instance.update(invocation=("8" if version=="new" else "9")*32,pid="61",
+                    instance.update(invocation=("7" if second else "8" if version=="new" else "9")*32,pid="61",
                                     since=str(int(node["InactiveEnterTimestampMonotonic"])+1))
                     node.update(ActiveState="active",MainPID="61",InvocationID=instance["invocation"],
                                 ActiveEnterTimestampMonotonic=instance["since"],SubState="running")
@@ -361,7 +403,9 @@ class Release(unittest.TestCase):
                         if phase=="switched" and not interrupted:
                             interrupted = True
                             raise KeyboardInterrupt
-                        instance = "c"*32
+                        instance = ("b" if dedicated and second else "c")*32
+                        if dedicated and second:
+                            target.describe.return_value = dict(before,services={units.MANAGER:instance})
                     else:
                         instance = "f"*32
                         source.describe.return_value = dict(before,services=dict(before["services"],**{units.MANAGER:instance}))
@@ -542,6 +586,47 @@ class Release(unittest.TestCase):
                     with self.assertRaises(ih.Stop):
                         release.registered(h,new,"new",result["scope"])
                     document.write_bytes(raw)
+            if same_stage:
+                second = True
+                system.reset_mock()
+                args.current_scope=result["scope"]
+                args.current_manifest=args.manifest
+                args.topology_verifier="verifier"
+                args.approve=None
+                with self.assertRaises(ih.Stop):
+                    release.handoff(h,new,new,args)
+                args.witness_uid="other"
+                with self.assertRaisesRegex(ih.Stop,"wrong witness"):
+                    release.handoff(h,new,new,args)
+                args.witness_uid="witness"
+                runtime.update(journal="protected",automatic=True,records={})
+                same_plan=release.handoff(h,new,new,args)
+                self.assertTrue(same_plan["topologyOnly"] and same_plan["automatic"])
+                args.approve=same_plan["approval"]
+                args.topology_verifier="changed"
+                with self.assertRaisesRegex(ih.Stop,"expired plan"):
+                    release.handoff(h,new,new,args)
+                args.topology_verifier="verifier"
+                system.assert_not_called()
+                if same_stage!="normal":
+                    phase=same_stage
+                    with patch.object(release,"publish",side_effect=crash),self.assertRaises(KeyboardInterrupt):
+                        release.handoff(h,new,new,args)
+                    args.action="resume-upgrade"
+                    args.approve=None
+                    retry=release.handoff(h,new,new,args)
+                    self.assertEqual(retry["unitsSwitched"],phase=="started")
+                    args.approve=retry["approval"]
+                result=release.handoff(h,new,new,args)
+                self.assertEqual([c.args for c in system.call_args_list],
+                    [("stop",units.MANAGER),("stop","server"),("daemon-reload",),("start","server"),("start",units.MANAGER)])
+                successor=release.registered(h,new,"new",result["scope"])[0]
+                self.assertEqual(successor["witness"],proof)
+                self.assertEqual({p:ih.file_sha(p) for p in preserved},checks)
+                args.current_scope=result["scope"]
+                args.approve=None
+                with self.assertRaises(ih.Stop):
+                    release.handoff(h,new,new,args)
             self.assertEqual(new.access(result["scope"]),ev)
             log = ledger.Ledger(new,successor)
             self.assertEqual(log.current,previous.current)
