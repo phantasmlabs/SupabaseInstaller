@@ -40,7 +40,7 @@ INVERT = {"signup", "emailConfirm"}
 
 
 def channel(key):
-    return key in ("smtp", "phone") or key.startswith("oauth.") and key[6:] in fields.OAUTH
+    return key in ("smtp", "phone", "captcha") or key.startswith("oauth.") and key[6:] in fields.OAUTH
 
 
 def validate(obj, cfg, name):
@@ -439,6 +439,10 @@ def write(p, deps, envs, state, change, rev):
             continue
         if channel(key):
             prior = json.loads(channels.get(key, "{}"))
+            if key == "captcha" and prior.get("secretSet"):
+                incoming = json.loads(value)
+                if prior.get("provider") != incoming.get("provider"):
+                    require(incoming.get("secret",{}).get("action") in ("replace","remove"))
             slot = "password" if key == "smtp" else "secret"
             if prior.get(slot+"Set"):
                 state.setdefault("private", {})[key] = "present"

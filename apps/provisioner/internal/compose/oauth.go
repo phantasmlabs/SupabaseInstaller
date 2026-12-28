@@ -11,7 +11,7 @@ import (
 
 // Check the running Auth process, not just the rendered YAML. Never include
 // inspect output or credentials in command arguments, errors or operation logs.
-func (r *Runner) OAuthMatches(ctx context.Context, p ProjectRef, providers map[string]contracts.OAuthProviderConfig, secrets map[string]string) (bool, error) {
+func (r *Runner) AuthSettingsMatch(ctx context.Context, p ProjectRef, auth contracts.AuthConfig, secrets map[string]string) (bool, error) {
 	ids, err := r.executor.Run(ctx, "docker", append(r.baseArgs(p), "ps", "-q", "auth"), nil)
 	if err != nil {
 		return false, errors.New("cannot locate project Auth container")
@@ -29,7 +29,7 @@ func (r *Runner) OAuthMatches(ctx context.Context, p ProjectRef, providers map[s
 	if err != nil || json.Unmarshal(raw, &env) != nil || len(env) == 0 {
 		return false, errors.New("cannot verify running Auth configuration")
 	}
-	return oauthMatches(env, providers, secrets), nil
+	return oauthMatches(env, auth.OAuth, secrets) && captchaMatches(env, auth.Captcha, secrets), nil
 }
 
 func oauthMatches(env []string, providers map[string]contracts.OAuthProviderConfig, secrets map[string]string) bool {
@@ -59,4 +59,24 @@ func oauthMatches(env []string, providers map[string]contracts.OAuthProviderConf
 		}
 	}
 	return true
+}
+
+func captchaMatches(env []string, c *contracts.CaptchaConfig, secrets map[string]string) bool {
+	actual := map[string]string{}
+	for _, line := range env {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.HasPrefix(k, "GOTRUE_SECURITY_CAPTCHA_") {
+			continue
+		}
+		key := strings.TrimPrefix(k, "GOTRUE_SECURITY_CAPTCHA_")
+		if _, duplicate := actual[key]; duplicate {
+			return false
+		}
+		actual[key] = v
+	}
+	if c == nil || !c.Enabled {
+		return (actual["ENABLED"] == "" || actual["ENABLED"] == "false") && actual["SECRET"] == ""
+	}
+	key := secrets["captcha.secret"]
+	return actual["ENABLED"] == "true" && actual["PROVIDER"] == c.Provider && key != "" && actual["SECRET"] == key
 }

@@ -17,6 +17,7 @@ type ProjectConfiguration struct {
 }
 
 type ConfigurationPatch struct {
+	Captcha          *CaptchaConfig        `json:"captcha,omitempty"`
 	ExpectedRevision int64                 `json:"expectedRevision"`
 	Configuration    *ProjectConfiguration `json:"configuration,omitempty"`
 	General          *GeneralConfig        `json:"general,omitempty"`
@@ -145,7 +146,16 @@ type OAuthProviderConfig struct {
 	Fields    map[string]string `json:"fields,omitempty"`
 }
 
+type CaptchaConfig struct {
+	Enabled   bool        `json:"enabled"`
+	Provider  string      `json:"provider"`
+	SiteKey   string      `json:"siteKey"`
+	SecretSet bool        `json:"secretSet"`
+	Secret    SecretInput `json:"secret"`
+}
+
 type AuthConfig struct {
+	Captcha         *CaptchaConfig                 `json:"captcha,omitempty"`
 	Enabled         bool                           `json:"enabled"`
 	JWTExpiry       int                            `json:"jwtExpiry"`
 	DisableSignup   bool                           `json:"disableSignup"`

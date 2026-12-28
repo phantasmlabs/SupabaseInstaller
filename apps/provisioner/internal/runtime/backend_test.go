@@ -248,6 +248,6 @@ func (*recordingRunner) EnsureBackupIdentity(context.Context, compose.ProjectRef
 	return "123", nil
 }
 
-func (*recordingRunner) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+func (*recordingRunner) AuthSettingsMatch(context.Context, compose.ProjectRef, contracts.AuthConfig, map[string]string) (bool, error) {
 	return true, nil
 }

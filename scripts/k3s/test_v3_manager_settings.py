@@ -106,6 +106,19 @@ class Settings(unittest.TestCase):
         self.assertNotIn("sensitive",str(self.calls))
         self.assertNotIn("sensitive",str(self.resources["deployment/shop-functions"]))
 
+    def test_captcha(self):
+        payload = dict(enabled=True, provider="turnstile", siteKey="public", secret=dict(action="replace", value="sensitive"))
+        result = self.request({"captcha":json.dumps(payload)})
+        self.assertTrue(json.loads(result["values"]["captcha"])["secretSet"])
+        self.assertNotIn("sensitive",str(result))
+        auth = self.resources["deployment/shop-auth"]
+        self.assertNotIn("sensitive",str(auth))
+        self.assertIn("GOTRUE_SECURITY_CAPTCHA_SECRET",str(auth))
+        payload.update(enabled=False,secret=dict(action="retain"))
+        result = self.request({"captcha":json.dumps(payload)},2)
+        self.assertFalse(json.loads(result["values"]["captcha"])["secretSet"])
+        self.assertNotIn("GOTRUE_SECURITY_CAPTCHA_SECRET",str(self.resources["deployment/shop-auth"]))
+
     def test_oauth_and_smtp(self):
         payload = dict(enabled=True, clientId="web", secret=dict(action="replace",value="sensitive"))
         smtp = dict(enabled=True,host="smtp.test",senderEmail="mail@example.test",

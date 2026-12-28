@@ -1398,3 +1398,32 @@ func TestXAndTwitterUseIndependentCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestCaptchaEnvironment(t *testing.T) {
+	for _, provider := range []string{"turnstile", "hcaptcha"} {
+		cfg := testConfiguration()
+		cfg.Auth.Captcha = &contracts.CaptchaConfig{Enabled: true, Provider: provider, SiteKey: "public-test", SecretSet: true}
+		in := Input{Slug: "captcha", APIPort: 18001, Configuration: cfg}
+		if _, err := Project(in); err == nil {
+			t.Fatal("accepted missing CAPTCHA credential")
+		}
+		in.RuntimeSecrets = map[string]string{"captcha.secret": "private-test"}
+		out, err := Project(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]string{"ENABLED": "true", "PROVIDER": provider, "SECRET": "private-test"} {
+			if !strings.Contains(out.Compose, "GOTRUE_SECURITY_CAPTCHA_"+key+": ${CAPTCHA_"+key+"}") || !strings.Contains(out.Env, "\nCAPTCHA_"+key+"="+want+"\n") {
+				t.Fatal("wrong CAPTCHA mapping", key)
+			}
+		}
+		if strings.Contains(out.Compose, "private-test") || strings.Contains(out.Env, "public-test") {
+			t.Fatal("wrong key exposure")
+		}
+		cfg.Auth.Captcha.Enabled = false
+		out, err = Project(in)
+		if err != nil || strings.Contains(out.Compose, "GOTRUE_SECURITY_CAPTCHA") || strings.Contains(out.Env, "private-test") {
+			t.Fatal("disabled CAPTCHA leaked", err)
+		}
+	}
+}

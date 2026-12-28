@@ -409,3 +409,42 @@ func TestOAuthPatchWithNewProviderRetainsConfiguredSMTPAndReplacesSecret(t *test
 		t.Fatalf("Google replacement not stored: %v", err)
 	}
 }
+
+func TestConfigurationHTTPCaptchaPatch(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	cfg := projectservice.DefaultConfiguration(contracts.PresetLightweight)
+	cfg.General = contracts.GeneralConfig{Domain: "bee.example.com", SiteURL: "https://example.com", SupabaseVersion: "self-hosted/v0.8.0"}
+	project := contracts.Project{ID: "bee", Name: "Bee", Slug: "bee", Domain: cfg.General.Domain, SiteURL: cfg.General.SiteURL, SupabaseVersion: cfg.General.SupabaseVersion, Services: cfg.Services, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := database.CreateProject(context.Background(), project, cfg); err != nil {
+		t.Fatal(err)
+	}
+	operations := operation.NewService(database, func() string { return "captcha-op" }, time.Now)
+	cipher, err := managersecrets.NewCipher(bytes.Repeat([]byte{8}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := configuration.NewOrchestrator(database, operations, cipher)
+	mux := http.NewServeMux()
+	RegisterConfigurationRoutes(mux, ConfigurationOptions{Orchestrator: manager})
+	body := strings.NewReader(`{"value":{"enabled":true,"siteKey":"public","provider":"turnstile","secret":{"action":"replace","value":"never-echo-this"}}}`)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/api/projects/bee/configuration/captcha", body))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("CAPTCHA PATCH status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/projects/bee/configuration", nil))
+	if response.Code != 200 || strings.Contains(response.Body.String(), "never-echo-this") || !strings.Contains(response.Body.String(), `"provider":"turnstile"`) {
+		t.Fatal("wrong CAPTCHA projection")
+	}
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/projects/bee/configuration/captcha/test", strings.NewReader(`{"revision":1,"token":"test-response"}`)))
+	if response.Code != 409 || strings.Contains(response.Body.String(), "test-response") {
+		t.Fatal("stale CAPTCHA test not rejected", response.Code)
+	}
+}

@@ -56,6 +56,18 @@ def channel_config(config,key,value):
         require(type(port) is int and 1<=port<=65535)
         public['port']=port
         require(not enabled or (public['host'] and '@' in public['senderEmail']))
+    elif key=='captcha':
+        import re
+        provider,site=field('provider'),field('siteKey')
+        require(provider in ('turnstile','hcaptcha'))
+        require((not enabled and not site) or re.fullmatch('[A-Za-z0-9_-]{1,256}',site))
+        previous=json.loads(config['values'].get(key,'{}'))
+        if key in saved and action!='replace':
+            require(previous.get('provider',provider)==provider)
+        if key in saved:
+            require(saved[key].strip() and len(saved[key])<=2048 and not any(x in saved[key] for x in '\n\r') and saved[key]!=site)
+        require(not enabled or key in saved)
+        public.update(provider=provider,siteKey=site)
     elif key=='phone':
         provider=field('provider')
         require(provider in PHONE or (not enabled and not provider))
@@ -103,12 +115,14 @@ def channel_environment(state):
             result['MAILER_SUBJECTS_'+field]=data['subject']
             result['MAILER_TEMPLATES_'+field]='http://controller:9157/mail/'+key[7:]
             continue
-        if key not in ('phone','smtp') and not key.startswith('oauth.'):continue
+        if key not in ('phone','smtp','captcha') and not key.startswith('oauth.'):continue
         data=json.loads(value)
         if not data['enabled']:continue
         secret=state.get('private',{}).get(key,'')
         if key=='smtp':
             result.update(SMTP_HOST=data['host'],SMTP_PORT=str(data['port']),SMTP_SENDER_NAME=data['senderName'],SMTP_ADMIN_EMAIL=data['senderEmail'],SMTP_USER=data['username'],SMTP_PASS=secret)
+        elif key=='captcha':
+            result.update(SECURITY_CAPTCHA_ENABLED='true',SECURITY_CAPTCHA_PROVIDER=data['provider'],SECURITY_CAPTCHA_SECRET=secret)
         elif key=='phone':
             provider=data['provider']
             suffix,fields=PHONE[provider]
@@ -382,7 +396,7 @@ def apply_setting(config,key,value):
         elif key=='email.passwordRequirements':
             require(len(value)<=256 and not any(ord(c)<32 for c in value))
             config['values'][key]=value
-        elif key in ('phone','smtp') or key.startswith('oauth.'):
+        elif key in ('phone','smtp','captcha') or key.startswith('oauth.'):
             channel_config(config,key,value)
         elif key.startswith('secret:'):
             name=key[7:]

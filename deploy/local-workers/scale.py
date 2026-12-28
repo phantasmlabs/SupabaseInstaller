@@ -50,7 +50,7 @@ def rollout(state):
             GOTRUE_MAILER_AUTOCONFIRM='true' if values['emailConfirm']=='false' else 'false',
             GOTRUE_RATE_LIMIT_EMAIL_SENT=values['emailRate'],GOTRUE_MFA_TOTP_ENROLL_ENABLED=values['totp'])
         for name in list(env('auth')):
-            if name.startswith(('GOTRUE_SMTP_','GOTRUE_SMS_','GOTRUE_EXTERNAL_')):
+            if name.startswith(('GOTRUE_SMTP_','GOTRUE_SMS_','GOTRUE_EXTERNAL_','GOTRUE_SECURITY_CAPTCHA_')):
                 del env('auth')[name]
         env('auth').update(channel_environment(state))
         env('auth')['GOTRUE_PASSWORD_REQUIRED_CHARACTERS']=values['email.passwordRequirements'].replace('$','$$')

@@ -148,6 +148,8 @@ the encrypted repository and its dedicated decryption key separate. Raw
 
 ## Server operations
 
+Configure [Supabase Auth CAPTCHA](docs/operations/auth-captcha.md) per project under **Authentication → CAPTCHA**. Turnstile and hCaptcha are opt-in. Update clients to send response tokens before enabling protection.
+
 Create a server from the Custom wizard or Lightweight preset, then use the
 Server Configuration workspace for safe changes. Every change is an audited
 operation with revision checks, health verification, and rollback where

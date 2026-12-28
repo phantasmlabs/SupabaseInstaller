@@ -86,6 +86,9 @@ func (h IdentityHistory) Sign(req BackupIdentityMigration, cfg ProjectConfigurat
 		*s = SecretInput{}
 		return true
 	}
+	if normalized.Auth.Captcha != nil && !marker(&normalized.Auth.Captcha.Secret) {
+		return ""
+	}
 	if !marker(&normalized.General.StudioPassword) || !marker(&normalized.Auth.SMTP.Password) || !marker(&normalized.Auth.Phone.Secret) || !marker(&normalized.Storage.SecretAccessKey) {
 		return ""
 	}

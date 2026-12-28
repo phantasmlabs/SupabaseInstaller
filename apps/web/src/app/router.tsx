@@ -142,6 +142,10 @@ export function createAppRouter() {
                   lazy: async () => ({ Component: (await loadAuthentication()).EmailTemplateEditorRoute }),
                 },
                 {
+                  path: "captcha",
+                  lazy: async () => ({ Component: (await import("../features/authentication/CaptchaPage")).CaptchaPage }),
+                },
+                {
                   path: "rate-limits",
                   lazy: async () => ({ Component: (await loadAuthentication()).RateLimitsRoute }),
                 },

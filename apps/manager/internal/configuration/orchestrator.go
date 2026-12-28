@@ -150,7 +150,7 @@ func (o *Orchestrator) queuePatch(ctx context.Context, projectID string, patch c
 		o.release(projectID)
 		return operation.Operation{}, store.ConfigurationSnapshot{}, activeErr
 	} else if found {
-		if migrateX {
+		if migrateX || patch.Captcha != nil {
 			o.release(projectID)
 			return operation.Operation{}, store.ConfigurationSnapshot{}, store.ErrConfigurationBusy
 		}
@@ -1569,6 +1569,9 @@ func (o *Orchestrator) hydrate(ctx context.Context, projectID string, cfg contra
 	}
 	if cfg.Services.Auth && cfg.Auth.SMTP.Enabled && cfg.Auth.SMTP.PasswordSet {
 		baseKinds = append(baseKinds, "smtp.password")
+	}
+	if c := cfg.Auth.Captcha; c != nil && cfg.Services.Auth && c.Enabled {
+		baseKinds = append(baseKinds, "captcha.secret")
 	}
 	if cfg.Services.Auth && cfg.Auth.Phone.Enabled && cfg.Auth.Phone.SecretSet {
 		baseKinds = append(baseKinds, "phone.secret")

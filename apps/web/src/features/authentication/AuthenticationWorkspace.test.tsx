@@ -102,6 +102,7 @@ it.each([320, 700, 768])('opens the named Authentication drawer at %s px and clo
 it.each([
   ['emails', 'Emails'],
   ['rate-limits', 'Rate Limits'],
+  ['captcha', 'CAPTCHA'],
   ['multi-factor', 'Multi-Factor Authentication (MFA)'],
 ] as const)('shares section spacing and a single current navigation item on %s', async (path, heading) => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })

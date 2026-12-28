@@ -14,6 +14,7 @@ import (
 
 const (
 	SecretSMTPassword = "smtp.password"
+	SecretCaptcha     = "captcha.secret"
 	SecretPhone       = "phone.secret"
 	SecretStorageKey  = "storage.secretAccessKey"
 	SecretLogsPublic  = "logs.publicAccessToken"
@@ -233,6 +234,11 @@ func renderEnvironment(input Input, writer *contracts.HAWriterEndpoint) (string,
 			}
 		}
 	}
+	if c := cfg.Auth.Captcha; c != nil && cfg.Services.Auth && c.Enabled {
+		values["CAPTCHA_ENABLED"] = "true"
+		values["CAPTCHA_PROVIDER"] = c.Provider
+		values["CAPTCHA_SECRET"] = input.RuntimeSecrets[SecretCaptcha]
+	}
 	if cfg.Auth.Phone.Enabled {
 		values["PHONE_SECRET"] = input.RuntimeSecrets[SecretPhone]
 	}
@@ -356,6 +362,7 @@ func requireRuntimeSecrets(input Input) error {
 		enabled bool
 		kind    string
 	}{
+		{cfg.Services.Auth && cfg.Auth.Captcha != nil && cfg.Auth.Captcha.Enabled, SecretCaptcha},
 		{cfg.Auth.SMTP.Enabled && cfg.Auth.SMTP.PasswordSet, SecretSMTPassword}, {cfg.Auth.Phone.Enabled && cfg.Auth.Phone.SecretSet, SecretPhone}, {cfg.Services.Storage && (cfg.Storage.Backend == contracts.StorageBackendS3 || cfg.Storage.Backend == contracts.StorageBackendAWSS3 || cfg.Storage.Backend == contracts.StorageBackendR2) && cfg.Storage.SecretAccessKeySet, SecretStorageKey},
 	}
 	for _, name := range configuredProviderNames(cfg.Auth.OAuth) {
@@ -465,6 +472,14 @@ func injectAuthEnvironment(raw any, input Input) error {
 		service["environment"] = env
 	}
 	set := func(key, value string) { env[key] = "${" + value + "}" }
+	if c := input.Configuration.Auth.Captcha; c != nil && c.Enabled {
+		if c.Provider != "turnstile" && c.Provider != "hcaptcha" {
+			return fmt.Errorf("invalid CAPTCHA provider")
+		}
+		for _, name := range []string{"ENABLED", "PROVIDER", "SECRET"} {
+			set("GOTRUE_SECURITY_CAPTCHA_"+name, "CAPTCHA_"+name)
+		}
+	}
 	set("GOTRUE_DISABLE_SIGNUP", "DISABLE_SIGNUP")
 	set("GOTRUE_SECURITY_MANUAL_LINKING_ENABLED", "MANUAL_LINKING_ENABLED")
 	set("GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED", "SECURE_EMAIL_CHANGE_ENABLED")

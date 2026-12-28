@@ -42,6 +42,7 @@ func RegisterConfigurationRoutes(mux *http.ServeMux, options ConfigurationOption
 	}
 	register("GET /api/projects/{id}/configuration", h.get)
 	register("PATCH /api/projects/{id}/configuration/{section}", h.patch)
+	register("POST /api/projects/{id}/configuration/captcha/test", h.testCaptcha)
 	register("POST /api/projects/{id}/runtime/sync", h.syncOfficialRuntime)
 	register("PATCH /api/projects/{id}/configuration/network/tls", h.patchNetworkTLS)
 	register("PATCH /api/projects/{id}/configuration/oauth/{provider}", h.patchOAuth)
@@ -207,6 +208,31 @@ func (h configurationHandlers) patch(w http.ResponseWriter, r *http.Request) {
 	h.queue(w, r, patch)
 }
 
+func (h configurationHandlers) testCaptcha(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Revision int64  `json:"revision"`
+		Token    string `json:"token"`
+	}
+	if h.options.Orchestrator == nil {
+		writeError(w, 503, "CONFIGURATION_UNAVAILABLE", "Server configuration is unavailable")
+		return
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, 400, "INVALID_REQUEST", "Invalid CAPTCHA test request")
+		return
+	}
+	ok, err := h.options.Orchestrator.TestCaptcha(r.Context(), r.PathValue("id"), body.Revision, body.Token)
+	if err != nil {
+		if errors.Is(err, store.ErrStaleConfiguration) {
+			h.handleConfigError(w, err)
+			return
+		}
+		writeError(w, 422, "CAPTCHA_TEST_FAILED", "Unable to verify CAPTCHA. Check the saved settings and provider connectivity.")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"success": ok})
+}
+
 func (h configurationHandlers) migrateTwitter(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ExpectedRevision int64 `json:"expectedRevision"`
@@ -275,6 +301,12 @@ func sectionValuePatch(section string, raw []byte) (contracts.ConfigurationPatch
 			return p, err
 		}
 		p.Auth = &v
+	case "captcha":
+		var v contracts.CaptchaConfig
+		if err := decodeRaw(raw, &v); err != nil {
+			return p, err
+		}
+		p.Captcha = &v
 	case "smtp":
 		var v contracts.SMTPConfig
 		if err := decodeRaw(raw, &v); err != nil {

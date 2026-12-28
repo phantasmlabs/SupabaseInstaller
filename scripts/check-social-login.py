@@ -43,7 +43,7 @@ def wait_for(probe):
     raise RuntimeError("Startup failed: " + probe.__name__)
 
 
-def check(version, project_domain=False, subnet=None):
+def check(version, project_domain=False, subnet=None, captcha=None):
     prefix = "social-test-" + secrets.token_hex(6)
     key, password = secrets.token_hex(32), secrets.token_hex(16)
     with ExitStack() as cleanup:
@@ -76,6 +76,12 @@ def check(version, project_domain=False, subnet=None):
             f"postgres://supabase_auth_admin:{password}@db:5432/postgres?sslmode=disable",
             "GOTRUE_JWT_SECRET": key, "GOTRUE_JWT_ADMIN_ROLES": "service_role",
             "GOTRUE_SITE_URL": "http://localhost", "API_EXTERNAL_URL": api_origin}
+        if captcha:
+            env.update(GOTRUE_SECURITY_CAPTCHA_ENABLED="true", GOTRUE_SECURITY_CAPTCHA_PROVIDER=captcha,
+                       GOTRUE_SECURITY_CAPTCHA_SECRET="test-only", GOTRUE_EXTERNAL_X_ENABLED="true",
+                       GOTRUE_EXTERNAL_X_CLIENT_ID="fresh-client", GOTRUE_EXTERNAL_X_SECRET="test-only",
+                       GOTRUE_EXTERNAL_X_REDIRECT_URI=api_origin + "/callback")
+
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, *args):
                 return None
@@ -88,6 +94,27 @@ def check(version, project_domain=False, subnet=None):
             bases.append(base)
             wait_for(lambda: opener.open(base + "/health", timeout=2).status == 200)
         print(version, "ready", flush=True)
+
+        if captcha:
+            for path in ("signup", "recover", "resend", "otp", "magiclink", "token?grant_type=password",
+                         "token?grant_type=refresh_token", "token?grant_type=pkce"):
+                req = urllib.request.Request(base + "/" + path, data=b"{}", headers={"Content-Type":"application/json"})
+                try:
+                    opener.open(req, timeout=4)
+                except urllib.error.HTTPError as err:
+                    wanted = "validation_failed" if path.endswith(("refresh_token", "pkce")) else "captcha_failed"
+                    if err.code != 400 or json.load(err).get("error_code") != wanted:
+                        raise RuntimeError("Unexpected CAPTCHA gate on " + path)
+                else:
+                    raise RuntimeError("Accepted incomplete request on " + path)
+            try:
+                opener.open(base + "/authorize?provider=x", timeout=4)
+            except urllib.error.HTTPError as err:
+                if err.code != 302 or urlsplit(err.headers.get("Location", "")).hostname != "x.com":
+                    raise RuntimeError("X authorization blocked")
+            else:
+                raise RuntimeError("Missing X redirect")
+            print(captcha, "PASS missing token, refresh, PKCE and X redirect")
 
         def api(method, path="", body=None):
             endpoint = bases[-1] if method == "GET" else bases[0]
@@ -188,9 +215,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-domain", action="store_true", help="Check same-origin routing on GoTrue v2.200.0")
     parser.add_argument("--subnet", help="Optional subnet for the temporary Docker network")
+    parser.add_argument("--captcha", choices=("turnstile","hcaptcha"), help="Check CAPTCHA gates on v2.200.0 with project domains")
     args = parser.parse_args()
-    if args.project_domain:
-        check("v2.200.0", project_domain=True, subnet=args.subnet)
+    if args.project_domain or args.captcha:
+        check("v2.200.0", project_domain=True, subnet=args.subnet, captcha=args.captcha)
     else:
         for tag in ("v2.189.0", "v2.199.0"):
             check(tag, subnet=args.subnet)

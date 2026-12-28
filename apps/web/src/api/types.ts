@@ -141,7 +141,16 @@ export interface MailerConfig {
     mfaFactorUnenrolled: EmailNotificationConfig;
   };
 }
+export interface CaptchaConfig {
+  enabled: boolean;
+  provider: "turnstile" | "hcaptcha";
+  siteKey: string;
+  secretSet: boolean;
+  secret: UpdateSecretInput;
+}
+
 export interface AuthConfig {
+  captcha?: CaptchaConfig;
   enabled: boolean;
   jwtExpiry: number;
   disableSignup: boolean;
@@ -295,6 +304,7 @@ export interface RedactedOAuthProviderConfig {
   fields?: Record<string, string>;
 }
 export interface RedactedAuthConfig {
+  captcha?: Omit<CaptchaConfig, "secret"> & { secret: RedactedSecretInput };
   enabled: boolean;
   jwtExpiry: number;
   disableSignup: boolean;

@@ -427,9 +427,9 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		}
 		// A replacement secret is hidden by the redacted configuration diff.
 		// Compare the running container before deciding a recreation is unnecessary.
-		verifyOAuth := contains(newServices, "auth") && (len(request.Configuration.Auth.OAuth) > 0 || len(previousConfig.Auth.OAuth) > 0)
-		if verifyOAuth && !initial && !contains(recreated, "auth") && !contains(added, "auth") {
-			matches, checkErr := backend.runner.OAuthMatches(ctx, currentProject, request.Configuration.Auth.OAuth, request.RuntimeSecrets)
+		verifyAuth := contains(newServices, "auth") && (len(request.Configuration.Auth.OAuth) > 0 || len(previousConfig.Auth.OAuth) > 0 || request.Configuration.Auth.Captcha != nil || previousConfig.Auth.Captcha != nil)
+		if verifyAuth && !initial && !contains(recreated, "auth") && !contains(added, "auth") {
+			matches, checkErr := backend.runner.AuthSettingsMatch(ctx, currentProject, request.Configuration.Auth, request.RuntimeSecrets)
 			if checkErr != nil {
 				return fail(rollback(checkErr))
 			}
@@ -485,13 +485,13 @@ func (backend *Backend) Reconcile(ctx context.Context, request contracts.Reconci
 		if err := backend.waitHealthy(ctx, request.Slug, newServices); err != nil {
 			return fail(rollback(err))
 		}
-		if verifyOAuth {
-			matches, checkErr := backend.runner.OAuthMatches(ctx, currentProject, request.Configuration.Auth.OAuth, request.RuntimeSecrets)
+		if verifyAuth {
+			matches, checkErr := backend.runner.AuthSettingsMatch(ctx, currentProject, request.Configuration.Auth, request.RuntimeSecrets)
 			if checkErr != nil {
 				return fail(rollback(checkErr))
 			}
 			if !matches {
-				return fail(rollback(errors.New("running Auth OAuth providers do not match the requested configuration")))
+				return fail(rollback(errors.New("running Auth settings do not match requested OAuth or CAPTCHA configuration")))
 			}
 		}
 		if err := candidateRef.VerifyTemplate(); err != nil {

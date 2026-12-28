@@ -194,6 +194,13 @@ func NormalizeStoredConfiguration(cfg contracts.ProjectConfiguration) contracts.
 	if cfg.Auth.SMTP.PasswordSet && cfg.Auth.SMTP.Password.Action == "" {
 		cfg.Auth.SMTP.Password.Action = "retain"
 	}
+	if c := cfg.Auth.Captcha; c != nil {
+		v := *c
+		if v.SecretSet && v.Secret.Action == "" {
+			v.Secret.Action = "retain"
+		}
+		cfg.Auth.Captcha = &v
+	}
 	if cfg.Auth.Phone.SecretSet && cfg.Auth.Phone.Secret.Action == "" {
 		cfg.Auth.Phone.Secret.Action = "retain"
 	}
@@ -253,6 +260,8 @@ func validateServicesConfiguration(services contracts.Services, validation *Vali
 	}
 }
 
+var captchaSiteKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
 func validateAuth(auth contracts.AuthConfig, validation *ValidationError) {
 	if auth.JWTExpiry < 1 || auth.JWTExpiry > 604800 {
 		validation.add("auth.jwtExpiry", "must be between 1 and 604800 seconds")
@@ -287,6 +296,21 @@ func validateAuth(auth contracts.AuthConfig, validation *ValidationError) {
 	validateMailer(auth.Mailer, validation)
 	validateSecretInput(auth.SMTP.Password, "auth.smtp.password", validation)
 	validatePhone(auth.Phone, validation)
+	if c := auth.Captcha; c != nil {
+		if c.Provider != "turnstile" && c.Provider != "hcaptcha" {
+			validation.add("auth.captcha.provider", "select Turnstile or hCaptcha")
+		}
+		if (c.Enabled || c.SiteKey != "") && !captchaSiteKey.MatchString(c.SiteKey) {
+			validation.add("auth.captcha.siteKey", "enter a valid public site key")
+		}
+		validateSecretInput(c.Secret, "auth.captcha.secret", validation)
+		if c.Enabled && c.Secret.Action != "replace" && !(c.SecretSet && c.Secret.Action == "retain") {
+			validation.add("auth.captcha.secret", "configure a secret before enabling CAPTCHA")
+		}
+		if c.Secret.Action == "replace" && (strings.TrimSpace(c.Secret.Value) == "" || strings.ContainsAny(c.Secret.Value, "\r\n\x00") || len(c.Secret.Value) > 2048 || c.Secret.Value == c.SiteKey) {
+			validation.add("auth.captcha.secret", "enter a valid private secret distinct from the site key")
+		}
+	}
 	if auth.SMTP.Enabled {
 		if strings.TrimSpace(auth.SMTP.Host) == "" {
 			validation.add("auth.smtp.host", "is required when SMTP is enabled")

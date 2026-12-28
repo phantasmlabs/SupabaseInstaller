@@ -56,6 +56,7 @@ export function useConfigurationMutation(projectId: string, _revision: number, o
 }
 
 function stripFieldPath(pending: PendingConfigurationSave, path: string) {
+  if (pending.section === 'captcha') return path.replace(/^auth\.captcha\./, '')
   const prefixes = pending.section === 'oauth' && pending.provider
     ? [`auth.oauth.${pending.provider}.`, `oauth.${pending.provider}.`]
     : pending.section === 'smtp' ? ['auth.smtp.', 'smtp.'] : [`${pending.section}.`]

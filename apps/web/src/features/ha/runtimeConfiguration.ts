@@ -23,7 +23,7 @@ export async function readConfiguration(id:string): Promise<ConfigurationSnapsho
     if (group==='mailer' && (field==='templates' || field==='notifications') && config.auth.mailer) {
       const name=path.split('.')[2]
       if (Object.prototype.hasOwnProperty.call(config.auth.mailer[field],name)) Reflect.set(config.auth.mailer[field],name,JSON.parse(raw))
-    } else if (group === 'smtp' || group === 'phone') config.auth[group] = JSON.parse(raw)
+    } else if (group === 'smtp' || group === 'phone' || group === 'captcha') config.auth[group] = JSON.parse(raw)
     else if (group === 'oauth' && field && field !== '__proto__') config.auth.oauth[field] = JSON.parse(raw)
     else {
       const target = group === 'email' || group === 'mfa' || group === 'rateLimits' ? config.auth[group] : config.auth
@@ -90,6 +90,8 @@ export async function saveRuntime(id:string,revision:number,pending:PendingConfi
         changes.set('secret:'+name,value.value)
       } else if (value.action==='remove') changes.set('secret:'+name,'')
     }
+  } else if (pending.section==='captcha') {
+    changes.set('captcha', JSON.stringify(pending.value))
   } else if (pending.section==='smtp' || pending.section==='oauth') {
     changes.set(pending.section==='smtp' ? 'smtp' : 'oauth.'+pending.provider,JSON.stringify(pending.value))
   } else for (const label of pending.labels) {

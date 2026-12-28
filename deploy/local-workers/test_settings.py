@@ -22,6 +22,17 @@ class RuntimeSettingsTest(unittest.TestCase):
     def submit(self,edits):
         return settings.runtime_settings({'change':dict(revision=1,key='batch',value=json.dumps(edits))})['settings']
 
+    def test_captcha(self):
+        data=dict(enabled=True,provider="turnstile",siteKey="public",secret=dict(action="replace",value="test-secret"))
+        result=self.submit({"captcha":json.dumps(data)})
+        self.assertNotIn("test-secret",json.dumps(result))
+        state=json.loads((self.repo/"runtime.json").read_text())
+        env=settings.channel_environment(state)
+        self.assertEqual(env["GOTRUE_SECURITY_CAPTCHA_SECRET"],"test-secret")
+        self.assertEqual(env["GOTRUE_SECURITY_CAPTCHA_PROVIDER"],"turnstile")
+        data.update(provider="hcaptcha",secret=dict(action="retain"))
+        with self.assertRaises(ValueError):settings.channel_config(state,"captcha",json.dumps(data))
+
     def test_secrets_redacted_and_mapped(self):
         secret=dict(action='replace',value='test-secret')
         edits={'smtp':json.dumps(dict(enabled=True,host='smtp.example.test',port=587,password=secret,senderEmail='test@example.test')),

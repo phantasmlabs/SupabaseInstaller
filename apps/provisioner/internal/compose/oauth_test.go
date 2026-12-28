@@ -33,7 +33,15 @@ func TestOAuthMatchesRunningContainer(t *testing.T) {
 		})
 	}
 	e := &sequenceExecutor{results: []executorResult{{output: []byte("abc")}, {output: []byte("sensitive")}}}
-	if ok, err := NewRunner(e).OAuthMatches(context.Background(), ProjectRef{Slug: "demo"}, nil, nil); ok || err == nil || strings.Contains(err.Error(), "sensitive") {
+	if ok, err := NewRunner(e).AuthSettingsMatch(context.Background(), ProjectRef{Slug: "demo"}, contracts.AuthConfig{}, nil); ok || err == nil || strings.Contains(err.Error(), "sensitive") {
 		t.Fatal("inspect failure not sanitized")
+	}
+}
+
+func TestCaptchaMatches(t *testing.T) {
+	cfg := &contracts.CaptchaConfig{Provider: "turnstile", Enabled: true}
+	env := []string{"GOTRUE_SECURITY_CAPTCHA_ENABLED=true", "GOTRUE_SECURITY_CAPTCHA_PROVIDER=turnstile", "GOTRUE_SECURITY_CAPTCHA_SECRET=old"}
+	if !captchaMatches(env, cfg, map[string]string{"captcha.secret": "old"}) || captchaMatches(env, cfg, map[string]string{"captcha.secret": "new"}) || captchaMatches(env, nil, nil) {
+		t.Fatal("CAPTCHA drift detection failed")
 	}
 }

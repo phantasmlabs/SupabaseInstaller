@@ -1808,7 +1808,7 @@ func TestHealthyRuntimeWithChangedMountCannotPublish(t *testing.T) {
 	}
 }
 
-func (*fakeReconcileRunner) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+func (*fakeReconcileRunner) AuthSettingsMatch(context.Context, compose.ProjectRef, contracts.AuthConfig, map[string]string) (bool, error) {
 	return true, nil
 }
 
@@ -1817,7 +1817,7 @@ type driftRunner struct {
 	checks []bool
 }
 
-func (r *driftRunner) OAuthMatches(context.Context, compose.ProjectRef, map[string]contracts.OAuthProviderConfig, map[string]string) (bool, error) {
+func (r *driftRunner) AuthSettingsMatch(context.Context, compose.ProjectRef, contracts.AuthConfig, map[string]string) (bool, error) {
 	if len(r.checks) == 0 {
 		return false, errors.New("unexpected check")
 	}

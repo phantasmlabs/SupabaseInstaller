@@ -577,3 +577,74 @@ func TestServiceCreationIgnoresMaliciousSecretMarkers(t *testing.T) {
 		t.Fatalf("malicious marker creation persisted %d secrets", count)
 	}
 }
+
+func TestCaptchaConfigurationLifecycle(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	cipher, err := managersecrets.NewCipher(bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfiguration(contracts.PresetLightweight)
+	cfg.General = contracts.GeneralConfig{Domain: "bee.example.com", SiteURL: "https://example.com", SupabaseVersion: "self-hosted/v0.8.0"}
+	project := contracts.Project{ID: "project-closure", Slug: "bee", Domain: cfg.General.Domain, SiteURL: cfg.General.SiteURL, SupabaseVersion: cfg.General.SupabaseVersion, Services: cfg.Services, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := database.CreateProject(context.Background(), project, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	service := NewConfigurationService(database, cipher, time.Now)
+	ctx := context.Background()
+	c := contracts.CaptchaConfig{Enabled: true, Provider: "turnstile", SiteKey: "public", SecretSet: true}
+	patch := contracts.ConfigurationPatch{ExpectedRevision: 1, Captcha: &c}
+	if _, err = service.PreparePatch(ctx, project.ID, patch); err == nil {
+		t.Fatal("trusted forged secretSet")
+	}
+	c.Secret = contracts.SecretInput{Action: "replace", Value: "sensitive"}
+	c.Provider = "untrusted"
+	if _, err = service.PreparePatch(ctx, project.ID, patch); err == nil {
+		t.Fatal("accepted unsupported provider")
+	}
+	c.Provider = "turnstile"
+	snapshot, err := admitProjectPatch(service, project.ID, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(snapshot)
+	if strings.Contains(string(raw), "sensitive") || !snapshot.Configuration.Auth.Captcha.SecretSet {
+		t.Fatal("secret projection")
+	}
+	envelope, err := database.GetSecret(ctx, project.ID, "captcha.secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := cipher.Decrypt(project.ID, "captcha.secret", envelope)
+	if err != nil || string(key) != "sensitive" {
+		t.Fatal("encrypted secret missing")
+	}
+	legacy, err := service.PreparePatch(ctx, project.ID, contracts.ConfigurationPatch{Auth: &cfg.Auth})
+	if err != nil || legacy.Auth.Captcha == nil || !legacy.Auth.Captcha.Enabled || legacy.Auth.Captcha.Secret.Action != "retain" {
+		t.Fatal("legacy auth edit lost CAPTCHA", err)
+	}
+	c.Secret = contracts.SecretInput{Action: "retain"}
+	c.Provider = "hcaptcha"
+	if _, err = service.PreparePatch(ctx, project.ID, patch); err == nil {
+		t.Fatal("reused key for a different provider")
+	}
+	c.Provider = "turnstile"
+	c.Secret.Action = "remove"
+	if _, err = service.PreparePatch(ctx, project.ID, patch); err == nil {
+		t.Fatal("removed active secret")
+	}
+	c.Enabled = false
+	next, err := service.PreparePatch(ctx, project.ID, patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := service.PrepareSecretMutations(ctx, project.ID, &next)
+	if err != nil || len(changes) != 1 || !changes[0].Delete || changes[0].Kind != "captcha.secret" || next.Auth.Captcha.SecretSet {
+		t.Fatal("secret removal failed", err)
+	}
+}
