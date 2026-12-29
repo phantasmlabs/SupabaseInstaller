@@ -144,6 +144,22 @@ def restore(call,record,repo,meta,target,node,ref,*,with_uid=False,drill=None):
         obj=_pod(call,record,pod)
         require(obj and obj["metadata"]["uid"]==uid and not obj["metadata"].get("deletionTimestamp")
                 and obj["status"]["phase"]=="Running","restore failed or replaced")
+    _load(call,pod,files,guard,meta)
+    _cluster(source,record)
+    current=json.loads(source("get","secret/"+record["name"]+"-pg-keys","-o","json"))
+    proof=v3_recovery.identity_sql(record,current,meta["system"],restoring=True,legacy="jwtBinding" not in meta)
+    require(current["data"]==secret["data"],
+            "project credentials changed during recovery")
+    match=call("exec","-i",pod,"--","psql","-XAtq","-h","/tmp","-U","supabase_admin",
+               "-d","postgres","-v","ON_ERROR_STOP=1",body=proof.encode(),timeout=10)
+    require(match.strip()==b"t","restored database signing identity mismatch")
+    guard()
+    return (pod,uid) if with_uid else pod
+
+
+def _load(call,pod,files,guard,meta):
+    """Stage verified inputs and wait for isolated, paused recovery."""
+    import v3_archive
     call("wait","--for=condition=Ready","pod/"+pod,"--timeout=120s",timeout=130)
     guard()
     call("exec",pod,"--","sh","-ec","until test -f /work/accepting; do sleep 1; done",timeout=15)
@@ -165,13 +181,3 @@ def restore(call,record,repo,meta,target,node,ref,*,with_uid=False,drill=None):
     else:
         raise ValueError("timed out awaiting paused read-only recovery")
     guard()
-    _cluster(source,record)
-    current=json.loads(source("get","secret/"+record["name"]+"-pg-keys","-o","json"))
-    proof=v3_recovery.identity_sql(record,current,meta["system"],restoring=True,legacy="jwtBinding" not in meta)
-    require(current["data"]==secret["data"],
-            "project credentials changed during recovery")
-    match=call("exec","-i",pod,"--","psql","-XAtq","-h","/tmp","-U","supabase_admin",
-               "-d","postgres","-v","ON_ERROR_STOP=1",body=proof.encode(),timeout=10)
-    require(match.strip()==b"t","restored database signing identity mismatch")
-    guard()
-    return (pod,uid) if with_uid else pod

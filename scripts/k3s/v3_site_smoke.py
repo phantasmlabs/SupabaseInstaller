@@ -1,13 +1,18 @@
-"""Two disposable V3 single sites. Carry only a physical backup, keys and object copies."""
+"""Exercise a sealed V3 transfer, isolated WAL replay and order recovery between disposable sites."""
 import argparse
+import base64
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checkpoint
@@ -21,6 +26,8 @@ import v3_apps
 import v3_capacity
 import v3_recovery
 import v3_smoke
+import v3_restore
+import v3_joint
 import v3_joint_assets
 import v3_joint_edge_smoke
 import workloads
@@ -65,7 +72,7 @@ async function run(){
    return res.json()
  }
  const before=await query('p5_orders?order=placed_at')
- assert.deepEqual(before.map(x=>x.id),copy?[session.order]:[])
+ assert.deepEqual(before.map(x=>x.id),copy?session.orders:[])
  const oid=randomUUID()
  assert.equal(await query('rpc/p5_buy',{sku:123,oid}),oid)
  const after=await query('p5_orders?order=placed_at')
@@ -196,16 +203,234 @@ def rebuild(call,args,db,path,original,keys,base,meta):
         v3.install(call,single,journal,lab_aliases=True)
 
 
-def exercise(root,bind):
+def manager_backup(call,manager,root,state,keys,master,control):
+    # The same disposable Manager fixture as v3_joint_smoke. Never open an
+    # operator's database or reuse the source operation on the target.
+    with tempfile.TemporaryDirectory(dir="/tmp") as d:
+        tmp=Path(d).resolve()
+        token=base64.b64decode(keys["service"],validate=True)
+        (tmp/"token").write_bytes(token)
+        (tmp/"master").write_bytes(master)
+        binding=dict(cluster=state["identity"]["cluster"],operation=state["operation"],
+                     name="shop",namespace="lab",tokenFile=str(tmp/"token"),
+                     api="https://api.example.test",site="https://site.example.test",
+                     authIP=json.loads(call("get","service/shop-auth","-o","json"))["spec"]["clusterIP"])
+        (tmp/"binding").write_text(json.dumps(binding))
+        subprocess.run(["go","test","./apps/manager/cmd/manager","-run","^TestJointLabManager$","-count=1"],
+                       cwd=Path(__file__).resolve().parents[2],env=dict(os.environ,SBI_JOINT_LAB=str(tmp)),check=True)
+        fingerprint=v3_joint_assets.binding(binding,state,token)
+        v3_joint_assets.manager(manager,"backup-control-plane",control,root/"manager.enc",db=tmp/"manager.db")
+        return dict(binding=dict(operation=state["operation"]),fingerprint=fingerprint)
+
+
+def unpack_site(manager,root,archive,pin,keys):
+    key,control,master=v3_joint_assets.keys(keys)
+    doc=v3_joint.decode(argparse.Namespace(manager=manager,bundle=archive,sha256=pin),root,key)
+    require(doc.get("exercise")=="shop-site","unexpected archive purpose")
+    item=doc["item"]
+    data=v3_joint_assets.open_inputs(manager,root,control,item)
+    state=data["sourceState"]
+    require(data["cluster"]==state["identity"]["cluster"]==item["identity"]["cluster"]
+            and state["name"]=="shop" and state["namespace"]=="lab"
+            and data["manager"]["binding"]["operation"]==state["operation"]
+            and v3_recovery.catalog(root,state,item["ref"])==item,"unexpected source binding")
+    expected={str(f.relative_to(root)) for f in v3_joint.files(root,item)}
+    require(set(doc["files"])==expected|{"credentials.enc","manager.enc"},"unexpected transfer inventory")
+    require(v3_recovery.utc(item["start"])<v3_recovery.utc(doc["target"])<v3_recovery.utc(item["end"]),
+            "unsealed recovery point")
+    v3_joint_assets.isolated(manager,root,data["manager"],control,master)
+    return data,item,doc["target"]
+
+
+def validate_receipts(rows,session):
+    ids=session["orders"]
+    require(len(ids)==len(set(ids))==2 and len(rows)==2,"expected two distinct receipts")
+    for row,oid in zip(rows,ids):
+        require(row["id"]==oid==str(uuid.UUID(oid)) and row["customer"]==session["id"]==str(uuid.UUID(session["id"]))
+                and row["product"]==123 and row["amount"]==223 and row["fixture"] is False
+                and re.fullmatch(r"[0-9T:.+-]{19,35}",row["placed_at"]),"unexpected order in replay")
+
+
+RECEIPTS="""SELECT json_agg(o ORDER BY placed_at) FROM public.p5_orders o WHERE NOT fixture"""
+
+
+def replay_orders(call,args,record,root,item,target,data):
+    # Separate, read-only WAL validation. Never attach the restored data
+    # directory to the serving deployment or change the production PITR binding.
+    lab_only(args,args.database_node)
+    require(record["identity"]["cluster"]==args.authorize_cluster!=data["cluster"]
+            and record["operation"]!=data["sourceState"]["operation"],"not an independent target")
+    v3_restore._cluster(call,record)
+    folder=v3_recovery.directory(root,item["ref"])
+    meta=item["meta"]
+    files=v3_joint.files(root,item)
+    manifest=v3_restore._manifest(record,meta,target,args.database_node,"site")
+    pod=manifest["metadata"]["name"]
+    uid=json.loads(call("create","-f","-","-o","json",body=json.dumps(manifest).encode()))["metadata"]["uid"]
+    def guard():
+        obj=v3_restore._pod(call,record,pod)
+        require(obj and obj["metadata"]["uid"]==uid and obj["status"]["phase"]=="Running"
+                and not obj["metadata"].get("deletionTimestamp"),"lost replay Pod")
+    def query(statement):
+        guard()
+        return call("exec","-i",pod,"--","psql","-XAtq","-h","/tmp","-U","supabase_admin",
+                    "-d","postgres","-v","ON_ERROR_STOP=1",body=statement.encode(),timeout=15).decode().strip()
+    try:
+        inputs=[(f,"/work/"+str(f.relative_to(folder))) for f in files if f.name=="base.tar.gz" or f.parent.name=="wal"]
+        v3_restore._load(call,pod,inputs,guard,meta)
+        secret=dict(immutable=True,metadata=data["sourceKeys"],data=data["keys"])
+        proof=v3_recovery.identity_sql(data["sourceState"],secret,meta["system"],restoring=True)
+        require(query(proof)=="t" and query("SELECT to_regclass('public.source_only') IS NULL")=="t",
+                "replay crossed time or identity boundary")
+        rows=json.loads(query(RECEIPTS))
+        validate_receipts(rows,data["session"])
+        require(json.loads(query(v3_capacity.AUDIT))==data["audit"],"replay inventory mismatch")
+        return rows
+    finally:
+        v3_restore.cleanup(call,record,pod,expected_uid=uid)
+
+
+def backfill(call,rows,data):
+    # Only the disposable fixture's single post-base transaction is authorized.
+    # Lock the destination, compare its exact starting state, then restore the
+    # original row and stock delta atomically. Do not replay the purchase RPC.
+    validate_receipts(rows,data["session"])
+    require(json.loads(sql(call,RECEIPTS))==rows[:1],"destination no longer at base")
+    row=rows[1]
+    sql(call,f"""BEGIN;
+        LOCK TABLE public.p5_products, public.p5_orders IN EXCLUSIVE MODE;
+        DO $body$ BEGIN
+          IF (SELECT count(*) FROM public.p5_orders WHERE NOT fixture)<>1 OR
+             NOT EXISTS (SELECT FROM public.p5_orders WHERE id='{rows[0]['id']}' AND NOT fixture)
+          THEN RAISE EXCEPTION 'unexpected target transactions'; END IF;
+          UPDATE public.p5_products SET stock=stock-1 WHERE id=123 AND stock=99999 AND price=223;
+          IF NOT FOUND THEN RAISE EXCEPTION 'inventory changed'; END IF;
+          INSERT INTO public.p5_orders(id,customer,product,amount,placed_at)
+            VALUES ('{row['id']}','{row['customer']}',123,223,'{row['placed_at']}'::timestamptz);
+        END $body$; COMMIT;""")
+    require(json.loads(sql(call,RECEIPTS))==rows and json.loads(sql(call,v3_capacity.AUDIT))==data["audit"],
+            "post-base receipt reconciliation failed")
+
+
+@contextmanager
+def https_entry(directory):
+    """One loopback HTTPS entry for both labs. Forward only the two fixture requests."""
+    from http.client import HTTPSConnection
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import ssl
+    import threading
+
+    read="/p5_orders?order=placed_at"
+    buy="/rpc/p5_buy"
+    endpoint=None
+    # A separate client container in the selected site's network namespace
+    # reaches its private REST Service. No host ports, tokens or remote URLs.
+    forward="""
+const {addr,path,auth,body}=JSON.parse(require('fs').readFileSync(0,'utf8'))
+fetch('http://'+addr+':3000'+path,{method:body?'POST':'GET',body:body||undefined,
+  headers:{authorization:auth,'content-type':'application/json'},signal:AbortSignal.timeout(8000)})
+.then(async r=>{if(!r.ok)process.exit(1); console.log(JSON.stringify(await r.json()))})
+.catch(()=>process.exit(1))
+"""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def handle_request(self):
+            route=endpoint
+            if route is None:
+                return self.send_error(503)
+            node,addr,auth=route
+            if not secrets.compare_digest(self.headers.get("Authorization",""),auth):
+                return self.send_error(403)
+            if (self.command,self.path) not in (("GET",read),("POST",buy)):
+                return self.send_error(404)
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<=size<=128:
+                return self.send_error(400)
+            body=self.rfile.read(size).decode()
+            payload=json.dumps(dict(addr=addr,path=self.path,auth=auth,body=body)).encode()
+            response=subprocess.run(["docker","run","--rm","-i","--pull=never","--network","container:"+node,
+                "--read-only","--cap-drop=ALL","--user","node","node:24-alpine","node","-e",forward],
+                input=payload,capture_output=True,timeout=20)
+            if response.returncode:
+                return self.send_error(502)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(response.stdout)
+
+        do_GET=do_POST=handle_request
+
+    key,cert=directory/"entry.key",directory/"entry.crt"
+    subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
+                    "-addext","subjectAltName=IP:127.0.0.1","-keyout",str(key),"-out",str(cert)],
+                   check=True,capture_output=True)
+    server=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert,key)
+    client=ssl.create_default_context(cafile=str(cert))
+    with HTTPServer(("127.0.0.1",0),Handler) as http:
+        http.socket=server.wrap_socket(http.socket,server_side=True)
+        thread=threading.Thread(target=http.serve_forever,daemon=True)
+        thread.start()
+        def switch(call=None,args=None,session=None,*,purchase=False):
+            nonlocal endpoint
+            endpoint=None
+            auth=""
+            if call:
+                lab_only(args,args.database_node)
+                addr=json.loads(call("get","service/shop-rest","-o","json"))["spec"]["clusterIP"]
+                auth="Bearer "+session["access"]
+                endpoint=args.database_node,addr,auth
+            def request(body=None):
+                with closing(HTTPSConnection(*http.server_address,context=client,timeout=25)) as conn:
+                    conn.request("POST" if body else "GET",buy if body else read,body,{"Authorization":auth})
+                    response=conn.getresponse()
+                    require(response.status==(200 if call else 503),"unexpected HTTPS site status")
+                    if call:
+                        return json.load(response)
+            if not call:
+                request()
+                return
+            def check():
+                rows=request()
+                require([r["id"] for r in rows]==session["orders"] and
+                        all(r["customer"]==session["id"] and r["amount"]==223 and r["product"]==123 for r in rows),
+                        "wrong site receipts")
+            check()
+            if purchase:
+                oid=str(uuid.uuid4())
+                require(request(json.dumps(dict(sku=123,oid=oid)))==oid,"cutover order unconfirmed")
+                session["orders"].append(oid)
+                check()
+        try:
+            yield switch
+        finally:
+            http.shutdown()
+            thread.join()
+
+
+def exercise(directory,bind):
+    with https_entry(directory) as switch:
+        return _exercise(directory,bind,switch)
+
+
+def _exercise(directory,bind,switch):
     manager=Path(os.environ["SBI_JOINT_MANAGER"]).resolve(strict=True)
-    control=secrets.token_bytes(32)
+    escrow=directory/"escrow"
+    escrow.mkdir(mode=0o700)
+    keys=[escrow/k for k in ("archive","control","master")]
+    for path in keys:
+        path.write_bytes(base64.b64encode(secrets.token_bytes(32)))
+    root=directory/"origin"
+    root.mkdir(mode=0o700)
     fn=root/"source"/"invoice"
     fn.mkdir(parents=True)
     (fn/"index.ts").write_text(v3_joint_edge_smoke.INVOICE)
     bundle={}
-    point={}
-    report=dict(scope="disposable-k3s-single-to-single",restoreMode="streamed base backup")
+    report=dict(scope="disposable-k3s-single-to-single",restoreMode="encrypted base, isolated WAL replay and audited order backfill")
+    withdrawn=None
     def source(call,args,journal,join):
+        nonlocal withdrawn
         lab_only(args,args.database_node)
         sql(call,v3_capacity.SEED)
         call("rollout","restart","deployment/shop-rest")
@@ -213,28 +438,43 @@ def exercise(root,bind):
         session=core_apps_smoke.verify(call,"shop-storage",None)
         first=probe(call,session)
         report.update(sourceRealtimeJoinMs=first["joinMs"],sourceSocketAttempts=first["attempts"])
-        session["order"]=first["oid"]
-        report["lastOrderUTC"]=sql(call,v3_recovery.CLOCK.replace("clock_timestamp()","max(placed_at)")+
-                                  " FROM public.p5_orders WHERE NOT fixture")
+        session["orders"]=[first["oid"]]
         config=workloads.render("lab","shop","shop-api",fn.parent)["items"][0]
         files=json.loads(call("get","configmap/"+config["metadata"]["name"],"-o","json"))["data"]
         require(files==config["data"],"unexpected function source")
-        keys=json.loads(call("get","secret/shop-pg-keys","-o","json"))
+        pgkeys=json.loads(call("get","secret/shop-pg-keys","-o","json"))
         bundle.update(cluster=args.authorize_cluster,session=session,objects=first["objects"],
-            keys=keys["data"],files=files,
+            keys=pgkeys["data"],files=files,
             storage=json.loads(call("get","secret/shop-s3","-o","json"))["data"]["AWS_ACCESS_KEY_ID"])
         r=v3_recovery.snapshot(journal.path)
+        key,control,master=v3_joint_assets.keys(keys)
         with v3_recovery.lock(root):
             item=v3_recovery.create(call,r,root)
-            point.update(item)
-            bundle.update(sourceState=r,sourceKeys=keys["metadata"])
+            report["baseEndLSN"]=item["meta"]["endLSN"]
+            switch(call,args,session,purchase=True)
+            report["lastOrderUTC"]=sql(call,v3_recovery.CLOCK.replace("clock_timestamp()","max(placed_at)")+
+                                      " FROM public.p5_orders WHERE NOT fixture")
+            bundle["audit"]=json.loads(sql(call,v3_capacity.AUDIT))
+            require(bundle["audit"]["orders"]==2 and bundle["audit"]["inventory"],"source audit failed")
+            cut=sql(call,v3_recovery.CLOCK)
+            # Seal a later transaction as well. Recovery must stop before it.
+            sql(call,"CREATE TABLE public.source_only(id int)")
+            item=v3_recovery.seal(call,r,root,item["ref"])
+            bundle.update(sourceState=r,sourceKeys=pgkeys["metadata"],
+                          manager=manager_backup(call,manager,root,r,pgkeys["data"],master,control))
             v3_joint_assets.seal_inputs(manager,root,control,item,bundle)
+            members={str(path.relative_to(root)):path for path in v3_joint.files(root,item)}
+            members.update({name:root/name for name in ("credentials.enc","manager.enc")})
+            cfg=argparse.Namespace(manager=manager,bundle=root/"export.enc")
+            doc=dict(format=v3_joint.FORMAT,exercise="shop-site",item=item,target=cut)
+            pin=v3_joint.encode(cfg,root,doc,members,key)
+            (escrow/"pin").write_text(pin)
             bundle.clear()
-        report["baseEndLSN"]=item["meta"]["endLSN"]
-        # A post-backup canary must not be present at the destination.
-        sql(call,"CREATE TABLE public.source_only(id int)")
-        report["sourceStopUTC"]=sql(call,v3_recovery.CLOCK)
-        print("source confirmed, full backup and objects captured",flush=True)
+        withdrawn=time.monotonic()
+        switch()
+        report.update(sourceStopUTC=sql(call,v3_recovery.CLOCK),sourceWithdrawn=True,
+                      recoveryTargetUTC=cut,archiveEndUTC=item["end"],walSegments=item["archive"]["segments"])
+        print("source confirmed, two orders and encrypted archive captured",flush=True)
 
     def install(call,args,db,path):
         item=point
@@ -252,15 +492,30 @@ def exercise(root,bind):
         original=v3_recovery.identity_sql(bundle["sourceState"],dict(immutable=True,metadata=bundle["sourceKeys"],
             data=bundle["keys"]),point["meta"]["system"])
         require(sql(call,original)=="t","archive signing identity mismatch")
+        stage=time.monotonic()
+        rows=replay_orders(call,args,journal.read(),root,point,cut,bundle)
+        report.update(replaySeconds=round(time.monotonic()-stage,3),pausedReadOnly=True)
+        stage=time.monotonic()
+        backfill(call,rows,bundle)
+        report.update(backfillSeconds=round(time.monotonic()-stage,3),backfilledOrders=1)
         restored_probe=probe(call,bundle["session"],bundle["objects"])
         report.update(targetRealtimeJoinMs=restored_probe["joinMs"],targetSocketAttempts=restored_probe["attempts"])
         core_apps_smoke.verify(call,"shop-storage",bundle["session"])
+        bundle["session"]["orders"].append(restored_probe["oid"])
+        require(v3_archive.verify(root/point["ref"],point["meta"])==point["archive"],"source archive changed")
+        stage=time.monotonic()
+        switch(call,args,bundle["session"],purchase=True)
+        report.update(httpsCutoverSeconds=round(time.monotonic()-stage,3),sameHttpsEntry=True)
+        stage=time.monotonic()
         audit=json.loads(sql(call,v3_capacity.AUDIT))
-        require(audit["orders"]==2 and audit["inventory"] and audit["history"]==100000,"order audit failed")
-        report.update(distinctClusters=True,distinctObjectCredentials=True,originalKeys=True,sourceCanaryAbsent=True,
+        require(audit["orders"]==4 and audit["inventory"] and audit["history"]==100000,"order audit failed")
+        require([r["id"] for r in json.loads(sql(call,RECEIPTS))]==bundle["session"]["orders"],"unexpected final receipts")
+        now=time.monotonic()
+        report.update(reconciliationSeconds=round(now-stage,3),withdrawalToVerifiedSeconds=round(now-withdrawn,3),
+             distinctClusters=True,distinctObjectCredentials=True,originalKeys=True,sourceCanaryAbsent=True,
              objectsVerified=len(bundle["objects"]),sessionRefresh=True,realtimeHeartbeat=True,realtimeBroadcast=True,signedFunction=True,
-             verifiedOrders=2,inventory=True,confirmedOrdersLost=0,
-             businessRecoverySeconds=round(time.monotonic()-started,3))
+             verifiedOrders=4,inventory=True,confirmedOrdersLost=0,
+             businessRecoverySeconds=round(now-started,3))
         # The source enrollment is bound to the old cluster. Only this newly
         # created lab, after verifying the old marker and restored keys, may
         # establish a separate backup chain. Never modify the old repository.
@@ -273,12 +528,44 @@ def exercise(root,bind):
         repo=root/"target-backups"
         with v3_recovery.lock(repo):
             fresh=v3_recovery.create(call,journal.read(),repo)
-            v3_archive.verify(repo/fresh["ref"],fresh["meta"])
-            report["newBackupVerified"]=True
+            record=journal.read()
+            pod,uid=v3_recovery.restore(call,record,repo,fresh["ref"],fresh["end"],args.database_node,with_uid=True)
+            try:
+                def restored(statement):
+                    obj=v3_restore._pod(call,record,pod)
+                    require(obj and obj["metadata"]["uid"]==uid,"replacement restore Pod")
+                    result=call("exec","-i",pod,"--","psql","-XAtq","-h","/tmp","-U","supabase_admin",
+                                "-d","postgres","-v","ON_ERROR_STOP=1",body=statement.encode(),timeout=15)
+                    return json.loads(result)
+                require(restored(v3_capacity.AUDIT)==audit and
+                        [r["id"] for r in restored(RECEIPTS)]==bundle["session"]["orders"],"new backup mismatch")
+                report.update(newBackupVerified=True,newBackupRestoredOrders=4)
+            finally:
+                v3_restore.cleanup(call,record,pod,expected_uid=uid)
+        switch()
     v3_smoke.run(source,evolving=True,bind_images=bind,functions_dir=fn.parent)
-    print("source lab removed, provisioning independent target",flush=True)
     started=time.monotonic()
-    bundle.update(v3_joint_assets.open_inputs(manager,root,control,point))
+    dest=directory/"destination"
+    dest.mkdir(mode=0o700)
+    archive=dest/"received.enc"
+    pin=(escrow/"pin").read_text()
+    require(v3_archive._digest(root/"export.enc")==pin,"source transfer mismatch")
+    with (root/"export.enc").open("rb") as src,archive.open("xb") as out:
+        shutil.copyfileobj(src,out)
+        out.flush()
+        os.fsync(out.fileno())
+    require(v3_archive._digest(archive)==pin,"remote copy mismatch")
+    report.update(transferSeconds=round(time.monotonic()-started,3),encryptedBytes=archive.stat().st_size)
+    # Only the encrypted transfer and independently held keys may survive.
+    shutil.rmtree(directory/"origin")
+    require(not root.exists() and not bundle,"source staging survived")
+    root=dest
+    print("source cluster and staging removed; verifying encrypted transfer",flush=True)
+    bundle,point,cut=unpack_site(manager,root,archive,pin,keys)
+    require(v3_recovery.utc(report["lastOrderUTC"])<=v3_recovery.utc(cut)<v3_recovery.utc(point["end"])
+            <=v3_recovery.utc(report["sourceStopUTC"]),"order outside the recoverable interval")
+    report.update(managerIsolated=True,sourceStagingRemoved=True)
+    print("control-plane restore checked; provisioning independent target",flush=True)
     require(bundle["files"]["invoice.index.ts"]==v3_joint_edge_smoke.INVOICE,"unknown archived function")
     restored=root/"target"/"invoice"
     restored.mkdir(parents=True)
@@ -295,7 +582,7 @@ if __name__=="__main__":
     opts=parser.parse_args()
     os.umask(0o077)
     with opts.output.open("x") as out,tempfile.TemporaryDirectory() as folder:
-        result=exercise(Path(folder),opts.bind_images)
+        result=exercise(Path(folder).resolve(),opts.bind_images)
         json.dump(result,out,indent=2)
         out.write("\n")
         print(json.dumps(result),flush=True)

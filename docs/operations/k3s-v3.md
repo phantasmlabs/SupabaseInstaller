@@ -470,7 +470,7 @@ python3 -IBu scripts/k3s/v3_compare.py --local-reads --isolate --seconds 30 --re
 
 - 持续下单覆盖停库和业务网隔离。默认跑两轮，可加 `--rounds 4` 或 `--rounds 6` 在同一集群交替复测。保留每轮 `.jsonl` 流水，按请求序号关联发起、RPC 确认、读回及最终入库状态。按订单号查询不确定结果，禁止直接重发。逐轮核对 `commitReadback` 小于 20 秒和双备摘要。单独记录 `twoStandbys`。新装标准 V3 HA 的 REST Pod 在替代实例通过就绪探针并持续就绪 1 秒后允许旧实例退出，原有账本保留 5 秒。
 - `window` 覆盖整轮，`faultWindow` 仅统计注入至双备恢复间完成的请求，分位数按成功请求计算。`resources` 记录节点 CPU、内存、写盘、共享盘平均等待、WAL 插入位置前进量、复制差距与连接池采样峰值。前后采样有少量额外时间，见 `sampleLeadSeconds` 和 `sampleTailSeconds`。跨时间线的 WAL 位置差可能含段间空隙。旧主和新主 PgBouncer 的累计等待分开列出，不能相减。未取得小时单价时只列成本系数。接管超时照常落盘并返回失败。
-- 异地演练使用两个先后运行的 single 集群，只接受脚本自己创建的临时目标。保护源项目的凭据、函数、对象与状态，单独保留全备。源站清理后在新目标核对业务，再建独立备份链。脚本结束自动清理临时材料。不能把实验导入步骤用于已有项目。生产 PITR 依然只生成同集群的临时只读库。
+- 异地演练需要 Go、OpenSSL 和本机回环端口。用两个先后运行的 single 集群和独立 MinIO，分别保管三把临时密钥。源站撤流销毁后复制加密归档，清除源暂存区，再恢复隔离 Manager，核验物理全备、独立 WAL、函数、对象、原会话及 Realtime。只对演练创建的空目标补回全备后的一笔合成订单，验证同一回环 HTTPS 入口读写，最后从新站备份再次恢复核账。脚本清理临时数据。正常 PITR 仍限定在原集群的临时只读库。计时起点、适用范围见[独立目标复验](../audits/v3-continuity-recovery-performance.md)。
 - 读巡检在标准 Linux K3s 本机配置上复用到回环 API 的 TLS 连接，每次重新读取清单。其他配置、变更和 SQL 执行继续走 kubectl。`--local-reads` 在实验中用独立 Python 进程连接 K3s server 的回环地址，`--isolate` 另插入相同流量的 CLI 分流对照。核对商品命中、订单 P95、超时、暂停回放回主、追平、排空和同步流。[本地记录和限制](../audits/v3-continuity-recovery-performance.md)。
 
 ### 独立 KEDA 业务指标演练
