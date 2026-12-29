@@ -125,8 +125,10 @@ WHERE NOT pg_is_in_recovery() AND current_setting('fsync')='on'
 """
 
 
-# Bound concurrent HTTP work per reader independently of its eight DB
-# connections. Old journals must render the exact original Pod command.
+# A dedicated single reader can use its full eight-connection REST pool.
+# Keep the multi-reader policy even when only one member is currently healthy.
+# Old journals must render the exact original Pod command.
+SINGLE_READER_SOCKETS = 8
 READER_SOCKETS = 5
 # Share the original two-reader envelope across the *admitted* replicas.
 # Existing sockets finish normally on growth. Withdrawal still cancels
@@ -145,9 +147,10 @@ RESIZE = r"""
 
 def pin_proxy(record):
     layout=record["identity"]
-    if len(layout.get("readers",[]))>=2 and layout.get("readPolicy",{}).get("eventualTables"):
-        record["readerSockets"]=READER_SOCKETS
-        if len(layout["readers"])>=3:
+    slots=len(layout.get("readers",[]))
+    if slots and layout.get("readPolicy",{}).get("eventualTables"):
+        record["readerSockets"]=SINGLE_READER_SOCKETS if slots==1 else READER_SOCKETS
+        if slots>=3:
             record["readerSocketBudget"]=READER_BUDGET
 
 
@@ -156,11 +159,15 @@ def socket_limit(record,count):
         require("readerSocketBudget" not in record,"missing per-reader budget")
         return None
     limit=record["readerSockets"]
+    slots=len(record.get("identity",{}).get("readers",[]))
+    if type(limit) is int and limit==SINGLE_READER_SOCKETS:
+        require(slots==1 and type(count) is int and count==1 and "readerSocketBudget" not in record,
+                "invalid single reader budget")
+        return limit
     require(type(limit) is int and limit==READER_SOCKETS,"unrecognized read proxy budget")
     if "readerSocketBudget" not in record:
         return limit
     budget=record["readerSocketBudget"]
-    slots=len(record.get("identity",{}).get("readers",[]))
     require(type(budget) is int and budget==READER_BUDGET and 3<=slots<=5
             and type(count) is int and 1<=count<=slots,"invalid shared reader budget")
     return min(limit,budget//count)

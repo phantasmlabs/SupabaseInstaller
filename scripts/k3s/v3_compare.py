@@ -277,7 +277,7 @@ Promise.all(Array.from({length:10},get)).then(v=>console.log(JSON.stringify(v)))
 
     individual=[]
     previous="SKU-1"
-    if len(targets) in (3,4):
+    if len(targets) in (3,4,5):
         for i,name in enumerate(targets,1):
             marker=f"resumed-{i}"
             sources,rejoined=cycle([name],previous,marker)

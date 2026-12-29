@@ -29,7 +29,8 @@ class ReadRoute(unittest.TestCase):
         self.assertFalse(eligible(self.row))
 
     def test_reader_socket_budget_keeps_old_commands_byte_identical(self):
-        for count,tables,expected in ((1,["catalog"],False),(2,[],False),(2,["catalog"],True),(5,["catalog"],True)):
+        for count,tables,expected in ((0,[],False),(1,[],False),(1,["catalog"],True),
+                                      (2,[],False),(2,["catalog"],True),(5,["catalog"],True)):
             layout=dict(app=dict(name="app"),readers=[{}]*count,readPolicy=dict(eventualTables=tables))
             record=dict(self.record,identity=layout)
             self.assertEqual(route.proxy_source(record),route.PROXY)
@@ -43,6 +44,23 @@ class ReadRoute(unittest.TestCase):
         for invalid in (True,0,1024,"5"):
             with self.assertRaises(ValueError):
                 route.proxy_source(dict(record,readerSockets=invalid))
+
+    def test_single_reader_limit_applies_only_to_new_one_slot_projects(self):
+        identity=dict(readers=[{}],readPolicy=dict(eventualTables=["catalog"]))
+        old=dict(identity=identity)
+        new=dict(old)
+        route.pin_proxy(new)
+        self.assertEqual(route.proxy_source(old),route.PROXY)
+        self.assertIsNone(route.socket_limit(old,1))
+        self.assertEqual(route.socket_limit(new,1),8)
+        self.assertIn("maxSockets:8,maxFreeSockets:8,",route.proxy_source(new))
+        for count in (0,2,True):
+            with self.assertRaises(ValueError):
+                route.socket_limit(new,count)
+        for changed in (dict(readerSocketBudget=10),dict(identity=dict(readers=[{},{}])),
+                        dict(readerSockets=8.0),dict(readerSockets="8")):
+            with self.assertRaises(ValueError):
+                route.proxy_source(dict(new,**changed))
 
     def test_reader_budget_compatibility(self):
         record=dict(self.record,identity=dict(readers=[{}]*5,readPolicy=dict(eventualTables=["catalog"])))
@@ -219,7 +237,14 @@ httpMock.request=opts=>{
 
     @unittest.skipUnless(shutil.which("node"), "local Node unavailable")
     def test_queued_reads_stop_at_isolation_and_finish_on_normal_drain(self):
-        proxy=self.loopback(route.proxy_source(dict(readerSockets=route.READER_SOCKETS)))
+        for slots in (1,2):
+            with self.subTest(slots=slots):
+                record=dict(identity=dict(readers=[{}]*slots,readPolicy=dict(eventualTables=["catalog_items"])))
+                route.pin_proxy(record)
+                self.check_queued_reads(record)
+
+    def check_queued_reads(self,record):
+        proxy=self.loopback(route.proxy_source(record))
         script="process.env.EVENTUAL_TABLES='[\"catalog_items\"]';"+proxy+"""
 const assert=require('node:assert/strict')
 const limit=Number(process.argv[1])
@@ -268,7 +293,7 @@ backend.listen(0,'127.0.0.1',async()=>{
   for(const s of [backend,admin,data]){s.close();s.closeAllConnections()}
 })
 """
-        subprocess.run(["node","-e",script,str(route.READER_SOCKETS)],check=True,timeout=12)
+        subprocess.run(["node","-e",script,str(route.socket_limit(record,1))],check=True,timeout=12)
 
     @unittest.skipUnless(shutil.which("node"), "local Node unavailable")
     def test_reader_connection_lease(self):

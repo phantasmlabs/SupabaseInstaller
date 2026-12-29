@@ -45,9 +45,13 @@ class Pool(unittest.TestCase):
                 db=docker("run","--rm","-d","--network","none","--pull=never","-e","POSTGRES_PASSWORD",
                           "postgres:16",env=dict(os.environ,POSTGRES_PASSWORD=secrets.token_hex(32)))
                 ids.append(db)
-                for _ in range(40):
-                    if docker("exec",db,"sh","-c","pg_isready -h 127.0.0.1 || :").endswith("accepting connections"):
-                        break
+                # The image first runs a temporary Unix-socket-only server.
+                # Never create roles there if initialization outlasts the wait.
+                deadline=time.monotonic()+90
+                while docker("exec",db,"sh","-c",
+                             "if pg_isready -q -h 127.0.0.1 -U postgres; then echo ready; fi")!="ready":
+                    if time.monotonic()>=deadline:
+                        self.fail("PostgreSQL did not accept TCP connections after initialization")
                     time.sleep(.4)
                 passwords={name:data[key].split(b":")[2].split(b"@")[0] for name,key in pool.ROLES.items()}
                 password=passwords["authenticator"]

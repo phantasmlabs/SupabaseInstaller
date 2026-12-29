@@ -23,14 +23,17 @@ class Journal:
 
 
 class Evolve(unittest.TestCase):
-    def test_new_multi_reader_evolution_pins_proxy_before_first_write(self):
+    def test_new_reader_evolution_pins_proxy_before_first_write(self):
         import v3_route
-        journal=Journal("cancelled")
-        record=dict(name="shop",namespace="lab",keysUID="keys",operation="op")
-        target=dict(cluster="cluster",readers=[{},{}],readPolicy=dict(eventualTables=["catalog"]))
-        ev.begin(journal,record,target,{},dict(primary="shop-pg"))
-        self.assertEqual(journal.read()["evolution"]["ha"]["readerSockets"],v3_route.READER_SOCKETS)
-        self.assertNotIn("readerSockets",journal.read())
+        for slots,expected in ((1,8),(2,5),(3,3),(5,2)):
+            with self.subTest(slots=slots):
+                journal=Journal("cancelled")
+                record=dict(name="shop",namespace="lab",keysUID="keys",operation="op")
+                target=dict(cluster="cluster",readers=[{}]*slots,readPolicy=dict(eventualTables=["catalog"]))
+                ev.begin(journal,record,target,{},dict(primary="shop-pg"))
+                ha=journal.read()["evolution"]["ha"]
+                self.assertEqual(v3_route.socket_limit(ha,slots),expected)
+                self.assertNotIn("readerSockets",journal.read())
 
     def test_active_requires_commit_and_keeps_original_identity(self):
         journal=Journal("committed")

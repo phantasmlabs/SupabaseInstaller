@@ -128,6 +128,28 @@ const writes=[]""")
         self.assertEqual(call.call_args_list[-2].args[7],load.READY)
         self.assertEqual(call.call_args_list[-1].args[7],load.CLIENT)
 
+    def test_five_readers_each_withdraw_rejoin_then_fall_back(self):
+        import v3_compare
+        members=[f"shop-ro-{i}" for i in range(1,6)]
+        responses=[]
+        probes=[]
+        for i in range(5):
+            responses.extend((members[:i]+members[i+1:],members))
+            probes.extend(("", "paused", f"resumed-{i}" if i else "SKU-1", ""))
+        responses.extend(([],members))
+        probes.extend(["","paused"]*5+["resumed-5"]*5+[""]*5)
+        tick=Mock(side_effect=[dict(healthy=names) for names in responses])
+        client=Mock(side_effect=[names or ["primary"] for names in responses])
+        with patch.object(v3_compare.core_pg,"sql",side_effect=probes) as sql:
+            result=v3_compare.verify_replay(Mock(),Mock(),client,"127.0.0.1",tick,members)
+        self.assertEqual([r["paused"] for r in result["individual"]],members)
+        for row in result["individual"]:
+            self.assertEqual(set(row["serving"]),set(members)-{row["paused"]})
+            self.assertEqual(row["rejoined"],members)
+        self.assertEqual(result["fallback"],["primary"])
+        self.assertEqual(result["rejoined"],members)
+        self.assertEqual([c.args[1] for c in sql.call_args_list if "pg_wal_replay_resume" in c.args[-1]],members*2)
+
     def test_independent_replay_restores_paused_member_on_bad_source(self):
         import v3_compare
         members=["shop-ro-1","shop-ro-2","shop-ro-3"]
