@@ -23,6 +23,25 @@ class Profile(unittest.TestCase):
                 self.assertEqual(args.count("--reader-node"),2 if mode=="elastic" else 0)
                 self.assertEqual("--read-policy" in args,mode=="elastic")
 
+    def test_low_concurrency_catalog_is_opt_in(self):
+        import v3_reads
+        import v3_route
+        for name,expected in (("v3-elastic",[]),("v3-elastic-catalog",["catalog_items"])):
+            path=str(EXAMPLES/(name+".json"))
+            for action in ("plan","install","preview","evolve"):
+                with self.subTest(name=name,action=action):
+                    args=profiles.expand([action,"--profile",path])
+                    policy=json.loads(args[args.index("--read-policy")+1])
+                    self.assertEqual(policy,v3_reads.policy(dict(eventualTables=expected)))
+                    readers=[args[i+1] for i,arg in enumerate(args) if arg=="--reader-node"]
+                    record=dict(identity=dict(readers=readers,readPolicy=policy))
+                    v3_route.pin_proxy(record)
+                    if expected:
+                        self.assertEqual(readers,["read-a"])
+                        self.assertEqual(v3_route.socket_limit(record,1),8)
+                    else:
+                        self.assertNotIn("readerSockets",record)
+
     def test_no_overrides(self):
         plain = ["plan","--name","shop"]
         self.assertEqual(profiles.expand(plain),plain)

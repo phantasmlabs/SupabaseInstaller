@@ -527,7 +527,7 @@ def main():
     for flag in ("kubeconfig","authorize-cluster","namespace","name","database-node","application-node","project-origin"):
         p.add_argument("--"+flag,required=True)
     p.add_argument("--reader-node",action="append",help="one to five optional dedicated read nodes")
-    p.add_argument("--read-policy",type=json.loads,help="JSON thresholds for elastic reads")
+    p.add_argument("--read-policy",type=json.loads,help="JSON read thresholds and eventualTables. An empty or omitted table list keeps reads on the primary and pauses reader scaling.")
     p.add_argument("--replica-node",action="append",help="supply twice for synchronous HA")
     p.add_argument("--state",type=Path)
     p.add_argument("--s3-files",type=Path,required=True)

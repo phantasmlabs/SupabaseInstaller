@@ -110,14 +110,16 @@ bash scripts/install-supabase-node.sh k3s v3 watch --state /var/lib/sbi/v3/shop 
 
 新建 P1 项目时可为允许短暂陈旧的查询指定一至五台独立 K3s 工作节点。不要使用主备、应用或仲裁节点。每个节点需预载与主库相同版本的 PostgreSQL、PgBouncer 和 PostgREST，预留足够的本机临时磁盘容纳全库基备和 WAL。此模式调度已有节点上的数据库工作负载，不改变 ESS 期望容量。P2 由同一 watch 进程的独立线程和独立状态目录管理，不参与主库选举。
 
-沿用上面 P1 的 Bash 数组和已核对的集群 UID。在第一次执行 plan 和 install 之前增加参数，例如
+沿用上面 P1 的 Bash 数组和已核对的集群 UID。低并发且同宿主机共享 CPU 时，先用一台独立读节点对照主路径。仅当 `catalog_items` 可容忍延迟，且已核对其视图、RLS 与权限依赖时，才将该表加入白名单。在第一次执行 plan 和 install 之前增加以下参数。
 
 ```bash
-args+=(--reader-node read-a --reader-node read-b
-       --read-policy '{"upRps":100,"downRps":20,"upSamples":2,"downSamples":5,"cooldown":60,"maxLagBytes":1048576}')
+args+=(--reader-node read-a
+       --read-policy '{"eventualTables":["catalog_items"],"upRps":100,"downRps":20,"upSamples":2,"downSamples":5,"cooldown":60,"maxLagBytes":1048576}')
 ```
 
-上例为默认阈值。每轮完成后等待 2 秒再采样，实际间隔还包括采集耗时。只统计独立只读入口接收的请求。连续两个样本达到每台 100 RPS 后增加一个副本，零副本时按一台计算。连续五个样本不高于缩容后每台 20 RPS 且无活动请求时排空一台，最少为零，变化后冷却 60 秒。请求计数器重置、采样缺失和冷却期不应累计触发次数。查看状态文件 `/var/lib/sbi/v3/shop/readers/checkpoint.json` 中的 rps、members 与 healthy。该文件与主库账本均需保持私有。
+上例保留默认阈值和两台同步备库。空白名单或省略 `eventualTables` 时，读请求回主且暂停读副本扩缩。要比较更多副本，可在新项目增加 `--reader-node read-b` 等参数。不要改写已部署项目的账本。
+
+每轮完成后等待 2 秒再采样，实际间隔还包括采集耗时。只统计读入口中允许分流的请求。连续两个样本达到每台 100 RPS 后增加一个副本，零副本时按一台计算。连续五个样本不高于缩容后每台 20 RPS 且无活动请求时排空一台，最少为零，变化后冷却 60 秒。请求计数器重置、采样缺失和冷却期不应累计触发次数。查看状态文件 `/var/lib/sbi/v3/shop/readers/checkpoint.json` 中的 rps、members 与 healthy。该文件与主库账本均需保持私有。
 
 | 应用需求 | 集群内部入口 |
 |---|---|
@@ -194,7 +196,8 @@ systemctl start sbi-v3-ha@shop
 |---|---:|---|
 | [single](../examples/v3-single.json) | 1 | 应用、连接池、监控和数据库同机，尚无同步保护 |
 | [ha](../examples/v3-ha.json) | 4 | 原机继续作主库，两台专用备库，一台应用节点 |
-| [elastic](../examples/v3-elastic.json) | 5 到 9 | HA 加一至五个独立的弹性读节点，示例使用两个 |
+| [elastic](../examples/v3-elastic.json) | 5 到 9 | HA 加一至五个独立的弹性读节点，示例登记两台，白名单为空，默认保持主库读取 |
+| [elastic 商品读](../examples/v3-elastic-catalog.json) | 5 | 仅为允许延迟的 `catalog_items` 配置一台弹性读节点。启用前检查表与权限。订单、余额和 RPC 继续走主路径 |
 
 这里的台数仅描述工作负载。K3s 控制面仲裁、应用入口冗余和独立管理网络仍要单独规划。演进命令不购机，不代替节点注册，也不会自动创建多个应用入口。新节点加入同一 K3s 集群后按上文预载离线镜像。所有 profile 使用版本 1，指定已有节点名，按实际环境修改域名、项目、命名空间和 S3 输入目录。禁止把密码、密钥、kubeconfig、集群授权或状态目录写进 JSON。命令行不能覆盖 profile 中的项目参数。
 
