@@ -145,6 +145,35 @@ RESIZE = r"""
 """
 
 
+# Keep the original ceiling for short bursts. When backed up, do not feed
+# the overflow socket from the Agent queue. All sockets share the Pod lease.
+QUEUE_BUDGET = 8
+BURST = r"""
+function upstream(p,res){
+  if(!p.agent || !p.burst || p.lent || p.active!==p.agent.maxSockets)return p.agent || false
+  p.extra??=new http.Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1,timeout:15000})
+  p.lent=true
+  res.once('close',()=>{p.lent=false})
+  return p.extra
+}
+function release(p){
+  if(p.agent)p.agent.destroy()
+  if(p.extra)p.extra.destroy()
+}
+"""
+QUEUED_RESIZE = r"""
+    if(pool.length){
+      const ceiling=Math.min(PER_READER,Math.floor(TOTAL/pool.length))
+      const limit=pool.length<3 ? ceiling : Math.floor(QUEUED/pool.length)
+      for(const p of pool)if(p.agent){
+        p.burst=limit<ceiling
+        p.agent.maxSockets=limit
+        p.agent.maxFreeSockets=limit
+      }
+    }
+"""
+
+
 def pin_proxy(record):
     layout=record["identity"]
     slots=len(layout.get("readers",[]))
@@ -152,9 +181,14 @@ def pin_proxy(record):
         record["readerSockets"]=SINGLE_READER_SOCKETS if slots==1 else READER_SOCKETS
         if slots>=3:
             record["readerSocketBudget"]=READER_BUDGET
+            record["readerQueueBudget"]=QUEUE_BUDGET
 
 
 def socket_limit(record,count):
+    if "readerQueueBudget" in record:
+        queued=record["readerQueueBudget"]
+        require(type(queued) is int and queued==QUEUE_BUDGET and "readerSocketBudget" in record,
+                "invalid queued reader budget")
     if "readerSockets" not in record:
         require("readerSocketBudget" not in record,"missing per-reader budget")
         return None
@@ -173,6 +207,14 @@ def socket_limit(record,count):
     return min(limit,budget//count)
 
 
+def queued_socket_limit(record,count):
+    """Number of connections per Pod that can accept a queue, excluding the burst slot."""
+    ceiling=socket_limit(record,count)
+    if "readerQueueBudget" in record and count>=3:
+        return record["readerQueueBudget"]//count
+    return ceiling
+
+
 def proxy_source(record):
     limit=socket_limit(record,1)
     if limit is None:
@@ -182,7 +224,14 @@ def proxy_source(record):
     if "readerSocketBudget" in record:
         marker="    const retired=previous.filter"
         require(source.count(marker)==1,"unexpected reader publication template")
-        resize=RESIZE.replace("PER_READER",str(limit)).replace("TOTAL",str(record["readerSocketBudget"]))
+        resize=RESIZE
+        if "readerQueueBudget" in record:
+            release="if(p.agent)p.agent.destroy()"
+            upstream="agent:peer.agent || false"
+            require(source.count(release)==2 and source.count(upstream)==1,"unexpected agent template")
+            source=BURST+source.replace(release,"release(p)").replace(upstream,"agent:upstream(peer,res)")
+            resize=QUEUED_RESIZE.replace("QUEUED",str(record["readerQueueBudget"]))
+        resize=resize.replace("PER_READER",str(limit)).replace("TOTAL",str(record["readerSocketBudget"]))
         source=source.replace(marker,resize+marker)
     return source
 

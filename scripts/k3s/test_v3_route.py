@@ -1,3 +1,4 @@
+import hashlib
 import json
 import shutil
 import subprocess
@@ -70,6 +71,16 @@ class ReadRoute(unittest.TestCase):
         self.assertEqual(route.socket_limit(legacy,5),5)
         route.pin_proxy(record)
         self.assertEqual([route.socket_limit(record,n) for n in range(1,6)],[5,5,3,2,2])
+        self.assertEqual([route.queued_socket_limit(record,n) for n in range(1,6)],[5,5,2,2,1])
+        prior=dict(record)
+        self.assertEqual(prior.pop("readerQueueBudget"),8)
+        self.assertEqual([route.queued_socket_limit(prior,n) for n in range(1,6)],[5,5,3,2,2])
+        self.assertEqual(hashlib.sha256(route.proxy_source(prior).encode()).hexdigest(),
+                         "b3fe531d4ad28f32a47118c45360e6b47de997a3285070c2b4b4e4cfd9394ae2")
+        for invalid in (dict(legacy,readerQueueBudget=8),dict(readerQueueBudget=8),
+                        *(dict(record,readerQueueBudget=v) for v in (None,True,8.0,"8",7,10))):
+            with self.assertRaises(ValueError):
+                route.proxy_source(invalid)
         for value in (None,True,10.0,8,20):
             with self.assertRaises(ValueError):
                 route.proxy_source(dict(record,readerSocketBudget=value))
@@ -93,8 +104,10 @@ backend.listen(0,'127.0.0.1',async()=>{
     original??=pool[0].agent
     assert.equal(pool[0].agent,original)
     for(const p of pool){
-      assert.equal(p.agent.maxSockets,expected)
-      assert.equal(p.agent.maxFreeSockets,expected)
+      const steady=n<3 ? expected : Math.floor(8/n)
+      assert.equal(p.agent.maxSockets,steady)
+      assert.equal(p.agent.maxFreeSockets,steady)
+      assert.equal(steady+Number(p.burst),expected)
     }
     const hits=await Promise.all(Array.from({length:20},async()=>{
       const res=await fetch(url(data)+'/catalog')
@@ -237,17 +250,17 @@ httpMock.request=opts=>{
 
     @unittest.skipUnless(shutil.which("node"), "local Node unavailable")
     def test_queued_reads_stop_at_isolation_and_finish_on_normal_drain(self):
-        for slots in (1,2):
+        for slots in (1,2,3,5):
             with self.subTest(slots=slots):
                 record=dict(identity=dict(readers=[{}]*slots,readPolicy=dict(eventualTables=["catalog_items"])))
                 route.pin_proxy(record)
-                self.check_queued_reads(record)
+                self.check_queued_reads(record,slots if slots>=3 else 1)
 
-    def check_queued_reads(self,record):
+    def check_queued_reads(self,record,count):
         proxy=self.loopback(route.proxy_source(record))
         script="process.env.EVENTUAL_TABLES='[\"catalog_items\"]';"+proxy+"""
 const assert=require('node:assert/strict')
-const limit=Number(process.argv[1])
+const limit=Number(process.argv[1]),n=Number(process.argv[2]),total=limit+Math.max(3,n)
 let releases=[],seen=0
 const backend=http.createServer((req,res)=>{
   seen++
@@ -263,7 +276,7 @@ const wait=async pred=>{
 backend.listen(0,'127.0.0.1',async()=>{
   const url=s=>'http://127.0.0.1:'+s.address().port
   const update=async(online,failover=false)=>{
-    const routes=online?[{name:'reader',ip:'127.0.0.1',uid:'a'}]:[]
+    const routes=online?Array.from({length:n},(_,i)=>({name:'r'+i,ip:'127.0.0.1',uid:'a'+i})):[]
     const body=JSON.stringify({routes,retain:[],ttl:20000,failover})
     const r=await fetch(url(admin),{method:'POST',body})
     assert.equal(r.status,200)
@@ -273,27 +286,35 @@ backend.listen(0,'127.0.0.1',async()=>{
     seen=0
     releases=[]
     await update(true)
-    const batch=Promise.all(Array.from({length:limit+3},async()=>{
+    const batch=Promise.all(Array.from({length:total},async()=>{
       const r=await fetch(url(data)+'/catalog_items')
       await r.text()
       return r.status
     }))
-    await wait(()=>pending.size===limit+3 && seen===limit)
+    await wait(()=>pending.size===total && seen===limit)
+    if(n>=3){
+      for(const p of pool){
+        assert.equal(p.lent,true)
+        assert.equal(p.extra.maxSockets,1)
+        assert.equal(Object.values(p.extra.requests).flat().length,0)
+        assert.equal(Object.values(p.agent.requests).flat().length,1)
+      }
+    }
     const empty=update(false,isolate)
     await wait(()=>!pool.length)
     if(!isolate){
       releases.splice(0).forEach(release=>release())
-      await wait(()=>seen===limit+3)
+      await wait(()=>seen===total)
       releases.forEach(release=>release())
     }
-    assert.deepEqual(await batch,Array(limit+3).fill(isolate?503:200))
+    assert.deepEqual(await batch,Array(total).fill(isolate?503:200))
     assert.equal((await empty).active,0)
-    assert.equal(seen,isolate?limit:limit+3)
+    assert.equal(seen,isolate?limit:total)
   }
   for(const s of [backend,admin,data]){s.close();s.closeAllConnections()}
 })
 """
-        subprocess.run(["node","-e",script,str(route.socket_limit(record,1))],check=True,timeout=12)
+        subprocess.run(["node","-e",script,str(count*route.socket_limit(record,count)),str(count)],check=True,timeout=12)
 
     @unittest.skipUnless(shutil.which("node"), "local Node unavailable")
     def test_reader_connection_lease(self):

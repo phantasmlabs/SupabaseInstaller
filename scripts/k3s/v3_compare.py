@@ -479,9 +479,11 @@ def compare(call,args,journal,seconds,hourly,ledger,*,progress=None,dedicated_on
                 stats["preparedRest"]=False
                 if split:
                     import v3_route
-                    stats["readerSocketsPerPod"]=v3_route.socket_limit(record,len(row["readerHits"]))
+                    online=len(row["readerHits"])
+                    stats["readerSocketsPerPod"]=v3_route.socket_limit(record,online)
+                    stats["readerQueuedSocketsPerPod"]=v3_route.queued_socket_limit(record,online)
                 else:
-                    stats["readerSocketsPerPod"]=None
+                    stats["readerSocketsPerPod"]=stats["readerQueuedSocketsPerPod"]=None
             stages.append(dict(row,client=current["client"],prometheusMax=current["prometheusMax"],
                                writerPool=writer_pool(),**stats))
             progress["completed"].append(dict(stages[-1],table=prefix))

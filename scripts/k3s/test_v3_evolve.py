@@ -33,6 +33,7 @@ class Evolve(unittest.TestCase):
                 ev.begin(journal,record,target,{},dict(primary="shop-pg"))
                 ha=journal.read()["evolution"]["ha"]
                 self.assertEqual(v3_route.socket_limit(ha,slots),expected)
+                self.assertEqual(v3_route.queued_socket_limit(ha,slots),{1:8,2:5,3:2,5:1}[slots])
                 self.assertNotIn("readerSockets",journal.read())
 
     def test_active_requires_commit_and_keeps_original_identity(self):
