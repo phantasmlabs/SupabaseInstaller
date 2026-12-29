@@ -29,3 +29,6 @@ pnpm-lock.yaml
 # Verified release inputs generated on the builder
 /scripts/k3s/supabase-init/
 /scripts/k3s/supabase-envoy.json
+
+# Local disposable K3s lab archives and logs
+/.v3-acceptance/

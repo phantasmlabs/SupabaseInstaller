@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -25,7 +27,7 @@ import (
 	managerconfig "supabase-manager/apps/manager/internal/config"
 	managerconfiguration "supabase-manager/apps/manager/internal/configuration"
 	managerfunctions "supabase-manager/apps/manager/internal/functions"
-
+	"supabase-manager/apps/manager/internal/hapreflight"
 	"supabase-manager/apps/manager/internal/httpapi"
 	"supabase-manager/apps/manager/internal/install"
 	"supabase-manager/apps/manager/internal/lifecycle"
@@ -42,19 +44,50 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "probe-pair":
+			if !probePair(os.Getenv("PUBLIC_ORIGIN")) {
+				os.Exit(1)
+			}
+			return
+		case "serve-pair":
+			if servePair() != nil {
+				os.Exit(1)
+			}
+			return
+		case "serve-front":
+			if serveFront() != nil {
+				os.Exit(1)
+			}
+			return
+		case "probe-worker":
+			if !probeWorker() {
+				os.Exit(1)
+			}
+			return
+		}
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "joint-seal" || os.Args[1] == "joint-open" || os.Args[1] == "joint-check-manager") {
+		if jointArchive(os.Args[1:], os.Stdin, os.Stdout) != nil {
+			slog.Error("joint recovery verification failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "backup-project-assets" || os.Args[1] == "restore-project-assets") {
+		if projectAssetCommand(os.Args[1:], os.Stdin) != nil {
+			slog.Error("project recovery assets unavailable or invalid")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "backup-control-plane" || os.Args[1] == "restore-control-plane") {
 		if err := controlPlane(os.Args[1:], os.Stdin); err != nil {
 			slog.Error("control-plane archive failed", "error", err)
 			os.Exit(1)
 		}
 		return
-	}
-
-	for _, key := range []string{"MANAGER_FAILOVER", "MANAGER_RELOCATABLE", "MANAGER_VOLUME_ID", "SBI_PROJECT_INVENTORY", "PROJECT_SERVERS_SOCKET", "CLUSTER_PROJECT_SOCKET_DIR", "MANAGER_PROJECT_ONLY", "CLUSTER_PROJECT_BINDING_FILE", "HA_ELASTIC_SNAPSHOT", "ELASTIC_COMPUTE_SOCKET"} {
-		if value := os.Getenv(key); value != "" && value != "0" {
-			slog.Error("legacy cluster deployment requires its original Manager", "setting", key)
-			os.Exit(1)
-		}
 	}
 	cfg, err := managerconfig.Load()
 	if err != nil {
@@ -83,33 +116,65 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "stage-upgrade" || os.Args[1] == "stage-rollback") {
-		if err := stageCatalog(cfg, os.Args[1:], os.Stdin); err != nil {
+	if len(os.Args) > 1 && (os.Args[1] == "stage-upgrade" || os.Args[1] == "stage-rollback" || os.Args[1] == "stage-rollback-monitor") {
+		input, e := stagingInput(cfg)
+		if e != nil {
+			slog.Error("staging requires its own verified credential input")
+			os.Exit(1)
+		}
+		defer input.Close()
+		if err := stageCatalog(cfg, os.Args[1:], input); err != nil {
 			slog.Error("offline Installer staging stopped", "reason", err)
 			os.Exit(1)
 		}
 		slog.Info("offline catalog verified and staged, original retained")
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "seal-volume" {
+		if sealVolume(cfg) != nil {
+			slog.Error("cannot seal Manager volume")
+			os.Exit(1)
+		}
+		return
+	}
+	prepare := len(os.Args) > 1 && os.Args[1] == "prepare-ha-workload"
+	if prepare && (cfg.Mode != "cluster" || len(os.Args) != 5) {
+		slog.Error("cluster mode required: manager prepare-ha-workload realtime|singleton SERVER_ID NEW_ABSOLUTE_FILE")
+		os.Exit(1)
+	}
 	correctX := len(os.Args) > 1 && os.Args[1] == "correct-x-oauth"
 	if correctX && (cfg.Mode != "standalone" || len(os.Args) != 5 || os.Args[4] != "--confirm-oauth2") {
 		slog.Error("usage in standalone mode: correct-x-oauth PROJECT_ID APPLIED_REVISION --confirm-oauth2")
 		os.Exit(1)
 	}
-	if len(os.Args) > 1 && !correctX {
+	if len(os.Args) > 1 && !prepare && !correctX && os.Args[1] != "plan-ha-seat-backup" && os.Args[1] != "rotate-ha-password" {
 		slog.Error("unknown Manager command")
 		os.Exit(1)
 	}
 	if len(os.Args) == 1 {
-
-		lock, e := lockCatalog(cfg.DatabasePath)
+		standby := os.Getenv("MANAGER_FAILOVER") == "1"
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		lock, e := acquireWorker(ctx, cfg.DatabasePath, standby)
+		cancel()
 		if e != nil {
+			if errors.Is(e, context.Canceled) {
+				return
+			}
 			slog.Error("manager worker lock unavailable")
 			os.Exit(1)
 		}
 		defer lock.Close()
 	}
+	if os.Getenv("MANAGER_VOLUME_ID") != "" || os.Getenv("MANAGER_RELOCATABLE") != "" {
+		if os.Getenv("MANAGER_RELOCATABLE") != "1" || checkVolume(cfg, false) != nil || !cfg.SecureCookies || !strings.HasPrefix(cfg.PublicOrigin, "https://") || (os.Getenv("SOCIAL_GATEWAY_ORIGIN") != "" && os.Getenv("SOCIAL_ETCD_ENDPOINTS") == "") {
+			slog.Error("relocatable Manager requires a sealed cluster database, HTTPS and external grants for social login")
+			os.Exit(1)
+		}
+	}
 	openDB := store.Open
+	if os.Getenv("MANAGER_RELOCATABLE") == "1" {
+		openDB = store.OpenRelocatable
+	}
 	if cfg.ExpectExisting && !existingCatalog(cfg) {
 		slog.Error("expected a staged Manager catalog, refusing setup or in-place migration")
 		os.Exit(1)
@@ -146,10 +211,37 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if len(os.Args) > 1 && os.Args[1] == "plan-ha-seat-backup" {
+		if len(os.Args) != 6 || cfg.Mode != "cluster" {
+			slog.Error("manager plan-ha-seat-backup SERVER HOLD RUN SEAT requires cluster mode")
+			os.Exit(1)
+		}
+		j := store.HAShutdown{Server: os.Args[2], Hold: os.Args[3], Run: os.Args[4]}
+		q, e := (hapreflight.Reservations{Store: database}).StoppedSeatPlan(context.Background(), j, os.Args[5])
+		if e != nil || json.NewEncoder(os.Stdout).Encode(q) != nil {
+			slog.Error("stopped seat unavailable")
+			os.Exit(1)
+		}
+		return
+	}
 	cipher, err := managersecrets.NewCipher(cfg.MasterEncryptionKey)
 	if err != nil {
 		slog.Error("initialize encryption", "error", err)
 		os.Exit(1)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "rotate-ha-password" {
+		if cfg.Mode != "cluster" || rotateHAPassword(context.Background(), database, cipher, cfg.DatabasePath, os.Args[2:]) != nil {
+			slog.Error("HA password change not confirmed. Keep maintenance active and verify the run, seats and configuration before retrying.")
+			os.Exit(1)
+		}
+		return
+	}
+	if prepare {
+		if err := prepareHAWorkload(context.Background(), database, cipher, os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			slog.Error("could not prepare HA workload credentials; check the project, master key and new file path")
+			os.Exit(1)
+		}
+		return
 	}
 	now := time.Now
 	adminAuth := auth.NewService(database, auth.NewPasswordHasher(auth.DefaultParams), rand.Reader, now).WithCipher(cipher)
@@ -196,11 +288,25 @@ func main() {
 		os.Exit(1)
 	}
 	var nodeService *nodes.Service
+	var nativeStore hapreflight.ReservationStore
 	if cfg.Mode == "cluster" {
+		native, auto, err := nativeHAConfig(database.DB(), os.Getenv)
+		if err != nil {
+			slog.Error("initialize native HA", "error", err)
+			os.Exit(1)
+		}
 		nodeService = nodes.New(database, cipher, cfg.PortRangeStart, cfg.PortRangeEnd)
 		ctx, cancel := context.WithCancel(context.Background())
 		var workers sync.WaitGroup
 		workers.Go(func() { nodeService.Run(ctx) })
+		if native {
+			nativeStore = database
+			reservations := hapreflight.Reservations{Store: nativeStore, Agent: nodeService, Checks: hapreflight.New(nodeService, nil, nil), Cipher: cipher, AutoPrepareTrust: os.Getenv("HA_AUTO_PREPARE_TRUST") == "1"}
+			workers.Go(func() { reservations.RunCleanup(ctx) })
+			if auto.Server != "" {
+				workers.Go(func() { reservations.RunAutoscale(ctx, auto) })
+			}
+		}
 		defer func() { cancel(); workers.Wait() }()
 	}
 	projects.Nodes = nodeService
@@ -260,6 +366,18 @@ func main() {
 	lifecycleManager.Nodes = nodeService
 	var gateway *http.Server
 	binding := os.Getenv("K3S_SOCIAL_BINDING_FILE")
+	if projectFile := os.Getenv("CLUSTER_PROJECT_BINDING_FILE"); projectFile != "" {
+		if cfg.Mode != "cluster" || binding != "" || os.Getenv("HA_SOCIAL_SERVER_ID") != "" {
+			slog.Error("use one cluster project binding in cluster mode")
+			os.Exit(1)
+		}
+		if os.Getenv("SOCIAL_GATEWAY_ORIGIN") != "" {
+			binding = projectFile
+		} else if err := authAdmin.BindK3sProject(context.Background(), projectFile); err != nil {
+			slog.Error("cannot verify cluster project binding")
+			os.Exit(1)
+		}
+	}
 	if binding != "" && (os.Getenv("SOCIAL_GATEWAY_ORIGIN") == "" || os.Getenv("HA_SOCIAL_SERVER_ID") != "") {
 		slog.Error("K3s social login requires a separate gateway origin and one exclusive project binding")
 		os.Exit(1)
@@ -338,17 +456,48 @@ func main() {
 		}
 	}
 	options := httpapi.RouterOptions{
-		AuditStore: database, AccessReadOnly: os.Getenv("SBI_CLUSTER_READ_ONLY") == "1",
-		Backups:           backupManager,
-		RecoverySocketDir: os.Getenv("RECOVERY_SOCKET_DIR"),
-		Nodes:             nodeService,
-		HAReservations:    database,
-		Auth:              httpapi.AuthOptions{Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
-		Projects:          httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient, Preserved: held},
-		HostResources:     provisionerClient,
-		Operations:        operations,
-		Configuration:     configurationManager,
-		Functions:         functionManager,
+		ProjectInventory: os.Getenv("SBI_PROJECT_INVENTORY"),
+		ClusterSocketDir: os.Getenv("CLUSTER_PROJECT_SOCKET_DIR"),
+		ComputeSocket:    os.Getenv("ELASTIC_COMPUTE_SOCKET"),
+		AliyunSocket:     os.Getenv("ALIYUN_SOCKET"), SSHDeploySocket: os.Getenv("SSH_DEPLOY_SOCKET"), ProjectServersSocket: os.Getenv("PROJECT_SERVERS_SOCKET"),
+		ClusterAudit: database, ClusterReadOnly: os.Getenv("SBI_CLUSTER_READ_ONLY") == "1",
+		ElasticSnapshot: os.Getenv("HA_ELASTIC_SNAPSHOT"),
+		Backups:         backupManager,
+		Nodes:           nodeService,
+		HAReservations:  nativeStore,
+		HACipher:        cipher,
+		Auth:            httpapi.AuthOptions{Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
+		Projects:        httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient, Preserved: held},
+		HostResources:   provisionerClient,
+		Operations:      operations,
+		Configuration:   configurationManager,
+		Functions:       functionManager,
+	}
+	if op := options.ProjectInventory; op != "" && (authAdmin.K3sID() != "ha.k3s-"+op ||
+		cfg.Mode != "cluster" || os.Getenv("MANAGER_PROJECT_ONLY") != "1" ||
+		options.ClusterSocketDir != "" || !filepath.IsAbs(options.ProjectServersSocket) || os.Getenv("SBI_UPGRADE_GATE") == "") {
+		slog.Error("conflicting project Worker or unbound inventory")
+		os.Exit(1)
+	}
+	if options.ProjectInventory != "" {
+		options.ProjectLease, err = httpapi.ProjectReleaseLease(cfg.DatabasePath, os.Getenv("SBI_UPGRADE_GATE"))
+		if err != nil {
+			slog.Error("unverified project release gate")
+			os.Exit(1)
+		}
+	}
+	if endpoint, key := os.Getenv("SBI_ALERT_WEBHOOK"), os.Getenv("SBI_ALERT_SIGNING_KEY"); endpoint != "" || key != "" || options.ProjectServersSocket != "" && authAdmin.K3sID() != "" && authAdmin.K3sProject()["namespace"] != "docker" {
+		options.ClusterNotifications = endpoint != "" || key != ""
+		options.AlertHeartbeat = cfg.AlertHeartbeat
+		run, e := httpapi.NewMonitor(options, endpoint, key)
+		if e != nil {
+			slog.Error("invalid cluster alert configuration")
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		var worker sync.WaitGroup
+		worker.Go(func() { run(ctx) })
+		defer func() { cancel(); worker.Wait() }()
 	}
 	api := httpapi.NewRouter(options)
 	assets := webdist.Embedded()
@@ -362,10 +511,32 @@ func main() {
 	ready := func(ctx context.Context) bool {
 		return provisionerReady(ctx, cfg.ProvisionerURL, provisionerHTTP)
 	}
+	enrolled := false
+	if os.Getenv("MANAGER_PROJECT_ONLY") == "1" {
+		project := authAdmin.K3sProject()
+		path := os.Getenv("PROJECT_SERVERS_SOCKET")
+		if cfg.Mode != "cluster" || project["id"] == "" || !filepath.IsAbs(path) {
+			slog.Error("project-only Manager requires a bound cluster and project socket")
+			os.Exit(1)
+		}
+		ready = func(ctx context.Context) bool { return projectReady(ctx, path, project) }
+		// The root-owned marker exists only during an explicitly approved
+		// switch. A broken inventory must not gate normal service restarts.
+		if op := options.ProjectInventory; op != "" {
+			if _, err := os.Lstat("/run/sbi-inventory-" + op + ".enrolling"); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				enrolled = httpapi.InventoryEnrollment(ctx, project, op)
+				cancel()
+			}
+		}
+	}
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, request *http.Request) {
 		if err := database.DB().PingContext(request.Context()); err != nil || !ready(request.Context()) {
 			http.Error(w, "dependencies unavailable", http.StatusServiceUnavailable)
 			return
+		}
+		if enrolled {
+			w.Header().Set("X-SBI-Inventory-Enrolled", "1")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -386,6 +557,29 @@ func randomID() string {
 		panic("secure random source unavailable: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(value)
+}
+
+func projectReady(ctx context.Context, path string, project map[string]string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	msg := map[string]any{"project": project["name"], "namespace": project["namespace"], "cluster": project["cluster"], "id": project["id"], "request": map[string]string{"action": "status"}}
+	if conn.SetDeadline(deadline) != nil || json.NewEncoder(conn).Encode(msg) != nil {
+		return false
+	}
+	var reply struct {
+		Cluster string
+		Nodes   []json.RawMessage
+		Control *httpapi.ProjectControl
+	}
+	pin := os.Getenv("SBI_PROJECT_CONTROL")
+	return json.NewDecoder(io.LimitReader(conn, 256<<10)).Decode(&reply) == nil && reply.Cluster == project["cluster"] && len(reply.Nodes) > 0 &&
+		(pin == "" || reply.Control.Matches(pin))
 }
 
 func provisionerReady(ctx context.Context, baseURL string, client *http.Client) bool {
@@ -439,7 +633,19 @@ func run(server, gateway *http.Server) {
 			_ = server.Close()
 		}
 	}()
-	err := server.ListenAndServe()
+	var err error
+	if os.Getenv("MANAGER_FAILOVER") == "1" {
+		listener, e := social.Listen(activeSocket)
+		if e != nil {
+			slog.Error("manager worker socket unavailable")
+			os.Exit(1)
+		}
+		err = server.Serve(listener)
+	} else if os.Getenv("MANAGER_RELOCATABLE") == "1" {
+		err = server.ListenAndServeTLS("/run/manager-tls/server.crt", "/run/manager-tls/server.key")
+	} else {
+		err = server.ListenAndServe()
+	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("manager server failed", "error", err)
 		os.Exit(1)

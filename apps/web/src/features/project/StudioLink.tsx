@@ -3,16 +3,27 @@ import { ExternalLink } from 'lucide-react'
 import { useEffect } from 'react'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
 import { apiFetch } from '@/api/client'
+import { sessionQueryOptions } from '@/api/session'
 import type { Project } from '@/api/types'
 
 function useStudio(projectId: string) {
+  const binding = useQuery({ ...sessionQueryOptions(), enabled: false }).data?.k3sSocial
+  const cluster = projectId.startsWith('ha.')
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => apiFetch<Project>('/api/projects/' + encodeURIComponent(projectId)),
-    enabled: !!projectId,
+    enabled: !!projectId && !cluster,
     retry: false,
   })
+  const config = useQuery<{configuration:{ services:{studio:boolean} }}>({
+    queryKey: ['project-configuration', projectId], enabled: false,
+  }).data
   const data = project.data
+  const host = window.location.hostname
+  if (cluster) {
+    const available = config?.configuration?.services?.studio !== false && binding?.id === projectId && binding.studioPort === '18092' && host === '127.0.0.1' && window.location.protocol === 'http:'
+    return { url: available ? 'http://127.0.0.1:' + binding.studioPort + '/project/default' : '', loading: false }
+  }
   const domain = data?.domain
   const url = data?.services?.studio && data.status === 'RUNNING' && domain && /^[a-z0-9.-]+(:[0-9]+)?$/i.test(domain)
     ? 'https://' + domain + '/project/default' : ''

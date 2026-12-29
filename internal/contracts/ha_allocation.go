@@ -19,10 +19,3 @@ type HAAllocation struct {
 	Members      [3]HAStageMember `json:"members"`
 	Database     haconfig.Preview `json:"database"`
 }
-
-type HAStageMember struct {
-	Seat   string `json:"seat"`
-	NodeID string `json:"nodeId"`
-	State  string `json:"state"`
-	SHA256 string `json:"sha256"`
-}

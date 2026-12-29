@@ -1,6 +1,8 @@
 # 集群部署预检与容量规划（预览）
 
-在以 `--mode cluster` 安装的 Manager 登录管理员账号，从 **Projects → Cluster preflight** 进入 `/ha/preflight`。单机 Manager 不显示这个入口，也不注册预检 API。已有项目和 **New project** 保持原来的单机流程。节点接入见[节点管理手册](managed-nodes.md)。
+本页适用于[原生三席 HA 兼容模式](native-ha-compat.md)。已有原生 HA 记录的集群版 Manager 自动保留入口。新环境如需这套方案，在集群版 Manager 设置 `SBI_NATIVE_HA=1` 并重启服务。K3s 项目使用 [V3 流程](k3s-v3.md)。
+
+以管理员登录，从 **Projects → New project → Native HA (Patroni)** 进入 `/ha/preflight`。单机 Manager 不显示这个入口，也不注册预检 API。已有项目和 **New project** 保持原来的单机流程。节点接入见[节点管理手册](managed-nodes.md)。
 
 从 **Nodes** 查看节点资源，从 **Clusters** 查看各席位进度。**Backups** 汇总项目备份，只有与当前项目修订匹配的本地恢复点可带入迁移预检。若来源已变化，返回备份页重新选择。预检不会触发[对象迁移](ha-storage-migration.md)、[数据库复制](ha-postgres-migration.md)或[异地隔离恢复](ha-region.md)。
 

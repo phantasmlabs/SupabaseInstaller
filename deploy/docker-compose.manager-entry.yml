@@ -1,0 +1,29 @@
+# Deploy independently on two ingress hosts. Neither needs a control volume,
+# master key, API tokens, TLS private key, or access to the Docker socket.
+services:
+  manager-entry:
+    image: supabase-manager:${MANAGER_IMAGE_TAG:?specify the tested build}
+    pull_policy: never
+    command: [serve-pair]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      MANAGER_BACKENDS: ${MANAGER_BACKENDS:?two comma-separated private IPv4 addresses}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Manager HTTPS origin}
+      SSL_CERT_FILE: /run/manager-ca.crt
+    volumes:
+      - type: bind
+        source: /etc/sbi-manager/tls/ca-bundle.crt
+        target: /run/manager-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${MANAGER_ENTRY_IP:?address of this entrance}:443:8443"
+    healthcheck:
+      test: [CMD, /usr/local/bin/manager, probe-pair]
+      timeout: 5s
+      interval: 5s
+      retries: 2

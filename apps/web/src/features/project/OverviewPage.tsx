@@ -32,6 +32,7 @@ export function OverviewPage() {
   // Studio is served from the project's public Domain. Keep the Site URL
   // fallback for legacy records that do not have a Domain yet.
   const studioURL = data.domain ? `https://${data.domain}` : data.siteUrl
+  const cluster = data.deployment?.mode === 'ha'
   const enabledServiceCount = Object.values(data.services).filter(Boolean).length
   return <main className="page project-overview-page" data-density="dashboard">
     <header className="project-overview-header">
@@ -42,13 +43,13 @@ export function OverviewPage() {
           <CopyButton value={studioURL} label="Project URL" />
         </div>
       </div>
-      {(!data.deployment || data.deployment.mode === "standalone") && <LifecycleActions project={data} onSyncOfficialRuntime={() => setSyncOpen(true)} />}
+      {!cluster && <LifecycleActions project={data} onSyncOfficialRuntime={() => setSyncOpen(true)} />}
     </header>
     <section className="project-overview-hero" data-testid="project-overview-hero">
       <div className="project-overview-facts">
         <OverviewFact icon={<ShieldCheck />} label="Status" value={humanize(data.health)} detail={humanize(data.status)} />
         <OverviewFact icon={<ServerCog />} label="Compute" value="Self-hosted" detail={`${humanize(data.preset)} stack`} />
-        <OverviewFact icon={<Database />} label="Primary Database" value="Local Docker host" detail={data.slug} />
+        <OverviewFact icon={<Database />} label="Primary Database" value={cluster ? 'Cluster' : 'Local Docker host'} detail={data.slug} />
         <OverviewFact icon={<ServerCog />} label="Configuration" value={`Revision ${data.configurationRevision ?? 0}`} detail={`${enabledServiceCount} active services`} />
       </div>
     </section>

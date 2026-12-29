@@ -87,16 +87,18 @@ func (s *Store) PortInUse(ctx context.Context, port int) (bool, error) {
 }
 
 // PortInUseOnNode includes committed allocations, pending candidates and
-// legacy reservations. A standalone project cannot reclaim a reserved port.
+// active HA claims. Only this read-only probe can skip the caller's own
+// claim, and only if both its identity and its ownership type still match.
 // Admission or reservation must repeat the check in a write transaction.
 func (s *Store) PortInUseOnNode(ctx context.Context, nodeID string, port int) (bool, error) {
-	return portInUse(ctx, s.db, nodeID, port, time.Now())
+	ignored, _ := ctx.Value(haClaimKey{}).(haClaim)
+	return portInUse(ctx, s.db, nodeID, port, ignored, time.Now())
 }
 
 const haPortOwner = `SELECT 'HA reservation' FROM ha_reserved_ports p JOIN ha_claims h ON h.id=p.reservation_id
-	WHERE p.node_id=? AND p.port=? AND (h.allocated OR h.expires_at_ns>?)`
+	WHERE p.node_id=? AND p.port=? AND (h.allocated OR h.expires_at_ns>?) AND NOT (h.id=? AND h.allocated=?)`
 
-func portInUse(ctx context.Context, db rowQuerier, nodeID string, port int, now time.Time) (bool, error) {
+func portInUse(ctx context.Context, db rowQuerier, nodeID string, port int, ignoredHA haClaim, now time.Time) (bool, error) {
 	if strings.TrimSpace(nodeID) == "" {
 		return false, contracts.ErrDeploymentUnavailable
 	}
@@ -107,7 +109,7 @@ func portInUse(ctx context.Context, db rowQuerier, nodeID string, port int, now 
 		UNION ALL
 		SELECT 1 FROM configuration_reservations WHERE node_id=? AND resource_kind=? AND resource_key=?
 		UNION ALL `+haPortOwner+`
-	)`, nodeID, port, nodeID, "port:"+key, key, nodeID, port, now.UnixNano()).Scan(&used)
+	)`, nodeID, port, nodeID, "port:"+key, key, nodeID, port, now.UnixNano(), ignoredHA.id, ignoredHA.allocated).Scan(&used)
 	if err != nil {
 		return false, fmt.Errorf("check port candidate: %w", err)
 	}
@@ -134,7 +136,7 @@ func (s *Store) TryReservePortsForDeployment(ctx context.Context, projectID stri
 		// simulated or future project clock expire a live planning lease.
 		wall := time.Now()
 		for kind, port := range reservations {
-			used, err := portInUse(ctx, tx, d.NodeID, port, wall)
+			used, err := portInUse(ctx, tx, d.NodeID, port, haClaim{}, wall)
 			if err != nil {
 				return err
 			}

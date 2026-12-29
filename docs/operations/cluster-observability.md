@@ -54,7 +54,16 @@
 - 强制跨主机反亲和，滚动替换每次最多允许一个副本不可用。PodDisruptionBudget 对自愿驱逐要求至少保留一个副本。计划内终止给 Envoy 预留 12 秒，便于就绪端点撤流。突然掉电或长请求仍可能中断，入口不会自动重放写请求。
 - 一个副本退出就绪集合后，原 Service 将新连接分配给存活端点。只要两个副本仍为就绪状态，任一副本不可达或返回身份不一致的数据，就停止发布不完整的合计值。REST 速率按计量 Pod 和后端 Pod 的 UID 分别计算增量，任一计数器重置或出现新副本时等待新基线。Functions 指标直接汇总每个后端的在途请求数。
 - 恢复时核对原 Service UID、两个独立主机的就绪端点、Pod 所属 ReplicaSet 及 Deployment UID、指标时间戳和真实鉴权请求。一个节点长期离线时维持单端点，不能将两个副本挤到同一主机。该机制不触发数据库选举、购机或 DNS 切换。
-- 历史验收使用本机镜像 sbi-demand:lab9-final。新的 pressure-v1 需在统一验收时单独确认。历史入口为 `python3 -B scripts/k3s/demand_smoke.py`。脚本使用临时订单函数，两路并发各 7 次，检查未授权请求被拒、授权订单金额正确、活跃请求总数为 2 和 Kubernetes 扩容事件。随后暂停专用 Worker 的调度并按 UID 驱逐一个计量 Pod，验证单端点接管和双端点恢复，等待 300 秒稳定窗口完成 1 → 2 → 1，最后比对函数模板、源文件、项目记录和同步副本。附加 `--rest` 可单独运行 REST 验收。
+- 单项 Functions 演练入口为 `python3 -B scripts/k3s/demand_smoke.py`。脚本使用临时订单函数，两路并发各 7 次，检查未授权请求被拒、授权订单金额正确、活跃请求总数为 2 和 Kubernetes 扩容事件。随后暂停专用 Worker 的调度并按 UID 驱逐一个计量 Pod，验证单端点接管和双端点恢复，等待 300 秒稳定窗口完成 1 → 2 → 1，最后比对函数模板、源文件、项目记录和同步副本。附加 `--rest` 可单独运行 REST 验收。
+
+在新的本机实验环境中，从已核验升级包的 metrics-adapter 目录构建 sbi-demand:pressure-v1。下列联合模式在相同节点、相同连接预算下同时驱动两套 HPA。仅限本机一次性实验，生产仍使用审核过的固定镜像摘要。需要预先缓存 K3s、Envoy、CoreDNS、metrics-server 和项目镜像。
+
+```sh
+docker build --network=none -t sbi-demand:pressure-v1 "$KIT/metrics-adapter"
+python3 -Bu scripts/k3s/demand_smoke.py --both --bind-images
+```
+
+`--bind-images` 使用只读挂载导入实验镜像。脚本核对每个 HPA 的压力目标和扩缩事件，按就绪 Pod 地址汇总两个 Envoy 的上游请求数，拒绝空闲后端或地址漂移。计数用于确认接流，不能代表成功订单量。副本驱逐只针对额外的实验计量节点，最后撤回策略。检查[业务指标实测记录](../audits/v3-performance-scaling-upgrade.md)。
 
 ## 无人值守告警
 

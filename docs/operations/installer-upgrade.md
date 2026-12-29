@@ -1,26 +1,28 @@
 # 已有项目的 Installer 离线升级
 
-本流程仅更新单机 Manager、内嵌界面和 Provisioner。保留原 Supabase 镜像、配置、数据库、Storage 和用户部署的 Edge Functions。
+本流程只更新 Manager、内嵌界面和匹配的 Provisioner 或 K3s 管理脚本。各项目保留原 Supabase 版本、镜像、函数、数据库、存储租户、网络入口和接管策略。新版本不会自动接管网关、购买主机、安装 HPA 或放大 Realtime。升级验收期间不要同时执行运行时升级、恢复、轮换密钥、迁移或更改拓扑。
 
 ## 适用范围
 
 | 来源 | 验收范围 | 到达版本 |
 |---|---|---|
 | 0c7a97f4、f44d0210 文件布局 | 本地 Compose，单管理员，已有项目均为本机独立部署，可含已正常停用的项目 | 原配置与密钥，Manager 064 → 068 |
+| b2089626 | 项目专用 K3s Manager，绑定唯一项目，使用原服务凭据和原受限控制套接字 | 原集群和绑定，Manager 064 → 068 |
 
-此工具只支持表中的本机 Compose 部署。不要将它用于远程节点、旧集群、可迁移卷或其他管理库版本。
+本表中的提交用于标明管理库或文件布局的参考基线。上线前另行读取目标机的实际提交、架构、迁移历史、配置修订和部署方式。此离线命令没有覆盖远程节点、多项目集群管理、原生 HA、可迁移卷、隔离恢复库或其他起点，原有安装和恢复入口保留。两台数据节点无独立见证时不允许自动升主。
 
 ## 构建和校验
 
-在干净的提交上使用预先缓存的 npm 锁定依赖和 Go 模块。指定尚不存在的输出目录。只打包管理程序和单机维护脚本。
+在可信的干净提交中使用锁定的前端依赖、Go 模块缓存、已核验的官方 SQL 与 Envoy 输入。可按仓库的 official-template.md 准备后两者。升级包不含用户 .env、生产配置、运行时镜像或凭据。
 
 ```sh
-python3 -IB scripts/installer/build.py --arch amd64 /absolute/private/output
+python3 -IB scripts/k3s/standard_airgap/upgrade.py --arch amd64 /absolute/private/output
 # ARM Linux 使用 --arch arm64
 ```
 
+解包后的 `docs/operations/cluster-rollout.md` 说明可选功能。独立目录 `metrics-adapter/` 只含同一提交编译的适配器和 Dockerfile。使用原集群计量入口时无需操作这个目录。请勿把含有真实地址或密钥的网关候选文件放进构建目录。
 
-通过独立可信渠道核对提交、平台及构建时输出的 SHA256SUMS 摘要。将完整目录复制到独立路径，在目标目录执行 `sha256sum -c SHA256SUMS`，核对 release.json。校验清单本身不能证明来源。旧版本和新版本的目录必须分开。
+通过独立可信渠道核对完整提交、平台及外部 SHA256。先验证压缩包，再解到全新目录并在其中执行 `sha256sum -c SHA256SUMS`，核对 release.json。包内清单只用于检查传输完整性。保持旧版本和新版本目录分离，不对现有安装目录做覆盖解压或镜像同步删除。
 
 ## 自动切换现有安装
 
@@ -29,6 +31,7 @@ python3 -IB scripts/installer/build.py --arch amd64 /absolute/private/output
 | 目标 | 自动核对 | 切换边界 |
 |---|---|---|
 | 本机 Compose | 原项目名和完整文件组合、实际配置哈希、镜像 ID、容器和本机管理卷、在用的数据库与工作锁、全部本地项目的代次与修订、已登记的 PostgreSQL 身份、当前函数与模板摘要 | 复用原镜像，只读挂载两个程序，只重建 provisioner 和 manager。使用原端口和备份卷。 |
+| 标准双数据节点 K3s | 原 systemd 单元、凭据与控制套接字、项目及集群 UID、etcd 线性读、唯一写入口、两台数据节点、可选的独立见证和一条 TLS 同步流、租户与桶、函数部署 UID、当前配置与回退版本、外网 Auth 探测 | 无见证时要求自动升主关闭。已加入见证的 mixed 项目要求三个投票节点、原主库、有效的双控制器登记和已开启的接管保护。只切换项目 Manager、服务器管理服务、按需启动的 guard 模板和已绑定的项目 Worker。保留 guard.socket、K3s 和独立接管控制器。 |
 
 任一身份标记缺失、存在历史轮换残留、配置与最后成功修订不一致、工作未结束、密钥不匹配或服务定义变化时停止。预检不会新登记数据库或自动修理冲突。旧项目先通过原有的受控身份核验和业务备份流程取得有效恢复点。不要根据当前扫描结果自行补写系统号、标记或绑定。
 
@@ -37,7 +40,7 @@ python3 -IB scripts/installer/build.py --arch amd64 /absolute/private/output
 运行 `audit-compose` 前，先完成包校验。单独准备 root 私有的初检 JSON，常规安装只需 `{"project":"supabase-manager"}`。初检不需要输入密钥。它检查两个服务的来源、实际进程与工作锁、管理库登记、服务健康、运行元数据和本机恢复点记录数。它不会发放批准值。缺少原有身份登记、服务状态冲突或修订不一致时停止。初检中 `registered` 只表示登记字段存在，`localPoints` 只统计管理库记录。真正的数据库证明和恢复演练由后续 `plan` 完成。
 
 ```sh
-python3 -IB "$KIT/scripts/installer/installer_upgrade.py" --manifest "$MANIFEST" \
+python3 -IB "$KIT/scripts/k3s/installer_upgrade.py" --manifest "$MANIFEST" \
   --profile /etc/sbi-upgrade/survey.json audit-compose
 ```
 
@@ -111,7 +114,7 @@ installer_upgrade audit-compose
 1. **核对来源。** 核对服务、工作锁、原 Compose 配置和数据库身份。对于已执行过上述历史修复的 064 本机安装，另建一份只含 project、可选 replay 和 historyScope 的私有清单。historyScope 取自已经核准的 `sbi-history-<64 位摘要>` 目录末尾。使用该清单执行下列检查。不要为获取归档而发起历史修复。
 
    ```sh
-   python3 -IB "$KIT/scripts/installer/installer_upgrade.py" audit-escrow-source \
+   python3 -IB "$KIT/scripts/k3s/installer_upgrade.py" audit-escrow-source \
      --manifest "$MANIFEST" --profile /etc/sbi-upgrade/source-audit.json
    ```
 
@@ -143,6 +146,39 @@ installer_upgrade audit-compose
 
 列出管理库里的全部本机项目。仅支持原有 manager-data 本地命名卷、固定容器路径、本机 Docker 套接字和两个 Installer 服务。原 Compose 配置须能在原工作目录用现有文件完全复现，镜像标签须指向仍在运行的相同镜像。保留原 .env 和覆盖文件。预检拒绝隐式换镜像或修改权限。
 
+标准双节点使用下列 standard 字段替代 compose。identity 来自项目登记和已验证的备份记录，functionsUID 来自该项目已核验的 Functions Deployment。system 是数据库系统号字符串。完整预检要求填写 repository，指向含 database-identity 账本的原目录。工具会对照回执，不能通过替换仓库来绕过冲突。
+
+```json
+{
+  "standard": {
+    "identity": {
+      "cluster": "kube-system-uid", "namespace": "shop", "namespaceUID": "namespace-uid",
+      "name": "shop", "operation": "0123456789abcdef0123456789abcdef", "keysUID": "pg-keys-uid"
+    },
+    "functionsUID": "functions-deployment-uid", "system": "7400000000000000000",
+    "api": "https://api.example.com", "tenant": "shop-tenant", "bucket": "objects"
+  }
+}
+```
+
+服务路径取自现用 Manager 的私有环境和原始绑定。标准布局沿用 `/run/sbi-project-join/control.sock`。对于同机隔离的专用布局，项目名必须同时匹配 `sbi-<项目名>` 命名空间、`/opt/sbi-<项目名>-control` 下的 Manager、join.env 和信任文件、同名 systemd 覆盖、服务器管理服务、guard、控制组以及各自的状态目录。只接受原有的专用控制套接字 `/run/sbi-<项目名>-join/control.sock`。发送请求前验证对端进程和属主。专用布局仅支持原来没有额外配置 Worker 的部署。混用另一项目的路径、套接字、操作标识或集群登记时停止。不要重命名服务、覆盖默认登记或创建软链接。
+
+需要先核实服务归属时，使用单独的初检清单和 `installer_upgrade audit-standard`。保留原主密钥的独立取回文件、独立恢复密钥、全套 standard 目标字段及未使用的 state 路径，仅在初检清单中设置 `"recovery":{}`。该检查核对 064 管理库、凭据投影、服务进程及套接字、项目账本、写入口、仲裁和同步副本。输出中的 `authorized`、`databaseVerified` 和 `recoveryVerified` 均为 false。初检不登记身份，不发放批准值。正式 plan 仍需核对数据库签名身份、Storage、函数、外部探测、已登记的恢复仓库及近期联合演练回执。核对 plan 列出的全部服务后再切换。
+
+原来只有服务器管理套接字时，候选版提供限定到该项目的配置只读视图。只读视图不返回密钥、函数变量名或渠道凭据，也不会获得写权限。完成 schema 68 验收后，可按[双数据节点项目 Worker 接入与授权](project-worker.md)单独启用函数清单、受控发布、版本回退和指定 Worker 限制。接入期间常规升级和回退停止。未发生运行时变更时，可撤销并恢复原 Manager。已有合法运行时变更时，须保留 Worker 记录并为新版本建立独立恢复基线，禁止以原回执覆盖新版本。
+
+已有独立配置 Worker 时须在 standard 里另列 `"worker":{"unit":"shop-worker.service","config":"/etc/sbi/shop/worker.json"}`。保留原身份、套接字、权限、私有配置和已有 workerBudget。若已具备函数和配置写权限且只有预算缺失，可在 worker 中增加以下三个字段。数值必须根据实际最短超时、并发和 Pod 资源审核，示例仅展示格式。
+
+```json
+{
+  "budget": {"parallelism": 1, "totalMs": 410000, "idleMs": 160000},
+  "gatewayFile": "/etc/sbi-upgrade/verified-gateway-policy",
+  "gatewaySHA256": "sha256-of-reviewed-gateway-file"
+}
+```
+
+工具比对文件摘要和资源约束，不推断公网链路的超时。预算通过绑定原配置摘要的服务覆盖生效。不会改动现有 Deployment、ConfigMap、函数参数或源码。原配置发生变化后必须重新评估，不能覆盖旧预算或放宽权限。新限制只在管理员另行保存时才作用于函数。Worker 使用 backupSocket 时必须同时指定已登记的 repository。
+
 ### 预览、批准与复验
 
 ```sh
@@ -150,7 +186,7 @@ KIT=/opt/sbi-upgrades/已核对的提交
 PROFILE=/etc/sbi-upgrade/target.json
 MANIFEST=从可信渠道获得的SHA256SUMS文件摘要
 installer_upgrade() {
-  python3 -IB "$KIT/scripts/installer/installer_upgrade.py" --profile "$PROFILE" --manifest "$MANIFEST" "$@"
+  python3 -IB "$KIT/scripts/k3s/installer_upgrade.py" --profile "$PROFILE" --manifest "$MANIFEST" "$@"
 }
 installer_upgrade scope
 ```
@@ -189,6 +225,24 @@ installer_upgrade capture-point --approve "$REVIEWED_POINT_APPROVAL"
 
 仅保存核验通过的回执。原始清单和密文保存在 /var/backups/sbi-point-*，独立数据库恢复密钥在 /var/lib/sbi-point-*.key。将二者分别安全保管。把回执的 recovery 内容写入切换清单，若管理多个项目还需合并所有项目的 points。重新执行 plan 并核对独立的升级批准。不要把备份批准用于升级。隔离恢复时，对象副本在 `volumes/storage/<R2 桶>/<项目 ID>/<逻辑桶>/<对象名>/<版本>`。原始配置仍指向原桶，禁止直接启动恢复目录。工具不向原桶或新桶写入数据。常规 Manager 本地文件备份和 K3s 联合恢复路径保持不变。
 
+#### 标准 K3s
+
+使用 systemd `LoadCredential` 时，原始凭据仍须为 root 私有文件。部分主机会给只读凭据目录和文件显示 `0550` 和 `0440`。只有确认挂载为只读 tmpfs，且完整 ACL 仅允许 root 和实际 Manager UID 读取、所属组及其他用户均无权限时，Installer 才接受这种投射。初检会比对原始凭据和运行中进程看到的内容。联合备份还会核对宿主可见的投射，暂存和回退会核验同一服务收到的独立密钥。普通组可读、额外授权、挂载异常或内容不一致时停止，不要用 chmod 或重写凭据解决。
+
+标准 K3s 使用现有联合恢复演练的原始报告及加密包。示例中的 receipt 应位于已登记仓库的 drills 目录，sha256 为原报告摘要，verifiedAt 取原报告 verifiedAt 的 Unix 秒。检查实际身份、联合封存记录、对象数、函数摘要、恢复目标达成结果和加密文件。不会在生产命名空间直接执行演练。
+
+没有独立调度节点的双节点项目可以使用[独立 Docker 联合恢复演练](v3-docker-drill.md)。此时还须在下方 recovery 对象内加入 `dockerPeerSHA256`，使用独立核对的执行器证书 DER SHA-256。预检会重新验签。不要从待验报告提取指纹作为授权来源。
+
+```json
+{
+  "receipt": "/srv/repository/drills/operation-id/report.json",
+  "sha256": "original-drill-report-sha256",
+  "verifiedAt": 0,
+  "targetSHA256": "verified-target-sha256",
+  "bundle": "/srv/joint/point-id.enc"
+}
+```
+
 ```sh
 installer_upgrade plan
 # 审阅目标、版本、服务清单与身份摘要后，单独执行
@@ -201,11 +255,28 @@ plan 不停服务。批准值有效期 10 分钟，绑定清单、主机、程�
 
 管理进程退出后，工具检查工作锁和 WAL，单独加密备份管理库，在临时目录隔离恢复核验。随后用原服务身份暂存并核对副本。原子交换保留 manager.db 的原路径、挂载与完整旧库。候选 Manager 在首启核验期间不开放 API、调度器或管理写入。只有服务、实际工作锁、凭据、项目修订、数据库与函数清单复验通过后才发布本机放行文件。随后核验就绪与项目身份。status 中的 ready 表示本次切换完成，verify 会重新读取现场。
 
-保留已核验的发行目录、原程序、覆盖、回执、密钥和新旧管理库。Compose 后续重建必须沿用已复验的工作目录、项目名、镜像标签、外置环境文件和文件顺序，并在末尾追加 `-f "$STATE/installer.compose.json"`，STATE 对应清单里的 state。验收期间只检查登录、只读配置、项目和业务，不做管理变更。
+保留已核验的发行目录、原程序、覆盖、回执、密钥和新旧管理库。Compose 后续重建必须沿用已复验的工作目录、项目名、镜像标签、外置环境文件和文件顺序，并在末尾追加 `-f "$STATE/installer.compose.json"`，STATE 对应清单里的 state。systemd 的持久覆盖仅在这几个单元的 .d 目录下。不要用首次安装程序覆盖它们。验收期间只检查登录、只读配置、项目和业务，不做管理变更。
 
 ### 回退与中断恢复
 
 同一次已批准的切换中，监督进程持有原锁。执行进程因明确的中断或被终止而退出时，监督进程仅在签名回执和服务状态吻合的边界自动处理。已停机且可以证明候选未开放时恢复原版。若已确认新 Manager 进入等待阶段（`held`），则重新核对同一启动实例、回退原件、密钥、恢复点和数据库身份后放行。已签收 `released` 或 `ready` 时只复验该实例，绝不重复放行或重启。放行标记与回执矛盾、结果未知、主机重启或监督进程也已退出时，按下文复核，不能把失败的身份检查当成中断重试。
+
+专用 K3s 服务的状态查询会触发多个短连接。Installer 核对监听套接字、服务实例和本次查询的连接计数，最多等两秒让同一进程的最后一个查询实例退出。随后必须再次确认连接数为零且守卫空闲。额外连接、来源不明、实例失败或超时都会阻止切换。
+
+若原回执停在 `stopping`，先逐条核对 systemd 日志，确认未实际停机且没有其他操作。仅对原 Manager 和专用服务器管理服务仍保持同一运行实例的项目，可以保留原套件、清单、回执及状态目录，在新清单中只更换 `state` 为独立的新路径，并增加以下顶层字段。
+
+```json
+{
+  "previousAttempt": {
+    "kit": "/opt/sbi-upgrades/previous",
+    "manifest": "原套件 SHA256SUMS 的可信 SHA-256",
+    "profile": "/etc/sbi/recovery/previous.json",
+    "receiptSHA256": "已单独核对的原 receipt.json 的 SHA-256"
+  }
+}
+```
+
+重新执行 `plan`。工具验证原回执认证码、旧批准所绑定的进程和配置、数据库身份、完整恢复证据及启动边界。复核输出的 `previousReceiptSHA256` 和新计划，使用新批准执行 `apply`。停机前会再次核验。若服务已重启、出现暂存或放行文件，或任一证据不一致，保留现场并停止。不得删除原记录或沿用旧批准。
 
 ```sh
 installer_upgrade rollback-plan
@@ -213,7 +284,7 @@ installer_upgrade rollback --approve "$REVIEWED_ROLLBACK_APPROVAL"
 installer_upgrade verify
 ```
 
-回退前在私有副本上核对全部持久内容，正式回退时重新取锁、备份 068，再生成独立的 064 回退库。出现任何持久差异都保留双方并停止。回退不覆盖业务数据或降级 Supabase。
+已进入维护或已上线时，先在私有副本上完整评估能否回退。正式回退会重新取锁、备份 068、比对全部持久内容，再生成独立的 064 回退库，恢复原服务并复验。允许的额外差异仅限可完整带回的未通知监控样本和固定类型告警。用户、角色、MFA、通知投递、用户审计、业务操作或配置改变时保留双方并停止。不会降级 Supabase 或覆盖业务数据。
 
 如果切换在首次启动前中断，先执行 status。仅在 stopped、backed-up、prepared、switched 阶段，并能确认 Manager 已退出、没有启动或放行记录、原件和已交换的候选文件与记录逐字相符时，才可使用 `recover-plan` 和 `recover --approve "$REVIEWED_RECOVERY_APPROVAL"` 返回原服务。其他不明状态、部分服务丢失、未合并 WAL 或回执不一致均须保留现场后核对。不要删除工作锁、WAL、回执或放行文件，也不要反复执行写命令。
 
@@ -223,8 +294,9 @@ installer_upgrade verify
 
 ### 停机前的只读核对
 
-1. 记录 Manager、Provisioner 的实际版本、镜像摘要、启动参数、服务名、主机架构、UID/GID、附加组、挂载、密钥来源、监听和代理地址。记录项目 ID、配置和最后成功修订、服务就绪数、函数文件清单和摘要、数据库系统号及身份校验结果。只记录比对结果和不可逆摘要，不打印令牌、密钥或完整环境。
-2. 保留近期可验证的完整业务恢复点和独立托管的原主密钥。使用单独的随机 32 字节恢复密钥，按原有流程创建加密控制面备份并隔离验证。核对工作卷和离线暂存目录可用空间。至少能同时存放原件、迁移副本、回退副本及 SQLite 临时文件。
+1. 记录 Manager、Provisioner 或 Worker 的实际版本、镜像摘要、启动参数、服务名、主机架构、UID/GID、附加组、挂载、密钥来源、监听和代理地址。记录项目 ID、配置和最后成功修订、服务就绪数、函数文件清单和摘要、数据库系统号及身份校验结果。只记录比对结果和不可逆摘要，不打印令牌、密钥或完整环境。
+2. K3s 还需核对集群和命名空间 UID、操作标识、项目名、数据库写入口、已登记的 TLS 同步流、控制器和见证、入口探测、Storage 桶及租户前缀。K2 必须是同一个主库、一个已登记的同步副本、无自动接管。见证型部署还要有独立见证、仲裁和新鲜控制器证据。不要通过重登记或改配置来让预检通过。
+3. 保留近期可验证的完整业务恢复点和独立托管的原主密钥。使用单独的随机 32 字节恢复密钥，按原有流程创建加密控制面备份并隔离验证。核对工作卷和离线暂存目录可用空间。至少能同时存放原件、迁移副本、回退副本及 SQLite 临时文件。
 4. 冻结管理修改，等所有作业、回退和配置租约结束。停下对应 Manager 的自动重启和管理写进程，保留应用流量、数据库、网关和独立接管服务。在进程退出后备份整个原管理卷、属主、权限、环境文件、绑定、外部凭据、各服务覆盖和对应版本。保护 SQLite 的 WAL 和 SHM，不能只复制正在使用的 manager.db。
 
 ### 准备 068 副本
@@ -244,10 +316,16 @@ MANAGER_DATABASE_PATH="$CURRENT_DB" "$KIT/bin/manager" stage-upgrade "$NEXT_DIR"
 
 使用原管理卷的完整离线副本，候选 Manager 以原 UID 在卷内创建全新的暂存子目录。一次性任务禁止启动依赖和公开端口。切换时保留所有非数据库文件，卷映射和数据库路径需与实际启动及备份作业一致。只重建指定的 Manager 和 Provisioner，禁止对 Supabase 项目执行 down、删卷、重新安装或重新应用配置。切换后用原服务的就绪检查验证 Provisioner 和 Manager。
 
+### K3s 项目专用 Manager
+
+保留原目录、原管理地址、凭据投影路径、专用套接字权限、SSH 转发、项目状态账本、服务环境和安装脚本的参数。仅将本次更新涉及的管理程序切换到同一发行目录，保持接管进程、K3s、数据库和业务工作负载运行。不要用首次安装命令重新生成绑定或密钥，不重载不相关的 systemd 单元。
+
+若使用 systemd DynamicUser 与 LoadCredential，请在原服务已停止后，通过同名服务的受控临时覆盖执行一次性暂存。保留原 StateDirectory、组、EnvironmentFile、沙箱和 LoadCredential，使原 binding 中的 tokenFile 在同一路径可读。临时设置 Type=oneshot、Restart=no，清空旧 ExecStart 后仅执行候选二进制的 stage-upgrade，StandardInput=file 指向独立托管的受保护输入。核实退出码后移除本次临时覆盖，保留原有覆盖。禁止在服务外伪造 /run/credentials 或修改 binding 适配临时路径。核对新 Worker 的 Python 模块、原套接字协议及权限后再切换。
+
 ### 验收与退出
 
 - 对新副本明确设置 `SBI_EXPECT_EXISTING_MANAGER=1`。首次启动会拒绝空目录、未迁移库、错误主密钥或项目绑定冲突。保持原卷离线。先在限制管理流量的状态下核验 /health/ready、静态页面和登录。不要在试运行阶段保存设置、变更用户或产生业务管理写入。
-- 在开放管理操作前再次核对项目身份、修订、数据库身份、函数清单、应用入口、业务只读探测及存储。保留新旧数据库及对应版本直至验收结束。
+- 在开放管理操作前再次核对项目身份、修订、数据库身份、TLS 同步、函数清单、应用入口、业务只读探测及存储租户。底层严格回退命令会拒绝新增告警或审计记录。自动流程只允许上文列出的可完整保留的监控差异。保留新旧数据库及对应版本直至验收结束。
 - 若尚未使用新副本，原服务可用原卷及原版本恢复。新副本已经启动时先停止管理写入，用候选二进制校验并生成独立回退库。
 
 ```sh
@@ -258,4 +336,23 @@ MANAGER_DATABASE_PATH="$NEXT_DIR/manager.db" "$KIT/bin/manager" stage-rollback "
 
 ## 可选加固
 
-Compose 的 .env.example 使用 `SBI_REQUIRE_ADMIN_MFA=1`。已有环境沿用原策略。启用前请先确认恢复材料可用。
+新的 Compose 示例和 K3s 安装默认启用 `SBI_REQUIRE_ADMIN_MFA=1`，未绑定的管理员只能进入验证器登记流程。已有环境沿用原策略。升级确认后可在独立管理入口启用该项，先确认恢复材料可用。集群还可在已有签名通知配置完整后启用 `SBI_ALERT_HEARTBEAT=1`，默认关闭。详见 cluster-observability.md。
+
+### 本机 Compose 升级演练
+
+仅用于隔离验证。准备经核验、解包的同架构升级包，以及从 0c7a97f4 构建的本机 supabase-manager 和 supabase-provisioner 镜像，两者使用相同专用标签。需有该历史提交和离线 Go 缓存。使用合成管理库、独立网络和临时卷，无需宿主 Docker 套接字挂载或任何生产配置。
+
+```sh
+python3 -IB scripts/test-installer-docker.py "$KIT" --base "$HISTORICAL_TAG" --historical-base
+```
+
+该模式在 Compose 内验证 064 → 068 → 064 → 068 的服务健康、运行二进制、前端资源、登录、项目修订及各库完整性。默认模式使用宿主上临时编译的历史 Manager 验证回退登录。演练不提供线上升级批准值，不能免除目标机的身份、恢复点和业务检查。
+
+### 带运行项目的本地验收
+
+[2026-12-29 的隔离实测和回执](../audits/v3-control-keda-compose.md)使用历史程序通过原 API 创建项目。复验时在专用 Linux 测试机或隔离的临时 Docker 主机上操作，使用独立守护进程、全新密钥和空卷，避免把宿主 Docker 套接字、生产数据或已有管理库带入实验。
+
+1. 用 0c7a97f4 的两个镜像和同提交的 `deploy/docker-compose.yml`、`deploy/docker-compose.backups.yml` 启动单管理员环境。启动前准备独立数据库备份目录和密钥。离线时缓存 self-hosted/v0.8.7、运行镜像、Auth 模板所需的 BusyBox 及对应版本的 Deno 依赖。官方 dind 环境应先完成 cgroup 初始化。
+2. 参考该提交 `tests/integration/configuration_reconcile_test.go` 中的 `createCustomSMTPFunctionsProject` 和本地模板准备流程。通过管理 API 创建 standalone 项目，等操作成功且运行服务就绪。保存非敏感的容器指纹，验证真实 Auth 账号、受 RLS 约束的订单、私有对象原文和 Realtime 频道。运行历史 Provisioner 的 `prepare-backup --slug` 并提供实验项目名，再通过备份 API 提交 `{"scope":"local","coordinateStorage":true}`。协调期间可能长时间阻塞文件元数据写入，避免与切换窗口重叠。
+3. 按上文执行 `audit-compose`、`scope` 和 `plan`，验证清单、项目修订、数据库身份和恢复点。复核批准范围后切换。每次切换期间从原入口定时读取基线订单，切换完成再核对容器指纹，用原凭据登录业务账号、追加订单、复读全部订单和原文件并加入频道。
+4. 先通过 `verify` 和独立的 `rollback-plan`，再按手册核准回退。不要在回退前增加管理写入或删除审计记录。回退后验证新版产生的业务数据仍在。第二次升级使用新的状态目录，保留首轮回执，重做预检与批准。连续执行两次 `verify` 后核对管理员登录并再做一次协调备份，对前后两个备份分别做隔离恢复演练。只保留脱敏记录。

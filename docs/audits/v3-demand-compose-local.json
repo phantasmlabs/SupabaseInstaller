@@ -1,0 +1,133 @@
+{
+  "platform": "linux/arm64",
+  "localSnapshot": "5165529402c4f3435ea15947b80e0a01dc41def2",
+  "releaseTarSha256": "4c9d7fd87676998571ec0367ce4b65b8d22ba177f53daaf04afa428945c108bb",
+  "verifiedFiles": 224,
+  "binaries": {
+    "bin/manager": "b54e1e0abb1b0351a4a63c17aa35ba5e8a3ec543023e753d4d217eb1acc7272f",
+    "bin/provisioner": "b068325fccf598c5c152009f322b28dd27fcab117cddc3f7ecbb4d63411d8cb1",
+    "metrics-adapter/adapter": "fc310542c7601d721482bcdea1a6d8b016bcb719ad7335b83fffd9b24b37f876"
+  },
+  "syntheticCatalog": true,
+  "historicalBase": "0c7a97f4f95e4f2b81dc7c68bfc4ee786360680c",
+  "runtimeUpgrade": false,
+  "compose": [
+    "PASS: Compose 064 manager.db, health, UI, login, catalog integrity and original project",
+    "PASS: Compose 068 next/manager.db, health, UI, login, catalog integrity and original project",
+    "PASS: Compose 064 back/manager.db, health, UI, login, catalog integrity and original project",
+    "PASS: Compose 068 again/manager.db, health, UI, login, catalog integrity and original project",
+    "PASS: 064 -> 068 -> 064 -> 068, all four catalogs preserved"
+  ],
+  "demand": {
+    "rows": [
+      {
+        "cycle": 1,
+        "role": "functions",
+        "phase": "low",
+        "elapsedSeconds": 3.85,
+        "nodes": 5,
+        "replicas": 1,
+        "clients": 10,
+        "peak": 74,
+        "usable": 97,
+        "cloudCents": 0,
+        "orders": [
+          1
+        ]
+      },
+      {
+        "cycle": 1,
+        "role": "rest",
+        "phase": "low",
+        "elapsedSeconds": 6.17,
+        "nodes": 5,
+        "replicas": 1,
+        "clients": 10,
+        "peak": 74,
+        "usable": 97,
+        "cloudCents": 0,
+        "orders": [
+          1
+        ]
+      },
+      {
+        "cycle": 1,
+        "role": "functions",
+        "phase": "high",
+        "elapsedSeconds": 74.91,
+        "nodes": 5,
+        "replicas": 2,
+        "clients": 11,
+        "peak": 74,
+        "usable": 97,
+        "cloudCents": 0,
+        "orders": [
+          1
+        ]
+      },
+      {
+        "cycle": 1,
+        "role": "rest",
+        "phase": "high",
+        "elapsedSeconds": 77.35,
+        "nodes": 5,
+        "replicas": 2,
+        "clients": 11,
+        "peak": 74,
+        "usable": 97,
+        "cloudCents": 0,
+        "orders": [
+          1
+        ]
+      },
+      {
+        "cycle": 1,
+        "role": "functions",
+        "phase": "recovered",
+        "elapsedSeconds": 343.44,
+        "nodes": 5,
+        "replicas": 1,
+        "clients": 10,
+        "peak": 74,
+        "usable": 97,
+        "cloudCents": 0,
+        "orders": [
+          1
+        ]
+      },
+      {
+        "cycle": 1,
+        "role": "rest",
+        "phase": "recovered",
+        "elapsedSeconds": 385.32,
+        "nodes": 5,
+        "replicas": 1,
+        "clients": 10,
+        "peak": 74,
+        "usable": 97,
+        "cloudCents": 0,
+        "orders": [
+          1
+        ]
+      }
+    ],
+    "upstreamRequests": {
+      "functions": [
+        4,
+        13
+      ],
+      "rest": [
+        54,
+        126
+      ]
+    },
+    "checks": [
+      "Functions scaled to 2 on concurrent authenticated orders",
+      "Survivor served order and aggregated API while replacement unschedulable",
+      "New meter UID rejoined, original Service retained",
+      "PASS: functions 1 -> 2 -> 1, template, source, writer and synchronous streams verified",
+      "PASS: rest 1 -> 2 -> 1, template, source, writer and synchronous streams verified",
+      "PASS: both HPA policies withdrawn and stable writer rechecked"
+    ]
+  }
+}

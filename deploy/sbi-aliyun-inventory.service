@@ -1,0 +1,22 @@
+[Unit]
+Description=Supabase Manager regional ECS inventory (read only)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+Group=sbi-manager
+RuntimeDirectory=sbi-inventory
+RuntimeDirectoryMode=0710
+UMask=0077
+EnvironmentFile=/etc/sbi/manager/inventory.env
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/sbi/inventory/aliyun_console.py --inventory-region ${SBI_REGION} --role ${SBI_RAM_ROLE} --socket /run/sbi-inventory/control.sock --state /run/sbi-inventory/state --gid ${SBI_MANAGER_GID}
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=/etc/sbi /var/lib/supabase-manager
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

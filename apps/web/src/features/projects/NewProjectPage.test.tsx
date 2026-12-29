@@ -915,12 +915,13 @@ it('blocks an invalid R2 upload limit instead of preserving the previous bytes',
   expect(submitted).toBe(false)
 })
 
-it.each([true, false])('never offers cluster planning even with an old session (%s)', haPreflight => {
+it.each([true, false])('offers cluster planning only for native HA sessions (%s)', haPreflight => {
   const client = new QueryClient()
-  client.setQueryData(['session'], { haPreflight })
+  client.setQueryData(['session'], { clusterEdition: true, haPreflight })
   render(<QueryClientProvider client={client}><MemoryRouter><NewProjectPage /></MemoryRouter></QueryClientProvider>)
   const link = screen.queryByRole('link', { name: /three-node HA cluster/ })
-  expect(link).not.toBeInTheDocument()
+  if (haPreflight) expect(link).toHaveAttribute('href', '/ha/preflight')
+  else expect(link).toBeNull()
 })
 
 it('saves social credentials separately and reviews only the provider name', async () => {

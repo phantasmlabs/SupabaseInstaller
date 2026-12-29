@@ -2,7 +2,6 @@ package secrets
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"maps"
 	"strings"
@@ -200,23 +199,46 @@ func TestHAServerRejectsAuthenticatedInvalidPlaintext(t *testing.T) {
 	}
 }
 
-func (c *Cipher) NewHAServerEnvelope(s contracts.HAServer) (Envelope, error) {
-	kind, ok := haServerKind(s)
-	if !ok || c == nil || c.aead == nil {
-		return Envelope{}, ErrHAServerSecrets
+func TestProbeTokenLifetimeAndRole(t *testing.T) {
+	_, _, _, keys := haSecretFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	token, expires, err := PrivateProbeToken(keys, now)
+	expected, _ := signAPIKey(keys.JWTSecret, "anon", now, now.Add(5*time.Minute))
+	if err != nil || expires.Sub(now) != 5*time.Minute || token != expected || token == keys.AnonKey || token == keys.ServiceRoleKey {
+		t.Fatal("unexpected temporary token")
 	}
-	keys, err := (CryptoGenerator{Random: rand.Reader, Now: func() time.Time { return time.Now().UTC() }}).Generate()
-	if err != nil || !validHAServerKeys(keys, time.Now()) {
-		return Envelope{}, ErrHAServerSecrets
+	keys.JWTSecret = ""
+	if tok, _, err := PrivateProbeToken(keys, now); err == nil || tok != "" {
+		t.Fatal("invalid keys signed a token")
 	}
-	raw, err := json.Marshal(keys)
-	if err != nil {
-		return Envelope{}, ErrHAServerSecrets
+}
+
+func TestRotateHAEnvelopeKeepsAllOtherCredentials(t *testing.T) {
+	c, s, old, initial := haSecretFixture(t)
+	current := old
+	for range 2 {
+		next, err := c.RotateHAEnvelope(s, current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := c.OpenHAServerEnvelope(s, next)
+		if err != nil || k.DatabasePassword == initial.DatabasePassword {
+			t.Fatal("rotation failed", err)
+		}
+		k.DatabasePassword = initial.DatabasePassword
+		if k != initial {
+			t.Fatal("unrelated credentials changed")
+		}
+		for _, kind := range []string{"realtime", "singleton"} {
+			before, err := c.HAWorkloadPassword(s, old, kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := c.HAWorkloadPassword(s, next, kind)
+			if err != nil || before != after || after == "" {
+				t.Fatal("derived identity drift")
+			}
+		}
+		current = next
 	}
-	defer clear(raw)
-	e, err := c.Encrypt(s.ID, kind, raw)
-	if err != nil {
-		return Envelope{}, ErrHAServerSecrets
-	}
-	return e, nil
 }

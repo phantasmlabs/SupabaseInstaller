@@ -1,7 +1,11 @@
 package contracts
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -28,6 +32,12 @@ type HAPrimaryRequest struct {
 	Password string       `json:"password,omitempty"`
 }
 
+func (HAPrimaryRequest) Format(w fmt.State, _ rune) {
+	_, _ = w.Write([]byte("[redacted HA primary request]"))
+}
+func (HAPrimaryRequest) LogValue() slog.Value {
+	return slog.StringValue("[redacted HA primary request]")
+}
 func (r HAPrimaryRequest) ValidAt(now time.Time) bool {
 	d := r.DCS
 	if !ValidPGSystemID(r.SystemID) || d.Workspace.Seat != "A" || !d.ValidAt(now) {
@@ -61,4 +71,16 @@ func (r HAPrimaryRequest) ValidAt(now time.Time) bool {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(r.Password)
 	defer clear(raw)
 	return err == nil && len(raw) == 32
+}
+func DecodeHAPrimaryRequest(raw []byte, now time.Time) (HAPrimaryRequest, bool) {
+	var r HAPrimaryRequest
+	if json.Unmarshal(raw, &r) != nil || !r.ValidAt(now) {
+		return HAPrimaryRequest{}, false
+	}
+	b, err := json.Marshal(r)
+	defer clear(b)
+	if err != nil || !bytes.Equal(raw, b) {
+		return HAPrimaryRequest{}, false
+	}
+	return r, true
 }

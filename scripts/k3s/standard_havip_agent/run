@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+# Host network, never assume the first interface carries VPC traffic.
+iface=$(ip -o -4 addr show | awk -v ip="$NODE_IP" 'split($4,a,"/") && a[1]==ip {print $2}')
+case "$iface" in ''|*[!a-zA-Z0-9_.-]*) exit 1;; esac
+for address in "$NODE_IP" "$PEER1" "$PEER2" "$VIP" "$LOCAL_CHECK"; do
+    case "$address" in ''|*[!0-9.]*) exit 1;; esac
+done
+case "$VRID$PRIORITY" in ''|*[!0-9]*) exit 1;; esac
+cat > /run/keepalived.conf <<END
+global_defs {
+    script_user root
+    enable_script_security
+}
+vrrp_script ready {
+    script "/usr/local/bin/check $LOCAL_CHECK"
+    interval 1
+    timeout 2
+    fall 2
+    rise 2
+    init_fail
+}
+vrrp_instance ingress {
+    state BACKUP
+    interface $iface
+    virtual_router_id $VRID
+    priority $PRIORITY
+    advert_int 1
+    unicast_src_ip $NODE_IP
+    check_unicast_src
+    unicast_peer {
+        $PEER1
+        $PEER2
+    }
+    virtual_ipaddress {
+        $VIP/32 dev $iface
+    }
+    garp_master_delay 1
+    garp_master_refresh 5
+    track_script {
+        ready
+    }
+}
+END
+exec keepalived -n -l -P -f /run/keepalived.conf

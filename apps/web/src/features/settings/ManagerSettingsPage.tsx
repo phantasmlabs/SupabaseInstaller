@@ -1,3 +1,4 @@
+import { AlertSettings } from './AlertSettings'
 import { AccessPanel } from './AccessPanel'
 import type { SessionResponse } from '../../api/session'
 import { useQuery } from '@tanstack/react-query'
@@ -7,7 +8,7 @@ import { Badge } from '../../components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
 import { Alert } from '../../components/ui/alert'
 
-type SafeSession = Pick<SessionResponse,'role'|'mfa'> & {
+type SafeSession = Pick<SessionResponse,'role'|'mfa'|'projectServers'> & {
   username: string
   mustChangePassword: boolean
 }
@@ -17,7 +18,7 @@ export function ManagerSettingsPage() {
     ...sessionQueryOptions(),
     retry: false,
     // Deliberately project the shared response to fields that are safe to display.
-    select: (response): SafeSession => ({ role:response.role,mfa:response.mfa, username: response.username, mustChangePassword: response.mustChangePassword }),
+    select: (response): SafeSession => ({ projectServers:response.projectServers,role:response.role,mfa:response.mfa, username: response.username, mustChangePassword: response.mustChangePassword }),
   })
 
   if (session.isLoading) return <main className="page"><p className="muted">Loading settings…</p></main>
@@ -52,6 +53,8 @@ export function ManagerSettingsPage() {
         </Card>
       </div>
       {account?.role==='admin'&&!account.mustChangePassword&&<AccessPanel account={account}/>}
+      {account?.role==='admin' && account.projectServers && account.mfa && !account.mustChangePassword &&
+        <AlertSettings username={account.username} />}
     </main>
   )
 }

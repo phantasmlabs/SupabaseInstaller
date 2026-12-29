@@ -9,9 +9,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import secrets
+import sqlite3
 import subprocess
+from contextlib import closing
 import tempfile
 
 stage = runpy.run_path(str(Path(__file__).with_name("test-installer-staging.py")))
@@ -20,15 +23,16 @@ DATA = "/var/lib/supabase-manager"
 ORIGIN = "http://127.0.0.1:8080"
 
 
-def exercise(kit, work, base):
+def exercise(kit, work, base, *, historical=False):
     receipt = json.loads((kit/"release.json").read_text())
     platform = subprocess.check_output(["docker","version","--format","{{.Server.Os}}/{{.Server.Arch}}"],text=True).strip()
-    assert platform==receipt["platform"] and not receipt["runtimeUpgrade"]
+    assert platform==receipt["platform"] and receipt["runtimeUpgrade"] is False
+    assert (receipt["sourceSchema"],receipt["managerSchema"])==(64,68)
     sums = {name:digest for digest,name in (line.split("  ",1) for line in (kit/"SHA256SUMS").read_text().splitlines())}
     for name in ("bin/manager","bin/provisioner"):
         assert (kit/name).resolve()==kit/name and hashlib.sha256((kit/name).read_bytes()).hexdigest()==sums[name]
 
-    # The setup and rollback logins use the exact historical binary.
+    # Catalog initialization uses the pinned historical Manager.
     source = work/"source"
     source.mkdir()
     tree=subprocess.check_output(["git","archive",stage["BASES"]["standalone"],"go.mod","go.sum","apps/manager","internal"],cwd=ROOT)
@@ -69,7 +73,8 @@ def exercise(kit, work, base):
     def compose(*args,data=b""):
         proc=subprocess.run([*prefix,*args],cwd=work,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=95)
         if proc.returncode:
-            raise RuntimeError("Compose "+args[0]+" failed. Exit "+str(proc.returncode))
+            # Never echo argv, compose config, environment, request bodies or database bytes.
+            raise RuntimeError(f"Compose {args[0]} failed (exit {proc.returncode})")
         return proc.stdout
     once=("run","--rm","-T","--no-deps")
     def login():
@@ -78,21 +83,71 @@ def exercise(kit, work, base):
             '--header="Content-Type: application/json" --post-file=/tmp/payload '+ORIGIN+'/api/session',
             data=json.dumps(auth).encode())
         assert json.loads(response)["username"]=="operator"
+    def configure(path, *, candidate):
+        manager["environment"]["MANAGER_DATABASE_PATH"]=DATA+"/"+path
+        manager["volumes"]=[f"{db}:/seed.db:ro","catalog:"+DATA]
+        worker["volumes"]=[]
+        if candidate:
+            manager["volumes"].append(mount("manager"))
+            worker["volumes"].append(mount("provisioner"))
+        file.write_text(json.dumps(plan))
+
+    digests={}
+    def check_stopped(path,version):
+        snapshot=work/(path.replace("/","-")+".copy")
+        snapshot.write_bytes(compose(*once,"--entrypoint","cat","manager",DATA+"/"+path))
+        digest=hashlib.sha256(snapshot.read_bytes()).digest()
+        assert digests.setdefault(path,digest)==digest, "previous catalog changed during switch"
+        stage["inspect"](snapshot,version,baseline)
+        with closing(sqlite3.connect(snapshot.as_uri()+"?mode=ro",uri=True)) as conn:
+            assert conn.execute("SELECT id,slug,status,supabase_version,config_revision,last_good_revision "
+                                "FROM projects").fetchall()==[("shop","shop","STOPPED","v0.8.7",47,47)]
+            assert conn.execute("SELECT project_id,section,revision FROM project_configs").fetchall()==[("shop","aggregate",47)]
+        return snapshot
+
+    originals={}
+    def boot(path,version):
+        configure(path,candidate=version==68)
+        compose("up","-d","--no-build","--wait","--wait-timeout","45")
+        for service in ("manager","provisioner"):
+            result=compose("exec","-T",service,"sha256sum","/usr/local/bin/"+service)
+            actual=result.split()[0].decode()
+            if version==68:
+                assert actual==sums["bin/"+service]
+            else:
+                assert originals.setdefault(service,actual)==actual and actual!=sums["bin/"+service]
+        html=compose("exec","-T","manager","wget","-qO-",ORIGIN+"/")
+        asset=re.search(rb'<script[^>]+src="(/assets/[a-zA-Z0-9_.-]+[.]js)"',html)
+        assert asset, "missing embedded Manager script"
+        script=compose("exec","-T","manager","wget","-qO-",ORIGIN+asset.group(1).decode())
+        assert script.strip() and not script.lstrip().startswith(b"<"), "invalid Manager script"
+        login()
+        compose("stop","manager","provisioner")
+        check_stopped(path,version)
+        print(f"PASS: Compose {version:03d} {path}, health, UI, login, catalog integrity and original project",flush=True)
+
+    def upgrade(source,directory):
+        configure(source,candidate=True)
+        compose(*once,"manager","stage-upgrade",DATA+"/"+directory,data=key.encode())
+        boot(directory+"/manager.db",68)
+
     try:
         compose(*once,"--entrypoint","sh","manager","-ec",'test "$(id -u)" != 0; umask 077; cp /seed.db '+DATA+'/manager.db')
-        compose(*once,"-e","MANAGER_DATABASE_PATH="+DATA+"/manager.db","manager","stage-upgrade",DATA+"/next",data=key.encode())
-        compose("up","-d","--no-build","--wait","--wait-timeout","45")
-        html=compose("exec","-T","manager","wget","-qO-",ORIGIN+"/")
-        assert b"/assets/" in html and b"<script" in html
-        login()
-        compose("stop","manager")
+        if historical:
+            boot("manager.db",64)
+        upgrade("manager.db","next")
         compose(*once,"manager","stage-rollback",DATA+"/manager.db",DATA+"/back",data=key.encode())
-        restored=work/"back.db"
-        restored.write_bytes(compose(*once,"--entrypoint","cat","manager",DATA+"/back/manager.db"))
-        stage["inspect"](restored,64,baseline)
-        with stage["running"](old,env,restored) as (api,_):
-            assert api("session",auth)["username"]=="operator"
-        print("PASS: Linux Manager and Provisioner ready, embedded UI, login, protected volume rollback and 064 login")
+        if historical:
+            boot("back/manager.db",64)
+        else:
+            restored=check_stopped("back/manager.db",64)
+            with stage["running"](old,env,restored) as (api,_):
+                assert api("session",auth)["username"]=="operator"
+        upgrade("back/manager.db","again")
+        check_stopped("manager.db",64)
+        check_stopped("next/manager.db",68)
+        check_stopped("back/manager.db",64)
+        print("PASS: 064 -> 068 -> 064 -> 068, all four catalogs preserved")
     finally:
         compose("down","--volumes","--timeout","8")
 
@@ -101,9 +156,11 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kit",type=Path,help="Unpacked kit from a separately authenticated release")
     parser.add_argument("--base",default="sbi-live",help="Local Manager and Provisioner image tag")
+    parser.add_argument("--historical-base",action="store_true",
+                        help="Also boot and log into both 064 catalogs in Compose using the original 0c7a97f4 images")
     args=parser.parse_args()
     if not __debug__:
         raise RuntimeError("assertions required")
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp:
-        exercise(args.kit.resolve(strict=True),Path(tmp).resolve(),args.base)
+        exercise(args.kit.resolve(strict=True),Path(tmp).resolve(),args.base,historical=args.historical_base)

@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Pause, Play, RefreshCw, Search } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
-import { displayBlocked, apiFetch } from '@/api/client'
+import { apiFetch } from '@/api/client'
 import type { FunctionLogHealth, FunctionLogLevel, FunctionLogPage, FunctionLogRecord } from '@/api/types'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Alert } from '@/components/ui/alert'
@@ -42,17 +42,7 @@ export function FunctionLogsPage() {
   </main>
 }
 
-type LogWindow = { projectId: string; functionName: string; level: LevelFilter; search: string; paused: boolean }
-
-function LogResults(props: LogWindow) {
-  const [blocked, block] = useState(false)
-  // Unmount the entire window on denial, including both cursors and the
-  // uncached query. A later focus must not repopulate a revoked window.
-  if (blocked) return <Alert variant="destructive">Log access could not be verified. Reopen the logs after checking permissions.</Alert>
-  return <LogWindowResults {...props} block={block} />
-}
-
-function LogWindowResults({ projectId, functionName, level, search, paused, block }: LogWindow & { block: (denied: boolean) => void }) {
+function LogResults({ projectId, functionName, level, search, paused }: { projectId: string; functionName: string; level: LevelFilter; search: string; paused: boolean }) {
   const [records, setRecords] = useState<FunctionLogRecord[]>([])
   const [health, setHealth] = useState<FunctionLogHealth | null>(null)
   const [olderCursor, setOlderCursor] = useState('')
@@ -69,16 +59,10 @@ function LogWindowResults({ projectId, functionName, level, search, paused, bloc
     queryFn: ({ signal }) => fetchLogCycle(base, level, search, newerCursor.current, signal),
     enabled: Boolean(projectId && functionName),
     retry: false,
-    refetchOnWindowFocus: !paused,
-    refetchOnReconnect: !paused,
-    refetchInterval: current => paused || displayBlocked(current.state.error) ? false :
-      !current.state.error && current.state.data?.hasMoreNewer ? 10 : 5_000,
+    refetchInterval: (current) => paused ? false : current.state.data?.hasMoreNewer ? 10 : 5_000,
   })
 
   useEffect(() => () => olderRequest.current?.abort(), [])
-  useEffect(() => {
-    if (displayBlocked(query.error)) block(true)
-  }, [query.error, block])
 
   useEffect(() => {
     const page = query.data
@@ -102,7 +86,6 @@ function LogWindowResults({ projectId, functionName, level, search, paused, bloc
       setOlderCursor(page.olderCursor)
     } catch (error) {
       if (controller.signal.aborted) return
-      if (displayBlocked(error)) return block(true)
       setOlderError(error instanceof Error ? error.message : 'Could not load older logs')
     } finally {
       if (!controller.signal.aborted) setOlderPending(false)
@@ -111,7 +94,6 @@ function LogWindowResults({ projectId, functionName, level, search, paused, bloc
   }
 
   if (query.isPending && records.length === 0) return <Card><CardContent className="function-logs-status">Loading function logs…</CardContent></Card>
-  if (displayBlocked(query.error)) return null
   if (query.isError && records.length === 0) return <Alert variant="destructive"><span>Could not load function logs. {query.error.message}</span><Button variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button></Alert>
 
   return <>

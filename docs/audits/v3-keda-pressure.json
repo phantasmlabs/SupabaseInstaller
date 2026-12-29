@@ -1,0 +1,133 @@
+{
+  "status": "passed",
+  "cleanup": true,
+  "steps": [],
+  "k3s": "rancher/k3s:v1.35.2-k3s1",
+  "postgres": "public.ecr.aws/supabase/postgres:17.6.1.156",
+  "keda": "2.19.0",
+  "scope": "docker-single-server",
+  "started": 1798534206,
+  "pressureOnly": true,
+  "pressure": {
+    "thresholdRps": 2,
+    "stabilizationSeconds": 30,
+    "states": [
+      {
+        "phase": "initial",
+        "seconds": 8.84,
+        "external": {
+          "rest": {
+            "metric": "s0-prometheus",
+            "average": "0"
+          },
+          "functions": {
+            "metric": "s0-prometheus",
+            "average": "0"
+          }
+        },
+        "controllers": [
+          "shop-rest",
+          "shop-functions"
+        ],
+        "functions": {
+          "desired": 1,
+          "locked": true,
+          "metered": true,
+          "ready": 1
+        },
+        "rest": {
+          "desired": 1,
+          "locked": true,
+          "metered": true,
+          "ready": 1
+        },
+        "rps": {
+          "functions": 0.0,
+          "rest": 0.0
+        }
+      },
+      {
+        "phase": "up",
+        "seconds": 37.51,
+        "external": {
+          "rest": {
+            "metric": "s0-prometheus",
+            "average": "11819m"
+          },
+          "functions": {
+            "metric": "s0-prometheus",
+            "average": "11869m"
+          }
+        },
+        "controllers": [
+          "shop-rest",
+          "shop-functions"
+        ],
+        "functions": {
+          "desired": 2,
+          "locked": true,
+          "metered": true,
+          "ready": 2
+        },
+        "rest": {
+          "desired": 2,
+          "locked": true,
+          "metered": true,
+          "ready": 2
+        },
+        "rps": {
+          "functions": 26.984,
+          "rest": 26.847
+        }
+      },
+      {
+        "phase": "down",
+        "seconds": 111.72,
+        "external": {
+          "rest": {
+            "metric": "s0-prometheus",
+            "average": "0"
+          },
+          "functions": {
+            "metric": "s0-prometheus",
+            "average": "0"
+          }
+        },
+        "controllers": [
+          "shop-rest",
+          "shop-functions"
+        ],
+        "functions": {
+          "desired": 1,
+          "locked": true,
+          "metered": true,
+          "ready": 1
+        },
+        "rest": {
+          "desired": 1,
+          "locked": true,
+          "metered": true,
+          "ready": 1
+        },
+        "rps": {
+          "functions": 0.0,
+          "rest": 0.0
+        }
+      }
+    ],
+    "releaseFenced": true,
+    "backendRequests": {
+      "rest": [
+        401,
+        950
+      ],
+      "functions": [
+        401,
+        952
+      ]
+    },
+    "verifiedPairs": 1392,
+    "directProbeAfterDisable": true
+  },
+  "finished": 1798534441
+}

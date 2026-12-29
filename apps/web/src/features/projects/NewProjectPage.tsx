@@ -1,4 +1,4 @@
-import { useRemoteNodes } from '@/api/session'
+import { useClusterEdition, useHAPreflight } from '@/api/session'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Database, Network, Rocket } from 'lucide-react'
@@ -25,7 +25,27 @@ import { WizardStepFrame, type WizardStepDirection } from './wizard/WizardStepFr
 import { wizardSteps } from './wizard/types'
 
 export function NewProjectPage() {
-  const remoteNodes = useRemoteNodes()
+  const clusterEdition = useClusterEdition()
+  const native = useHAPreflight()
+  const [params] = useSearchParams()
+  if (!native || params.get('mode') === 'single') return <SingleServerWizard clusterEdition={clusterEdition} />
+  return <main className="page narrow-page space-y-6">
+    <Link to="/projects" className="inline-flex items-center gap-2 text-muted-foreground"><ArrowLeft size={14} />Projects</Link>
+    <PageHeader title="New project" description="Choose how to deploy this project." />
+    <nav aria-label="Installation mode" className="grid gap-4 sm:grid-cols-2">
+      <Link className="deployment-choice" to="/projects/new?mode=single">
+        <Database /><strong>Single Server</strong>
+        <p>Run Supabase on one server with Docker.</p>
+      </Link>
+      <Link className="deployment-choice" to="/ha/preflight">
+        <Network /><strong>Native HA (Patroni)</strong>
+        <p>Plan a three-node HA cluster (lab). Scaling is available with a configured controller.</p>
+      </Link>
+    </nav>
+  </main>
+}
+
+function SingleServerWizard({ clusterEdition }: { clusterEdition: boolean }) {
   const [social, setSocial] = useState<SocialDraft>({})
   const [pendingChannel, setPendingChannel] = useState<string>()
   const [step, setStep] = useState(0); const [direction, setDirection] = useState<WizardStepDirection>('forward'); const [operation, setOperation] = useState<{ projectId: string; operationId: string }>(); const [openedInfrastructureSection, setOpenedInfrastructureSection] = useState<InfrastructureSectionId>(); const [tls, setTLS] = useState<{ enabled: boolean; certificate?: File; privateKey?: File }>({ enabled: false }); const navigate = useNavigate()
@@ -41,7 +61,7 @@ export function NewProjectPage() {
     if (previousStep.current !== step) heading?.focus()
     previousStep.current = step
   }, [step])
-  const showSocial = !remoteNodes && values.configuration.services.auth
+  const showSocial = !clusterEdition && values.configuration.services.auth
   const selectedChannels = showSocial ? channels.filter(channel => social[channel.id]) : []
   const projects = useQuery({ queryKey: ['projects'], queryFn: () => apiFetch<{ projects: Project[] }>('/api/projects'), retry: false })
   const availability = useProjectIdentityAvailability(name, values.slug, projects.data?.projects, projects.error)

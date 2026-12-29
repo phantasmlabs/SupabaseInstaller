@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ "$1" = holder ]; then
+    ip -o -4 addr show | awk -v vip="$VIP/32" '$4==vip{found=1} END{exit !found}'
+    set -- "$LOCAL_CHECK"
+fi
+exec wget -q -Y off -T 1 -O /dev/null "http://$1:8404/ready"

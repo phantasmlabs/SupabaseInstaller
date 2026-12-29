@@ -1,0 +1,78 @@
+{
+  "scope": "local-k3s",
+  "rounds": [
+    {
+      "fault": "database-stop",
+      "requests": 510,
+      "attempted": 102,
+      "acknowledged": 38,
+      "unconfirmedCommitted": 0,
+      "unconfirmedAbsent": 64,
+      "orderResponses": {
+        "ok": 38,
+        "503": 63,
+        "transport": 1
+      },
+      "responses": {
+        "ok": 187,
+        "400": 1,
+        "503": 317,
+        "transport": 5
+      },
+      "seconds": {
+        "isolated": 4.26,
+        "promotionStarted": 5.068,
+        "promoted": 9.547,
+        "commitReadback": 16.577,
+        "twoStandbys": 23.161
+      },
+      "under20s": true,
+      "inventory": true,
+      "cumulativeOrders": 38,
+      "replicaDigests": 2,
+      "window": {
+        "seconds": 25.919,
+        "successRps": 7.21,
+        "p95Ms": 17.45,
+        "p99Ms": 70.57
+      }
+    },
+    {
+      "fault": "business-network",
+      "requests": 790,
+      "attempted": 158,
+      "acknowledged": 89,
+      "unconfirmedCommitted": 0,
+      "unconfirmedAbsent": 69,
+      "orderResponses": {
+        "ok": 87,
+        "timeout": 3,
+        "504": 62,
+        "transport": 6
+      },
+      "responses": {
+        "ok": 437,
+        "timeout": 12,
+        "504": 320,
+        "transport": 21
+      },
+      "seconds": {
+        "isolated": 5.417,
+        "promotionStarted": 6.76,
+        "promoted": 10.004,
+        "commitReadback": 19.881,
+        "twoStandbys": 38.516
+      },
+      "under20s": true,
+      "inventory": true,
+      "cumulativeOrders": 127,
+      "replicaDigests": 2,
+      "window": {
+        "seconds": 40.177,
+        "successRps": 10.88,
+        "p95Ms": 844.35,
+        "p99Ms": 1761.61
+      }
+    }
+  ]
+}

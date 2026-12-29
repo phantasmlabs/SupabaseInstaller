@@ -1,0 +1,26 @@
+[Unit]
+Description=Supabase Installer isolated SSH deployment bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=sbi-ssh-deploy
+SupplementaryGroups=sbi-ssh-console
+RuntimeDirectory=sbi-ssh-deploy
+RuntimeDirectoryMode=0711
+StateDirectory=sbi-ssh-deploy
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/sbi/ssh-deploy.env
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/ssh_deploy.py --socket /run/sbi-ssh-deploy/control.sock --state /var/lib/sbi-ssh-deploy --gid ${SBI_SSH_GID} --bundle ${SBI_OFFLINE_DIR} --digest ${SBI_BUNDLE_DIGEST} --self-ip ${SBI_SELF_IP}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

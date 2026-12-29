@@ -446,14 +446,3 @@ it('isolates log windows and older requests across route identities in Strict Mo
   await act(async () => resolveOlder?.(Response.json(page([log('active-older', '2026-09-04T09:00:00Z')]))));
   expect(await screen.findByText('active-older')).toBeVisible();
 });
-
-it("discards the log window if access is revoked during refresh", async () => {
-  const fetcher = vi.fn()
-    .mockResolvedValueOnce(Response.json(page([log("prior-event", "2026-09-04T11:59:00Z")])))
-    .mockResolvedValueOnce(new Response(null, { status: 403 }));
-  setup(fetcher);
-  await screen.findByText("prior-event");
-  fireEvent.click(screen.getByRole("button", { name: /^refresh$/i }));
-  await screen.findByText(/Log access could not be verified/);
-  expect(screen.queryByText("prior-event")).toBeNull();
-});

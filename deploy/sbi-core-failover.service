@@ -1,0 +1,18 @@
+[Unit]
+Description=Supabase Manager synchronous database failover controller
+After=network-online.target k3s.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/sbi
+UMask=0077
+EnvironmentFile=/etc/sbi/core-failover.env
+ExecStart=/opt/sbi/scripts/install-supabase-node.sh k3s core-failover --kubeconfig /etc/rancher/k3s/k3s.yaml --host-state ${HOST_STATE} --authorize-cluster ${CLUSTER_UID} $FAILOVER_OPTIONS
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

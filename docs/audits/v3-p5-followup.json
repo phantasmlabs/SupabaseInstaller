@@ -1,0 +1,4852 @@
+{
+  "scope": "Local disposable K3s projects on one Docker VM, independent synthetic fixtures",
+  "managementProbe": {
+    "attempts": 8,
+    "phase": "fence",
+    "generation": 0,
+    "readOnlyPeers": 2,
+    "restoredQuorum": 2
+  },
+  "coldStartFailed": {
+    "stages": [
+      {
+        "concurrency": 12,
+        "rounds": 1,
+        "sources": {
+          "primary": 114,
+          "replica": 0
+        },
+        "readerHits": {},
+        "requests": 240,
+        "success": 229,
+        "failed": 11,
+        "errors": {
+          "timeout": 11
+        },
+        "failure_pct": 4.58,
+        "seconds": 3.67,
+        "timeouts": 11,
+        "measuredSeconds": 3.67,
+        "measuredSuccess": 229,
+        "rps": 62.41,
+        "p50_ms": 4.54,
+        "p95_ms": 64.66,
+        "p99_ms": 3505.28,
+        "catalog": 114,
+        "history": 69,
+        "orders": 46
+      },
+      {
+        "concurrency": 48,
+        "rounds": 1,
+        "sources": {
+          "primary": 480,
+          "replica": 0
+        },
+        "readerHits": {},
+        "requests": 960,
+        "success": 960,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 0.47,
+        "timeouts": 0,
+        "measuredSeconds": 0.47,
+        "measuredSuccess": 960,
+        "rps": 2048.67,
+        "p50_ms": 10.05,
+        "p95_ms": 71.89,
+        "p99_ms": 106.08,
+        "catalog": 480,
+        "history": 288,
+        "orders": 192
+      },
+      {
+        "concurrency": 96,
+        "rounds": 1,
+        "sources": {
+          "primary": 960,
+          "replica": 0
+        },
+        "readerHits": {},
+        "requests": 1920,
+        "success": 1920,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 0.77,
+        "timeouts": 0,
+        "measuredSeconds": 0.77,
+        "measuredSuccess": 1920,
+        "rps": 2491.93,
+        "p50_ms": 16.1,
+        "p95_ms": 117.59,
+        "p99_ms": 203.9,
+        "catalog": 960,
+        "history": 576,
+        "orders": 384
+      }
+    ],
+    "settlement": {
+      "status": "verified",
+      "acknowledged": 622,
+      "unconfirmedCommitted": 0,
+      "unconfirmedAbsentAtCheck": 2,
+      "committedById": {
+        "b73c8646-4a33-48b5-9ef1-218a0e8c615c": false,
+        "edaa1f71-1739-49ed-bbbd-2dd4fb694e73": false
+      }
+    }
+  },
+  "timeoutTest": {
+    "stages": [
+      {
+        "concurrency": 12,
+        "rounds": 1,
+        "sources": {
+          "primary": 120,
+          "replica": 0
+        },
+        "readerHits": {},
+        "requests": 240,
+        "success": 238,
+        "failed": 2,
+        "errors": {
+          "timeout": 2
+        },
+        "failure_pct": 0.83,
+        "seconds": 3.56,
+        "timeouts": 2,
+        "measuredSeconds": 3.56,
+        "measuredSuccess": 238,
+        "rps": 66.78,
+        "p50_ms": 3.53,
+        "p95_ms": 35.14,
+        "p99_ms": 56.06,
+        "catalog": 120,
+        "history": 72,
+        "orders": 46
+      },
+      {
+        "concurrency": 48,
+        "rounds": 1,
+        "sources": {
+          "primary": 480,
+          "replica": 0
+        },
+        "readerHits": {},
+        "requests": 960,
+        "success": 960,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 0.46,
+        "timeouts": 0,
+        "measuredSeconds": 0.46,
+        "measuredSuccess": 960,
+        "rps": 2104.31,
+        "p50_ms": 11.3,
+        "p95_ms": 66.51,
+        "p99_ms": 95.34,
+        "catalog": 480,
+        "history": 288,
+        "orders": 192
+      },
+      {
+        "concurrency": 96,
+        "rounds": 1,
+        "sources": {
+          "primary": 960,
+          "replica": 0
+        },
+        "readerHits": {},
+        "requests": 1920,
+        "success": 1920,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 1.28,
+        "timeouts": 0,
+        "measuredSeconds": 1.28,
+        "measuredSuccess": 1920,
+        "rps": 1495,
+        "p50_ms": 24.53,
+        "p95_ms": 196.95,
+        "p99_ms": 319.79,
+        "catalog": 960,
+        "history": 576,
+        "orders": 384
+      }
+    ],
+    "settlement": {
+      "status": "verified",
+      "acknowledged": 622,
+      "unconfirmedCommitted": 1,
+      "unconfirmedAbsentAtCheck": 1,
+      "committedById": {
+        "3cc6ea5f-d9a9-453d-a294-9b011bd6c349": false,
+        "4e3c0b29-b6c4-4e43-ba26-cbb390550d9b": true
+      }
+    }
+  },
+  "readerSteps": {
+    "3": {
+      "intermediate": {
+        "1": {
+          "requestLatency": {
+            "catalog": {
+              "samples": 16514,
+              "p50_ms": 3.62,
+              "p95_ms": 8.02,
+              "p99_ms": 13.19
+            },
+            "history": {
+              "samples": 9909,
+              "p50_ms": 2.58,
+              "p95_ms": 5.25,
+              "p99_ms": 8.98
+            },
+            "buy": {
+              "samples": 6609,
+              "p50_ms": 4.98,
+              "p95_ms": 8.75,
+              "p99_ms": 13.84
+            }
+          },
+          "concurrency": 12,
+          "rounds": 138,
+          "sources": {
+            "primary": 0,
+            "replica": 16560
+          },
+          "readerHits": {
+            "shop-ro-1": 16560
+          },
+          "requests": 33120,
+          "success": 33120,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 12.02,
+          "timeouts": 0,
+          "measuredSeconds": 12,
+          "measuredSuccess": 33032,
+          "rps": 2752.67,
+          "p50_ms": 3.52,
+          "p95_ms": 7.72,
+          "p99_ms": 12.32,
+          "catalog": 16560,
+          "history": 9936,
+          "orders": 6624,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 52640.0,
+            "sbi_pool_backends": 17.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 6624,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 10.852985,
+            "db/db-metrics": 0.139276,
+            "db/pgbouncer": 3.884176,
+            "app/realtime": 0.042177,
+            "app/auth": 0.004761,
+            "app/storage": 0.009114,
+            "app/rest": 8.892079,
+            "app/route": 4.843171,
+            "app/db-prom": 0.008807,
+            "app/functions": 0.010793,
+            "b/pgbouncer": 0.037282,
+            "b/db-metrics": 0.07604,
+            "b/postgres": 1.970194,
+            "c/db-metrics": 0.071902,
+            "c/pgbouncer": 0.037018,
+            "c/postgres": 2.007879,
+            "r1/pgbouncer": 2.963742,
+            "r1/rest": 8.05983,
+            "r1/postgres": 11.558409,
+            "meter/load": 8.170469
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 15.242523,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 16.79313,
+              "throttledPeriods": 6
+            },
+            "b": {
+              "cpuSeconds": 2.444129,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 2.506336,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 22.940668,
+              "throttledPeriods": 72
+            },
+            "r2": {
+              "cpuSeconds": 0.153586,
+              "throttledPeriods": 0
+            },
+            "r3": {
+              "cpuSeconds": 0.112326,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 8.380681,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.538390987937394,
+          "cpuSeconds": 68.573379,
+          "endMemoryBytes": 5993492480,
+          "diskWriteBytes": 314740736,
+          "poolWaitSeconds": 0.0,
+          "walBytes": 26360920,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 12,
+          "replicaCatalogShare": 1.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": 5
+        },
+        "2": {
+          "requestLatency": {
+            "catalog": {
+              "samples": 14184,
+              "p50_ms": 3.81,
+              "p95_ms": 7.15,
+              "p99_ms": 10.92
+            },
+            "history": {
+              "samples": 8509,
+              "p50_ms": 3.43,
+              "p95_ms": 6.72,
+              "p99_ms": 10.91
+            },
+            "buy": {
+              "samples": 5672,
+              "p50_ms": 6.54,
+              "p95_ms": 11.38,
+              "p99_ms": 20.31
+            }
+          },
+          "concurrency": 12,
+          "rounds": 119,
+          "sources": {
+            "primary": 0,
+            "replica": 14280
+          },
+          "readerHits": {
+            "shop-ro-1": 7154,
+            "shop-ro-2": 7126
+          },
+          "requests": 28560,
+          "success": 28560,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 12.07,
+          "timeouts": 0,
+          "measuredSeconds": 12,
+          "measuredSuccess": 28365,
+          "rps": 2363.75,
+          "p50_ms": 4.04,
+          "p95_ms": 8.78,
+          "p99_ms": 13.07,
+          "catalog": 14280,
+          "history": 8568,
+          "orders": 5712,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 1392.0,
+            "sbi_pool_backends": 17.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 5712,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 11.277642,
+            "db/db-metrics": 0.147111,
+            "db/pgbouncer": 3.605279,
+            "app/realtime": 0.045628,
+            "app/auth": 0.003887,
+            "app/storage": 0.011382,
+            "app/rest": 9.301572,
+            "app/route": 4.541024,
+            "app/db-prom": 0.008325,
+            "app/functions": 0.008679,
+            "b/pgbouncer": 0.039549,
+            "b/db-metrics": 0.070658,
+            "b/postgres": 1.934366,
+            "c/db-metrics": 0.089609,
+            "c/pgbouncer": 0.045734,
+            "c/postgres": 1.982914,
+            "r1/pgbouncer": 1.752085,
+            "r1/rest": 4.505738,
+            "r1/postgres": 7.016993,
+            "r2/postgres": 6.848658,
+            "r2/pgbouncer": 1.736369,
+            "r2/rest": 4.517115,
+            "meter/load": 7.952279
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 15.424356,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 17.442329,
+              "throttledPeriods": 5
+            },
+            "b": {
+              "cpuSeconds": 2.45336,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 2.598241,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 13.664068,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 13.482309,
+              "throttledPeriods": 0
+            },
+            "r3": {
+              "cpuSeconds": 0.130595,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 8.126498,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.9794773469677602,
+          "cpuSeconds": 73.321756,
+          "endMemoryBytes": 5845536768,
+          "diskWriteBytes": 338255872,
+          "poolWaitSeconds": 0.009405999999999998,
+          "walBytes": 25575040,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 12,
+          "replicaCatalogShare": 1.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": 5
+        }
+      },
+      "readerPollSeconds": 2,
+      "burst": {
+        "stages": [
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 120,
+                "p50_ms": 4.06,
+                "p95_ms": 78.99,
+                "p99_ms": 87.77
+              },
+              "history": {
+                "samples": 72,
+                "p50_ms": 3.59,
+                "p95_ms": 79.1,
+                "p99_ms": 81.42
+              },
+              "buy": {
+                "samples": 48,
+                "p50_ms": 5.76,
+                "p95_ms": 82.33,
+                "p99_ms": 163.13
+              }
+            },
+            "concurrency": 12,
+            "rounds": 1,
+            "sources": {
+              "primary": 120,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 240,
+            "success": 240,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 0.26,
+            "timeouts": 0,
+            "measuredSeconds": 0.26,
+            "measuredSuccess": 240,
+            "rps": 920.38,
+            "p50_ms": 4.15,
+            "p95_ms": 79.1,
+            "p99_ms": 159.61,
+            "catalog": 120,
+            "history": 72,
+            "orders": 48,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 13.0,
+              "sbi_pool_clients": 13.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 48,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 0.257678,
+              "db/db-metrics": 0.099012,
+              "db/pgbouncer": 0.124942,
+              "app/realtime": 0.01297,
+              "app/auth": 0.001362,
+              "app/storage": 0.001961,
+              "app/rest": 0.218457,
+              "app/route": 0.002977,
+              "app/db-prom": 0.003806,
+              "app/functions": 0.01117,
+              "b/pgbouncer": 0.019663,
+              "b/db-metrics": 0.03324,
+              "b/postgres": 0.098001,
+              "c/db-metrics": 0.022384,
+              "c/pgbouncer": 0.011694,
+              "c/postgres": 0.102628,
+              "meter/load": 0.256761
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 0.577627,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 0.903187,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 0.308747,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 0.29758,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.042042,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.054946,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.049486,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.335531,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 2.680248007085917,
+            "cpuSeconds": 2.569146,
+            "endMemoryBytes": 6256226304,
+            "diskWriteBytes": 966656,
+            "poolWaitSeconds": 0.205337,
+            "walBytes": 76224,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 0.26,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 480,
+                "p50_ms": 12.66,
+                "p95_ms": 68.01,
+                "p99_ms": 128.41
+              },
+              "history": {
+                "samples": 288,
+                "p50_ms": 12.69,
+                "p95_ms": 55.38,
+                "p99_ms": 131.69
+              },
+              "buy": {
+                "samples": 192,
+                "p50_ms": 15.37,
+                "p95_ms": 135.39,
+                "p99_ms": 176.74
+              }
+            },
+            "concurrency": 48,
+            "rounds": 1,
+            "sources": {
+              "primary": 480,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 960,
+            "success": 960,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 0.48,
+            "timeouts": 0,
+            "measuredSeconds": 0.48,
+            "measuredSuccess": 960,
+            "rps": 1997.29,
+            "p50_ms": 13.21,
+            "p95_ms": 86.27,
+            "p99_ms": 174.86,
+            "catalog": 480,
+            "history": 288,
+            "orders": 192,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 18.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 192,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 0.639595,
+              "db/db-metrics": 0.070309,
+              "db/pgbouncer": 0.209184,
+              "app/realtime": 0.016516,
+              "app/auth": 0.002793,
+              "app/storage": 0.004813,
+              "app/rest": 0.585087,
+              "app/route": 0.003962,
+              "app/db-prom": 0.002623,
+              "app/functions": 0.00482,
+              "b/pgbouncer": 0.017661,
+              "b/db-metrics": 0.026614,
+              "b/postgres": 0.123552,
+              "c/db-metrics": 0.037466,
+              "c/pgbouncer": 0.022112,
+              "c/postgres": 0.155989,
+              "meter/load": 0.522954
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 1.093999,
+                "throttledPeriods": 2
+              },
+              "app": {
+                "cpuSeconds": 1.281899,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 0.310084,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 0.422017,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.049684,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.041993,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.04275,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.591906,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 1.4339237057220708,
+            "cpuSeconds": 3.834332,
+            "endMemoryBytes": 6237978624,
+            "diskWriteBytes": 34967552,
+            "poolWaitSeconds": 0.023992000000000013,
+            "walBytes": 174552,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 0.48,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 960,
+                "p50_ms": 23.8,
+                "p95_ms": 78.32,
+                "p99_ms": 144.98
+              },
+              "history": {
+                "samples": 576,
+                "p50_ms": 23.06,
+                "p95_ms": 79.49,
+                "p99_ms": 101.07
+              },
+              "buy": {
+                "samples": 384,
+                "p50_ms": 24.75,
+                "p95_ms": 75.95,
+                "p99_ms": 144.33
+              }
+            },
+            "concurrency": 96,
+            "rounds": 1,
+            "sources": {
+              "primary": 960,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 1920,
+            "success": 1920,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 0.72,
+            "timeouts": 0,
+            "measuredSeconds": 0.72,
+            "measuredSuccess": 1920,
+            "rps": 2662.42,
+            "p50_ms": 24.14,
+            "p95_ms": 78.57,
+            "p99_ms": 133.2,
+            "catalog": 960,
+            "history": 576,
+            "orders": 384,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 18.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 384,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 1.13917,
+              "db/db-metrics": 0.076852,
+              "db/pgbouncer": 0.339586,
+              "app/realtime": 0.016877,
+              "app/auth": 0.001757,
+              "app/storage": 0.00392,
+              "app/rest": 1.062867,
+              "app/route": 0.002622,
+              "app/db-prom": 0.005562,
+              "app/functions": 0.001112,
+              "b/pgbouncer": 0.018269,
+              "b/db-metrics": 0.028566,
+              "b/postgres": 0.174631,
+              "c/db-metrics": 0.01855,
+              "c/pgbouncer": 0.013515,
+              "c/postgres": 0.165721,
+              "meter/load": 0.781544
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 1.665108,
+                "throttledPeriods": 5
+              },
+              "app": {
+                "cpuSeconds": 1.664246,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 0.343955,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 0.321354,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.042894,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.048043,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.036081,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.903309,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.3142593447161975,
+            "cpuSeconds": 5.02499,
+            "endMemoryBytes": 6208811008,
+            "diskWriteBytes": 6582272,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 333400,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 0.72,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          }
+        ],
+        "verified_orders": 624
+      },
+      "primary": {
+        "stages": [
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 17195,
+                "p50_ms": 2.83,
+                "p95_ms": 6.97,
+                "p99_ms": 22.78
+              },
+              "history": {
+                "samples": 10319,
+                "p50_ms": 2.65,
+                "p95_ms": 6.6,
+                "p99_ms": 22.7
+              },
+              "buy": {
+                "samples": 6875,
+                "p50_ms": 4.47,
+                "p95_ms": 17.96,
+                "p99_ms": 27.34
+              }
+            },
+            "concurrency": 12,
+            "rounds": 144,
+            "sources": {
+              "primary": 17280,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 34560,
+            "success": 34560,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 12.06,
+            "timeouts": 0,
+            "measuredSeconds": 12,
+            "measuredSuccess": 34389,
+            "rps": 2865.75,
+            "p50_ms": 3.02,
+            "p95_ms": 8.81,
+            "p99_ms": 23.99,
+            "catalog": 17280,
+            "history": 10368,
+            "orders": 6912,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 720.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 6912,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 17.824291,
+              "db/db-metrics": 0.116782,
+              "db/pgbouncer": 5.751516,
+              "app/realtime": 0.039083,
+              "app/auth": 0.003229,
+              "app/storage": 0.010167,
+              "app/rest": 17.459566,
+              "app/route": 0.00808,
+              "app/db-prom": 0.006759,
+              "app/functions": 0.010475,
+              "b/pgbouncer": 0.029907,
+              "b/db-metrics": 0.048972,
+              "b/postgres": 1.740741,
+              "c/db-metrics": 0.05934,
+              "c/pgbouncer": 0.035058,
+              "c/postgres": 1.75508,
+              "meter/load": 7.207351
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 23.948409,
+                "throttledPeriods": 113
+              },
+              "app": {
+                "cpuSeconds": 18.746655,
+                "throttledPeriods": 1
+              },
+              "b": {
+                "cpuSeconds": 2.167482,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 2.232965,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.131685,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.120185,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.133449,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 7.395428,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.3162220776404251,
+            "cpuSeconds": 54.876258,
+            "endMemoryBytes": 6083170304,
+            "diskWriteBytes": 122040320,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 5397248,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 12,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 10374,
+                "p50_ms": 12.68,
+                "p95_ms": 41.47,
+                "p99_ms": 57.17
+              },
+              "history": {
+                "samples": 6232,
+                "p50_ms": 12.6,
+                "p95_ms": 40.58,
+                "p99_ms": 60.32
+              },
+              "buy": {
+                "samples": 4127,
+                "p50_ms": 15.32,
+                "p95_ms": 46.75,
+                "p99_ms": 75.46
+              }
+            },
+            "concurrency": 48,
+            "rounds": 22,
+            "sources": {
+              "primary": 10560,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 21120,
+            "success": 21120,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.32,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 20733,
+            "rps": 2591.63,
+            "p50_ms": 13.16,
+            "p95_ms": 42.61,
+            "p99_ms": 60.38,
+            "catalog": 10560,
+            "history": 6336,
+            "orders": 4224,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 1680.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 4224,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 12.566707,
+              "db/db-metrics": 0.118258,
+              "db/pgbouncer": 3.553551,
+              "app/realtime": 0.029492,
+              "app/auth": 0.003976,
+              "app/storage": 0.006188,
+              "app/rest": 11.509755,
+              "app/route": 0.004359,
+              "app/db-prom": 0.007981,
+              "app/functions": 0.007861,
+              "b/pgbouncer": 0.028447,
+              "b/db-metrics": 0.068316,
+              "b/postgres": 1.445773,
+              "c/db-metrics": 0.038768,
+              "c/pgbouncer": 0.022168,
+              "c/postgres": 1.434557,
+              "meter/load": 5.079667
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 16.43053,
+                "throttledPeriods": 76
+              },
+              "app": {
+                "cpuSeconds": 12.366091,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 1.809896,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.803177,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.075974,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.127797,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.07311,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 5.215081,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.8474959178652113,
+            "cpuSeconds": 37.901656,
+            "endMemoryBytes": 6210457600,
+            "diskWriteBytes": 349081600,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 4876184,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 10378,
+                "p50_ms": 23.56,
+                "p95_ms": 85.96,
+                "p99_ms": 171.15
+              },
+              "history": {
+                "samples": 6230,
+                "p50_ms": 23.52,
+                "p95_ms": 86.81,
+                "p99_ms": 173.1
+              },
+              "buy": {
+                "samples": 4154,
+                "p50_ms": 26.5,
+                "p95_ms": 101.34,
+                "p99_ms": 258.4
+              }
+            },
+            "concurrency": 96,
+            "rounds": 11,
+            "sources": {
+              "primary": 10560,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 21120,
+            "success": 21120,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.11,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 20762,
+            "rps": 2595.25,
+            "p50_ms": 24.13,
+            "p95_ms": 88.23,
+            "p99_ms": 179.5,
+            "catalog": 10560,
+            "history": 6336,
+            "orders": 4224,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 4224,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 11.80476,
+              "db/db-metrics": 0.121741,
+              "db/pgbouncer": 3.556847,
+              "app/realtime": 0.042712,
+              "app/auth": 0.004822,
+              "app/storage": 0.009511,
+              "app/rest": 11.190633,
+              "app/route": 0.010795,
+              "app/db-prom": 0.012153,
+              "app/functions": 0.009464,
+              "b/pgbouncer": 0.027858,
+              "b/db-metrics": 0.053997,
+              "b/postgres": 1.113971,
+              "c/db-metrics": 0.059645,
+              "c/pgbouncer": 0.025615,
+              "c/postgres": 1.169716,
+              "meter/load": 5.420962
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 15.718624,
+                "throttledPeriods": 72
+              },
+              "app": {
+                "cpuSeconds": 12.242924,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 1.496093,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.566006,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.091543,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.09951,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.087591,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 5.542959,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 2.27963729308666,
+            "cpuSeconds": 36.84525,
+            "endMemoryBytes": 6095441920,
+            "diskWriteBytes": 241180672,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 3342872,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          }
+        ],
+        "verified_orders": 15360
+      },
+      "split": {
+        "stages": [
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 11910,
+                "p50_ms": 4.26,
+                "p95_ms": 8.88,
+                "p99_ms": 15.27
+              },
+              "history": {
+                "samples": 7144,
+                "p50_ms": 3.82,
+                "p95_ms": 8.18,
+                "p99_ms": 18.54
+              },
+              "buy": {
+                "samples": 4760,
+                "p50_ms": 7.68,
+                "p95_ms": 16.34,
+                "p99_ms": 33.98
+              }
+            },
+            "concurrency": 12,
+            "rounds": 100,
+            "sources": {
+              "primary": 0,
+              "replica": 12000
+            },
+            "readerHits": {
+              "shop-ro-3": 4030,
+              "shop-ro-2": 3991,
+              "shop-ro-1": 3979
+            },
+            "requests": 24000,
+            "success": 24000,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 12.08,
+            "timeouts": 0,
+            "measuredSeconds": 12,
+            "measuredSuccess": 23814,
+            "rps": 1984.5,
+            "p50_ms": 4.56,
+            "p95_ms": 11.25,
+            "p99_ms": 22.47,
+            "catalog": 12000,
+            "history": 7200,
+            "orders": 4800,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 63568.0,
+              "sbi_pool_backends": 14.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 4800,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 10.73577,
+              "db/db-metrics": 0.125768,
+              "db/pgbouncer": 3.313536,
+              "app/realtime": 0.04102,
+              "app/auth": 0.004071,
+              "app/storage": 0.009502,
+              "app/rest": 8.402223,
+              "app/route": 4.232903,
+              "app/db-prom": 0.009237,
+              "app/functions": 0.019994,
+              "b/pgbouncer": 0.032536,
+              "b/db-metrics": 0.074077,
+              "b/postgres": 1.8416,
+              "c/db-metrics": 0.078374,
+              "c/pgbouncer": 0.038431,
+              "c/postgres": 1.800057,
+              "r1/pgbouncer": 1.210356,
+              "r1/rest": 3.251811,
+              "r1/postgres": 4.965254,
+              "r2/postgres": 5.025959,
+              "r2/pgbouncer": 1.22151,
+              "r2/rest": 2.984512,
+              "r3/postgres": 4.845867,
+              "r3/pgbouncer": 1.241479,
+              "r3/rest": 3.096795,
+              "meter/load": 7.921585
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 14.566703,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 16.098713,
+                "throttledPeriods": 6
+              },
+              "b": {
+                "cpuSeconds": 2.346561,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 2.344546,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 9.807427,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 9.592044,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 9.551782,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 8.222118,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.883503082740062,
+            "cpuSeconds": 72.529894,
+            "endMemoryBytes": 5980487680,
+            "diskWriteBytes": 353660928,
+            "poolWaitSeconds": 0.02723500000000001,
+            "walBytes": 24649344,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 12,
+            "replicaCatalogShare": 1.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": 5
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 9383,
+                "p50_ms": 10.43,
+                "p95_ms": 28.44,
+                "p99_ms": 50.92
+              },
+              "history": {
+                "samples": 5631,
+                "p50_ms": 18.68,
+                "p95_ms": 49.2,
+                "p99_ms": 85.08
+              },
+              "buy": {
+                "samples": 3744,
+                "p50_ms": 24.85,
+                "p95_ms": 54.42,
+                "p99_ms": 96.07
+              }
+            },
+            "concurrency": 48,
+            "rounds": 20,
+            "sources": {
+              "primary": 0,
+              "replica": 9600
+            },
+            "readerHits": {
+              "shop-ro-3": 3206,
+              "shop-ro-2": 3199,
+              "shop-ro-1": 3195
+            },
+            "requests": 19200,
+            "success": 19200,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.28,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 18758,
+            "rps": 2344.75,
+            "p50_ms": 15.28,
+            "p95_ms": 42.42,
+            "p99_ms": 72.27,
+            "catalog": 9600,
+            "history": 5760,
+            "orders": 3840,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 23872.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 3840,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 8.570046,
+              "db/db-metrics": 0.113982,
+              "db/pgbouncer": 2.435939,
+              "app/realtime": 0.032587,
+              "app/auth": 0.003491,
+              "app/storage": 0.012602,
+              "app/rest": 7.585762,
+              "app/route": 2.987618,
+              "app/db-prom": 0.012652,
+              "app/functions": 0.018308,
+              "b/pgbouncer": 0.030972,
+              "b/db-metrics": 0.060861,
+              "b/postgres": 1.255107,
+              "c/db-metrics": 0.048669,
+              "c/pgbouncer": 0.025613,
+              "c/postgres": 1.218191,
+              "r1/pgbouncer": 0.900951,
+              "r1/rest": 2.519694,
+              "r1/postgres": 4.105352,
+              "r2/postgres": 4.08496,
+              "r2/pgbouncer": 0.937904,
+              "r2/rest": 2.505325,
+              "r3/postgres": 3.987417,
+              "r3/pgbouncer": 0.910942,
+              "r3/rest": 2.557458,
+              "meter/load": 6.237288
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 11.462345,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 14.106765,
+                "throttledPeriods": 13
+              },
+              "b": {
+                "cpuSeconds": 1.688229,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.678082,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 7.861716,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 7.877299,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 7.787489,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 6.401107,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 1.2777458781068,
+            "cpuSeconds": 58.863032,
+            "endMemoryBytes": 5967634432,
+            "diskWriteBytes": 293097472,
+            "poolWaitSeconds": 0.043200000000000016,
+            "walBytes": 22785976,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 1.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": 5
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 9349,
+                "p50_ms": 11.91,
+                "p95_ms": 38.08,
+                "p99_ms": 68.34
+              },
+              "history": {
+                "samples": 5608,
+                "p50_ms": 38.25,
+                "p95_ms": 168.86,
+                "p99_ms": 354.07
+              },
+              "buy": {
+                "samples": 3697,
+                "p50_ms": 41.97,
+                "p95_ms": 192.1,
+                "p99_ms": 363.29
+              }
+            },
+            "concurrency": 96,
+            "rounds": 10,
+            "sources": {
+              "primary": 0,
+              "replica": 9600
+            },
+            "readerHits": {
+              "shop-ro-3": 3209,
+              "shop-ro-1": 3167,
+              "shop-ro-2": 3224
+            },
+            "requests": 19200,
+            "success": 19200,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.19,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 18654,
+            "rps": 2331.75,
+            "p50_ms": 21.11,
+            "p95_ms": 116.89,
+            "p99_ms": 281.23,
+            "catalog": 9600,
+            "history": 5760,
+            "orders": 3840,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 49000.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 3840,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 8.347286,
+              "db/db-metrics": 0.132264,
+              "db/pgbouncer": 2.367585,
+              "app/realtime": 0.035929,
+              "app/auth": 0.003094,
+              "app/storage": 0.006222,
+              "app/rest": 7.383522,
+              "app/route": 2.976953,
+              "app/db-prom": 0.011632,
+              "app/functions": 0.005829,
+              "b/pgbouncer": 0.019873,
+              "b/db-metrics": 0.051813,
+              "b/postgres": 1.227439,
+              "c/db-metrics": 0.061467,
+              "c/pgbouncer": 0.031524,
+              "c/postgres": 1.289803,
+              "r1/pgbouncer": 0.892228,
+              "r1/rest": 2.381905,
+              "r1/postgres": 3.985523,
+              "r2/postgres": 4.061456,
+              "r2/pgbouncer": 0.9222,
+              "r2/rest": 2.356064,
+              "r3/postgres": 3.969108,
+              "r3/pgbouncer": 0.88591,
+              "r3/rest": 2.396253,
+              "meter/load": 6.329146
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 11.156713,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 13.522967,
+                "throttledPeriods": 10
+              },
+              "b": {
+                "cpuSeconds": 1.64906,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.701969,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 7.547704,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 7.682281,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 7.544584,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 6.485662,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 1.2707794803464356,
+            "cpuSeconds": 57.29094,
+            "endMemoryBytes": 5917552640,
+            "diskWriteBytes": 373870592,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 21590808,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 1.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": 5
+          }
+        ],
+        "verified_orders": 12480
+      },
+      "replay": {
+        "fallback": [
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary"
+        ],
+        "rejoined": [
+          "shop-ro-1",
+          "shop-ro-2",
+          "shop-ro-3",
+          "shop-ro-1",
+          "shop-ro-2",
+          "shop-ro-3",
+          "shop-ro-1",
+          "shop-ro-2",
+          "shop-ro-3",
+          "shop-ro-1"
+        ],
+        "individual": [
+          {
+            "paused": "shop-ro-1",
+            "serving": [
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-2",
+              "shop-ro-3"
+            ],
+            "rejoined": [
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2"
+            ],
+            "marker": "resumed-1"
+          },
+          {
+            "paused": "shop-ro-2",
+            "serving": [
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-3"
+            ],
+            "rejoined": [
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1"
+            ],
+            "marker": "resumed-2"
+          },
+          {
+            "paused": "shop-ro-3",
+            "serving": [
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-1",
+              "shop-ro-2"
+            ],
+            "rejoined": [
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3"
+            ],
+            "marker": "resumed-3"
+          }
+        ]
+      },
+      "hourlyCost": null,
+      "requestedSecondsPerStage": [
+        12,
+        8,
+        8
+      ],
+      "readPolicy": {
+        "cooldown": 30,
+        "downRps": 20,
+        "downSamples": 5,
+        "eventualTables": [
+          "p5b_12_products",
+          "p5b_48_products",
+          "p5b_96_products",
+          "p5b_step_1_12_products",
+          "p5b_step_2_12_products"
+        ],
+        "maxLagBytes": 1048576,
+        "upRps": 100,
+        "upSamples": 2
+      },
+      "drained": true,
+      "observations": {
+        "directCalls": 917,
+        "cliFallbacks": 0,
+        "helperCpuSeconds": 1.343733312
+      },
+      "capacity": {
+        "environment": "docker-shared-vm",
+        "comparisons": [
+          {
+            "concurrency": 12,
+            "seconds": 12,
+            "throughputDeltaPct": -30.75,
+            "buyP95DeltaMs": -1.62,
+            "costPer1000AtHourlyRateOne": {
+              "primary": 9.693021993466904e-05,
+              "split": 0.00013997368494722993
+            }
+          },
+          {
+            "concurrency": 48,
+            "seconds": 8,
+            "throughputDeltaPct": -9.53,
+            "buyP95DeltaMs": 7.67,
+            "costPer1000AtHourlyRateOne": {
+              "primary": 0.000107182859317138,
+              "split": 0.00011846797218372013
+            }
+          },
+          {
+            "concurrency": 96,
+            "seconds": 8,
+            "throughputDeltaPct": -10.15,
+            "buyP95DeltaMs": 90.76,
+            "costPer1000AtHourlyRateOne": {
+              "primary": 0.00010703314816598701,
+              "split": 0.00011912845621433592
+            }
+          }
+        ],
+        "requests": 139200,
+        "verifiedOrders": 27840
+      },
+      "allIncludingBurstAndIntermediate": {
+        "requests": 204000,
+        "orders": 40800
+      }
+    },
+    "4": {
+      "intermediate": {
+        "1": {
+          "requestLatency": {
+            "catalog": {
+              "samples": 15172,
+              "p50_ms": 3.84,
+              "p95_ms": 8.61,
+              "p99_ms": 13.99
+            },
+            "history": {
+              "samples": 9102,
+              "p50_ms": 2.78,
+              "p95_ms": 5.95,
+              "p99_ms": 9.88
+            },
+            "buy": {
+              "samples": 6070,
+              "p50_ms": 5.35,
+              "p95_ms": 11.23,
+              "p99_ms": 18.67
+            }
+          },
+          "concurrency": 12,
+          "rounds": 127,
+          "sources": {
+            "primary": 0,
+            "replica": 15240
+          },
+          "readerHits": {
+            "shop-ro-1": 15240
+          },
+          "requests": 30480,
+          "success": 30480,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 12.07,
+          "timeouts": 0,
+          "measuredSeconds": 12,
+          "measuredSuccess": 30344,
+          "rps": 2528.67,
+          "p50_ms": 3.79,
+          "p95_ms": 8.82,
+          "p99_ms": 14.25,
+          "catalog": 15240,
+          "history": 9144,
+          "orders": 6096,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 2880.0,
+            "sbi_pool_backends": 17.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 6096,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 10.964074,
+            "db/db-metrics": 0.15573,
+            "db/pgbouncer": 3.832787,
+            "app/db-prom": 0.011131,
+            "app/storage": 0.006995,
+            "app/functions": 0.013486,
+            "app/rest": 8.934903,
+            "app/route": 5.133345,
+            "app/realtime": 0.069362,
+            "app/auth": 0.005211,
+            "b/postgres": 2.085305,
+            "b/pgbouncer": 0.043707,
+            "b/db-metrics": 0.099253,
+            "c/db-metrics": 0.076647,
+            "c/postgres": 2.048776,
+            "c/pgbouncer": 0.034893,
+            "r1/pgbouncer": 2.914324,
+            "r1/postgres": 11.398639,
+            "r1/rest": 7.944897,
+            "meter/load": 8.46321
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 15.412657,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 17.418728,
+              "throttledPeriods": 4
+            },
+            "b": {
+              "cpuSeconds": 2.69456,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 2.575669,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 22.735205,
+              "throttledPeriods": 64
+            },
+            "r2": {
+              "cpuSeconds": 0.14086,
+              "throttledPeriods": 0
+            },
+            "r3": {
+              "cpuSeconds": 0.159027,
+              "throttledPeriods": 0
+            },
+            "r4": {
+              "cpuSeconds": 0.16345,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 8.705472,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.9381003830664965,
+          "cpuSeconds": 70.005628,
+          "endMemoryBytes": 5962375168,
+          "diskWriteBytes": 293519360,
+          "poolWaitSeconds": 0.0,
+          "walBytes": 25873520,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 12,
+          "replicaCatalogShare": 1.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": 5
+        },
+        "2": {
+          "requestLatency": {
+            "catalog": {
+              "samples": 13844,
+              "p50_ms": 3.92,
+              "p95_ms": 7.53,
+              "p99_ms": 11.65
+            },
+            "history": {
+              "samples": 8308,
+              "p50_ms": 3.51,
+              "p95_ms": 6.74,
+              "p99_ms": 10.74
+            },
+            "buy": {
+              "samples": 5533,
+              "p50_ms": 6.68,
+              "p95_ms": 11.7,
+              "p99_ms": 21.54
+            }
+          },
+          "concurrency": 12,
+          "rounds": 116,
+          "sources": {
+            "primary": 0,
+            "replica": 13920
+          },
+          "readerHits": {
+            "shop-ro-1": 6965,
+            "shop-ro-2": 6955
+          },
+          "requests": 27840,
+          "success": 27840,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 12.05,
+          "timeouts": 0,
+          "measuredSeconds": 12,
+          "measuredSuccess": 27685,
+          "rps": 2307.08,
+          "p50_ms": 4.15,
+          "p95_ms": 9,
+          "p99_ms": 13.72,
+          "catalog": 13920,
+          "history": 8352,
+          "orders": 5568,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 20864.0,
+            "sbi_pool_backends": 13.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 5568,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 11.180189,
+            "db/db-metrics": 0.140596,
+            "db/pgbouncer": 3.651061,
+            "app/db-prom": 0.009647,
+            "app/storage": 0.008801,
+            "app/functions": 0.007671,
+            "app/rest": 9.290929,
+            "app/route": 4.657604,
+            "app/realtime": 0.055659,
+            "app/auth": 0.003488,
+            "b/postgres": 1.955719,
+            "b/pgbouncer": 0.040123,
+            "b/db-metrics": 0.078213,
+            "c/db-metrics": 0.076228,
+            "c/postgres": 1.942248,
+            "c/pgbouncer": 0.037735,
+            "r1/pgbouncer": 1.708319,
+            "r1/postgres": 6.995454,
+            "r1/rest": 4.449717,
+            "r2/postgres": 6.863565,
+            "r2/pgbouncer": 1.745872,
+            "r2/rest": 4.552086,
+            "meter/load": 8.136462
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 15.315782,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 16.915519,
+              "throttledPeriods": 6
+            },
+            "b": {
+              "cpuSeconds": 2.456078,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 2.480214,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 13.498589,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 13.556654,
+              "throttledPeriods": 0
+            },
+            "r3": {
+              "cpuSeconds": 0.12044,
+              "throttledPeriods": 0
+            },
+            "r4": {
+              "cpuSeconds": 0.13989,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 8.350357,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.5208975858768479,
+          "cpuSeconds": 72.833523,
+          "endMemoryBytes": 5865660416,
+          "diskWriteBytes": 336224256,
+          "poolWaitSeconds": 0.005590000000000039,
+          "walBytes": 25442344,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 12,
+          "replicaCatalogShare": 1.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": 5
+        },
+        "3": {
+          "requestLatency": {
+            "catalog": {
+              "samples": 11008,
+              "p50_ms": 4.56,
+              "p95_ms": 9.82,
+              "p99_ms": 18.28
+            },
+            "history": {
+              "samples": 6606,
+              "p50_ms": 4.14,
+              "p95_ms": 10.02,
+              "p99_ms": 20.79
+            },
+            "buy": {
+              "samples": 4400,
+              "p50_ms": 8,
+              "p95_ms": 17.29,
+              "p99_ms": 38.74
+            }
+          },
+          "concurrency": 12,
+          "rounds": 92,
+          "sources": {
+            "primary": 0,
+            "replica": 11040
+          },
+          "readerHits": {
+            "shop-ro-3": 3694,
+            "shop-ro-1": 3652,
+            "shop-ro-2": 3694
+          },
+          "requests": 22080,
+          "success": 22080,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 12.03,
+          "timeouts": 0,
+          "measuredSeconds": 12,
+          "measuredSuccess": 22014,
+          "rps": 1834.5,
+          "p50_ms": 4.91,
+          "p95_ms": 12.03,
+          "p99_ms": 24.53,
+          "catalog": 11040,
+          "history": 6624,
+          "orders": 4416,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 1432.0,
+            "sbi_pool_backends": 13.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 4416,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 10.462144,
+            "db/db-metrics": 0.16698,
+            "db/pgbouncer": 3.232485,
+            "app/db-prom": 0.017032,
+            "app/storage": 0.012759,
+            "app/functions": 0.074391,
+            "app/rest": 8.150977,
+            "app/route": 4.252312,
+            "app/realtime": 0.051041,
+            "app/auth": 0.006681,
+            "b/postgres": 1.82589,
+            "b/pgbouncer": 0.046071,
+            "b/db-metrics": 0.101969,
+            "c/db-metrics": 0.072083,
+            "c/postgres": 1.745793,
+            "c/pgbouncer": 0.031931,
+            "r1/pgbouncer": 1.15576,
+            "r1/postgres": 4.842724,
+            "r1/rest": 3.079803,
+            "r2/postgres": 4.817376,
+            "r2/pgbouncer": 1.171396,
+            "r2/rest": 2.94238,
+            "r3/postgres": 4.713576,
+            "r3/rest": 2.917821,
+            "r3/pgbouncer": 1.177487,
+            "meter/load": 7.933492
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 14.298995,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 16.952184,
+              "throttledPeriods": 13
+            },
+            "b": {
+              "cpuSeconds": 2.423198,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 2.365303,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 9.561409,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 9.38396,
+              "throttledPeriods": 0
+            },
+            "r3": {
+              "cpuSeconds": 9.289217,
+              "throttledPeriods": 0
+            },
+            "r4": {
+              "cpuSeconds": 0.146051,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 8.146922,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 1.268088857545839,
+          "cpuSeconds": 72.567239,
+          "endMemoryBytes": 5969149952,
+          "diskWriteBytes": 352493568,
+          "poolWaitSeconds": 0.007211999999999996,
+          "walBytes": 24241960,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 12,
+          "replicaCatalogShare": 1.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": 5
+        }
+      },
+      "readerPollSeconds": 2,
+      "burst": {
+        "stages": [
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 120,
+                "p50_ms": 4.81,
+                "p95_ms": 146.54,
+                "p99_ms": 157.56
+              },
+              "history": {
+                "samples": 72,
+                "p50_ms": 4,
+                "p95_ms": 54.39,
+                "p99_ms": 148.35
+              },
+              "buy": {
+                "samples": 48,
+                "p50_ms": 7.19,
+                "p95_ms": 53.85,
+                "p99_ms": 167.94
+              }
+            },
+            "concurrency": 12,
+            "rounds": 1,
+            "sources": {
+              "primary": 120,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 240,
+            "success": 240,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 0.32,
+            "timeouts": 0,
+            "measuredSeconds": 0.32,
+            "measuredSuccess": 240,
+            "rps": 740.15,
+            "p50_ms": 5.03,
+            "p95_ms": 54.39,
+            "p99_ms": 166.54,
+            "catalog": 120,
+            "history": 72,
+            "orders": 48,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 14.0,
+              "sbi_pool_clients": 13.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 48,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 0.322305,
+              "db/db-metrics": 0.112515,
+              "db/pgbouncer": 0.136769,
+              "app/db-prom": 0.004829,
+              "app/storage": 0.003166,
+              "app/functions": 0.002203,
+              "app/rest": 0.285829,
+              "app/route": 0.004835,
+              "app/realtime": 0.014328,
+              "app/auth": 0.001667,
+              "b/postgres": 0.108383,
+              "b/pgbouncer": 0.019485,
+              "b/db-metrics": 0.051627,
+              "c/db-metrics": 0.024792,
+              "c/postgres": 0.104039,
+              "c/pgbouncer": 0.013712,
+              "meter/load": 0.29474
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 0.72175,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 0.916236,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 0.257919,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 0.271134,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.054486,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.040503,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.05124,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 0.037168,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.371911,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 5.2205014749262535,
+            "cpuSeconds": 2.722347,
+            "endMemoryBytes": 6222942208,
+            "diskWriteBytes": 905216,
+            "poolWaitSeconds": 0.21377900000000002,
+            "walBytes": 43136,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 0.32,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 480,
+                "p50_ms": 14.68,
+                "p95_ms": 50.86,
+                "p99_ms": 63.68
+              },
+              "history": {
+                "samples": 288,
+                "p50_ms": 16.4,
+                "p95_ms": 56.71,
+                "p99_ms": 73.36
+              },
+              "buy": {
+                "samples": 192,
+                "p50_ms": 17.94,
+                "p95_ms": 62.12,
+                "p99_ms": 80.21
+              }
+            },
+            "concurrency": 48,
+            "rounds": 1,
+            "sources": {
+              "primary": 480,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 960,
+            "success": 960,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 0.46,
+            "timeouts": 0,
+            "measuredSeconds": 0.46,
+            "measuredSuccess": 960,
+            "rps": 2072.75,
+            "p50_ms": 15.84,
+            "p95_ms": 55.18,
+            "p99_ms": 73.44,
+            "catalog": 480,
+            "history": 288,
+            "orders": 192,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 18.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 192,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 0.69864,
+              "db/db-metrics": 0.076394,
+              "db/pgbouncer": 0.211695,
+              "app/db-prom": 0.003686,
+              "app/storage": 0.003299,
+              "app/functions": 0.002625,
+              "app/rest": 0.630735,
+              "app/route": 0.003504,
+              "app/realtime": 0.014631,
+              "app/auth": 0.002306,
+              "b/postgres": 0.134479,
+              "b/pgbouncer": 0.013423,
+              "b/db-metrics": 0.022335,
+              "c/db-metrics": 0.023684,
+              "c/postgres": 0.143418,
+              "c/pgbouncer": 0.011139,
+              "meter/load": 0.532998
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 1.128911,
+                "throttledPeriods": 4
+              },
+              "app": {
+                "cpuSeconds": 1.274568,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 0.328782,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 0.340846,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.041932,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.039807,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.043548,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 0.054023,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.594327,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.8455625436757512,
+            "cpuSeconds": 3.846744,
+            "endMemoryBytes": 6219575296,
+            "diskWriteBytes": 4718592,
+            "poolWaitSeconds": 0.030305999999999972,
+            "walBytes": 174784,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 0.46,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 960,
+                "p50_ms": 25,
+                "p95_ms": 81.33,
+                "p99_ms": 140.63
+              },
+              "history": {
+                "samples": 576,
+                "p50_ms": 25.67,
+                "p95_ms": 81.04,
+                "p99_ms": 145.24
+              },
+              "buy": {
+                "samples": 384,
+                "p50_ms": 27,
+                "p95_ms": 89.51,
+                "p99_ms": 184.16
+              }
+            },
+            "concurrency": 96,
+            "rounds": 1,
+            "sources": {
+              "primary": 960,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 1920,
+            "success": 1920,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 0.74,
+            "timeouts": 0,
+            "measuredSeconds": 0.74,
+            "measuredSuccess": 1920,
+            "rps": 2588.53,
+            "p50_ms": 25.67,
+            "p95_ms": 83.84,
+            "p99_ms": 145.88,
+            "catalog": 960,
+            "history": 576,
+            "orders": 384,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 18.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 384,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 1.19286,
+              "db/db-metrics": 0.089896,
+              "db/pgbouncer": 0.323232,
+              "app/db-prom": 0.004372,
+              "app/storage": 0.003599,
+              "app/functions": 0.005618,
+              "app/rest": 1.083845,
+              "app/route": 0.003297,
+              "app/realtime": 0.019033,
+              "app/auth": 0.000778,
+              "b/postgres": 0.177123,
+              "b/pgbouncer": 0.010651,
+              "b/db-metrics": 0.015912,
+              "c/db-metrics": 0.026779,
+              "c/postgres": 0.173135,
+              "c/pgbouncer": 0.012427,
+              "meter/load": 0.811976
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 1.708584,
+                "throttledPeriods": 5
+              },
+              "app": {
+                "cpuSeconds": 1.691891,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 0.351409,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 0.347139,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.051797,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.040603,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.076244,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 0.075175,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.869346,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.5343938091143594,
+            "cpuSeconds": 5.212188,
+            "endMemoryBytes": 6197841920,
+            "diskWriteBytes": 6598656,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 333200,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 0.74,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          }
+        ],
+        "verified_orders": 624
+      },
+      "primary": {
+        "stages": [
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 17594,
+                "p50_ms": 2.84,
+                "p95_ms": 6.48,
+                "p99_ms": 20.88
+              },
+              "history": {
+                "samples": 10556,
+                "p50_ms": 2.64,
+                "p95_ms": 5.75,
+                "p99_ms": 20.27
+              },
+              "buy": {
+                "samples": 7036,
+                "p50_ms": 4.42,
+                "p95_ms": 15.74,
+                "p99_ms": 26.08
+              }
+            },
+            "concurrency": 12,
+            "rounds": 147,
+            "sources": {
+              "primary": 17640,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 35280,
+            "success": 35280,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 12.16,
+            "timeouts": 0,
+            "measuredSeconds": 12,
+            "measuredSuccess": 35186,
+            "rps": 2932.17,
+            "p50_ms": 3.03,
+            "p95_ms": 7.85,
+            "p99_ms": 21.97,
+            "catalog": 17640,
+            "history": 10584,
+            "orders": 7056,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 2592.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 7056,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 17.743864,
+              "db/db-metrics": 0.1157,
+              "db/pgbouncer": 5.748723,
+              "app/db-prom": 0.007552,
+              "app/storage": 0.010876,
+              "app/functions": 0.010573,
+              "app/rest": 17.663892,
+              "app/route": 0.008679,
+              "app/realtime": 0.038367,
+              "app/auth": 0.003502,
+              "b/postgres": 1.796336,
+              "b/pgbouncer": 0.034692,
+              "b/db-metrics": 0.060768,
+              "c/db-metrics": 0.064889,
+              "c/postgres": 1.794758,
+              "c/pgbouncer": 0.035631,
+              "meter/load": 7.350767
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 23.916761,
+                "throttledPeriods": 113
+              },
+              "app": {
+                "cpuSeconds": 18.921516,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 2.271108,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 2.238318,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.110219,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.104689,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.110245,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 0.112276,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 7.553785,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.505815751290407,
+            "cpuSeconds": 55.338917,
+            "endMemoryBytes": 6031974400,
+            "diskWriteBytes": 212467712,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 5501056,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 12,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 9327,
+                "p50_ms": 14.05,
+                "p95_ms": 41.99,
+                "p99_ms": 54.95
+              },
+              "history": {
+                "samples": 5600,
+                "p50_ms": 13.78,
+                "p95_ms": 42.25,
+                "p99_ms": 58.44
+              },
+              "buy": {
+                "samples": 3713,
+                "p50_ms": 16.99,
+                "p95_ms": 47.99,
+                "p99_ms": 146.97
+              }
+            },
+            "concurrency": 48,
+            "rounds": 20,
+            "sources": {
+              "primary": 9600,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 19200,
+            "success": 19200,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.56,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 18640,
+            "rps": 2330,
+            "p50_ms": 14.53,
+            "p95_ms": 43.26,
+            "p99_ms": 60.13,
+            "catalog": 9600,
+            "history": 5760,
+            "orders": 3840,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 2520.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 3840,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 12.232368,
+              "db/db-metrics": 0.173256,
+              "db/pgbouncer": 3.431544,
+              "app/db-prom": 0.006725,
+              "app/storage": 0.006295,
+              "app/functions": 0.008432,
+              "app/rest": 11.042885,
+              "app/route": 0.005042,
+              "app/realtime": 0.035886,
+              "app/auth": 0.001948,
+              "b/postgres": 1.58203,
+              "b/pgbouncer": 0.023631,
+              "b/db-metrics": 0.046726,
+              "c/db-metrics": 0.081615,
+              "c/postgres": 1.594814,
+              "c/pgbouncer": 0.046339,
+              "meter/load": 5.107163
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 16.14569,
+                "throttledPeriods": 74
+              },
+              "app": {
+                "cpuSeconds": 12.163488,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 2.00076,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 2.106029,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.148011,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.162022,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.12843,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 0.100958,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 5.271157,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 1.0649256438157417,
+            "cpuSeconds": 38.226545,
+            "endMemoryBytes": 6086455296,
+            "diskWriteBytes": 417374208,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 4812872,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 10390,
+                "p50_ms": 24.13,
+                "p95_ms": 78.29,
+                "p99_ms": 143.95
+              },
+              "history": {
+                "samples": 6228,
+                "p50_ms": 24.28,
+                "p95_ms": 77.97,
+                "p99_ms": 162.81
+              },
+              "buy": {
+                "samples": 4156,
+                "p50_ms": 28.43,
+                "p95_ms": 86.18,
+                "p99_ms": 242.74
+              }
+            },
+            "concurrency": 96,
+            "rounds": 11,
+            "sources": {
+              "primary": 10560,
+              "replica": 0
+            },
+            "readerHits": {},
+            "requests": 21120,
+            "success": 21120,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.12,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 20774,
+            "rps": 2596.75,
+            "p50_ms": 25.04,
+            "p95_ms": 79.89,
+            "p99_ms": 176.93,
+            "catalog": 10560,
+            "history": 6336,
+            "orders": 4224,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 2168.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 4224,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 11.296748,
+              "db/db-metrics": 0.111328,
+              "db/pgbouncer": 3.469701,
+              "app/db-prom": 0.005101,
+              "app/storage": 0.005414,
+              "app/functions": 0.007147,
+              "app/rest": 10.896493,
+              "app/route": 0.00708,
+              "app/realtime": 0.032125,
+              "app/auth": 0.003207,
+              "b/postgres": 1.063031,
+              "b/pgbouncer": 0.023337,
+              "b/db-metrics": 0.044994,
+              "c/db-metrics": 0.047311,
+              "c/postgres": 1.091615,
+              "c/pgbouncer": 0.02557,
+              "meter/load": 5.056088
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 15.160496,
+                "throttledPeriods": 71
+              },
+              "app": {
+                "cpuSeconds": 11.888727,
+                "throttledPeriods": 0
+              },
+              "b": {
+                "cpuSeconds": 1.434921,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.495301,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 0.09657,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 0.08843,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 0.084148,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 0.092453,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 5.211354,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 1.1728519761493597,
+            "cpuSeconds": 35.5524,
+            "endMemoryBytes": 5989560320,
+            "diskWriteBytes": 357138432,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 3353416,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 0.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": null
+          }
+        ],
+        "verified_orders": 15120
+      },
+      "split": {
+        "stages": [
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 10740,
+                "p50_ms": 4.62,
+                "p95_ms": 9.58,
+                "p99_ms": 19.23
+              },
+              "history": {
+                "samples": 6441,
+                "p50_ms": 4.25,
+                "p95_ms": 9.13,
+                "p99_ms": 17.8
+              },
+              "buy": {
+                "samples": 4296,
+                "p50_ms": 8.83,
+                "p95_ms": 17.14,
+                "p99_ms": 55.92
+              }
+            },
+            "concurrency": 12,
+            "rounds": 90,
+            "sources": {
+              "primary": 0,
+              "replica": 10800
+            },
+            "readerHits": {
+              "shop-ro-3": 2694,
+              "shop-ro-1": 2707,
+              "shop-ro-4": 2716,
+              "shop-ro-2": 2683
+            },
+            "requests": 21600,
+            "success": 21600,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 12.06,
+            "timeouts": 0,
+            "measuredSeconds": 12,
+            "measuredSuccess": 21477,
+            "rps": 1789.75,
+            "p50_ms": 4.98,
+            "p95_ms": 12.2,
+            "p99_ms": 26.82,
+            "catalog": 10800,
+            "history": 6480,
+            "orders": 4320,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 50864.0,
+              "sbi_pool_backends": 14.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 4320,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 10.515784,
+              "db/db-metrics": 0.14572,
+              "db/pgbouncer": 3.092614,
+              "app/db-prom": 0.010842,
+              "app/storage": 0.017058,
+              "app/functions": 0.009363,
+              "app/rest": 7.841536,
+              "app/route": 4.064971,
+              "app/realtime": 0.076347,
+              "app/auth": 0.011315,
+              "b/postgres": 1.654543,
+              "b/pgbouncer": 0.038582,
+              "b/db-metrics": 0.084975,
+              "c/db-metrics": 0.073441,
+              "c/postgres": 1.625451,
+              "c/pgbouncer": 0.035437,
+              "r1/pgbouncer": 0.917953,
+              "r1/postgres": 3.934002,
+              "r1/rest": 2.403714,
+              "r2/postgres": 3.882308,
+              "r2/pgbouncer": 0.921562,
+              "r2/rest": 2.37113,
+              "r3/postgres": 3.869039,
+              "r3/rest": 2.359429,
+              "r3/pgbouncer": 0.907879,
+              "r4/pgbouncer": 0.922332,
+              "r4/rest": 2.347682,
+              "r4/postgres": 3.885065,
+              "meter/load": 7.378215
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 14.206626,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 16.71115,
+                "throttledPeriods": 15
+              },
+              "b": {
+                "cpuSeconds": 2.219705,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 2.141904,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 7.70015,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 7.618696,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 7.532897,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 7.601281,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 7.583793,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.969988639232517,
+            "cpuSeconds": 73.316202,
+            "endMemoryBytes": 5918662656,
+            "diskWriteBytes": 378576896,
+            "poolWaitSeconds": 0.17384899999999998,
+            "walBytes": 24138384,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 12,
+            "replicaCatalogShare": 1.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": 5
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 8100,
+                "p50_ms": 10.69,
+                "p95_ms": 29.16,
+                "p99_ms": 59.27
+              },
+              "history": {
+                "samples": 4869,
+                "p50_ms": 21.19,
+                "p95_ms": 60.13,
+                "p99_ms": 103.04
+              },
+              "buy": {
+                "samples": 3219,
+                "p50_ms": 27.53,
+                "p95_ms": 75.74,
+                "p99_ms": 181.45
+              }
+            },
+            "concurrency": 48,
+            "rounds": 17,
+            "sources": {
+              "primary": 0,
+              "replica": 8160
+            },
+            "readerHits": {
+              "shop-ro-4": 2051,
+              "shop-ro-1": 2034,
+              "shop-ro-2": 2020,
+              "shop-ro-3": 2055
+            },
+            "requests": 16320,
+            "success": 16320,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 8.06,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 16188,
+            "rps": 2023.5,
+            "p50_ms": 16.56,
+            "p95_ms": 52.48,
+            "p99_ms": 96.59,
+            "catalog": 8160,
+            "history": 4896,
+            "orders": 3264,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 18032.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 3264,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 7.789519,
+              "db/db-metrics": 0.156473,
+              "db/pgbouncer": 2.146397,
+              "app/db-prom": 0.008468,
+              "app/storage": 0.005159,
+              "app/functions": 0.008461,
+              "app/rest": 6.648783,
+              "app/route": 2.83187,
+              "app/realtime": 0.046008,
+              "app/auth": 0.007188,
+              "b/postgres": 1.133815,
+              "b/pgbouncer": 0.022882,
+              "b/db-metrics": 0.05018,
+              "c/db-metrics": 0.064818,
+              "c/postgres": 1.082858,
+              "c/pgbouncer": 0.037357,
+              "r1/pgbouncer": 0.653597,
+              "r1/postgres": 2.97038,
+              "r1/rest": 1.808339,
+              "r2/postgres": 2.96214,
+              "r2/pgbouncer": 0.671164,
+              "r2/rest": 1.796604,
+              "r3/postgres": 3.024884,
+              "r3/rest": 1.8239,
+              "r3/pgbouncer": 0.640522,
+              "r4/pgbouncer": 0.688052,
+              "r4/rest": 1.859957,
+              "r4/postgres": 3.016374,
+              "meter/load": 5.780263
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 10.402976,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 12.954578,
+                "throttledPeriods": 14
+              },
+              "b": {
+                "cpuSeconds": 1.590202,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.542149,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 5.753724,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 5.783975,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 5.849543,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 5.875018,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 6.039181,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 1.8908201673419482,
+            "cpuSeconds": 55.791346,
+            "endMemoryBytes": 6040985600,
+            "diskWriteBytes": 303378432,
+            "poolWaitSeconds": 0.030581000000000025,
+            "walBytes": 21792416,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 1.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": 5
+          },
+          {
+            "requestLatency": {
+              "catalog": {
+                "samples": 8640,
+                "p50_ms": 11.96,
+                "p95_ms": 47.44,
+                "p99_ms": 104.31
+              },
+              "history": {
+                "samples": 5184,
+                "p50_ms": 36.44,
+                "p95_ms": 164.96,
+                "p99_ms": 383.67
+              },
+              "buy": {
+                "samples": 3456,
+                "p50_ms": 44.42,
+                "p95_ms": 174.7,
+                "p99_ms": 391.48
+              }
+            },
+            "concurrency": 96,
+            "rounds": 10,
+            "sources": {
+              "primary": 0,
+              "replica": 9600
+            },
+            "readerHits": {
+              "shop-ro-2": 2397,
+              "shop-ro-4": 2417,
+              "shop-ro-3": 2392,
+              "shop-ro-1": 2394
+            },
+            "requests": 19200,
+            "success": 19200,
+            "failed": 0,
+            "errors": {},
+            "failure_pct": 0,
+            "seconds": 9.1,
+            "timeouts": 0,
+            "measuredSeconds": 8,
+            "measuredSuccess": 17280,
+            "rps": 2160,
+            "p50_ms": 22.35,
+            "p95_ms": 128.45,
+            "p99_ms": 283.38,
+            "catalog": 9600,
+            "history": 5760,
+            "orders": 3840,
+            "client": "dedicated",
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 10408.0,
+              "sbi_pool_backends": 17.0,
+              "sbi_pool_clients": 17.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "writerPool": 16,
+            "verified_orders": 3840,
+            "inventory": true,
+            "componentCpuSeconds": {
+              "db/postgres": 8.771746,
+              "db/db-metrics": 0.127406,
+              "db/pgbouncer": 2.455395,
+              "app/db-prom": 0.007824,
+              "app/storage": 0.008848,
+              "app/functions": 0.015134,
+              "app/rest": 7.550812,
+              "app/route": 3.176742,
+              "app/realtime": 0.037444,
+              "app/auth": 0.003397,
+              "b/postgres": 1.242485,
+              "b/pgbouncer": 0.028325,
+              "b/db-metrics": 0.04995,
+              "c/db-metrics": 0.065971,
+              "c/postgres": 1.170621,
+              "c/pgbouncer": 0.029267,
+              "r1/pgbouncer": 0.774325,
+              "r1/postgres": 3.615921,
+              "r1/rest": 2.014764,
+              "r2/postgres": 3.380724,
+              "r2/pgbouncer": 0.788793,
+              "r2/rest": 2.106542,
+              "r3/postgres": 3.440177,
+              "r3/rest": 1.994988,
+              "r3/pgbouncer": 0.746538,
+              "r4/pgbouncer": 0.783556,
+              "r4/rest": 2.073153,
+              "r4/postgres": 3.445755,
+              "meter/load": 6.323872
+            },
+            "nodes": {
+              "db": {
+                "cpuSeconds": 11.735579,
+                "throttledPeriods": 1
+              },
+              "app": {
+                "cpuSeconds": 14.604971,
+                "throttledPeriods": 9
+              },
+              "b": {
+                "cpuSeconds": 1.672582,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.606355,
+                "throttledPeriods": 0
+              },
+              "r1": {
+                "cpuSeconds": 6.77322,
+                "throttledPeriods": 0
+              },
+              "r2": {
+                "cpuSeconds": 6.617932,
+                "throttledPeriods": 0
+              },
+              "r3": {
+                "cpuSeconds": 6.524985,
+                "throttledPeriods": 0
+              },
+              "r4": {
+                "cpuSeconds": 6.679582,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 6.505673,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 3.0427476287409587,
+            "cpuSeconds": 62.720879,
+            "endMemoryBytes": 5945401344,
+            "diskWriteBytes": 475480064,
+            "poolWaitSeconds": 0.0,
+            "walBytes": 21585464,
+            "endReplayLagBytes": 0.0,
+            "windowSeconds": 8,
+            "replicaCatalogShare": 1.0,
+            "estimatedCostPer1000": null,
+            "preparedRest": false,
+            "readerSocketsPerPod": 5
+          }
+        ],
+        "verified_orders": 11424
+      },
+      "replay": {
+        "fallback": [
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary",
+          "primary"
+        ],
+        "rejoined": [
+          "shop-ro-1",
+          "shop-ro-2",
+          "shop-ro-3",
+          "shop-ro-4",
+          "shop-ro-1",
+          "shop-ro-2",
+          "shop-ro-3",
+          "shop-ro-4",
+          "shop-ro-1",
+          "shop-ro-2"
+        ],
+        "individual": [
+          {
+            "paused": "shop-ro-1",
+            "serving": [
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-2"
+            ],
+            "rejoined": [
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4"
+            ],
+            "marker": "resumed-1"
+          },
+          {
+            "paused": "shop-ro-2",
+            "serving": [
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-3",
+              "shop-ro-4"
+            ],
+            "rejoined": [
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4"
+            ],
+            "marker": "resumed-2"
+          },
+          {
+            "paused": "shop-ro-3",
+            "serving": [
+              "shop-ro-2",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2"
+            ],
+            "rejoined": [
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4"
+            ],
+            "marker": "resumed-3"
+          },
+          {
+            "paused": "shop-ro-4",
+            "serving": [
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-1"
+            ],
+            "rejoined": [
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4",
+              "shop-ro-1",
+              "shop-ro-2",
+              "shop-ro-3",
+              "shop-ro-4"
+            ],
+            "marker": "resumed-4"
+          }
+        ]
+      },
+      "hourlyCost": null,
+      "requestedSecondsPerStage": [
+        12,
+        8,
+        8
+      ],
+      "readPolicy": {
+        "cooldown": 30,
+        "downRps": 20,
+        "downSamples": 5,
+        "eventualTables": [
+          "p5b_12_products",
+          "p5b_48_products",
+          "p5b_96_products",
+          "p5b_step_1_12_products",
+          "p5b_step_2_12_products",
+          "p5b_step_3_12_products"
+        ],
+        "maxLagBytes": 1048576,
+        "upRps": 100,
+        "upSamples": 2
+      },
+      "drained": true,
+      "observations": {
+        "directCalls": 1267,
+        "cliFallbacks": 0,
+        "helperCpuSeconds": 1.921671233
+      },
+      "capacity": {
+        "environment": "docker-shared-vm",
+        "comparisons": [
+          {
+            "concurrency": 12,
+            "seconds": 12,
+            "throughputDeltaPct": -38.96,
+            "buyP95DeltaMs": 1.4,
+            "costPer1000AtHourlyRateOne": {
+              "primary": 9.473464825025105e-05,
+              "split": 0.0001552047927239993
+            }
+          },
+          {
+            "concurrency": 48,
+            "seconds": 8,
+            "throughputDeltaPct": -13.15,
+            "buyP95DeltaMs": 27.75,
+            "costPer1000AtHourlyRateOne": {
+              "primary": 0.00011921793037672866,
+              "split": 0.00013727589709798755
+            }
+          },
+          {
+            "concurrency": 96,
+            "seconds": 8,
+            "throughputDeltaPct": -16.82,
+            "buyP95DeltaMs": 88.52,
+            "costPer1000AtHourlyRateOne": {
+              "primary": 0.00010697132098884289,
+              "split": 0.0001286008230452675
+            }
+          }
+        ],
+        "requests": 132720,
+        "verifiedOrders": 26544
+      },
+      "allIncludingBurstAndIntermediate": {
+        "requests": 216240,
+        "orders": 43248
+      }
+    }
+  },
+  "publishControl": {
+    "intermediate": {},
+    "readerPollSeconds": 2,
+    "burst": {
+      "stages": [
+        {
+          "requestLatency": {
+            "catalog": {
+              "samples": 120,
+              "p50_ms": 4.39,
+              "p95_ms": 81.54,
+              "p99_ms": 87.86
+            },
+            "history": {
+              "samples": 72,
+              "p50_ms": 4.07,
+              "p95_ms": 60.42,
+              "p99_ms": 89.52
+            },
+            "buy": {
+              "samples": 48,
+              "p50_ms": 7.18,
+              "p95_ms": 73.42,
+              "p99_ms": 104.87
+            }
+          },
+          "concurrency": 12,
+          "rounds": 1,
+          "sources": {
+            "primary": 120,
+            "replica": 0
+          },
+          "readerHits": {},
+          "requests": 240,
+          "success": 240,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 0.28,
+          "timeouts": 0,
+          "measuredSeconds": 0.28,
+          "measuredSuccess": 240,
+          "rps": 859.2,
+          "p50_ms": 4.94,
+          "p95_ms": 73.42,
+          "p99_ms": 98.17,
+          "catalog": 120,
+          "history": 72,
+          "orders": 48,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 0.0,
+            "sbi_pool_backends": 3.0,
+            "sbi_pool_clients": 3.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 48,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 0.329187,
+            "db/db-metrics": 0.081322,
+            "db/pgbouncer": 0.131023,
+            "app/db-prom": 0.003924,
+            "app/functions": 0.003431,
+            "app/rest": 0.247042,
+            "app/route": 0.003342,
+            "app/storage": 0.004131,
+            "app/realtime": 0.009846,
+            "app/auth": 0.001166,
+            "b/db-metrics": 0.021658,
+            "b/postgres": 0.10717,
+            "b/pgbouncer": 0.013107,
+            "c/postgres": 0.11364,
+            "c/db-metrics": 0.02362,
+            "c/pgbouncer": 0.013683,
+            "meter/load": 0.286332
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 0.696778,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 0.826074,
+              "throttledPeriods": 0
+            },
+            "b": {
+              "cpuSeconds": 0.29693,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 0.292148,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 0.047462,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 0.041476,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 0.342029,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 2.243873281530185,
+          "cpuSeconds": 2.542897,
+          "endMemoryBytes": 6406836224,
+          "diskWriteBytes": 5500928,
+          "poolWaitSeconds": 0.15673700000000002,
+          "walBytes": 1611064,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 0.28,
+          "replicaCatalogShare": 0.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": null
+        },
+        {
+          "requestLatency": {
+            "catalog": {
+              "samples": 480,
+              "p50_ms": 15.44,
+              "p95_ms": 56.28,
+              "p99_ms": 74.83
+            },
+            "history": {
+              "samples": 288,
+              "p50_ms": 14.88,
+              "p95_ms": 48.38,
+              "p99_ms": 76.77
+            },
+            "buy": {
+              "samples": 192,
+              "p50_ms": 16.92,
+              "p95_ms": 51.21,
+              "p99_ms": 79.46
+            }
+          },
+          "concurrency": 48,
+          "rounds": 1,
+          "sources": {
+            "primary": 480,
+            "replica": 0
+          },
+          "readerHits": {},
+          "requests": 960,
+          "success": 960,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 0.47,
+          "timeouts": 0,
+          "measuredSeconds": 0.47,
+          "measuredSuccess": 960,
+          "rps": 2042.65,
+          "p50_ms": 15.66,
+          "p95_ms": 53.12,
+          "p99_ms": 76.56,
+          "catalog": 480,
+          "history": 288,
+          "orders": 192,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 0.0,
+            "sbi_pool_backends": 18.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 192,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 0.751252,
+            "db/db-metrics": 0.072628,
+            "db/pgbouncer": 0.204808,
+            "app/db-prom": 0.00214,
+            "app/functions": 0.004833,
+            "app/rest": 0.625045,
+            "app/route": 0.002159,
+            "app/storage": 0.002863,
+            "app/realtime": 0.01393,
+            "app/auth": 0.00064,
+            "b/db-metrics": 0.010853,
+            "b/postgres": 0.147817,
+            "b/pgbouncer": 0.007213,
+            "c/postgres": 0.147011,
+            "c/db-metrics": 0.02789,
+            "c/pgbouncer": 0.016689,
+            "meter/load": 0.539288
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 1.151273,
+              "throttledPeriods": 4
+            },
+            "app": {
+              "cpuSeconds": 1.427165,
+              "throttledPeriods": 1
+            },
+            "b": {
+              "cpuSeconds": 0.290364,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 0.319388,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 0.0478,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 0.045298,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 0.606798,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.41494149414941495,
+          "cpuSeconds": 3.888086,
+          "endMemoryBytes": 6426804224,
+          "diskWriteBytes": 16932864,
+          "poolWaitSeconds": 0.018588999999999994,
+          "walBytes": 4741768,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 0.47,
+          "replicaCatalogShare": 0.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": null
+        },
+        {
+          "requestLatency": {
+            "catalog": {
+              "samples": 960,
+              "p50_ms": 19.72,
+              "p95_ms": 84.67,
+              "p99_ms": 155.13
+            },
+            "history": {
+              "samples": 576,
+              "p50_ms": 23.57,
+              "p95_ms": 95.39,
+              "p99_ms": 167.6
+            },
+            "buy": {
+              "samples": 384,
+              "p50_ms": 24.94,
+              "p95_ms": 103.44,
+              "p99_ms": 181.18
+            }
+          },
+          "concurrency": 96,
+          "rounds": 1,
+          "sources": {
+            "primary": 960,
+            "replica": 0
+          },
+          "readerHits": {},
+          "requests": 1920,
+          "success": 1920,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 0.77,
+          "timeouts": 0,
+          "measuredSeconds": 0.77,
+          "measuredSuccess": 1920,
+          "rps": 2479.96,
+          "p50_ms": 22.04,
+          "p95_ms": 88.97,
+          "p99_ms": 165.95,
+          "catalog": 960,
+          "history": 576,
+          "orders": 384,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 0.0,
+            "sbi_pool_backends": 18.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 384,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 1.252779,
+            "db/db-metrics": 0.06749,
+            "db/pgbouncer": 0.338771,
+            "app/db-prom": 0.003609,
+            "app/functions": 0.002662,
+            "app/rest": 1.12028,
+            "app/route": 0.002124,
+            "app/storage": 0.001827,
+            "app/realtime": 0.018888,
+            "app/auth": 0.001696,
+            "b/db-metrics": 0.01806,
+            "b/postgres": 0.174462,
+            "b/pgbouncer": 0.012428,
+            "c/postgres": 0.203998,
+            "c/db-metrics": 0.029578,
+            "c/pgbouncer": 0.018225,
+            "meter/load": 0.798401
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 1.800187,
+              "throttledPeriods": 6
+            },
+            "app": {
+              "cpuSeconds": 1.79266,
+              "throttledPeriods": 0
+            },
+            "b": {
+              "cpuSeconds": 0.360062,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 0.434324,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 0.107625,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 0.111178,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 0.910006,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.6661756040070713,
+          "cpuSeconds": 5.516042,
+          "endMemoryBytes": 6397206528,
+          "diskWriteBytes": 97329152,
+          "poolWaitSeconds": 0.0,
+          "walBytes": 6510520,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 0.77,
+          "replicaCatalogShare": 0.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": null
+        }
+      ],
+      "verified_orders": 624
+    },
+    "primary": {
+      "stages": [
+        {
+          "requestLatency": {
+            "catalog": {
+              "samples": 28752,
+              "p50_ms": 2.85,
+              "p95_ms": 6.76,
+              "p99_ms": 21.89
+            },
+            "history": {
+              "samples": 17253,
+              "p50_ms": 2.65,
+              "p95_ms": 6.06,
+              "p99_ms": 21.3
+            },
+            "buy": {
+              "samples": 11499,
+              "p50_ms": 4.53,
+              "p95_ms": 15.91,
+              "p99_ms": 26.35
+            }
+          },
+          "concurrency": 12,
+          "rounds": 240,
+          "sources": {
+            "primary": 28800,
+            "replica": 0
+          },
+          "readerHits": {},
+          "requests": 57600,
+          "success": 57600,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 20.09,
+          "timeouts": 0,
+          "measuredSeconds": 20,
+          "measuredSuccess": 57504,
+          "rps": 2875.2,
+          "p50_ms": 3.04,
+          "p95_ms": 8.26,
+          "p99_ms": 22.6,
+          "catalog": 28800,
+          "history": 17280,
+          "orders": 11520,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 2224.0,
+            "sbi_pool_backends": 17.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 11520,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 30.091069,
+            "db/db-metrics": 0.152764,
+            "db/pgbouncer": 9.569187,
+            "app/db-prom": 0.009368,
+            "app/functions": 0.011569,
+            "app/rest": 29.283966,
+            "app/route": 0.010559,
+            "app/storage": 0.012079,
+            "app/realtime": 0.057554,
+            "app/auth": 0.006445,
+            "b/db-metrics": 0.110473,
+            "b/postgres": 3.230061,
+            "b/pgbouncer": 0.050684,
+            "c/postgres": 3.129387,
+            "c/db-metrics": 0.091257,
+            "c/pgbouncer": 0.048707,
+            "meter/load": 11.718207
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 40.207131,
+              "throttledPeriods": 192
+            },
+            "app": {
+              "cpuSeconds": 30.678028,
+              "throttledPeriods": 0
+            },
+            "b": {
+              "cpuSeconds": 3.90418,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 3.77451,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 0.168584,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 0.159529,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 12.019857,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.37190717190068345,
+          "cpuSeconds": 90.911819,
+          "endMemoryBytes": 6430683136,
+          "diskWriteBytes": 512442368,
+          "poolWaitSeconds": 0.0,
+          "walBytes": 31932120,
+          "endReplayLagBytes": 56.0,
+          "windowSeconds": 20,
+          "replicaCatalogShare": 0.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": null
+        }
+      ],
+      "verified_orders": 11520
+    },
+    "split": {
+      "stages": [
+        {
+          "requestLatency": {
+            "catalog": {
+              "samples": 23616,
+              "p50_ms": 3.83,
+              "p95_ms": 7.2,
+              "p99_ms": 11.7
+            },
+            "history": {
+              "samples": 14166,
+              "p50_ms": 3.49,
+              "p95_ms": 6.81,
+              "p99_ms": 11.01
+            },
+            "buy": {
+              "samples": 9442,
+              "p50_ms": 6.54,
+              "p95_ms": 11.77,
+              "p99_ms": 23.22
+            }
+          },
+          "concurrency": 12,
+          "rounds": 197,
+          "sources": {
+            "primary": 0,
+            "replica": 23640
+          },
+          "readerHits": {
+            "shop-ro-1": 11871,
+            "shop-ro-2": 11769
+          },
+          "requests": 47280,
+          "success": 47280,
+          "failed": 0,
+          "errors": {},
+          "failure_pct": 0,
+          "seconds": 20.02,
+          "timeouts": 0,
+          "measuredSeconds": 20,
+          "measuredSuccess": 47224,
+          "rps": 2361.2,
+          "p50_ms": 4.09,
+          "p95_ms": 8.89,
+          "p99_ms": 14.03,
+          "catalog": 23640,
+          "history": 14184,
+          "orders": 9456,
+          "client": "dedicated",
+          "prometheusMax": {
+            "sbi_pg_replay_lag_bytes": 9656.0,
+            "sbi_pool_backends": 17.0,
+            "sbi_pool_clients": 17.0,
+            "sbi_pool_waiting": 0.0
+          },
+          "writerPool": 16,
+          "verified_orders": 9456,
+          "inventory": true,
+          "componentCpuSeconds": {
+            "db/postgres": 18.512199,
+            "db/db-metrics": 0.184849,
+            "db/pgbouncer": 6.234433,
+            "app/db-prom": 0.016916,
+            "app/functions": 0.013708,
+            "app/rest": 15.846807,
+            "app/route": 7.798864,
+            "app/storage": 0.014579,
+            "app/realtime": 0.060651,
+            "app/auth": 0.008128,
+            "b/db-metrics": 0.129877,
+            "b/postgres": 3.197751,
+            "b/pgbouncer": 0.050778,
+            "c/postgres": 3.119848,
+            "c/db-metrics": 0.109864,
+            "c/pgbouncer": 0.047407,
+            "r1/pgbouncer": 2.949992,
+            "r1/postgres": 11.62517,
+            "r1/rest": 7.553123,
+            "r2/pgbouncer": 2.891439,
+            "r2/postgres": 11.737776,
+            "r2/rest": 7.530102,
+            "meter/load": 13.048347
+          },
+          "nodes": {
+            "db": {
+              "cpuSeconds": 25.484496,
+              "throttledPeriods": 0
+            },
+            "app": {
+              "cpuSeconds": 28.92057,
+              "throttledPeriods": 15
+            },
+            "b": {
+              "cpuSeconds": 4.000039,
+              "throttledPeriods": 0
+            },
+            "c": {
+              "cpuSeconds": 3.891074,
+              "throttledPeriods": 0
+            },
+            "r1": {
+              "cpuSeconds": 22.737807,
+              "throttledPeriods": 0
+            },
+            "r2": {
+              "cpuSeconds": 22.76706,
+              "throttledPeriods": 0
+            },
+            "meter": {
+              "cpuSeconds": 13.35005,
+              "throttledPeriods": 0
+            }
+          },
+          "vmDiskAwaitMs": 0.709324558673129,
+          "cpuSeconds": 121.151096,
+          "endMemoryBytes": 6137536512,
+          "diskWriteBytes": 477118464,
+          "poolWaitSeconds": 0.006748000000000004,
+          "walBytes": 28454384,
+          "endReplayLagBytes": 0.0,
+          "windowSeconds": 20,
+          "replicaCatalogShare": 1.0,
+          "estimatedCostPer1000": null,
+          "preparedRest": false,
+          "readerSocketsPerPod": 5
+        }
+      ],
+      "verified_orders": 9456,
+      "p5b_busy1_": {
+        "requestLatency": {
+          "catalog": {
+            "samples": 22825,
+            "p50_ms": 3.83,
+            "p95_ms": 7.85,
+            "p99_ms": 12.25
+          },
+          "history": {
+            "samples": 13691,
+            "p50_ms": 3.44,
+            "p95_ms": 7.16,
+            "p99_ms": 11.18
+          },
+          "buy": {
+            "samples": 9125,
+            "p50_ms": 6.47,
+            "p95_ms": 12.28,
+            "p99_ms": 30.49
+          }
+        },
+        "concurrency": 12,
+        "rounds": 191,
+        "sources": {
+          "primary": 0,
+          "replica": 22920
+        },
+        "readerHits": {
+          "shop-ro-2": 11575,
+          "shop-ro-1": 11345
+        },
+        "requests": 45840,
+        "success": 45840,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 20.1,
+        "timeouts": 0,
+        "measuredSeconds": 20,
+        "measuredSuccess": 45641,
+        "rps": 2282.05,
+        "p50_ms": 4.08,
+        "p95_ms": 9.11,
+        "p99_ms": 14.92,
+        "catalog": 22920,
+        "history": 13752,
+        "orders": 9168,
+        "client": "dedicated",
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 8968.0,
+          "sbi_pool_backends": 15.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        },
+        "writerPool": 16,
+        "verified_orders": 9168,
+        "inventory": true,
+        "componentCpuSeconds": {
+          "db/postgres": 18.054384,
+          "db/db-metrics": 0.174759,
+          "db/pgbouncer": 6.000545,
+          "app/db-prom": 0.016922,
+          "app/functions": 0.014511,
+          "app/rest": 15.230773,
+          "app/route": 7.227438,
+          "app/storage": 0.019121,
+          "app/realtime": 0.07665,
+          "app/auth": 0.007852,
+          "b/db-metrics": 0.106419,
+          "b/postgres": 3.103054,
+          "b/pgbouncer": 0.046889,
+          "c/postgres": 3.023942,
+          "c/db-metrics": 0.118453,
+          "c/pgbouncer": 0.052019,
+          "r1/pgbouncer": 2.842312,
+          "r1/postgres": 11.226735,
+          "r1/rest": 7.76554,
+          "r2/pgbouncer": 2.812148,
+          "r2/postgres": 11.446753,
+          "r2/rest": 7.295978,
+          "meter/load": 12.604115
+        },
+        "nodes": {
+          "db": {
+            "cpuSeconds": 24.862921,
+            "throttledPeriods": 0
+          },
+          "app": {
+            "cpuSeconds": 28.054816,
+            "throttledPeriods": 19
+          },
+          "b": {
+            "cpuSeconds": 3.893173,
+            "throttledPeriods": 0
+          },
+          "c": {
+            "cpuSeconds": 3.81147,
+            "throttledPeriods": 0
+          },
+          "r1": {
+            "cpuSeconds": 22.475731,
+            "throttledPeriods": 0
+          },
+          "r2": {
+            "cpuSeconds": 22.197656,
+            "throttledPeriods": 0
+          },
+          "meter": {
+            "cpuSeconds": 12.918601,
+            "throttledPeriods": 0
+          }
+        },
+        "vmDiskAwaitMs": 0.6999037223491746,
+        "cpuSeconds": 118.214368,
+        "endMemoryBytes": 6040043520,
+        "diskWriteBytes": 528318464,
+        "poolWaitSeconds": 0.0,
+        "walBytes": 28237680,
+        "endReplayLagBytes": 0.0,
+        "windowSeconds": 20,
+        "replicaCatalogShare": 1.0,
+        "estimatedCostPer1000": null,
+        "preparedRest": false,
+        "readerSocketsPerPod": 5
+      },
+      "p5b_busy2_": {
+        "requestLatency": {
+          "catalog": {
+            "samples": 23161,
+            "p50_ms": 3.94,
+            "p95_ms": 7.51,
+            "p99_ms": 11.62
+          },
+          "history": {
+            "samples": 13896,
+            "p50_ms": 3.55,
+            "p95_ms": 7.06,
+            "p99_ms": 11.67
+          },
+          "buy": {
+            "samples": 9264,
+            "p50_ms": 6.49,
+            "p95_ms": 11.39,
+            "p99_ms": 20.73
+          }
+        },
+        "concurrency": 12,
+        "rounds": 194,
+        "sources": {
+          "primary": 0,
+          "replica": 23280
+        },
+        "readerHits": {
+          "shop-ro-2": 11720,
+          "shop-ro-1": 11560
+        },
+        "requests": 46560,
+        "success": 46560,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 20.15,
+        "timeouts": 0,
+        "measuredSeconds": 20,
+        "measuredSuccess": 46321,
+        "rps": 2316.05,
+        "p50_ms": 4.18,
+        "p95_ms": 8.79,
+        "p99_ms": 13.56,
+        "catalog": 23280,
+        "history": 13968,
+        "orders": 9312,
+        "client": "dedicated",
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 16272.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        },
+        "writerPool": 16,
+        "verified_orders": 9312,
+        "inventory": true,
+        "componentCpuSeconds": {
+          "db/postgres": 18.701852,
+          "db/db-metrics": 0.150838,
+          "db/pgbouncer": 6.104017,
+          "app/db-prom": 0.011823,
+          "app/functions": 0.012132,
+          "app/rest": 15.55188,
+          "app/route": 7.360817,
+          "app/storage": 0.224903,
+          "app/realtime": 0.075178,
+          "app/auth": 0.007248,
+          "b/db-metrics": 0.11266,
+          "b/postgres": 3.124537,
+          "b/pgbouncer": 0.052927,
+          "c/postgres": 3.124684,
+          "c/db-metrics": 0.103417,
+          "c/pgbouncer": 0.051203,
+          "r1/pgbouncer": 2.89955,
+          "r1/postgres": 11.539931,
+          "r1/rest": 8.061279,
+          "r2/pgbouncer": 2.844582,
+          "r2/postgres": 11.823251,
+          "r2/rest": 7.470086,
+          "meter/load": 12.92985
+        },
+        "nodes": {
+          "db": {
+            "cpuSeconds": 25.524921,
+            "throttledPeriods": 0
+          },
+          "app": {
+            "cpuSeconds": 28.344118,
+            "throttledPeriods": 15
+          },
+          "b": {
+            "cpuSeconds": 3.89185,
+            "throttledPeriods": 0
+          },
+          "c": {
+            "cpuSeconds": 3.878446,
+            "throttledPeriods": 0
+          },
+          "r1": {
+            "cpuSeconds": 23.108807,
+            "throttledPeriods": 0
+          },
+          "r2": {
+            "cpuSeconds": 22.749167,
+            "throttledPeriods": 0
+          },
+          "meter": {
+            "cpuSeconds": 13.264972,
+            "throttledPeriods": 0
+          }
+        },
+        "vmDiskAwaitMs": 0.5421896911447823,
+        "cpuSeconds": 120.762281,
+        "endMemoryBytes": 6004056064,
+        "diskWriteBytes": 504999936,
+        "poolWaitSeconds": 0.01871700000000001,
+        "walBytes": 28429336,
+        "endReplayLagBytes": 0.0,
+        "windowSeconds": 20,
+        "replicaCatalogShare": 1.0,
+        "estimatedCostPer1000": null,
+        "preparedRest": false,
+        "readerSocketsPerPod": 5
+      },
+      "p5b_node2_": {
+        "requestLatency": {
+          "catalog": {
+            "samples": 23730,
+            "p50_ms": 3.97,
+            "p95_ms": 7.28,
+            "p99_ms": 10.75
+          },
+          "history": {
+            "samples": 14238,
+            "p50_ms": 3.51,
+            "p95_ms": 6.68,
+            "p99_ms": 10.36
+          },
+          "buy": {
+            "samples": 9487,
+            "p50_ms": 6.47,
+            "p95_ms": 10.88,
+            "p99_ms": 17.49
+          }
+        },
+        "concurrency": 12,
+        "rounds": 198,
+        "sources": {
+          "primary": 0,
+          "replica": 23760
+        },
+        "readerHits": {
+          "shop-ro-2": 12013,
+          "shop-ro-1": 11747
+        },
+        "requests": 47520,
+        "success": 47520,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 20.04,
+        "timeouts": 0,
+        "measuredSeconds": 20,
+        "measuredSuccess": 47455,
+        "rps": 2372.75,
+        "p50_ms": 4.18,
+        "p95_ms": 8.54,
+        "p99_ms": 12.44,
+        "catalog": 23760,
+        "history": 14256,
+        "orders": 9504,
+        "client": "dedicated",
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 11744.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        },
+        "writerPool": 16,
+        "verified_orders": 9504,
+        "inventory": true,
+        "componentCpuSeconds": {
+          "db/postgres": 18.833979,
+          "db/db-metrics": 0.16266,
+          "db/pgbouncer": 6.150081,
+          "app/db-prom": 0.027206,
+          "app/functions": 0.013448,
+          "app/rest": 15.654168,
+          "app/route": 7.939392,
+          "app/storage": 0.01078,
+          "app/realtime": 0.057595,
+          "app/auth": 0.016931,
+          "b/db-metrics": 0.095178,
+          "b/postgres": 3.156904,
+          "b/pgbouncer": 0.05316,
+          "c/postgres": 3.127124,
+          "c/db-metrics": 0.112237,
+          "c/pgbouncer": 0.055771,
+          "r1/pgbouncer": 2.905959,
+          "r1/postgres": 11.699368,
+          "r1/rest": 8.091389,
+          "r2/pgbouncer": 2.907714,
+          "r2/postgres": 12.05181,
+          "r2/rest": 7.613156,
+          "meter/load": 12.613693
+        },
+        "nodes": {
+          "db": {
+            "cpuSeconds": 25.683284,
+            "throttledPeriods": 0
+          },
+          "app": {
+            "cpuSeconds": 28.690222,
+            "throttledPeriods": 15
+          },
+          "b": {
+            "cpuSeconds": 3.856356,
+            "throttledPeriods": 0
+          },
+          "c": {
+            "cpuSeconds": 3.959658,
+            "throttledPeriods": 0
+          },
+          "r1": {
+            "cpuSeconds": 23.2863,
+            "throttledPeriods": 0
+          },
+          "r2": {
+            "cpuSeconds": 23.16029,
+            "throttledPeriods": 0
+          },
+          "meter": {
+            "cpuSeconds": 12.904231,
+            "throttledPeriods": 0
+          }
+        },
+        "vmDiskAwaitMs": 0.5105348460291734,
+        "cpuSeconds": 121.540341,
+        "endMemoryBytes": 5975965696,
+        "diskWriteBytes": 485908480,
+        "poolWaitSeconds": 0.0,
+        "walBytes": 28486712,
+        "endReplayLagBytes": 0.0,
+        "windowSeconds": 20,
+        "replicaCatalogShare": 1.0,
+        "estimatedCostPer1000": null,
+        "preparedRest": false,
+        "readerSocketsPerPod": 5
+      },
+      "p5b_node3_": {
+        "requestLatency": {
+          "catalog": {
+            "samples": 22069,
+            "p50_ms": 3.93,
+            "p95_ms": 8.2,
+            "p99_ms": 13.7
+          },
+          "history": {
+            "samples": 13243,
+            "p50_ms": 3.46,
+            "p95_ms": 7.35,
+            "p99_ms": 12.6
+          },
+          "buy": {
+            "samples": 8824,
+            "p50_ms": 6.75,
+            "p95_ms": 15.9,
+            "p99_ms": 33.01
+          }
+        },
+        "concurrency": 12,
+        "rounds": 184,
+        "sources": {
+          "primary": 0,
+          "replica": 22080
+        },
+        "readerHits": {
+          "shop-ro-1": 10964,
+          "shop-ro-2": 11116
+        },
+        "requests": 44160,
+        "success": 44160,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 20.01,
+        "timeouts": 0,
+        "measuredSeconds": 20,
+        "measuredSuccess": 44136,
+        "rps": 2206.8,
+        "p50_ms": 4.17,
+        "p95_ms": 9.97,
+        "p99_ms": 19.28,
+        "catalog": 22080,
+        "history": 13248,
+        "orders": 8832,
+        "client": "dedicated",
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 808.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        },
+        "writerPool": 16,
+        "verified_orders": 8832,
+        "inventory": true,
+        "componentCpuSeconds": {
+          "db/postgres": 17.569649,
+          "db/db-metrics": 0.194623,
+          "db/pgbouncer": 5.845184,
+          "app/db-prom": 0.014288,
+          "app/functions": 0.052097,
+          "app/rest": 14.71118,
+          "app/route": 7.522815,
+          "app/storage": 0.013221,
+          "app/realtime": 0.066277,
+          "app/auth": 0.005802,
+          "b/db-metrics": 0.095063,
+          "b/postgres": 2.967092,
+          "b/pgbouncer": 0.044584,
+          "c/postgres": 2.816031,
+          "c/db-metrics": 0.120571,
+          "c/pgbouncer": 0.05564,
+          "r1/pgbouncer": 2.788145,
+          "r1/postgres": 11.030791,
+          "r1/rest": 7.670073,
+          "r2/pgbouncer": 2.742288,
+          "r2/postgres": 11.388309,
+          "r2/rest": 7.124687,
+          "meter/load": 12.359452
+        },
+        "nodes": {
+          "db": {
+            "cpuSeconds": 24.240979,
+            "throttledPeriods": 0
+          },
+          "app": {
+            "cpuSeconds": 27.514383,
+            "throttledPeriods": 13
+          },
+          "b": {
+            "cpuSeconds": 3.765398,
+            "throttledPeriods": 0
+          },
+          "c": {
+            "cpuSeconds": 3.702333,
+            "throttledPeriods": 0
+          },
+          "r1": {
+            "cpuSeconds": 22.133113,
+            "throttledPeriods": 0
+          },
+          "r2": {
+            "cpuSeconds": 21.889131,
+            "throttledPeriods": 0
+          },
+          "meter": {
+            "cpuSeconds": 12.678791,
+            "throttledPeriods": 0
+          }
+        },
+        "vmDiskAwaitMs": 0.7312851975642141,
+        "cpuSeconds": 115.924128,
+        "endMemoryBytes": 6010249216,
+        "diskWriteBytes": 508383232,
+        "poolWaitSeconds": 0.0,
+        "walBytes": 28130056,
+        "endReplayLagBytes": 0.0,
+        "windowSeconds": 20,
+        "replicaCatalogShare": 1.0,
+        "estimatedCostPer1000": null,
+        "preparedRest": false,
+        "readerSocketsPerPod": 5
+      },
+      "p5b_busy3_": {
+        "requestLatency": {
+          "catalog": {
+            "samples": 22876,
+            "p50_ms": 3.87,
+            "p95_ms": 7.5,
+            "p99_ms": 12.05
+          },
+          "history": {
+            "samples": 13723,
+            "p50_ms": 3.44,
+            "p95_ms": 6.98,
+            "p99_ms": 10.78
+          },
+          "buy": {
+            "samples": 9148,
+            "p50_ms": 6.6,
+            "p95_ms": 12.97,
+            "p99_ms": 23.83
+          }
+        },
+        "concurrency": 12,
+        "rounds": 191,
+        "sources": {
+          "primary": 0,
+          "replica": 22920
+        },
+        "readerHits": {
+          "shop-ro-1": 11354,
+          "shop-ro-2": 11566
+        },
+        "requests": 45840,
+        "success": 45840,
+        "failed": 0,
+        "errors": {},
+        "failure_pct": 0,
+        "seconds": 20.03,
+        "timeouts": 0,
+        "measuredSeconds": 20,
+        "measuredSuccess": 45747,
+        "rps": 2287.35,
+        "p50_ms": 4.1,
+        "p95_ms": 9.22,
+        "p99_ms": 14.93,
+        "catalog": 22920,
+        "history": 13752,
+        "orders": 9168,
+        "client": "dedicated",
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 33344.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        },
+        "writerPool": 16,
+        "verified_orders": 9168,
+        "inventory": true,
+        "componentCpuSeconds": {
+          "db/postgres": 17.886539,
+          "db/db-metrics": 0.194974,
+          "db/pgbouncer": 5.901921,
+          "app/db-prom": 0.01541,
+          "app/functions": 0.011847,
+          "app/rest": 14.921822,
+          "app/route": 7.157985,
+          "app/storage": 0.012052,
+          "app/realtime": 0.067824,
+          "app/auth": 0.004839,
+          "b/db-metrics": 0.088219,
+          "b/postgres": 3.020135,
+          "b/pgbouncer": 0.044562,
+          "c/postgres": 2.86932,
+          "c/db-metrics": 0.100981,
+          "c/pgbouncer": 0.05265,
+          "r1/pgbouncer": 2.823822,
+          "r1/postgres": 11.323224,
+          "r1/rest": 7.787677,
+          "r2/pgbouncer": 2.779493,
+          "r2/postgres": 11.669365,
+          "r2/rest": 7.272901,
+          "meter/load": 12.515905
+        },
+        "nodes": {
+          "db": {
+            "cpuSeconds": 24.582549,
+            "throttledPeriods": 0
+          },
+          "app": {
+            "cpuSeconds": 27.312056,
+            "throttledPeriods": 12
+          },
+          "b": {
+            "cpuSeconds": 3.795689,
+            "throttledPeriods": 0
+          },
+          "c": {
+            "cpuSeconds": 3.630087,
+            "throttledPeriods": 0
+          },
+          "r1": {
+            "cpuSeconds": 22.541131,
+            "throttledPeriods": 0
+          },
+          "r2": {
+            "cpuSeconds": 22.325228,
+            "throttledPeriods": 0
+          },
+          "meter": {
+            "cpuSeconds": 12.808419,
+            "throttledPeriods": 0
+          }
+        },
+        "vmDiskAwaitMs": 0.8355855604530491,
+        "cpuSeconds": 116.995159,
+        "endMemoryBytes": 5959708672,
+        "diskWriteBytes": 515915776,
+        "poolWaitSeconds": 0.14064699999999997,
+        "walBytes": 28235008,
+        "endReplayLagBytes": 0.0,
+        "windowSeconds": 20,
+        "replicaCatalogShare": 1.0,
+        "estimatedCostPer1000": null,
+        "preparedRest": false,
+        "readerSocketsPerPod": 5
+      }
+    },
+    "replay": {
+      "fallback": [
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary"
+      ],
+      "rejoined": [
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2"
+      ],
+      "individual": []
+    },
+    "hourlyCost": null,
+    "requestedSecondsPerStage": [
+      20,
+      8,
+      8
+    ],
+    "readPolicy": {
+      "cooldown": 5,
+      "downRps": 5,
+      "downSamples": 10,
+      "eventualTables": [
+        "p5b_12_products",
+        "p5b_48_products",
+        "p5b_96_products",
+        "p5b_busy1_products",
+        "p5b_busy2_products",
+        "p5b_busy3_products",
+        "p5b_node2_products",
+        "p5b_node3_products"
+      ],
+      "maxLagBytes": 1048576,
+      "upRps": 25,
+      "upSamples": 2
+    },
+    "drained": true,
+    "observations": {
+      "directCalls": 777,
+      "cliFallbacks": 0,
+      "helperCpuSeconds": 1.161463634
+    }
+  }
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Twice daily off-host K3s escrow for %i
+
+[Timer]
+OnCalendar=*-*-* 00,12:15:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

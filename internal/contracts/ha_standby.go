@@ -1,7 +1,11 @@
 package contracts
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -30,6 +34,13 @@ type HAStandbyRequest struct {
 	DCS       HADCSRequest `json:"dcs"`
 	RootKey   []byte       `json:"rootKey,omitempty"`
 	Password  string       `json:"password,omitempty"`
+}
+
+func (HAStandbyRequest) Format(w fmt.State, _ rune) {
+	_, _ = w.Write([]byte("[redacted HA standby request]"))
+}
+func (HAStandbyRequest) LogValue() slog.Value {
+	return slog.StringValue("[redacted HA standby request]")
 }
 
 // Preserve the upstream file representation exactly across the mTLS hop.
@@ -80,4 +91,18 @@ func (r HAStandbyRequest) ValidAt(now time.Time) bool {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(r.Password)
 	defer clear(raw)
 	return err == nil && len(raw) == 32
+}
+func DecodeHAStandbyRequest(raw []byte, now time.Time) (HAStandbyRequest, bool) {
+	var r HAStandbyRequest
+	if json.Unmarshal(raw, &r) != nil || !r.ValidAt(now) {
+		clear(r.RootKey)
+		return HAStandbyRequest{}, false
+	}
+	b, err := json.Marshal(r)
+	defer clear(b)
+	if err != nil || !bytes.Equal(raw, b) {
+		clear(r.RootKey)
+		return HAStandbyRequest{}, false
+	}
+	return r, true
 }

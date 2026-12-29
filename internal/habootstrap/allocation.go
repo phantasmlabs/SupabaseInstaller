@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"regexp"
+	"slices"
 	"time"
 
 	"supabase-manager/internal/contracts"
@@ -18,6 +19,30 @@ var (
 	allocationID  = regexp.MustCompile("^[0-9a-f]{32}$")
 	errAllocation = errors.New("invalid HA allocation snapshot")
 )
+
+// NewAllocation consumes the original Manager snapshot and the stage after
+// successful mTLS verification of all three Agents. Reproduce every digest
+// here, before the temporary files and lease can be released.
+func NewAllocation(r contracts.HAReservation, stage contracts.HAStage, now time.Time) (contracts.HAAllocation, error) {
+	verified, err := verifyStage(stage, r, now)
+	if err != nil {
+		return contracts.HAAllocation{}, err
+	}
+	a := contracts.HAAllocation{
+		ID: r.ID, StageID: stage.ID, Scope: verified.preview.Scope, State: "allocated", CreatedAt: now.UTC(),
+		Plan: r.Plan, Members: stage.Members, Database: *verified.preview,
+	}
+	// The plan's only slice must survive reuse of the reservation by the caller.
+	a.Plan.Services = slices.Clone(r.Plan.Services)
+	if !boundAllocation(a) {
+		return contracts.HAAllocation{}, errAllocation
+	}
+	a.ConfigSHA256, err = allocationDigest(a)
+	if err != nil {
+		return contracts.HAAllocation{}, errAllocation
+	}
+	return a, nil
+}
 
 // ValidateAllocation checks the persisted record, including a released one.
 // It must not depend on an unexpired lease, live Agents or today's renderer.

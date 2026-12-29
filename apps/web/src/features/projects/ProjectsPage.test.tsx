@@ -203,3 +203,63 @@ it('limits K3s provider management to the session-bound project', async () => {
   expect(await screen.findByText('One gateway replica offline')).toBeVisible()
   expect(requests.filter(url => url.includes('/auth/social/')).sort()).toEqual(['wechat','weibo','alipay','taobao','douyin','tiktok'].map(channel=>'/api/elastic/auth/social/'+channel+'?project='+id).sort())
 })
+
+it('lists V3 projects without querying or showing cached native HA inventory', async () => {
+  const client = new QueryClient()
+  const id = 'ha.k3s-' + 'a'.repeat(32)
+  client.setQueryData(['session'], { clusterEdition: true, k3sSocial: { id, name: 'Shop', namespace: 'prod', api: 'https://shop.test' } })
+  client.setQueryData(['ha-preflight', 'allocations'], [{ id: 'old' }])
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    requests.push(url)
+    return Response.json(url === '/api/projects' ? { projects: [{ id, name: 'Shop', deployment: { mode: 'ha' } }] } : {})
+  }))
+  render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
+  expect(await screen.findByRole('link', { name: /Shop/ })).toHaveAttribute('href', '/projects/' + id + '/overview')
+  expect(requests).toContain('/api/projects')
+  expect(requests.some(url => url.startsWith('/api/ha/'))).toBe(false)
+})
+
+it('groups capacity and database monitoring for one workload and keeps unrelated controllers separate', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['session'], { haPreflight: true, elastic: true, compute: true })
+  const data: Record<string, unknown> = {
+    '/api/projects': { projects: [{ id: 'local', name: 'Atlas', domain: 'atlas.test', health: 'HEALTHY' }] },
+    '/api/host/resources': {},
+    '/api/ha/allocations': { allocations: [] },
+    '/api/ha/servers': { servers: [] },
+    '/api/ha/recoveries': { recoveries: [{ projectId: 'Backup', state: 'degraded', controller: 'secondary' }] },
+    '/api/ha/elastic': { namespace: 'prod', application: 'Shop', cluster: 'east', pending: 0 },
+    '/api/host/compute': { namespace: 'prod', application: 'Shop' },
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(data[url])))
+  render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
+  await screen.findByText('3 projects')
+  expect(screen.getByRole('link', { name: /Shop/ })).toHaveAttribute('href', '/projects/ha.monitor-prod.Shop/overview')
+  expect(screen.getByRole('link', { name: /Backup/ })).toHaveAttribute('href', '/projects/ha.recovery-Backup/overview')
+  data['/api/host/compute'] = { namespace: 'test', application: 'Shop' }
+  await client.invalidateQueries({ queryKey: ['host-compute'] })
+  await screen.findByText('4 projects')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search projects' }), { target: { value: 'Shop' } })
+  expect(screen.getAllByText('Shop')).toHaveLength(2)
+  expect(screen.queryByText('Atlas')).toBeNull()
+})
+
+it.each([[true, true], [true, false], [false, true], [false, false]])(
+  'offers only enabled server deployments (ssh %s, cloud %s)', async (sshDeploy, aliyun) => {
+    const client = new QueryClient()
+    client.setQueryData(['session'], { sshDeploy, aliyun, mustChangePassword: false })
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ projects: [] })))
+    render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
+    const trigger = screen.queryByRole('button', { name: 'Deploy project' })
+    if (!sshDeploy && !aliyun) return expect(trigger).toBeNull()
+    await userEvent.setup().click(trigger!)
+    await screen.findByRole("menu")
+    const ssh = screen.queryByRole('menuitem', { name: /SSH/ })
+    const cloud = screen.queryByRole('menuitem', { name: 'Alibaba Cloud' })
+    if (sshDeploy) expect(ssh).toHaveAttribute('href', '/ha/nodes?add=ssh')
+    else expect(ssh).toBeNull()
+    if (aliyun) expect(cloud).toHaveAttribute('href', '/aliyun')
+    else expect(cloud).toBeNull()
+  },
+)

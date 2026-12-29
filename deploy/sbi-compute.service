@@ -1,0 +1,23 @@
+[Unit]
+Description=Supabase Manager elastic compute controller
+After=network-online.target k3s.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/sbi
+UMask=0077
+RuntimeDirectory=sbi-compute
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+StateDirectory=sbi-compute
+StateDirectoryMode=0700
+EnvironmentFile=/etc/sbi/compute.env
+ExecStart=/opt/sbi/scripts/install-supabase-node.sh k3s compute run --namespace ${NAMESPACE} --name ${APPLICATION} --policy /etc/sbi/pool.json --state /var/lib/sbi-compute/state --kubeconfig /etc/rancher/k3s/k3s.yaml --manager-socket /run/sbi-compute/control.sock $ECS_AUTHORIZATION
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

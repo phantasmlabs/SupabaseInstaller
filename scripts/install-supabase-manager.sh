@@ -10,6 +10,10 @@ PROJECT_ROOT=""
 REQUESTED_MODE=""
 REQUESTED_SOCIAL_ORIGIN=""
 SOCIAL_GATEWAY_ORIGIN=""
+REQUESTED_SERVICES=""
+REQUESTED_ENDPOINT=""
+REQUESTED_BUCKET=""
+REQUESTED_REGION=""
 BACKUP_ROOT=""
 BACKUP_KEY_FILE=""
 COMPOSE_FILES=(-f "$REPOSITORY_ROOT/deploy/docker-compose.yml")
@@ -26,7 +30,7 @@ Nginx proxy agent on Ubuntu. Existing valid secrets and server data are kept.
 
 Options:
   --non-interactive               Require all configuration values as flags.
-  --mode standalone|cluster       Local or enrolled remote Docker hosts. Interactive first installs prompt (default standalone).
+  --mode standalone|cluster       Choose edition. Interactive first installs prompt (default standalone).
                                   Upgrades keep the saved mode unless changed with --force.
   --social-origin URL             Optional separate HTTPS login origin. Cluster mode requires HA_SOCIAL_* settings.
   --public-origin URL             Public Manager URL, such as https://manager.example.com.
@@ -36,8 +40,24 @@ Options:
   --backup-root ABSOLUTE_PATH     Opt into local PostgreSQL backups in an existing private directory.
   --backup-key-file ABSOLUTE_PATH Dedicated private key file containing 64 hex digits.
   --force                         Replace conflicting explicit non-secret settings.
+  --help-native-ha     Show optional three-seat Patroni commands and flags.
   --help                          Show this help text.
 EOF
+}
+
+native_ha_usage() {
+  cat <<'HELP'
+Native three-seat HA compatibility (separate from K3s V3)
+For a new native HA deployment, set SBI_NATIVE_HA=1 in deploy/.env and use
+--mode cluster. Existing native HA records are recognized automatically.
+K3s V3 and remote Docker nodes do not require this option.
+
+  --ha-app-services LIST          Cluster only. Choose auth,storage,supavisor (comma-separated)
+                                  or off. Applies to new private app replicas.
+  --ha-storage-s3-endpoint URL    Shared HTTPS endpoint without a path, e.g. https://s3.internal.
+  --ha-storage-s3-bucket NAME     Shared bucket. Configure credentials only on Agents.
+  --ha-storage-s3-region REGION   Shared region. Storage requires all three S3 settings.
+HELP
 }
 
 die() {
@@ -63,6 +83,18 @@ while (($# > 0)); do
         *) die "--mode must be standalone or cluster" ;;
       esac
       ;;
+    --ha-app-services|--ha-storage-s3-endpoint|--ha-storage-s3-bucket|--ha-storage-s3-region)
+      case "$1" in
+        --ha-app-services) field=REQUESTED_SERVICES ;;
+        --ha-storage-s3-endpoint) field=REQUESTED_ENDPOINT ;;
+        --ha-storage-s3-bucket) field=REQUESTED_BUCKET ;;
+        --ha-storage-s3-region) field=REQUESTED_REGION ;;
+      esac
+      [[ -z "${!field}" ]] || die "$1 may only be specified once"
+      require_value "$1" "${2:-}"
+      printf -v "$field" '%s' "$2"
+      shift
+      ;;
     --social-origin) shift; require_value --social-origin "${1:-}"; REQUESTED_SOCIAL_ORIGIN=$1 ;;
     --public-origin) shift; require_value --public-origin "${1:-}"; PUBLIC_ORIGIN=$1 ;;
     --certificate-file) shift; require_value --certificate-file "${1:-}"; CERTIFICATE_FILE=$1 ;;
@@ -71,6 +103,7 @@ while (($# > 0)); do
     --backup-root) shift; require_value --backup-root "${1:-}"; BACKUP_ROOT=$1 ;;
     --backup-key-file) shift; require_value --backup-key-file "${1:-}"; BACKUP_KEY_FILE=$1 ;;
     --force) FORCE=true ;;
+    --help-native-ha) native_ha_usage; exit 0 ;;
     --help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -174,7 +207,7 @@ choose_value() {
 
 resolve_manager_mode() {
   if [[ ! -f "$ENVIRONMENT_FILE" && -z "$REQUESTED_MODE" && "$NON_INTERACTIVE" == false ]]; then
-    printf '%s\n' 'Manager edition' '  1) Standalone - single-server projects'       '  2) Remote - independent Docker hosts (legacy flag: cluster)' >&2
+    printf '%s\n' 'Manager edition' '  1) Standalone - single-server projects'       '  2) Cluster - single-server and cluster projects, server pool and optional scaling' >&2
     case "$(prompt_value 'Select edition' 1)" in
       1|standalone) REQUESTED_MODE=standalone ;;
       2|cluster) REQUESTED_MODE=cluster ;;
@@ -196,6 +229,65 @@ resolve_manager_mode() {
   MANAGER_MODE=$(choose_value MANAGER_MODE "$REQUESTED_MODE" standalone)
   # Compose gives inherited shell variables priority over --env-file.
   export MANAGER_MODE
+}
+
+valid_storage_dns() {
+  local name=$1 part
+  local -a labels
+  [[ -n "$name" && ${#name} -le 253 && "$name" != localhost && "$name" != *.localhost &&
+     "$name" != .* && "$name" != *. && "$name" != *..* &&
+     ! "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  IFS=. read -r -a labels <<<"$name"
+  for part in "${labels[@]}"; do
+    [[ "$part" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || return 1
+  done
+}
+
+resolve_ha_services() {
+  local LC_ALL=C selected seen=, service host port
+  local -a services
+  # Compose gives exported variables precedence even when an env file is specified.
+  export HA_APP_SERVICES="" HA_STORAGE_S3_ENDPOINT="" HA_STORAGE_S3_BUCKET="" HA_STORAGE_S3_REGION=""
+  if [[ "$MANAGER_MODE" != cluster ]]; then
+    [[ -z "$REQUESTED_SERVICES$REQUESTED_ENDPOINT$REQUESTED_BUCKET$REQUESTED_REGION" ]] ||
+      die "HA application options require cluster mode"
+    return
+  fi
+  if [[ -f "$ENVIRONMENT_FILE" ]] && ! awk '
+    /^[[:space:]]*(export[[:space:]]+)?(HA_APP_SERVICES|HA_STORAGE_S3_(ENDPOINT|BUCKET|REGION))[[:space:]]*([=:]|$)/ {
+      if ($0 !~ /^(HA_APP_SERVICES|HA_STORAGE_S3_(ENDPOINT|BUCKET|REGION))=/ || ++seen[$1] > 1) exit 1
+    }
+  ' FS='=' "$ENVIRONMENT_FILE"; then
+    die "duplicate or malformed HA application settings in deploy/.env"
+  fi
+  selected=$(choose_value HA_APP_SERVICES "$REQUESTED_SERVICES" "")
+  if [[ "$selected" != off && -n "$selected" ]]; then
+    [[ "$selected" =~ ^(auth|storage|supavisor)(,(auth|storage|supavisor))*$ ]] ||
+      die "invalid --ha-app-services list"
+    IFS=, read -r -a services <<<"$selected"
+    for service in "${services[@]}"; do
+      [[ "$seen" != *",$service,"* ]] || die "duplicate service in --ha-app-services"
+      seen+="$service,"
+    done
+    HA_APP_SERVICES=$selected
+  fi
+  if [[ "$seen" != *,storage,* ]]; then
+    [[ -z "$REQUESTED_ENDPOINT$REQUESTED_BUCKET$REQUESTED_REGION" ]] ||
+      die "S3 settings require storage in --ha-app-services"
+    return
+  fi
+  HA_STORAGE_S3_ENDPOINT=$(choose_value HA_STORAGE_S3_ENDPOINT "$REQUESTED_ENDPOINT" "")
+  HA_STORAGE_S3_BUCKET=$(choose_value HA_STORAGE_S3_BUCKET "$REQUESTED_BUCKET" "")
+  HA_STORAGE_S3_REGION=$(choose_value HA_STORAGE_S3_REGION "$REQUESTED_REGION" "")
+  [[ "$HA_STORAGE_S3_ENDPOINT" =~ ^https://([a-z0-9.-]+)(:([1-9][0-9]{0,4}))?$ ]] ||
+    die "invalid or missing --ha-storage-s3-endpoint"
+  host=${BASH_REMATCH[1]}
+  port=${BASH_REMATCH[3]:-443}
+  valid_storage_dns "$host" && ((port <= 65535)) || die "invalid --ha-storage-s3-endpoint"
+  [[ ${#HA_STORAGE_S3_BUCKET} -ge 3 && ${#HA_STORAGE_S3_BUCKET} -le 63 && "$HA_STORAGE_S3_BUCKET" =~ ^[a-z0-9.-]+$ ]] &&
+    valid_storage_dns "$HA_STORAGE_S3_BUCKET" || die "invalid or missing --ha-storage-s3-bucket"
+  [[ "$HA_STORAGE_S3_REGION" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
+    die "invalid or missing --ha-storage-s3-region"
 }
 
 replace_env_value() {
@@ -229,7 +321,7 @@ ensure_secret() {
 
 # Explicit opt-in. An incomplete quorum configuration must never fall back
 # to local grants, including on subsequent installer runs.
-resolve_social_quorum() {
+resolve_manager_failover() {
   local key value failover quorum=""
   for key in MANAGER_FAILOVER SOCIAL_ETCD_ENDPOINTS SOCIAL_ETCD_TLS_DIR SOCIAL_GRANT_EPOCH; do
     if [[ -f "$ENVIRONMENT_FILE" ]]; then
@@ -242,7 +334,7 @@ resolve_social_quorum() {
     if [[ "$key" != MANAGER_FAILOVER && -n "$value" ]]; then quorum=1; fi
   done
   failover=${MANAGER_FAILOVER:-0}
-  [[ "$failover" == 0 ]] || die "invalid MANAGER_FAILOVER"
+  [[ "$failover" == 0 || "$failover" == 1 ]] || die "invalid MANAGER_FAILOVER"
   if [[ -n "$quorum" ]]; then
     [[ -n "$SOCIAL_GATEWAY_ORIGIN" ]] || die "grant quorum requires social login"
     [[ "$SOCIAL_GRANT_EPOCH" =~ ^[0-9a-f]{32}$ ]] || die "invalid SOCIAL_GRANT_EPOCH"
@@ -256,6 +348,9 @@ resolve_social_quorum() {
     IFS=, read -r a b c <<<"$SOCIAL_ETCD_ENDPOINTS"
     [[ "$a" != "$b" && "$b" != "$c" && "$a" != "$c" ]] || die "duplicate grant endpoint"
     COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.grant-quorum.yml")
+  fi
+  if [[ "$failover" == 1 ]]; then
+    COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.manager-ha.yml")
   fi
 }
 
@@ -273,6 +368,14 @@ prepare_environment() {
   ensure_secret "$temporary_file" PROVISIONER_TOKEN 'openssl rand -hex 32'
   ensure_secret "$temporary_file" NGINX_PROXY_TOKEN 'openssl rand -hex 32'
   replace_env_value "$temporary_file" MANAGER_MODE "$MANAGER_MODE"
+  if [[ "$MANAGER_MODE" == cluster && -n "$REQUESTED_SERVICES" ]]; then
+    replace_env_value "$temporary_file" HA_APP_SERVICES "$HA_APP_SERVICES"
+  fi
+  if [[ -n "$HA_STORAGE_S3_ENDPOINT" ]]; then
+    replace_env_value "$temporary_file" HA_STORAGE_S3_ENDPOINT "$HA_STORAGE_S3_ENDPOINT"
+    replace_env_value "$temporary_file" HA_STORAGE_S3_BUCKET "$HA_STORAGE_S3_BUCKET"
+    replace_env_value "$temporary_file" HA_STORAGE_S3_REGION "$HA_STORAGE_S3_REGION"
+  fi
   replace_env_value "$temporary_file" PUBLIC_ORIGIN "$PUBLIC_ORIGIN"
   replace_env_value "$temporary_file" SECURE_COOKIES "$([[ "$PUBLIC_ORIGIN" == https://* ]] && printf true || printf false)"
   replace_env_value "$temporary_file" PROJECT_ROOT "$PROJECT_ROOT"
@@ -348,9 +451,7 @@ verify_deployment() {
 main() {
   check_host
   resolve_manager_mode
-  if [[ -f "$ENVIRONMENT_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?((HA_APP_SERVICES|HA_STORAGE_S3_[A-Z_]+|CLUSTER_PROJECT_SOCKET_DIR|CLUSTER_PROJECT_BINDING_FILE|SBI_PROJECT_INVENTORY|PROJECT_SERVERS_SOCKET|MANAGER_VOLUME_ID|HA_ELASTIC_SNAPSHOT|ELASTIC_COMPUTE_SOCKET)=[^[:space:]]+|(MANAGER_FAILOVER|MANAGER_RELOCATABLE|MANAGER_PROJECT_ONLY)=([^0[:space:]]|0[^[:space:]]))' "$ENVIRONMENT_FILE"; then
-    die "existing HA or cluster deployment requires its original installer"
-  fi
+  resolve_ha_services
   install_prerequisites
   resolve_inputs
   mkdir -p "$PROJECT_ROOT"
@@ -358,7 +459,6 @@ main() {
   PROJECT_OAUTH_PORT=""
   if [[ -n "$REQUESTED_SOCIAL_ORIGIN" || -n "$(read_env_value SOCIAL_GATEWAY_ORIGIN)" ]]; then
     source "$REPOSITORY_ROOT/scripts/social-gateway-install.sh"
-    HA_APP_SERVICES=${HA_APP_SERVICES:-}
     resolve_social_gateway
   elif [[ "$MANAGER_MODE" == standalone ]]; then
     SOCIAL_GATEWAY_PORT=$(read_env_value SOCIAL_GATEWAY_PORT)
@@ -368,7 +468,7 @@ main() {
     export SOCIAL_GATEWAY_PORT
     COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.social.yml")
   fi
-  resolve_social_quorum
+  resolve_manager_failover
   prepare_environment
   COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.auth-admin.yml")
   if [[ "$TEST_MODE" != 1 ]]; then

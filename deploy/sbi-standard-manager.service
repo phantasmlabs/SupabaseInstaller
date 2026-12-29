@@ -1,0 +1,29 @@
+[Unit]
+Description=Supabase Manager for the local Elastic HA project
+After=sbi-project-servers.service
+Wants=sbi-project-servers.service
+
+[Service]
+DynamicUser=yes
+User=sbi-std-manager
+SupplementaryGroups=sbi-manager
+StateDirectory=sbi-standard-manager
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/sbi-standard-manager/manager.env
+LoadCredential=binding:/etc/sbi-standard-manager/binding
+LoadCredential=token:/etc/sbi-standard-manager/token
+ExecStart=/opt/sbi/bin/manager
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+InaccessiblePaths=/etc/sbi /etc/rancher /etc/sbi-standard-manager -/var/lib/rancher -/var/lib/sbi
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

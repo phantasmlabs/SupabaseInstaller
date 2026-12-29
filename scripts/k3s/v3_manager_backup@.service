@@ -1,0 +1,22 @@
+[Unit]
+Description=Private Manager V3 backup bridge for %i
+RequiresMountsFor=/srv/sbi-backups/%i
+After=k3s.service
+
+[Service]
+Type=simple
+RuntimeDirectory=sbi-backup-%i
+RuntimeDirectoryMode=0711
+Environment=HOME=/tmp
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/v3_manager_backup.py --binding /etc/sbi/manager/binding --state /var/lib/sbi/v3/%i --repo /srv/sbi-backups/%i --socket /run/sbi-backup-%i/control.sock --group sbi-view $BACKUP_OPTIONS
+Restart=on-failure
+RestartSec=10
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

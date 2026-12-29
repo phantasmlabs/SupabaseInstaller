@@ -1,9 +1,11 @@
 import { Recovery, useRecovery } from './Recovery'
+import { ClusterAlerts } from '../ha/ClusterOperations'
+import { BackupEditor } from '../ha/ClusterBackupPolicy'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, Clock3, DatabaseBackup, LockKeyhole, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { apiFetch, displayBlocked } from '@/api/client'
+import { apiFetch } from '@/api/client'
 import { AsyncState } from '@/components/app/AsyncState'
 import { CopyButton } from '@/components/app/CopyButton'
 import { PageHeader } from '@/components/app/PageHeader'
@@ -48,7 +50,7 @@ type DatabaseBackup = {
 }
 
 type BackupJob = {
-  scope?: 'local'
+  scope?: 'local' | 'joint' | 'jointRestore'
   point?: string
   target?: string
   objects?: number
@@ -86,8 +88,10 @@ type WalArchive = {
 
 type BackupHistory = {
   alerts?:string[]
-  recovery?: boolean
   drill?:{status:string;startedAt:string;verifiedAt?:string;rpoSeconds?:number;rtoSeconds?:number;withinObjectives?:boolean}
+  jointEnabled?: boolean
+  jointRestoreEnabled?: boolean
+  recovery?: boolean
   restoreCopy?: boolean
   enabled: boolean
   localPointEnabled?: boolean
@@ -98,7 +102,7 @@ type BackupHistory = {
   walUnavailable?: boolean
 }
 
-type BackupRequest = { scope?: never; coordinateStorage?: never } | { scope: 'local'; coordinateStorage?: true }
+type BackupRequest = { scope: 'joint' } | { scope: 'jointRestore'; point: string } | { scope?: never; coordinateStorage?: never } | { scope: 'local'; coordinateStorage?: true }
 
 const archiveStates = {
   waiting: ['Waiting', 'Waiting for the first completed WAL segment.'],
@@ -123,7 +127,7 @@ const limitations = {
   },
   remote: {
     title: 'Read-only backup history',
-    message: 'This project runs on a remote node. Connect its runtime Agent to use the node repository.',
+    message: 'This project runs on a remote node. Connect its runtime Agent in cluster mode to use the node repository.',
   },
   not_running: {
     title: 'Project database is not running',
@@ -144,6 +148,8 @@ function isLocalPoint(job: BackupJob) {
 }
 
 function scopeLabel(job: BackupJob) {
+  if (job.scope === 'joint') return 'Joint recovery point'
+  if (job.scope === 'jointRestore') return 'Isolated joint restore'
   return isLocalPoint(job) ? 'Local recovery point' : 'Database backup'
 }
 
@@ -195,7 +201,6 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     retry: false,
     networkMode: 'always',
     refetchInterval: query => {
-      if (displayBlocked(query.state.error)) return false
       const data = query.state.data
       const jobs = data?.jobs ?? []
       if (jobs.some(inProgress) || awaitingStatus(jobs)) return 2_000
@@ -203,9 +208,7 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     },
   })
 
-  const data = displayBlocked(history.error) ? undefined : history.data
-  const managed = !!data?.recovery
-  const recovery = useRecovery(projectId, managed)
+  const data = history.data
   const jobs = data?.jobs ?? []
   const ready = data?.enabled && data.reason === 'ready'
   const limit = data && !ready ? limitations[data.reason === 'ready' ? 'unavailable' : data.reason] : undefined
@@ -217,9 +220,13 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     if (submitted && !waiting) resetSubmission()
   }, [submitted, waiting, resetSubmission])
   const activeJob = jobs.find(inProgress)
+  const managed = !!data?.recovery
+  const recovery = useRecovery(projectId, managed)
   const busy = create.isPending || waiting || Boolean(activeJob)
   const localBusy = activeJob ? isLocalPoint(activeJob) : busy && create.variables?.scope === 'local'
   const canCreate = ready && !history.isError && !history.isFetching && !busy
+  const joint = projectId.startsWith('ha.k3s-') && data?.jointEnabled === true
+  const jointDisabled = !canCreate || (managed && (!recovery.query.data || recovery.busy))
   const localEnabled = data?.localPointEnabled === true
   const localUnsupported = data?.localPointEnabled === false
   // Losing this capability closes the confirmation. A temporary history
@@ -231,15 +238,16 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     <PageHeader
       title="Backups"
       className="flex-wrap [&>[data-slot=page-header-actions]]:max-w-full [&>[data-slot=page-header-actions]]:flex-wrap"
-      description={localEnabled ? 'Create and review database backups and local recovery points.' : 'Create and review PostgreSQL base backups for this project.'}
+      description={joint ? 'Create PostgreSQL backups or coordinated recovery points for this cluster.' : localEnabled ? 'Create and review database backups and local recovery points.' : 'Create and review PostgreSQL base backups for this project.'}
       actions={<>
         <Button variant="outline" size="icon-lg" aria-label="Refresh backup history" disabled={history.isFetching} onClick={() => { if (managed) void recovery.query.refetch(); void history.refetch() }}>
           <RefreshCw aria-hidden="true" className={history.isFetching ? 'animate-spin' : undefined} />
         </Button>
-        <Button size="lg" disabled={managed ? busy || !recovery.query.data || recovery.busy || history.isError : !canCreate} onClick={() => managed ? recovery.change.mutate({ Action: 'backup' }) : create.mutate({})}>
+        <Button size="lg" disabled={managed ? busy || !recovery.query.data || recovery.busy : !canCreate} onClick={() => managed ? recovery.change.mutate({ Action: 'backup' }) : create.mutate({})}>
           {busy && !localBusy ? <Spinner aria-hidden="true" /> : <DatabaseBackup aria-hidden="true" />}
           Create backup
         </Button>
+        {joint && <JointAction disabled={jointDisabled} submit={() => create.mutate({ scope: 'joint' })} />}
         {(localEnabled || localUnsupported) && <LocalPointAction
           key={coordinationEnabled ? 'coordination' : 'plain'} coordinationEnabled={coordinationEnabled}
           disabled={!canCreate || !localEnabled} busy={localBusy} unsupported={localUnsupported}
@@ -247,6 +255,8 @@ function ProjectBackups({ projectId }: { projectId: string }) {
         />}
       </>}
     />
+    {managed && <Recovery model={recovery} />}
+    {!managed && /^ha\.[a-f0-9]{32}$/.test(projectId) && <details><summary>Daily PostgreSQL backup</summary><BackupEditor id={projectId.slice(3)} /></details>}
     {history.isLoading && <AsyncState variant="loading" />}
     {history.isError && <AsyncState variant="error"
       title={data ? 'Could not refresh backup history' : 'Could not load backup history'}
@@ -254,10 +264,9 @@ function ProjectBackups({ projectId }: { projectId: string }) {
       onRetry={() => void history.refetch()}
     />}
     {create.isError && <Alert variant="destructive">
-      <AlertTitle>{create.variables?.scope === 'local' ? 'Could not create local recovery point' : 'Could not start backup'}</AlertTitle>
+      <AlertTitle>{create.variables?.scope === 'local' ? 'Could not create local recovery point' : create.variables?.scope === 'jointRestore' ? 'Could not start isolated restore' : 'Could not start backup'}</AlertTitle>
       <AlertDescription>{create.error.message}</AlertDescription>
     </Alert>}
-    {managed && <Recovery model={recovery} />}
     {!managed && limit && !history.isError && <Alert role="status">
       <AlertTitle>{limit.title}</AlertTitle>
       <AlertDescription>{limit.message}</AlertDescription>
@@ -265,10 +274,11 @@ function ProjectBackups({ projectId }: { projectId: string }) {
     {localUnsupported && <p className="text-muted-foreground" id="local-point-limit">
       This project does not support local recovery points.
     </p>}
-    {data && <>
+    {data && (joint || !managed || !projectId.startsWith('ha.')) && <>
+      <ClusterAlerts codes={data.alerts}/>
       {data.drill && <section className="rounded-lg border p-4 text-sm"><strong>Latest isolated restore drill</strong> · {data.drill.status} · <Timestamp value={data.drill.verifiedAt??data.drill.startedAt}/>
         {data.drill.status==='VERIFIED' && <p>RPO {data.drill.rpoSeconds} s · RTO {data.drill.rtoSeconds} s · {data.drill.withinObjectives?'Within objectives':'Review objectives'}</p>}</section>}
-      {<BackupSummary latest={jobs.find(verified)} showLocal={localEnabled || jobs.some(isLocalPoint)} wal={data.wal} walUnavailable={walUnavailable} />}
+      {projectId.startsWith('ha.') ? <ClusterBackupSummary latest={jobs.find(j => (j.status === 'SUCCEEDED' && j.verified && j.backupId) || (j.scope === 'joint' && jointReceipt(j)))} /> : <BackupSummary latest={jobs.find(verified)} showLocal={localEnabled || jobs.some(isLocalPoint)} wal={data.wal} walUnavailable={walUnavailable} />}
       <Card className="min-w-0 gap-0 py-0">
         <CardHeader className="border-b pt-5">
           <h2 className="font-heading font-semibold">{managed ? 'Original repository' : 'Backup history'}</h2>
@@ -283,7 +293,8 @@ function ProjectBackups({ projectId }: { projectId: string }) {
           </div>
           {jobs.length ? <ol className="divide-y divide-border">
             {jobs.map(job => <BackupRow key={job.operationId} job={job}
-              restorePath={data.restoreCopy ? path : undefined} />)}
+              restoreJoint={joint && data.jointRestoreEnabled ? point => create.mutate({ scope: 'jointRestore', point }) : undefined}
+              jointDisabled={jointDisabled} restorePath={data.restoreCopy ? path : undefined} />)}
           </ol> : !busy && <AsyncState className="px-5" variant="empty" title="No backup jobs yet"
             description={ready ? 'Create your first backup to see its status and verification details here.' : undefined}
           />}
@@ -349,6 +360,16 @@ function LocalPointAction({ disabled, busy, unsupported, coordinationEnabled, on
       </AlertDialogContent>
     </AlertDialog>
   </>
+}
+
+function ClusterBackupSummary({latest}: {latest?: BackupJob}) {
+  return <Card><CardContent className="space-y-2">
+    <h2 className="font-semibold">Last verified backup</h2>
+    {latest ? <p><Timestamp value={latest.target ?? latest.finishedAt ?? latest.createdAt} /> · <code>{latest.point ?? latest.backupId}</code></p> : <p>None in recent history</p>}
+    <p className="text-muted-foreground">{latest?.scope === 'joint'
+      ? 'PostgreSQL, versioned Storage objects, Edge Functions, Manager and encrypted credentials.'
+      : 'PostgreSQL base backup and required WAL. Storage objects and function code are separate.'}</p>
+  </CardContent></Card>
 }
 
 function BackupSummary({ latest, showLocal, wal, walUnavailable }: {
@@ -437,7 +458,43 @@ function SlotRetention({ retention, stale }: { retention: WalRetention; stale: b
   </section>
 }
 
+function jointReceipt(job: BackupJob) {
+  return job.status === 'SUCCEEDED' && job.verified && job.point && /^[a-f0-9]{32}$/.test(job.point)
+    && (job.scope === 'jointRestore' || (job.scope === 'joint' && job.operationId === job.point))
+    && job.target && Number.isFinite(Date.parse(job.target)) && Number.isSafeInteger(job.objects) && job.objects! >= 0
+}
+
+function JointAction({ point, disabled, submit }: { point?: string; disabled: boolean; submit: () => void }) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <Button size={point ? 'sm' : 'lg'} variant="outline" disabled={disabled} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      {point ? 'Restore isolated copy' : 'Create joint recovery point'}
+    </Button>
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{point ? 'Restore an isolated copy?' : 'Create a joint recovery point?'}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {point ? <>Restore <code>{point}</code> to the configured recovery node and empty bucket. The database stays read-only. Live traffic and project data stay on the source.</>
+              : 'Capture PostgreSQL, versioned Storage objects, Edge Functions, Manager and encrypted credentials. Manager pauses catalog writes and PostgreSQL blocks table writes for up to 30 seconds at the recovery point. Writes resume automatically and requests may time out.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {!point && <p className="text-sm">Use a maintenance window. Keep direct bucket writes, schema changes and external deployments paused. Conflicting changes stop the backup.</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction disabled={disabled} onClick={() => { if (!disabled) { setOpen(false); submit() } }}>
+            {point ? 'Start isolated restore' : 'Create recovery point'}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>
+}
+
 function jobStatus(job: BackupJob) {
+  if (job.scope === 'joint' || job.scope === 'jointRestore') {
+    if (job.status === 'SUCCEEDED') return jointReceipt(job) ? 'Verified' : 'Receipt unavailable'
+  }
   if (job.status === 'SUCCEEDED' && job.verified && job.backupId) return 'Verified'
   if (verified(job)) return 'Verified'
   if (job.status === 'SUCCEEDED' && !validStorageEvidence(job)) return 'Storage coordination unverified'
@@ -445,8 +502,8 @@ function jobStatus(job: BackupJob) {
   return { QUEUED: 'Queued', RUNNING: 'Running', FAILED: 'Failed', SUCCEEDED: 'Manifest unavailable' }[job.status]
 }
 
-function BackupRow({ job, restorePath }: {
-  job: BackupJob; restorePath?: string
+function BackupRow({ job, restorePath, restoreJoint, jointDisabled }: {
+  job: BackupJob; restorePath?: string; restoreJoint?: (point: string) => void; jointDisabled: boolean
 }) {
   const complete = verified(job)
   const local = isLocalPoint(job)
@@ -461,12 +518,18 @@ function BackupRow({ job, restorePath }: {
       <span><span className="sr-only">Requested </span><Timestamp value={job.createdAt} /></span>
       {complete && <span className="text-muted-foreground">{backupSizeAndVersion(job.backup)}{local && ' database'}</span>}
     </div>
+    {jointReceipt(job) && <>
+      <p>Recovery time <Timestamp value={job.target!} /> · {job.objects} Storage objects</p>
+      <p className="text-xs text-muted-foreground">Point <code>{job.point}</code></p>
+      {job.scope === 'joint' && restoreJoint && <JointAction disabled={jointDisabled} point={job.point} submit={() => restoreJoint(job.point!)} />}
+      {job.scope === 'jointRestore' && <p>The copy is isolated. Review the host receipt before any cutover.</p>}
+    </>}
     {complete && restorePath && <OriginalRestore url={restorePath + "/" + job.backup.backupId + "/restore-copy"} />}
     {complete ? <Manifest job={job} /> : <>
       {job.verified && job.backupId && <p>Backup <code>{job.backupId}</code></p>}
       <p className="text-xs text-muted-foreground">Operation ID <code>{job.operationId}</code></p>
       {job.coordinateStorage === true && <p className="text-xs text-muted-foreground">Storage coordination requested</p>}
-      {job.status === 'FAILED' && <p className="text-destructive">{job.failure || ('The backup could not be verified.')}</p>}
+      {job.status === 'FAILED' && <p className="text-destructive">{job.failure || (job.scope === 'jointRestore' ? 'Restore stopped. Keep any partial copy isolated and review the host receipt.' : 'The backup could not be verified.')}</p>}
       {job.status === 'SUCCEEDED' && !validStorageEvidence(job) && <p className="text-destructive">The Storage lock evidence is missing or inconsistent.</p>}
       {local && job.status === 'SUCCEEDED' && !validAssets(job.backup?.assets) && <p className="text-destructive">The local asset manifest is missing or invalid.</p>}
     </>}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Private project node guard
+
+[Socket]
+ListenStream=/run/sbi-project-guard.sock
+SocketGroup=sbi-project-join
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

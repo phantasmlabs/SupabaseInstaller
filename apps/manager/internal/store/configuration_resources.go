@@ -76,7 +76,7 @@ UNION ALL
 SELECT project_id FROM configuration_reservations WHERE node_id=? AND resource_kind=? AND resource_key=? AND project_id<>?
 UNION ALL
 `+haPortOwner+`
-LIMIT 1`, nodeID, port, projectID, nodeID, "port:"+key, key, projectID, nodeID, port, wall).Scan(&other)
+LIMIT 1`, nodeID, port, projectID, nodeID, "port:"+key, key, projectID, nodeID, port, wall, "", false).Scan(&other)
 		if err == nil {
 			return fmt.Errorf("%w: %s", ErrConfigurationConflict, other)
 		}

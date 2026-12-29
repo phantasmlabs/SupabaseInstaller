@@ -48,6 +48,7 @@ type LifecycleManager interface {
 
 type ProjectOptions struct {
 	Preserved     map[string]bool
+	clusterList   func(context.Context) ([]clusterCard, error)
 	Projects      *project.Service
 	AuthAdmin     *authadmin.Service
 	Installer     Installer
@@ -352,6 +353,22 @@ func (handlers projectHandlers) list(response http.ResponseWriter, request *http
 		} else if _, _, err := handlers.options.Projects.Resolve(request.Context(), projects[index]); err != nil {
 			projects[index].Health = contracts.HealthUnknown
 		}
+	}
+	if handlers.options.clusterList != nil {
+		cards, e := handlers.options.clusterList(request.Context())
+		rows := make([]any, 0, len(projects)+len(cards))
+		for _, p := range projects {
+			rows = append(rows, p)
+		}
+		for _, c := range cards {
+			rows = append(rows, c)
+		}
+		body := map[string]any{"projects": rows}
+		if e != nil {
+			body["clusterInventoryUnavailable"] = true
+		}
+		writeJSON(response, http.StatusOK, body)
+		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"projects": projects})
 }

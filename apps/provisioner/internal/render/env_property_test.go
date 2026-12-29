@@ -12,7 +12,7 @@ func TestPropertyR2Signing(t *testing.T) {
 		cfg := testConfiguration()
 		cfg.Services.Storage = true
 		cfg.Storage = contracts.StorageConfig{Backend: contracts.StorageBackendR2, AccountID: fmt.Sprintf("account%d", i), Bucket: "bucket", Region: fmt.Sprintf("legacy-%d", i), ForcePathStyle: i%2 == 0}
-		env, _, err := renderEnvironment(Input{Slug: "r2", APIPort: 18001, Configuration: cfg})
+		env, _, err := renderEnvironment(Input{Slug: "r2", APIPort: 18001, Configuration: cfg}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

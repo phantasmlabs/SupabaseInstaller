@@ -10,9 +10,19 @@ import (
 	"time"
 
 	"supabase-manager/internal/contracts"
+	"supabase-manager/internal/haconfig"
 )
 
 var errServer = errors.New("invalid HA server manifest")
+
+// NewServer derives one immutable, secret-free startup manifest from an active
+// allocation. Neither the temporary reservation nor the Agent files are needed.
+func NewServer(a contracts.HAAllocation, slug string, now time.Time) (contracts.HAServer, error) {
+	if a.State != "allocated" {
+		return contracts.HAServer{}, errServer
+	}
+	return serverManifest(a, slug, now)
+}
 
 // ValidateServer verifies the exact projection of the stored allocation.
 // Retirement can precede release. A retired manifest remains readable after
@@ -90,4 +100,21 @@ func manifestDigest(s contracts.HAServer) (string, error) {
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// ServerDatabase returns an independent copy of the verified, stored database
+// configuration. A renderer upgrade must never rewrite an existing server.
+func ServerDatabase(s contracts.HAServer, a contracts.HAAllocation) (*haconfig.Preview, error) {
+	if s.State != "prepared" || ValidateServer(s, a) != nil {
+		return nil, errServer
+	}
+	raw, err := json.Marshal(a.Database)
+	if err != nil {
+		return nil, errServer
+	}
+	var db haconfig.Preview
+	if err := json.Unmarshal(raw, &db); err != nil {
+		return nil, errServer
+	}
+	return &db, nil
 }

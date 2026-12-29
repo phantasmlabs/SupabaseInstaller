@@ -58,6 +58,8 @@ type Heartbeat struct {
 
 const (
 	HeartbeatPath  = "/internal/v1/node/heartbeat"
+	HAPreparePath  = "/internal/v1/node/ha/prepare"
+	HAStagePath    = "/internal/v1/node/ha/stage"
 	ResourcesPath  = "/internal/v1/host/resources"
 	PortPath       = "/internal/v1/host/ports/"
 	EnrollmentPath = "/api/node-enrollment"

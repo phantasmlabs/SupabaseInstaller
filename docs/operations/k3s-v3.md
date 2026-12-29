@@ -34,6 +34,12 @@ bash scripts/install-supabase-node.sh k3s v3 install "${args[@]}" --state /var/l
 
 PostgreSQL 上限 100。PgBouncer 接收最多 256 个客户端，后端上限 32。PostgREST 事务池 16，Auth 和 Storage 会话池各 8。Storage 搜索路径由数据库角色设置。PostgREST 关闭 LISTEN 和预编译语句，更新 schema 后执行 `kubectl -n lab rollout restart deployment/shop-rest`。Realtime 需要独立长连接，使用应用节点 Pod 网段限定的 TLS 管理连接。它与监控不计入池的 32 条上限，剩余额度并非独占预留。
 
+新装 elastic 且 `eventualTables` 非空时，主路径单副本 PostgREST 使用现有 16 条事务连接额度，读副本各维持 8 条。从 single 新演进至开启白名单的 elastic 时，只有安装默认值为 8、单副本、未接管扩缩的 REST 才会在演进预览中列出 8 → 16。演进将两份 Pod 模板摘要写入账本，随节点迁移原子修改，提交前回退时还原。未启用分流、旧迁移账本和手工配置保持原状。重装不会自动改造存量 Deployment。Manager 只管理安装器标记的初值或历史默认值，保持人工覆盖。启用 HPA 时按当前副本数与策略上限中较大者平分 16 条，单副本池不超过安装初值，变更需重新预览和确认。安装器不自动启用 ESS。
+
+新建或新演进的 elastic 项目配置至少两个读节点且白名单非空时，读代理为每个只读 Pod 设 5 条上游 HTTP 连接上限。配置三至五个读节点时，账本还记录 `readerSocketBudget=10`。每次发布后按健康副本数分配，1、2、3、4、5 台在线时每台连接上限分别为 5、5、3、2、2。调整只改变连接池上限，已有请求继续完成，收敛期间可能短时超过新上限。超出的请求在代理等待，沿用原有超时。每台只读侧 PostgREST 的数据库池仍为 8。旧账本、单读节点和空白名单不变。接管或隔离时取消在途及排队请求，正常缩容先停接再排空。实测取舍见 [P5 容量报告](../audits/v3-p5-capacity.md)。
+
+启用、修改和停用 HPA 时，预览及提交都校验写库、预算、应用归属和两个应用所有运行副本的 CPU。若停用受阻，先修复 metrics-server、等待副本就绪和 60 秒内的新采样，再重做预览与确认。回退前先暂停已单独授权的 ESS，核对在途操作。独立 KEDA 与项目 HPA 不能同时控制同一应用。购机条件见 [ESS 容量策略](k3s-ess.md)。
+
 使用目标集群上下文执行 `kubectl -n lab port-forward --address 127.0.0.1 svc/shop-db-prom 9090:9090`。Prometheus 每 3 秒采集一次，使用临时存储。先检查 sbi_pg_up 和 sbi_pool_up 均为 1，再查看 sbi_pool_waiting、sbi_pool_backends、sbi_pool_saturation_ratio、rate(sbi_pool_transactions_total[1m])、sbi_pg_connections、sbi_pg_lock_waiting 和 sbi_pg_rollbacks_total。无副本时不应把缺失的复制延迟当作零。
 
 ## 本地复验
@@ -76,6 +82,8 @@ bash scripts/install-supabase-node.sh k3s v3 watch --state /var/lib/sbi/v3/shop 
 - P1 沿用现有控制器。按 [CloudNativePG 镜像要求](https://cloudnative-pg.io/docs/devel/container_images/) 核对了镜像中的 PostgreSQL 工具与 locale。其实例管理器接管启动命令，当前 Supabase 镜像还依赖迁移脚本、扩展及密钥初始化。未验证由该 Operator 直接接管的初始化和恢复流程，本轮不引入第二个选主组件。
 
 本地模拟使用 `TMPDIR="$PWD" python3 -I -B scripts/k3s/v3_ha_smoke.py`，增加 `--partition` 测整节点业务网络中断。Docker exec 模拟独立管理链路，不验证真实 SSH 和云电源隔离。K3s 控制面和应用共用一台测试容器，演练范围仅覆盖数据层。
+
+单独执行 `python3 -IBu scripts/k3s/v3_ha_smoke.py --management-loss` 检查无隔离回执时的阻断。仅使用本机一次性集群和缓存的 `python:3.13-slim`。先切断独立 Docker 管理网络中的探针，核对业务写入，再阻断旧主的业务网卡。管理回调在探针不可达时拒绝退役。至少观察 20 秒和三次失败，核对代次、写入口、旧主 Deployment 和两台只读备库。恢复网络后核对原写入和双备同步。演练不会清除待确认的退役状态，也不证明生产 SSH 或现场隔离路径可用。
 
 ### 2026-12-17 本地演练记录
 
@@ -267,6 +275,12 @@ opt=(--state /var/lib/sbi/v3/shop --authorize-cluster "$CLUSTER_UID"
 - 本版按周期拉取关闭的 WAL 段。默认 wal_keep_size 为 256 MiB，高写入时应按峰值 WAL 量、导出时间和允许断连时长调整保留量与间隔。若 WAL 已被回收、缺失或损坏，禁止手动补空文件或改清单，排查后执行新 backup。归档目录和源节点物理备份均不会自动清理。预留源盘全备、临时压缩包和 WAL 空间，并在已核实其他备份可恢复后按保留策略管理。
 - 归档状态通过仓库排他锁保护。生产建议定期 verify 并演练真实回放。归档期间的 list、verify 或 restore 可能因仓库正在写入被拒绝，待当前周期结束后再试。
 
+### 同名主库升级后的备份链
+
+仅在已缓存两版审核镜像的本地 Docker 环境运行 `python3 -IBu scripts/k3s/v3_pg_upgrade_smoke.py --output /绝对路径/新报告.json`。命令新建隔离集群和私有备份目录，按受管服务的 PostgreSQL 滚动顺序升级双备，排空 Realtime 后升级主库，再恢复 Realtime。仅测试数据层构建变化，不执行整套应用换版或生产接流。
+
+[本地记录](../audits/v3-pg-upgrade-chain.json)使用 Linux ARM64、K3s v1.35.2-k3s1，核验真实运行镜像，Supabase PostgreSQL 17.6.1.136 → 17.6.1.156，两版均为 PostgreSQL 17.6。首次演练因 Realtime 只有配置 ID 触发阻断。复跑使用已有离线镜像摘要登记流程，保留身份检查。主库名称、Deployment UID、数据库系统标识、代次和时间线未变。旧备份拒绝追加，新构建在 24 小时轮换期内自动新建全备，两条链各归档 3 个 WAL 段，分别移走一段均被拒绝。恢复文件后，两次隔离只读恢复分别用时 9.338 和 6.914 秒，读到预期的 `1,2` 和 `1,3,4`，原库始终为 `1,3`。实际业务切流与跨大版本升级不在该演练内。
+
 ### 按时间点只读恢复
 
 选择 list 中覆盖故障前时间的一个备份集。时间采用数据库时钟，显式使用 UTC 的 Z 后缀，精度最高到微秒。目标工作节点提前导入数据镜像并准备足够的临时空间，至少覆盖压缩包、解压后的数据库和归档 WAL。生产优先选择独立可信节点。
@@ -361,3 +375,111 @@ kubectl --kubeconfig "$KUBECONFIG" -n lab exec "$POD" -- psql -X -h /tmp -U supa
   "ok": true
 }
 ```
+
+### 商城对照、读路由和计划迁移
+
+仅在独立 Docker 测试机执行。使用本地已备好的固定版本镜像、内部网络、一次性特权 K3s 节点和合成凭据。下例按总纲建立一个应用节点、三个数据节点、两个读节点。所有输出均须使用新文件名。可选 --bind-images 将镜像归档目录只读挂载给临时节点。大镜像归档可通过 TMPDIR 放在有足够容量的外接盘。Docker 虚拟盘仍需单独检查。
+
+```sh
+python3 -IB scripts/k3s/v3_compare.py --seconds 30 --readers 2 --move --output /tmp/v3-shop.json
+```
+
+1. 非零时长先跑 12、48、96 并发的原始 3,120 次请求，核对 624 笔新增订单。主路径和分流路径各档单独创建同源的 5 万商品和 10 万历史订单，使用相同 1,000 个用户、流量配比和历史时间。仅商品表走读路由。默认 100/20 RPS、2/5 次采样、冷却 60 秒、1 MiB 差距，不修改线上策略。
+2. 每档固定测量时长，窗口内完成的请求用于计算成功 RPS 和延迟。窗口结束后完成最后一批，保留全批次的 50/30/20 配比。两组吞吐不同允许完成笔数不同。省略 --seconds 则两组各跑一次固定数量短测。读节点另行预热，不能将结果解释成冷启动耗时。读负载发生器在应用集群内，共享宿主机，不代表真机容量。
+3. 核对订单 UUID、用户、商品、金额的摘要以及逐商品库存。旁路文件 .orders.jsonl 保存每档请求，数组为轮次、客户端序号、轮内序号、下单 UUID（读请求为空）、结果。失败、超时和未知来源阻断放行。每档资源窗口包含客户端启动、批尾和指标刷新。CPU 与写入字节为节点 cgroup 合计，磁盘平均等待来自 Docker 虚拟机块设备，不能归因于单个容器。Prometheus 采样峰值不代表瞬时峰值。传入 --hourly-cost 指定整个配置的每小时总价，按测量窗口内每千次成功请求估算，否则为 null。无需购机。
+4. 核账后暂停异步读副本回放，写入区分新旧数据的标记，验证陈旧副本退出、请求回主、追平后重新接流。等待读节点全部排空，再确认两台同步备库仍在。只有这些检查成功才输出总报告。实验仅暂停读副本回放，不停止主库。
+5. --move 在排空后执行计划升配、迁移、反向切换。核对迁移前后表摘要、WAL 亲缘、新订单及同步副本，单独写出 .move.json。freezeToRestReadSeconds 从进入冻结步骤到首次观测原 REST 入口可读，是观测上界。此项不等同业务恢复时间。随后运行混合服务验证。仅需混合服务检查可用 --services，验证 REST、Auth、Storage 并发成功、后端连接和 Prometheus 采样。
+
+加 `--diagnose` 会在同一实验集群额外创建一个发压节点，在两条路径各自的三档后使用新的同源表，从该节点重复 96 并发。只给实验 Pod 注入本次合成 JWT 所需的单个 Secret 字段，随集群销毁。每组的 `dedicatedClient96` 单列该档，三档小计不变。对比 `nodes.app`、`nodes.db` 和 `nodes.meter` 的 `cpuSeconds` 与 `throttledPeriods` 可以定位客户端与应用争用。Docker Desktop 的节点共享宿主机，独立发压节点不能替代独立物理压测机。实测见[读分流复验](../audits/v3-performance-scaling-upgrade.md)。
+
+只需三组独立发压结果时，使用 `--dedicated-only --seconds 30`。该模式保留初始化突发、预热、核账和回放验证，跳过同机三档。两组 `stages` 为空，订单看各独立档的 `verified_orders`。
+
+要分开观察副本维护、巡检和连续分流的开销，使用 `--isolate --seconds 30`。此选项包含 `--dedicated-only`，采用常驻控制器每轮结束后等待 2 秒的间隔。增加两档独立表。`split.warm96` 是同一集群的第二个分流窗口，`primary.replicationOnly96` 全部走主路径，保留 WAL 复制，实验客户端不调用读巡检，路由租约自然到期。前后核对两条异步复制流的名称、进程和启动时间。此档只用于归因，不得通过停止线上控制器提高吞吐。
+
+诊断模式下，`--seconds` 为 1–30 时，在读节点全部上线后还会加入一档 96 并发主路径对照 `primary.primaryWithReaders96`。期间持续巡检，健康成员变化立即报错。将该档与两个 `dedicatedClient96` 分别比较，可以区分复制和巡检的合计影响与实际分流的影响。查看 `requestLatency` 里商品、个人订单和购买的分位数，避免平均值掩盖购买延迟。容器 CPU 秒数 `componentCpuSeconds` 来自 cgroup v2，只统计前后都能识别到的相同容器 ID。节点用量与这些容器的差额也包含控制面、系统和采样时差。[实测与边界](../audits/v3-control-keda-compose.md)。
+
+对照主路径连接池时，在下方 `v3_compare.py` 命令加 `--pool-control`。该开关只接受隔离模式。在两个分流窗口之间使用单独数据表，将一次性环境的主路径池临时设为 8，记录 `split.previousPool96`，恢复安装值后核对两台读副本身份并复跑。观察各档的 `writerPool`、成功 RPS 及三类请求 P95。只按相同巡检方式比较池大小，另列 CLI 巡检结果。
+
+### P5 连续阶梯压测
+
+在仓库根目录执行。从独立发压节点先用只读 GET 确认原入口能读到新表，再跑 12、48、96 并发各客户端 20 次的短测，按相同顺序分别测主路径和分流路径。预检不计入负载，实测请求不重试。短测使用独立数据表，逐档核账并记录资源。每档 1 至 3,600 秒，两个路径使用相同的窗口和独立同源表。示例的计时窗口共 18 分钟，另需准备镜像、导入数据、预热、核账和排空时间。
+
+```sh
+umask 077
+run_dir="$(mktemp -d)"
+python3 -IBu scripts/k3s/v3_compare.py --steady-seconds 60 120 360 \
+  --local-reads --bind-images --readers 2 --output "$run_dir/steady.json"
+```
+
+* 默认使用临时 Docker 集群。只放行三张商品表。按默认读策略预热，停止压力后验证回主、追平、排空和双备。长测与短窗口的 `--isolate`、`--diagnose`、`--dedicated-only`、`--seconds` 分开执行。
+* 短测与稳态每轮写出一行 `steady.orders.jsonl`，含表、轮号、客户端、序号、订单 UUID 和结果，档末另写摘要。短测表前缀为 `p5_burst_`，单列在 `burst`，不参与稳态吞吐对比。计时窗口内完成的成功请求用于 RPS，P95 和 P99 按整档计算。收尾请求仍参与 50/30/20 比例、客户、价格、库存及数据库摘要核对。失败、缺轮、重复订单或库存差异均阻断放行。流水保存在实验机，输出路径必须为新文件。为流水、临时排序库、主备数据和 WAL 预留磁盘。
+* 压测失败时进程仍以非零状态退出。指定的 JSON 报告中 `status=failed`，`completed` 列出已通过核账的档，`current` 记录出错档、阶段、可用的请求摘要、资源及数据库观测。若发压端提前退出且没有摘要，`partialLedger` 只统计完整流水中的请求、失败与超时，不推算延迟、成本或核账结论。预热、撤流、排空等档外错误可能没有当前档。失败报告没有 `capacity`，不能用于放行。
+* 普通短测和稳态在发压前用只读 GET 确认表可读。失败档如有完整流水，`current.settlement` 给出原主库的只读核账结果。`acknowledged` 为已确认订单数，`unconfirmedCommitted` 为无有效回执但已入库数，`unconfirmedAbsentAtCheck` 为检查时未查到数。`committedById` 仅列未确认订单 UUID 与当次查账结果。按批查询后再对全档订单、商品库存和历史数量做一致性校验。流水截断、数据库不可读、内容不符时均不得按未入库处理。`verified` 仅表示核账一致，压测仍失败。禁止据此重发。可在仓库根目录运行 `(cd scripts/k3s && SBI_V3_TIMEOUT_SMOKE=1 python3 -Bu -m unittest test_v3_capacity.Capacity.test_k3s_lost_commit_response_and_unsent_order)` 复现两种超时。
+* `readerHits` 按实际 HTTP 响应头统计各只读副本的商品请求，合计必须等于 `sources.replica`。暂停回放时另核对商品标记、回主来源、恢复后全部健康副本回流与最终排空。
+* 本地 `--readers 3` 和 `--readers 4` 分别逐台暂停回放，每次写入新标记并核对其余各台的真实响应。恢复后必须命中全部副本，再测全组回主。逐台证据见 `replay.individual`。自有多机的 `--target-lab` 不执行故障注入。
+* 低并发对照可执行 `python3 -IBu scripts/k3s/v3_compare.py --steady-seconds 12 8 8 --local-reads --bind-images --reader-steps --readers 3 --output "$run_dir/three.json"`，再改为 4 和新输出文件。仅限本地，12 并发窗口为 1–15 秒。各中间副本数使用同源独立表，核对窗口前后的复制连接和每台命中。结果在 `intermediate`。该诊断组冷却 30 秒，另列于默认 60 秒策略之外。巡检发布通过固定代理镜像的 BusyBox wget 从标准输入向本 Pod 回环地址发送，禁用环境代理，保留原有租约和撤流检查。
+* `capacity.comparisons` 按并发列出吞吐变化、下单 P95 差值和每千次成功请求的成本系数。已知全套环境每小时费用时传 `--hourly-cost`，使用同一种货币。每千次费用等于小时费乘以窗口秒数再乘 1,000，除以 3,600 和窗口成功数。未知单价保持空值，系数不代表实际账单。基准、接管和恢复窗口分别报告。
+
+#### 自有多机的隔离项目
+
+此入口会在**一次性空项目**里建表、持续下单、滚动重启 REST 并创建发压 Pod。只在完成 §5 开测前检查的专用集群使用。禁用购机与其他自动变更，先验基线备份。命名空间必须是 `lab`，项目名必须是 `shop`。标准 elastic 或从 single 演进完成的同规格项目使用默认读阈值，仅将 `p5b_12_products`、`p5b_48_products`、`p5b_96_products` 放入白名单。等待唯一 watch 工作且读副本已排空。额外准备一台可信、独立的发压节点，预载同版 Storage 镜像。管理机须能访问原账本、节点统计、数据库磁盘计数和项目内的 Prometheus。
+
+在管理机创建私有的 `lab.json`，用实际值替换占位项。磁盘填主库数据盘在主库容器 `/proc/diskstats` 中的设备名，避免同时统计整盘和分区。
+
+```json
+{
+  "kubeconfig": "/absolute/path/to/lab.kubeconfig",
+  "state": "/var/lib/sbi/v3/shop",
+  "cluster": "<kube-system UID>",
+  "operation": "<安装操作号>",
+  "meter": "<独立发压节点名称>",
+  "meterUID": "<发压节点 UID>",
+  "writerDisk": "nvme0n1"
+}
+```
+
+```sh
+python3 -IBu scripts/k3s/v3_compare.py --target-lab /absolute/path/to/lab.json \
+  --steady-seconds 60 120 360 --output "$run_dir/owned.json"
+```
+
+多机模式只读取已有 watch 的状态，不启动第二个控制器，也不自动暂停真实副本回放。另按 §5 验证故障。节点 CPU 来自 kubelet，磁盘等待来自所选写库设备，缺失的容器级统计或限流周期不按零计。结束后保留合成数据供核账，发压 Pod 有运行时限，程序退出时按创建时的 UID 回收。检查并按实验资源清单回收整个一次性项目，含 `shop-load` 和测试数据。避免对同一库重复装载。
+
+### 持续交易接管、独立重建与巡检开销
+
+只在一次性 Docker 实验机执行。以下命令新建独立的内部网络和特权 K3s 节点，不使用主机 kubeconfig 或真实项目。需要本地已有上述 K3s 和业务镜像、MinIO、node:24-alpine 与 python:3.13-slim。指定 `--bind-images` 时 TMPDIR 必须已共享给 Docker。每次创建新的结果目录。
+
+```sh
+umask 077
+run_dir="$(mktemp -d)"
+python3 -IBu scripts/k3s/v3_order_drill.py --bind-images --output "$run_dir/ha.json"
+go build -mod=readonly -o "$run_dir/manager" ./apps/manager/cmd/manager
+SBI_JOINT_MANAGER="$run_dir/manager" python3 -IBu scripts/k3s/v3_site_smoke.py --bind-images --output "$run_dir/site.json"
+python3 -IBu scripts/k3s/v3_compare.py --local-reads --isolate --seconds 30 --readers 2 --bind-images --output "$run_dir/commerce.json"
+```
+
+- 持续下单覆盖停库和业务网隔离。默认跑两轮，可加 `--rounds 4` 或 `--rounds 6` 在同一集群交替复测。保留每轮 `.jsonl` 流水，按请求序号关联发起、RPC 确认、读回及最终入库状态。按订单号查询不确定结果，禁止直接重发。逐轮核对 `commitReadback` 小于 20 秒和双备摘要。单独记录 `twoStandbys`。新装标准 V3 HA 的 REST Pod 在替代实例通过就绪探针并持续就绪 1 秒后允许旧实例退出，原有账本保留 5 秒。
+- `window` 覆盖整轮，`faultWindow` 仅统计注入至双备恢复间完成的请求，分位数按成功请求计算。`resources` 记录节点 CPU、内存、写盘、共享盘平均等待、WAL 插入位置前进量、复制差距与连接池采样峰值。前后采样有少量额外时间，见 `sampleLeadSeconds` 和 `sampleTailSeconds`。跨时间线的 WAL 位置差可能含段间空隙。旧主和新主 PgBouncer 的累计等待分开列出，不能相减。未取得小时单价时只列成本系数。接管超时照常落盘并返回失败。
+- 异地演练使用两个先后运行的 single 集群，只接受脚本自己创建的临时目标。保护源项目的凭据、函数、对象与状态，单独保留全备。源站清理后在新目标核对业务，再建独立备份链。脚本结束自动清理临时材料。不能把实验导入步骤用于已有项目。生产 PITR 依然只生成同集群的临时只读库。
+- 读巡检在标准 Linux K3s 本机配置上复用到回环 API 的 TLS 连接，每次重新读取清单。其他配置、变更和 SQL 执行继续走 kubectl。`--local-reads` 在实验中用独立 Python 进程连接 K3s server 的回环地址，`--isolate` 另插入相同流量的 CLI 分流对照。核对商品命中、订单 P95、超时、暂停回放回主、追平、排空和同步流。[本地记录和限制](../audits/v3-continuity-recovery-performance.md)。
+
+### 独立 KEDA 业务指标演练
+
+使用单独的临时 K3s 网络和数据库，与项目自带的指标适配器演练分开运行。先在本机缓存 `p8_upgrade.py` 的 K3s、数据库、业务和监控镜像，以及 `keda.py` 固定的三个镜像。提供原始 KEDA 2.19.0 发布清单，由程序核验 SHA-256。实验需要本机 Docker 的特权 K3s 容器，使用保留名称 `p8up-k3s`、`p8up-pg` 和 `p8up-net`。
+
+```sh
+python3 -IB scripts/k3s/p8_upgrade.py --pressure --keda-manifest /tmp/keda-2.19.0.yaml --report /tmp/keda-pressure.json
+```
+
+Docker Desktop 若导出不完整的多架构缓存，按 [P8 升级演练](p8-upgrade.md)另传 `--keda-archive /absolute/path/to/verified-keda.tar`，使用已独立核验的原生平台离线包。
+
+只对实验 REST 和 Functions 启用策略。阈值为每副本 2 RPS，稳定期 30 秒，范围 1–2。记录初始、施压、停压后的有效外部指标，检查两个 HPA 对应的 ScaledObject 归属、就绪副本和代理后端请求计数。核对 REST 数据与函数版本，撤销后复查直连。缺失指标不计作零，检查报告的 `status` 和 `cleanup`。本演练不申请云主机。
+
+### 单机恢复、CPU 弹性和演进复测
+
+```sh
+python3 -IB scripts/k3s/v3_hpa_smoke.py
+python3 -IB scripts/k3s/v3_evolve_smoke.py --routine
+```
+
+首条在一个临时节点复验重复安装、WAL 续归档和只读 PITR，再通过项目预览与确认路径配置 CPU HPA。使用实验目标 30%、1 至 2 副本，向 REST 与 Functions 健康端点施压，按就绪端点 UID 对照接收字节变化。保留 300 秒缩容稳定窗口，结束后核对策略撤销。可选 --evolve 在撤销 HPA 后继续常规演进。此项不验证业务指标、KEDA、云端采购或真实用户流量比例。第二条验证演进中的撤销、提交后续跑、双备订单和读路由，不执行停主库步骤。迁移提交及撤销需要连续三次 Realtime 租户健康响应，失败重新计数。重试只涉及健康查询。

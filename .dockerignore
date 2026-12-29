@@ -1,5 +1,11 @@
 .git
 .worktrees
+.v3-acceptance
+experiments
+deploy/local-workers
+scripts/ha-lab
+scripts/*ha-region*.py
+scripts/install-ha-read-cache.sh
 **/node_modules
 apps/web/dist
 apps/manager/webdist/dist

@@ -1,0 +1,27 @@
+[Unit]
+Description=Isolated API credential worker for V3 project %i
+After=k3s.service
+ConditionPathExists=/etc/sbi/auth-keys/%i.kubeconfig
+ConditionPathExists=/var/lib/sbi/v3/%i/checkpoint.json
+
+[Service]
+Type=simple
+RuntimeDirectory=sbi-auth-keys-%i
+RuntimeDirectoryMode=0711
+StateDirectory=sbi-auth-keys-%i
+StateDirectoryMode=0700
+Environment=HOME=/tmp
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/v3_auth_keys.py --binding /etc/sbi/manager/binding --state /var/lib/sbi/v3/%i --history /var/lib/sbi-auth-keys-%i --socket /run/sbi-auth-keys-%i/control.sock --group sbi-view --kubeconfig /etc/sbi/auth-keys/%i.kubeconfig
+Restart=on-failure
+RestartSec=15
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sbi/v3/%i /etc/sbi/auth-keys /var/log/nginx
+ProtectHome=yes
+PrivateDevices=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

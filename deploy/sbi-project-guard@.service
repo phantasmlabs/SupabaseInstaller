@@ -1,0 +1,18 @@
+[Unit]
+Description=Validate one local K3s project operation
+
+[Service]
+EnvironmentFile=/etc/sbi/manager/join.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/tmp
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/project_node_guard.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=750
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+InaccessiblePaths=/etc/sbi

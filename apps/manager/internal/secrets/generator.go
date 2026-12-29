@@ -109,6 +109,16 @@ func generatedAPIKey(secret, role string, now time.Time) (string, error) {
 	return signAPIKey(secret, role, now, now.AddDate(10, 0, 0))
 }
 
+// PrivateProbeToken is a short-lived project anon credential, never a service key.
+func PrivateProbeToken(keys contracts.ProjectSecrets, now time.Time) (string, time.Time, error) {
+	expires := now.UTC().Truncate(time.Second).Add(5 * time.Minute)
+	if !validHAServerKeys(keys, now) {
+		return "", time.Time{}, ErrHAServerSecrets
+	}
+	token, err := signAPIKey(keys.JWTSecret, "anon", now, expires)
+	return token, expires, err
+}
+
 func signAPIKey(secret, role string, now, expires time.Time) (string, error) {
 	header, _ := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT"})
 	claims, err := json.Marshal(map[string]any{"role": role, "iss": "supabase-manager", "iat": now.Unix(), "exp": expires.Unix()})

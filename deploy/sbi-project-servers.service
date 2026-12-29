@@ -1,0 +1,29 @@
+[Unit]
+Description=Supabase project application worker onboarding
+Requires=sbi-project-guard.socket
+After=network-online.target sbi-project-guard.socket
+
+[Service]
+User=sbi-project-join
+Group=sbi-manager
+SupplementaryGroups=sbi-project-join sbi-fleet-code sbi-ssh-deploy
+StateDirectory=sbi-project-join
+StateDirectoryMode=0700
+RuntimeDirectory=sbi-project-join
+RuntimeDirectoryMode=0710
+UMask=0077
+Environment=PATH=/opt/sbi/bin:/usr/local/bin:/usr/sbin:/usr/bin:/bin
+EnvironmentFile=/etc/sbi/manager/inventory.env
+EnvironmentFile=/etc/sbi/ssh-deploy.env
+EnvironmentFile=/etc/sbi/manager/join.env
+ExecStart=/usr/bin/python3 -I -B /opt/sbi/scripts/k3s/project_servers.py --state /var/lib/sbi-project-join --socket /run/sbi-project-join/control.sock --guard-socket /run/sbi-project-guard.sock --gid ${SBI_MANAGER_GID} --project ${SBI_JOIN_PROJECT} --namespace ${SBI_JOIN_NAMESPACE} --namespace-uid ${SBI_JOIN_NAMESPACE_UID} --cluster ${SBI_JOIN_CLUSTER} --operation ${SBI_JOIN_OPERATION} --server ${SBI_JOIN_SERVER} --bundle ${SBI_OFFLINE_DIR} --digest ${SBI_BUNDLE_DIGEST}
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=/etc/sbi /etc/rancher -/var/lib/rancher -/var/lib/supabase-manager
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

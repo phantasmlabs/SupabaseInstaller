@@ -1,0 +1,14 @@
+# Merge with the manager's existing cluster-mode Compose files.
+services:
+  manager:
+    environment:
+      CLUSTER_PROJECT_SOCKET_DIR: /run/cluster-projects
+    group_add:
+      - "${CLUSTER_PROJECT_GID:?set the socket group numeric GID}"
+    volumes:
+      - type: bind
+        source: ${CLUSTER_PROJECT_SOCKETS:?set the host directory containing project sockets}
+        target: /run/cluster-projects
+        read_only: true
+        bind:
+          create_host_path: false

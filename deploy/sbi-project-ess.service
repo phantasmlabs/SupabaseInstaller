@@ -1,0 +1,24 @@
+[Unit]
+Description=Supabase project ESS policy controller
+After=network-online.target k3s.service
+Wants=network-online.target
+Conflicts=sbi-compute.service
+
+[Service]
+Type=simple
+UMask=0077
+RuntimeDirectory=sbi-compute
+RuntimeDirectoryMode=0711
+Environment=HOME=/root
+Environment=PATH=/opt/sbi/bin:/usr/local/bin:/usr/sbin:/usr/bin:/bin
+EnvironmentFile=/etc/sbi/manager/join.env
+EnvironmentFile=/etc/sbi/manager/project-ess.env
+# Use the original spending ledger. The installer must pause a legacy
+# controller before migration. A new ledger starts paused, restarts retain policy.
+ExecStart=/usr/bin/python3 -IB /opt/sbi/scripts/k3s/compute.py run --namespace ${SBI_JOIN_NAMESPACE} --name ${SBI_JOIN_PROJECT} --policy ${SBI_ESS_POLICY} --state ${SBI_ESS_LEDGER} --kubeconfig /etc/rancher/k3s/k3s.yaml --manager-socket /run/sbi-compute/project.sock --manager-uid ${SBI_PROJECT_JOIN_UID} --authorize-ecs ${SBI_JOIN_CLUSTER} --start-paused --ephemeral-join-token --db-aware-hpa --project-hpa ${SBI_JOIN_OPERATION}
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

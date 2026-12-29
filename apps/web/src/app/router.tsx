@@ -45,8 +45,36 @@ export function createAppRouter() {
           lazy: async () => ({ Component: (await import("../features/projects/ProjectsPage")).ProjectsPage }),
         },
         {
-          path: "/nodes",
-          lazy: async () => ({ Component: (await import("../features/nodes/NodesPage")).NodesPage }),
+          path: "/aliyun",
+          lazy: async () => ({ Component: (await import("../features/aliyun/AliyunPage")).AliyunPage }),
+        },
+        {
+          path: "/ha/nodes",
+          lazy: async () => ({ Component: (await import("../features/ha/HANodesPage")).HANodesPage }),
+        },
+        {
+          path: "/ha/clusters/:allocationId",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).HAClustersPage }),
+        },
+        {
+          path: "/ha/capacity",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).CapacityProject }),
+        },
+        {
+          path: "/ha/recovery/:recoveryId",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).RecoveryProject }),
+        },
+        {
+          path: "/ha/clusters",
+          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).HAClustersPage }),
+        },
+        {
+          path: "/ha/backups",
+          lazy: async () => ({ Component: (await import("../features/ha/HABackupsPage")).HABackupsPage }),
+        },
+        {
+          path: "/ha/preflight",
+          lazy: async () => ({ Component: (await import("../features/ha/PreflightPage")).PreflightPage }),
         },
         {
           path: "/settings",
@@ -66,6 +94,7 @@ export function createAppRouter() {
               lazy: async () => ({ Component: (await import("../features/project/OverviewPage")).OverviewPage }),
             },
             { path: "storage", lazy: async () => ({ Component: (await import("../features/project/StudioLink")).StudioRedirect }) },
+            { path: "infrastructure", lazy: comingSoon },
             { path: "table-editor", lazy: comingSoon },
             { path: "sql-editor", lazy: comingSoon },
             {

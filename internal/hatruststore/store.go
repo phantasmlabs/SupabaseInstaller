@@ -1,3 +1,5 @@
+// Package hatruststore stores one immutable certificate set per Agent
+// operation. No project metadata, runtime services or caller paths are used.
 package hatruststore
 
 import (
@@ -16,6 +18,36 @@ import (
 )
 
 var errUnavailable = errors.New("HA trust files unavailable")
+
+// Apply is called after the mTLS endpoint has matched the enrolled node and
+// generation. Never propagate filesystem errors or material to the caller.
+func Apply(ctx context.Context, root string, r contracts.HATrustRequest) error {
+	if ctx.Err() != nil || !r.ValidAt(time.Now()) {
+		return errUnavailable
+	}
+	parent, err := haagentfs.OpenRoot(root)
+	if err != nil {
+		return errUnavailable
+	}
+	defer unix.Close(parent)
+	dir, err := haagentfs.PrivateDir(parent, ".ha-trust-"+r.NodeID, r.Action == "install" || r.Action == "remove")
+	if err != nil {
+		if r.Action == "probe" && errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		return errUnavailable
+	}
+	defer unix.Close(dir)
+	if r.Action == "probe" {
+		return nil
+	}
+	// Lock the node directory across processes and recheck the deadline after
+	// acquiring the lock. A check never creates directories or lock files.
+	if haagentfs.Lock(ctx, dir) != nil || ctx.Err() != nil || !r.ValidAt(time.Now()) || applyLocked(ctx, dir, r) != nil {
+		return errUnavailable
+	}
+	return nil
+}
 
 // Only the action and file bytes differ between install, check and remove.
 // Bind all other values, including the digest, even for expired removals.

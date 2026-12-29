@@ -1,0 +1,2682 @@
+{
+  "budget1": {
+    "online": 4,
+    "windows": [
+      16,
+      10,
+      16
+    ],
+    "policy": {
+      "cooldown": 5,
+      "downRps": 5,
+      "downSamples": 10,
+      "eventualTables": [
+        "p5b_12_products",
+        "p5b_48_products",
+        "p5b_96_products",
+        "p5b_limit2_12_products",
+        "p5b_limit2_96_products",
+        "p5b_limit3_12_products",
+        "p5b_limit3_96_products",
+        "p5b_limit5_12_products",
+        "p5b_limit5_96_products"
+      ],
+      "maxLagBytes": 1048576,
+      "upRps": 25,
+      "upSamples": 2
+    },
+    "requests": 405840,
+    "verifiedOrders": 81168,
+    "replay": {
+      "fallback": [
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary"
+      ],
+      "rejoined": [
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-3",
+        "shop-ro-4",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-3",
+        "shop-ro-4",
+        "shop-ro-1",
+        "shop-ro-2"
+      ],
+      "individual": [
+        {
+          "paused": "shop-ro-1",
+          "serving": [
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-2"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-1"
+        },
+        {
+          "paused": "shop-ro-2",
+          "serving": [
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-2"
+        },
+        {
+          "paused": "shop-ro-3",
+          "serving": [
+            "shop-ro-2",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-3"
+        },
+        {
+          "paused": "shop-ro-4",
+          "serving": [
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-1"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-4"
+        }
+      ]
+    },
+    "drained": true,
+    "measurements": [
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 240,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.33,
+        "measuredSuccess": 240,
+        "rps": 724.69,
+        "p95_ms": 54.99,
+        "p99_ms": 175.79,
+        "verified_orders": 48,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 120,
+            "p50_ms": 4.53,
+            "p95_ms": 124.08,
+            "p99_ms": 172.95
+          },
+          "history": {
+            "samples": 72,
+            "p50_ms": 4.03,
+            "p95_ms": 50.25,
+            "p99_ms": 164.51
+          },
+          "buy": {
+            "samples": 48,
+            "p50_ms": 7.9,
+            "p95_ms": 54.99,
+            "p99_ms": 179.82
+          }
+        },
+        "walBytes": 1586552,
+        "cpuSeconds": 2.92657,
+        "vmDiskAwaitMs": 3.4996525364836693,
+        "poolWaitSeconds": 0.314527,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 13.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 960,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.47,
+        "measuredSuccess": 960,
+        "rps": 2026.62,
+        "p95_ms": 53.69,
+        "p99_ms": 71.89,
+        "verified_orders": 192,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 480,
+            "p50_ms": 13.74,
+            "p95_ms": 52.78,
+            "p99_ms": 69.94
+          },
+          "history": {
+            "samples": 288,
+            "p50_ms": 13.76,
+            "p95_ms": 52.53,
+            "p99_ms": 83.9
+          },
+          "buy": {
+            "samples": 192,
+            "p50_ms": 20.01,
+            "p95_ms": 60.16,
+            "p99_ms": 73.75
+          }
+        },
+        "walBytes": 4687400,
+        "cpuSeconds": 4.147336,
+        "vmDiskAwaitMs": 0.32984512348262873,
+        "poolWaitSeconds": 0.031501,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 18.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 1920,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.93,
+        "measuredSuccess": 1920,
+        "rps": 2067.18,
+        "p95_ms": 128.47,
+        "p99_ms": 208.89,
+        "verified_orders": 384,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 960,
+            "p50_ms": 26.72,
+            "p95_ms": 106.88,
+            "p99_ms": 208.4
+          },
+          "history": {
+            "samples": 576,
+            "p50_ms": 27.99,
+            "p95_ms": 138.43,
+            "p99_ms": 208.97
+          },
+          "buy": {
+            "samples": 384,
+            "p50_ms": 29.36,
+            "p95_ms": 153.79,
+            "p99_ms": 223
+          }
+        },
+        "walBytes": 6590040,
+        "cpuSeconds": 5.67119,
+        "vmDiskAwaitMs": 0.4500271591526344,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 127168.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 46320,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 46172,
+        "rps": 2885.75,
+        "p95_ms": 8.06,
+        "p99_ms": 22.79,
+        "verified_orders": 9264,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 23085,
+            "p50_ms": 2.84,
+            "p95_ms": 6.71,
+            "p99_ms": 21.88
+          },
+          "history": {
+            "samples": 13853,
+            "p50_ms": 2.62,
+            "p95_ms": 5.79,
+            "p99_ms": 21.18
+          },
+          "buy": {
+            "samples": 9234,
+            "p50_ms": 4.48,
+            "p95_ms": 15.27,
+            "p99_ms": 26.22
+          }
+        },
+        "walBytes": 30120712,
+        "cpuSeconds": 72.582451,
+        "vmDiskAwaitMs": 0.6078451666321673,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 1968.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 24960,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 10,
+        "measuredSuccess": 24434,
+        "rps": 2443.4,
+        "p95_ms": 38.85,
+        "p99_ms": 62.52,
+        "verified_orders": 4992,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 12219,
+            "p50_ms": 12.49,
+            "p95_ms": 37.7,
+            "p99_ms": 57.16
+          },
+          "history": {
+            "samples": 7326,
+            "p50_ms": 12.29,
+            "p95_ms": 37.92,
+            "p99_ms": 62.28
+          },
+          "buy": {
+            "samples": 4889,
+            "p50_ms": 14.78,
+            "p95_ms": 42.82,
+            "p99_ms": 127.03
+          }
+        },
+        "walBytes": 25104176,
+        "cpuSeconds": 42.664733,
+        "vmDiskAwaitMs": 1.7979404119176166,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 48.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 46080,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 44679,
+        "rps": 2792.44,
+        "p95_ms": 75.52,
+        "p99_ms": 131.65,
+        "verified_orders": 9216,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 22345,
+            "p50_ms": 24.31,
+            "p95_ms": 74.54,
+            "p99_ms": 124.27
+          },
+          "history": {
+            "samples": 13405,
+            "p50_ms": 24.7,
+            "p95_ms": 75.1,
+            "p99_ms": 129.89
+          },
+          "buy": {
+            "samples": 8929,
+            "p50_ms": 27.56,
+            "p95_ms": 78.98,
+            "p99_ms": 145.84
+          }
+        },
+        "walBytes": 28274872,
+        "cpuSeconds": 73.453613,
+        "vmDiskAwaitMs": 0.40143320713899405,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 2056.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 30480,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 30264,
+        "rps": 1891.5,
+        "p95_ms": 11.36,
+        "p99_ms": 20.32,
+        "verified_orders": 6096,
+        "readerHits": {
+          "shop-ro-4": 3831,
+          "shop-ro-2": 3808,
+          "shop-ro-1": 3786,
+          "shop-ro-3": 3815
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 15135,
+            "p50_ms": 4.34,
+            "p95_ms": 8.69,
+            "p99_ms": 14.75
+          },
+          "history": {
+            "samples": 9079,
+            "p50_ms": 3.9,
+            "p95_ms": 8.52,
+            "p99_ms": 15.33
+          },
+          "buy": {
+            "samples": 6050,
+            "p50_ms": 8.25,
+            "p95_ms": 16.14,
+            "p99_ms": 45.25
+          }
+        },
+        "walBytes": 25927776,
+        "cpuSeconds": 95.647138,
+        "vmDiskAwaitMs": 1.2172298386648432,
+        "poolWaitSeconds": 0.571314,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 8992.0,
+          "sbi_pool_backends": 13.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 23040,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 10,
+        "measuredSuccess": 22408,
+        "rps": 2240.8,
+        "p95_ms": 44.1,
+        "p99_ms": 80.66,
+        "verified_orders": 4608,
+        "readerHits": {
+          "shop-ro-3": 2848,
+          "shop-ro-1": 2936,
+          "shop-ro-4": 2830,
+          "shop-ro-2": 2906
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 11201,
+            "p50_ms": 9.99,
+            "p95_ms": 24.9,
+            "p99_ms": 47.04
+          },
+          "history": {
+            "samples": 6736,
+            "p50_ms": 20.14,
+            "p95_ms": 49.62,
+            "p99_ms": 91.17
+          },
+          "buy": {
+            "samples": 4471,
+            "p50_ms": 26.61,
+            "p95_ms": 59.39,
+            "p99_ms": 118.31
+          }
+        },
+        "walBytes": 23941688,
+        "cpuSeconds": 73.021276,
+        "vmDiskAwaitMs": 1.1415721984761196,
+        "poolWaitSeconds": 0.03938900000000001,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 50056.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 38400,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 37725,
+        "rps": 2357.81,
+        "p95_ms": 112.97,
+        "p99_ms": 242.94,
+        "verified_orders": 7680,
+        "readerHits": {
+          "shop-ro-2": 4801,
+          "shop-ro-4": 4822,
+          "shop-ro-3": 4819,
+          "shop-ro-1": 4758
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 18890,
+            "p50_ms": 10.39,
+            "p95_ms": 37.98,
+            "p99_ms": 60.63
+          },
+          "history": {
+            "samples": 11306,
+            "p50_ms": 36.69,
+            "p95_ms": 155.94,
+            "p99_ms": 379.47
+          },
+          "buy": {
+            "samples": 7529,
+            "p50_ms": 41.78,
+            "p95_ms": 156.27,
+            "p99_ms": 381.81
+          }
+        },
+        "walBytes": 26722592,
+        "cpuSeconds": 113.302987,
+        "vmDiskAwaitMs": 1.2865362345340403,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 90184.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "limit3",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 28080,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 28078,
+        "rps": 1754.88,
+        "p95_ms": 12.86,
+        "p99_ms": 25.58,
+        "verified_orders": 5616,
+        "readerHits": {
+          "shop-ro-1": 3544,
+          "shop-ro-2": 3500,
+          "shop-ro-3": 3516,
+          "shop-ro-4": 3480
+        },
+        "readerSocketsPerPod": 3,
+        "requestLatency": {
+          "catalog": {
+            "samples": 14038,
+            "p50_ms": 4.66,
+            "p95_ms": 10.42,
+            "p99_ms": 17.59
+          },
+          "history": {
+            "samples": 8424,
+            "p50_ms": 4.06,
+            "p95_ms": 9.06,
+            "p99_ms": 16.82
+          },
+          "buy": {
+            "samples": 5616,
+            "p50_ms": 8.47,
+            "p95_ms": 19.61,
+            "p99_ms": 62.13
+          }
+        },
+        "walBytes": 25440848,
+        "cpuSeconds": 95.041171,
+        "vmDiskAwaitMs": 1.3945221172729823,
+        "poolWaitSeconds": 0.005943000000000032,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 37248.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "limit3",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 34560,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 33442,
+        "rps": 2090.13,
+        "p95_ms": 126.87,
+        "p99_ms": 238.14,
+        "verified_orders": 6912,
+        "readerHits": {
+          "shop-ro-1": 4382,
+          "shop-ro-4": 4357,
+          "shop-ro-2": 4278,
+          "shop-ro-3": 4263
+        },
+        "readerSocketsPerPod": 3,
+        "requestLatency": {
+          "catalog": {
+            "samples": 16724,
+            "p50_ms": 13.38,
+            "p95_ms": 49.26,
+            "p99_ms": 85.41
+          },
+          "history": {
+            "samples": 10061,
+            "p50_ms": 35.25,
+            "p95_ms": 165.9,
+            "p99_ms": 271.85
+          },
+          "buy": {
+            "samples": 6657,
+            "p50_ms": 45.53,
+            "p95_ms": 190.36,
+            "p99_ms": 301.68
+          }
+        },
+        "walBytes": 25814952,
+        "cpuSeconds": 109.944759,
+        "vmDiskAwaitMs": 2.5670460533249027,
+        "poolWaitSeconds": 0.00275000000000003,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 31640.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "limit2",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 29520,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 29339,
+        "rps": 1833.69,
+        "p95_ms": 12.23,
+        "p99_ms": 23.95,
+        "verified_orders": 5904,
+        "readerHits": {
+          "shop-ro-2": 3694,
+          "shop-ro-1": 3713,
+          "shop-ro-3": 3709,
+          "shop-ro-4": 3644
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 14671,
+            "p50_ms": 4.48,
+            "p95_ms": 9.47,
+            "p99_ms": 18.61
+          },
+          "history": {
+            "samples": 8803,
+            "p50_ms": 3.91,
+            "p95_ms": 8.44,
+            "p99_ms": 16.01
+          },
+          "buy": {
+            "samples": 5865,
+            "p50_ms": 8.46,
+            "p95_ms": 18.13,
+            "p99_ms": 44.95
+          }
+        },
+        "walBytes": 25695608,
+        "cpuSeconds": 95.879916,
+        "vmDiskAwaitMs": 1.0097991292189117,
+        "poolWaitSeconds": 0.007416999999999896,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 26832.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "limit2",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 36480,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 36266,
+        "rps": 2266.63,
+        "p95_ms": 95.03,
+        "p99_ms": 212.3,
+        "verified_orders": 7296,
+        "readerHits": {
+          "shop-ro-1": 4660,
+          "shop-ro-3": 4568,
+          "shop-ro-2": 4508,
+          "shop-ro-4": 4504
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 18151,
+            "p50_ms": 28.37,
+            "p95_ms": 62.36,
+            "p99_ms": 109.23
+          },
+          "history": {
+            "samples": 10884,
+            "p50_ms": 28.77,
+            "p95_ms": 115.69,
+            "p99_ms": 262.51
+          },
+          "buy": {
+            "samples": 7231,
+            "p50_ms": 36.25,
+            "p95_ms": 132.42,
+            "p99_ms": 299.77
+          }
+        },
+        "walBytes": 26320336,
+        "cpuSeconds": 113.944746,
+        "vmDiskAwaitMs": 1.7308490875314173,
+        "poolWaitSeconds": 0.10722300000000007,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 27096.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "limit5",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 26400,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 26253,
+        "rps": 1640.81,
+        "p95_ms": 13.64,
+        "p99_ms": 37.55,
+        "verified_orders": 5280,
+        "readerHits": {
+          "shop-ro-1": 3288,
+          "shop-ro-2": 3320,
+          "shop-ro-3": 3302,
+          "shop-ro-4": 3290
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 13124,
+            "p50_ms": 4.61,
+            "p95_ms": 10.04,
+            "p99_ms": 21.75
+          },
+          "history": {
+            "samples": 7879,
+            "p50_ms": 3.87,
+            "p95_ms": 9.18,
+            "p99_ms": 17.5
+          },
+          "buy": {
+            "samples": 5250,
+            "p50_ms": 8.64,
+            "p95_ms": 24.68,
+            "p99_ms": 79.34
+          }
+        },
+        "walBytes": 25150336,
+        "cpuSeconds": 88.952555,
+        "vmDiskAwaitMs": 2.3858646054382127,
+        "poolWaitSeconds": 0.00900499999999993,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 1432.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "limit5",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 38400,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 36480,
+        "rps": 2280,
+        "p95_ms": 124.25,
+        "p99_ms": 244.33,
+        "verified_orders": 7680,
+        "readerHits": {
+          "shop-ro-1": 4848,
+          "shop-ro-4": 4826,
+          "shop-ro-3": 4799,
+          "shop-ro-2": 4727
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 18240,
+            "p50_ms": 10.36,
+            "p95_ms": 38.63,
+            "p99_ms": 71.57
+          },
+          "history": {
+            "samples": 10944,
+            "p50_ms": 36.18,
+            "p95_ms": 166.23,
+            "p99_ms": 292.3
+          },
+          "buy": {
+            "samples": 7296,
+            "p50_ms": 43.47,
+            "p95_ms": 177.06,
+            "p99_ms": 294.08
+          }
+        },
+        "walBytes": 41550064,
+        "cpuSeconds": 117.52946,
+        "vmDiskAwaitMs": 1.696914619596124,
+        "poolWaitSeconds": 0.0755030000000001,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 125656.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      }
+    ]
+  },
+  "wal1": {
+    "online": 2,
+    "windows": [
+      16,
+      10,
+      16
+    ],
+    "policy": {
+      "cooldown": 5,
+      "downRps": 5,
+      "downSamples": 10,
+      "eventualTables": [
+        "p5b_12_products",
+        "p5b_48_products",
+        "p5b_96_products",
+        "p5b_lz4a_12_products",
+        "p5b_lz4a_96_products",
+        "p5b_lz4b_12_products",
+        "p5b_lz4b_96_products",
+        "p5b_off_12_products",
+        "p5b_off_96_products"
+      ],
+      "maxLagBytes": 1048576,
+      "upRps": 25,
+      "upSamples": 2
+    },
+    "requests": 474000,
+    "verifiedOrders": 94800,
+    "replay": {
+      "fallback": [
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary"
+      ],
+      "rejoined": [
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-1",
+        "shop-ro-2"
+      ],
+      "individual": []
+    },
+    "drained": true,
+    "measurements": [
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 240,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.33,
+        "measuredSuccess": 240,
+        "rps": 725.35,
+        "p95_ms": 96.58,
+        "p99_ms": 203.19,
+        "verified_orders": 48,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 120,
+            "p50_ms": 4.17,
+            "p95_ms": 105.08,
+            "p99_ms": 227.26
+          },
+          "history": {
+            "samples": 72,
+            "p50_ms": 3.78,
+            "p95_ms": 82.87,
+            "p99_ms": 124.63
+          },
+          "buy": {
+            "samples": 48,
+            "p50_ms": 8.44,
+            "p95_ms": 96.58,
+            "p99_ms": 203.19
+          }
+        },
+        "walBytes": 1742360,
+        "cpuSeconds": 2.453753,
+        "vmDiskAwaitMs": 2.765909090909091,
+        "poolWaitSeconds": 0.187286,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 13.0,
+          "sbi_pool_clients": 13.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 960,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.48,
+        "measuredSuccess": 960,
+        "rps": 1991.95,
+        "p95_ms": 63.67,
+        "p99_ms": 82.96,
+        "verified_orders": 192,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 480,
+            "p50_ms": 14.53,
+            "p95_ms": 61.89,
+            "p99_ms": 83.42
+          },
+          "history": {
+            "samples": 288,
+            "p50_ms": 14.82,
+            "p95_ms": 66.84,
+            "p99_ms": 82.1
+          },
+          "buy": {
+            "samples": 192,
+            "p50_ms": 17.5,
+            "p95_ms": 70.23,
+            "p99_ms": 84.53
+          }
+        },
+        "walBytes": 4749360,
+        "cpuSeconds": 3.96886,
+        "vmDiskAwaitMs": 0.23866044934294192,
+        "poolWaitSeconds": 0.017235,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 1920,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.98,
+        "measuredSuccess": 1920,
+        "rps": 1955.14,
+        "p95_ms": 153.01,
+        "p99_ms": 254.46,
+        "verified_orders": 384,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 960,
+            "p50_ms": 23.37,
+            "p95_ms": 157.09,
+            "p99_ms": 242.54
+          },
+          "history": {
+            "samples": 576,
+            "p50_ms": 23.64,
+            "p95_ms": 147.82,
+            "p99_ms": 300.29
+          },
+          "buy": {
+            "samples": 384,
+            "p50_ms": 25.72,
+            "p95_ms": 166.97,
+            "p99_ms": 300.58
+          }
+        },
+        "walBytes": 6463136,
+        "cpuSeconds": 5.490382,
+        "vmDiskAwaitMs": 0.44703338938265674,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 39840,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 39836,
+        "rps": 2489.75,
+        "p95_ms": 9.36,
+        "p99_ms": 26.24,
+        "verified_orders": 7968,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 19916,
+            "p50_ms": 2.91,
+            "p95_ms": 7.47,
+            "p99_ms": 23.23
+          },
+          "history": {
+            "samples": 11952,
+            "p50_ms": 2.69,
+            "p95_ms": 6.17,
+            "p99_ms": 22.14
+          },
+          "buy": {
+            "samples": 7968,
+            "p50_ms": 4.73,
+            "p95_ms": 20.36,
+            "p99_ms": 122.72
+          }
+        },
+        "walBytes": 29987784,
+        "cpuSeconds": 66.312651,
+        "vmDiskAwaitMs": 1.8082655594065635,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 15680.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 25920,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 10,
+        "measuredSuccess": 25731,
+        "rps": 2573.1,
+        "p95_ms": 39.71,
+        "p99_ms": 65.62,
+        "verified_orders": 5184,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 12856,
+            "p50_ms": 12.71,
+            "p95_ms": 38.21,
+            "p99_ms": 55.65
+          },
+          "history": {
+            "samples": 7726,
+            "p50_ms": 12.45,
+            "p95_ms": 38.97,
+            "p99_ms": 63.69
+          },
+          "buy": {
+            "samples": 5149,
+            "p50_ms": 15.27,
+            "p95_ms": 43.7,
+            "p99_ms": 146.51
+          }
+        },
+        "walBytes": 24763768,
+        "cpuSeconds": 44.295825,
+        "vmDiskAwaitMs": 3.1891004388873103,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 9208.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 44160,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 42487,
+        "rps": 2655.44,
+        "p95_ms": 80.69,
+        "p99_ms": 178.67,
+        "verified_orders": 8832,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 21245,
+            "p50_ms": 24.19,
+            "p95_ms": 78.57,
+            "p99_ms": 161.07
+          },
+          "history": {
+            "samples": 12745,
+            "p50_ms": 23.84,
+            "p95_ms": 79.77,
+            "p99_ms": 178.67
+          },
+          "buy": {
+            "samples": 8497,
+            "p50_ms": 27.86,
+            "p95_ms": 88.45,
+            "p99_ms": 218.36
+          }
+        },
+        "walBytes": 27976784,
+        "cpuSeconds": 71.235813,
+        "vmDiskAwaitMs": 0.6339798634880602,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 19096.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 38640,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 38515,
+        "rps": 2407.19,
+        "p95_ms": 8.63,
+        "p99_ms": 12.89,
+        "verified_orders": 7728,
+        "readerHits": {
+          "shop-ro-1": 9738,
+          "shop-ro-2": 9582
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 19257,
+            "p50_ms": 3.84,
+            "p95_ms": 7.44,
+            "p99_ms": 11.05
+          },
+          "history": {
+            "samples": 11555,
+            "p50_ms": 3.37,
+            "p95_ms": 6.73,
+            "p99_ms": 10.45
+          },
+          "buy": {
+            "samples": 7703,
+            "p50_ms": 6.36,
+            "p95_ms": 11.27,
+            "p99_ms": 16.75
+          }
+        },
+        "walBytes": 27217184,
+        "cpuSeconds": 98.28854,
+        "vmDiskAwaitMs": 0.7088949891424591,
+        "poolWaitSeconds": 0.011027000000000009,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 82960.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 25920,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 10,
+        "measuredSuccess": 25733,
+        "rps": 2573.3,
+        "p95_ms": 35.17,
+        "p99_ms": 58.95,
+        "verified_orders": 5184,
+        "readerHits": {
+          "shop-ro-2": 6509,
+          "shop-ro-1": 6451
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 12870,
+            "p50_ms": 13.1,
+            "p95_ms": 29.52,
+            "p99_ms": 42.93
+          },
+          "history": {
+            "samples": 7728,
+            "p50_ms": 14.37,
+            "p95_ms": 36.72,
+            "p99_ms": 65.75
+          },
+          "buy": {
+            "samples": 5135,
+            "p50_ms": 19.58,
+            "p95_ms": 45.14,
+            "p99_ms": 88.02
+          }
+        },
+        "walBytes": 24684824,
+        "cpuSeconds": 71.636492,
+        "vmDiskAwaitMs": 0.7650969806038792,
+        "poolWaitSeconds": 0.00869399999999998,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 25416.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 48000,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 46181,
+        "rps": 2886.31,
+        "p95_ms": 77.61,
+        "p99_ms": 155.63,
+        "verified_orders": 9600,
+        "readerHits": {
+          "shop-ro-2": 12000,
+          "shop-ro-1": 12000
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 23095,
+            "p50_ms": 20.51,
+            "p95_ms": 46.11,
+            "p99_ms": 59.66
+          },
+          "history": {
+            "samples": 13864,
+            "p50_ms": 24.53,
+            "p95_ms": 107.96,
+            "p99_ms": 182.19
+          },
+          "buy": {
+            "samples": 9222,
+            "p50_ms": 29.73,
+            "p95_ms": 108.28,
+            "p99_ms": 193.93
+          }
+        },
+        "walBytes": 28489640,
+        "cpuSeconds": 118.164932,
+        "vmDiskAwaitMs": 0.7029397110114599,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 10976.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4a",
+        "walCompression": "lz4",
+        "concurrency": 12,
+        "requests": 39840,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 39617,
+        "rps": 2476.06,
+        "p95_ms": 8.43,
+        "p99_ms": 12.44,
+        "verified_orders": 7968,
+        "readerHits": {
+          "shop-ro-2": 9947,
+          "shop-ro-1": 9973
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 19811,
+            "p50_ms": 3.75,
+            "p95_ms": 7.4,
+            "p99_ms": 11.67
+          },
+          "history": {
+            "samples": 11885,
+            "p50_ms": 3.22,
+            "p95_ms": 6.42,
+            "p99_ms": 10.23
+          },
+          "buy": {
+            "samples": 7921,
+            "p50_ms": 6.24,
+            "p95_ms": 10.63,
+            "p99_ms": 16.62
+          }
+        },
+        "walBytes": 15532080,
+        "cpuSeconds": 97.090542,
+        "vmDiskAwaitMs": 0.4954525142601793,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 20640.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4a",
+        "walCompression": "lz4",
+        "concurrency": 96,
+        "requests": 46080,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 45952,
+        "rps": 2872,
+        "p95_ms": 79.49,
+        "p99_ms": 148.72,
+        "verified_orders": 9216,
+        "readerHits": {
+          "shop-ro-2": 11523,
+          "shop-ro-1": 11517
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 22987,
+            "p50_ms": 18.95,
+            "p95_ms": 46.97,
+            "p99_ms": 65.16
+          },
+          "history": {
+            "samples": 13794,
+            "p50_ms": 25.07,
+            "p95_ms": 102.93,
+            "p99_ms": 180.2
+          },
+          "buy": {
+            "samples": 9171,
+            "p50_ms": 31.65,
+            "p95_ms": 108.6,
+            "p99_ms": 185.09
+          }
+        },
+        "walBytes": 16374184,
+        "cpuSeconds": 115.521625,
+        "vmDiskAwaitMs": 1.0011418745550047,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 2904.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4b",
+        "walCompression": "lz4",
+        "concurrency": 12,
+        "requests": 37200,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 37193,
+        "rps": 2324.56,
+        "p95_ms": 9.3,
+        "p99_ms": 16.69,
+        "verified_orders": 7440,
+        "readerHits": {
+          "shop-ro-2": 9316,
+          "shop-ro-1": 9284
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 18600,
+            "p50_ms": 3.83,
+            "p95_ms": 7.66,
+            "p99_ms": 12.36
+          },
+          "history": {
+            "samples": 11158,
+            "p50_ms": 3.25,
+            "p95_ms": 6.84,
+            "p99_ms": 10.97
+          },
+          "buy": {
+            "samples": 7435,
+            "p50_ms": 6.5,
+            "p95_ms": 14.29,
+            "p99_ms": 28.48
+          }
+        },
+        "walBytes": 15093376,
+        "cpuSeconds": 94.73508,
+        "vmDiskAwaitMs": 0.7838378266565538,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 1440.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4b",
+        "walCompression": "lz4",
+        "concurrency": 96,
+        "requests": 44160,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 43929,
+        "rps": 2745.56,
+        "p95_ms": 75.64,
+        "p99_ms": 152.74,
+        "verified_orders": 8832,
+        "readerHits": {
+          "shop-ro-2": 10978,
+          "shop-ro-1": 11102
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 21945,
+            "p50_ms": 22.54,
+            "p95_ms": 50.66,
+            "p99_ms": 72.29
+          },
+          "history": {
+            "samples": 13195,
+            "p50_ms": 26.66,
+            "p95_ms": 99.28,
+            "p99_ms": 193.46
+          },
+          "buy": {
+            "samples": 8789,
+            "p50_ms": 32.18,
+            "p95_ms": 104.21,
+            "p99_ms": 196.15
+          }
+        },
+        "walBytes": 16105928,
+        "cpuSeconds": 112.630794,
+        "vmDiskAwaitMs": 1.221162839394151,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 3152.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "off",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 35040,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 34883,
+        "rps": 2180.19,
+        "p95_ms": 10.12,
+        "p99_ms": 21.79,
+        "verified_orders": 7008,
+        "readerHits": {
+          "shop-ro-1": 8761,
+          "shop-ro-2": 8759
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 17442,
+            "p50_ms": 3.99,
+            "p95_ms": 7.99,
+            "p99_ms": 12.81
+          },
+          "history": {
+            "samples": 10467,
+            "p50_ms": 3.34,
+            "p95_ms": 6.85,
+            "p99_ms": 11.67
+          },
+          "buy": {
+            "samples": 6974,
+            "p50_ms": 6.84,
+            "p95_ms": 18.56,
+            "p99_ms": 44.92
+          }
+        },
+        "walBytes": 26593456,
+        "cpuSeconds": 92.89235,
+        "vmDiskAwaitMs": 1.4277707168276563,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 2856.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "off",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 46080,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 44729,
+        "rps": 2795.56,
+        "p95_ms": 77.22,
+        "p99_ms": 146.47,
+        "verified_orders": 9216,
+        "readerHits": {
+          "shop-ro-1": 11487,
+          "shop-ro-2": 11553
+        },
+        "readerSocketsPerPod": 5,
+        "requestLatency": {
+          "catalog": {
+            "samples": 22365,
+            "p50_ms": 25.24,
+            "p95_ms": 58.85,
+            "p99_ms": 86.39
+          },
+          "history": {
+            "samples": 13427,
+            "p50_ms": 21.86,
+            "p95_ms": 99.4,
+            "p99_ms": 195.84
+          },
+          "buy": {
+            "samples": 8937,
+            "p50_ms": 27.44,
+            "p95_ms": 98.25,
+            "p99_ms": 191.08
+          }
+        },
+        "walBytes": 28193888,
+        "cpuSeconds": 117.014961,
+        "vmDiskAwaitMs": 1.1603986586685548,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 16272.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      }
+    ]
+  },
+  "final4": {
+    "online": 4,
+    "windows": [
+      16,
+      10,
+      16
+    ],
+    "policy": {
+      "cooldown": 5,
+      "downRps": 5,
+      "downSamples": 10,
+      "eventualTables": [
+        "p5b_12_products",
+        "p5b_48_products",
+        "p5b_96_products",
+        "p5b_lz4a_12_products",
+        "p5b_lz4a_96_products",
+        "p5b_lz4b_12_products",
+        "p5b_lz4b_96_products",
+        "p5b_off_12_products",
+        "p5b_off_96_products"
+      ],
+      "maxLagBytes": 1048576,
+      "upRps": 25,
+      "upSamples": 2
+    },
+    "requests": 390480,
+    "verifiedOrders": 78096,
+    "replay": {
+      "fallback": [
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary",
+        "primary"
+      ],
+      "rejoined": [
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-3",
+        "shop-ro-4",
+        "shop-ro-1",
+        "shop-ro-2",
+        "shop-ro-3",
+        "shop-ro-4",
+        "shop-ro-1",
+        "shop-ro-2"
+      ],
+      "individual": [
+        {
+          "paused": "shop-ro-1",
+          "serving": [
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-2"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-1"
+        },
+        {
+          "paused": "shop-ro-2",
+          "serving": [
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-2"
+        },
+        {
+          "paused": "shop-ro-3",
+          "serving": [
+            "shop-ro-2",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-3"
+        },
+        {
+          "paused": "shop-ro-4",
+          "serving": [
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-1"
+          ],
+          "rejoined": [
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4",
+            "shop-ro-1",
+            "shop-ro-2",
+            "shop-ro-3",
+            "shop-ro-4"
+          ],
+          "marker": "resumed-4"
+        }
+      ]
+    },
+    "drained": true,
+    "measurements": [
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 240,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.25,
+        "measuredSuccess": 240,
+        "rps": 960.92,
+        "p95_ms": 33.4,
+        "p99_ms": 111.1,
+        "verified_orders": 48,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 120,
+            "p50_ms": 4.7,
+            "p95_ms": 85.82,
+            "p99_ms": 107.62
+          },
+          "history": {
+            "samples": 72,
+            "p50_ms": 3.82,
+            "p95_ms": 33.4,
+            "p99_ms": 100.28
+          },
+          "buy": {
+            "samples": 48,
+            "p50_ms": 6.65,
+            "p95_ms": 28.75,
+            "p99_ms": 123.12
+          }
+        },
+        "walBytes": 1602768,
+        "cpuSeconds": 2.769826,
+        "vmDiskAwaitMs": 1.7277027027027028,
+        "poolWaitSeconds": 0.19727,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 13.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 960,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.46,
+        "measuredSuccess": 960,
+        "rps": 2073.58,
+        "p95_ms": 52.77,
+        "p99_ms": 71.69,
+        "verified_orders": 192,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 480,
+            "p50_ms": 14.82,
+            "p95_ms": 50.77,
+            "p99_ms": 70.43
+          },
+          "history": {
+            "samples": 288,
+            "p50_ms": 15.53,
+            "p95_ms": 53.49,
+            "p99_ms": 72.63
+          },
+          "buy": {
+            "samples": 192,
+            "p50_ms": 18.33,
+            "p95_ms": 54.46,
+            "p99_ms": 71.69
+          }
+        },
+        "walBytes": 4697864,
+        "cpuSeconds": 4.012299,
+        "vmDiskAwaitMs": 0.3673289183222958,
+        "poolWaitSeconds": 0.023161000000000015,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 18.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "burst",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 1920,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 0.93,
+        "measuredSuccess": 1920,
+        "rps": 2059.5,
+        "p95_ms": 134.03,
+        "p99_ms": 229.64,
+        "verified_orders": 384,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 960,
+            "p50_ms": 26.53,
+            "p95_ms": 102.37,
+            "p99_ms": 230.28
+          },
+          "history": {
+            "samples": 576,
+            "p50_ms": 27.01,
+            "p95_ms": 134.03,
+            "p99_ms": 222.19
+          },
+          "buy": {
+            "samples": 384,
+            "p50_ms": 31.06,
+            "p95_ms": 166.48,
+            "p99_ms": 259.27
+          }
+        },
+        "walBytes": 6427552,
+        "cpuSeconds": 5.772464,
+        "vmDiskAwaitMs": 0.9626451287228672,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 0.0,
+          "sbi_pool_backends": 18.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 47040,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 46967,
+        "rps": 2935.44,
+        "p95_ms": 8.39,
+        "p99_ms": 21.6,
+        "verified_orders": 9408,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 23490,
+            "p50_ms": 2.82,
+            "p95_ms": 6.8,
+            "p99_ms": 20.35
+          },
+          "history": {
+            "samples": 14087,
+            "p50_ms": 2.62,
+            "p95_ms": 6.48,
+            "p99_ms": 20.21
+          },
+          "buy": {
+            "samples": 9390,
+            "p50_ms": 4.47,
+            "p95_ms": 14.88,
+            "p99_ms": 25.71
+          }
+        },
+        "walBytes": 28657216,
+        "cpuSeconds": 73.355869,
+        "vmDiskAwaitMs": 0.3501165361859798,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 56184.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 22080,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 10,
+        "measuredSuccess": 21287,
+        "rps": 2128.7,
+        "p95_ms": 43.14,
+        "p99_ms": 70.04,
+        "verified_orders": 4416,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 10642,
+            "p50_ms": 13.3,
+            "p95_ms": 42.12,
+            "p99_ms": 65.26
+          },
+          "history": {
+            "samples": 6393,
+            "p50_ms": 13.17,
+            "p95_ms": 41.08,
+            "p99_ms": 64.68
+          },
+          "buy": {
+            "samples": 4252,
+            "p50_ms": 15.86,
+            "p95_ms": 48.71,
+            "p99_ms": 210.62
+          }
+        },
+        "walBytes": 24948600,
+        "cpuSeconds": 41.773224,
+        "vmDiskAwaitMs": 0.9190630797773655,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 20120.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "primary",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 44160,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 42414,
+        "rps": 2650.88,
+        "p95_ms": 78.49,
+        "p99_ms": 135.47,
+        "verified_orders": 8832,
+        "readerHits": {},
+        "readerSocketsPerPod": null,
+        "requestLatency": {
+          "catalog": {
+            "samples": 21212,
+            "p50_ms": 24.4,
+            "p95_ms": 77.16,
+            "p99_ms": 131.7
+          },
+          "history": {
+            "samples": 12731,
+            "p50_ms": 24.37,
+            "p95_ms": 76.99,
+            "p99_ms": 132.68
+          },
+          "buy": {
+            "samples": 8471,
+            "p50_ms": 28.08,
+            "p95_ms": 84.23,
+            "p99_ms": 142.98
+          }
+        },
+        "walBytes": 27959144,
+        "cpuSeconds": 72.488775,
+        "vmDiskAwaitMs": 0.8039638509341123,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 42056.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 30000,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 29978,
+        "rps": 1873.63,
+        "p95_ms": 11.37,
+        "p99_ms": 19.71,
+        "verified_orders": 6000,
+        "readerHits": {
+          "shop-ro-1": 3747,
+          "shop-ro-2": 3743,
+          "shop-ro-3": 3788,
+          "shop-ro-4": 3722
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 14990,
+            "p50_ms": 4.43,
+            "p95_ms": 9.19,
+            "p99_ms": 15.19
+          },
+          "history": {
+            "samples": 8993,
+            "p50_ms": 3.96,
+            "p95_ms": 8.61,
+            "p99_ms": 14.58
+          },
+          "buy": {
+            "samples": 5995,
+            "p50_ms": 8.18,
+            "p95_ms": 15.27,
+            "p99_ms": 53.89
+          }
+        },
+        "walBytes": 25781152,
+        "cpuSeconds": 96.43303,
+        "vmDiskAwaitMs": 1.21150455303012,
+        "poolWaitSeconds": 0.12780499999999997,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 51344.0,
+          "sbi_pool_backends": 14.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 48,
+        "requests": 21120,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 10,
+        "measuredSuccess": 20720,
+        "rps": 2072,
+        "p95_ms": 51.06,
+        "p99_ms": 91.38,
+        "verified_orders": 4224,
+        "readerHits": {
+          "shop-ro-2": 2617,
+          "shop-ro-1": 2622,
+          "shop-ro-4": 2644,
+          "shop-ro-3": 2677
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 10367,
+            "p50_ms": 15.62,
+            "p95_ms": 41.71,
+            "p99_ms": 78.89
+          },
+          "history": {
+            "samples": 6217,
+            "p50_ms": 16.94,
+            "p95_ms": 50.07,
+            "p99_ms": 96.47
+          },
+          "buy": {
+            "samples": 4136,
+            "p50_ms": 23.74,
+            "p95_ms": 64.17,
+            "p99_ms": 124.49
+          }
+        },
+        "walBytes": 23359800,
+        "cpuSeconds": 72.773704,
+        "vmDiskAwaitMs": 0.9233900653934434,
+        "poolWaitSeconds": 0.021118000000000026,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 25088.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "split",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 36480,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 36052,
+        "rps": 2253.25,
+        "p95_ms": 98.25,
+        "p99_ms": 190.04,
+        "verified_orders": 7296,
+        "readerHits": {
+          "shop-ro-3": 4713,
+          "shop-ro-4": 4593,
+          "shop-ro-2": 4433,
+          "shop-ro-1": 4501
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 18028,
+            "p50_ms": 28.19,
+            "p95_ms": 68.26,
+            "p99_ms": 116.04
+          },
+          "history": {
+            "samples": 10830,
+            "p50_ms": 28.02,
+            "p95_ms": 123.92,
+            "p99_ms": 205.01
+          },
+          "buy": {
+            "samples": 7194,
+            "p50_ms": 34.79,
+            "p95_ms": 130.72,
+            "p99_ms": 238.89
+          }
+        },
+        "walBytes": 26286448,
+        "cpuSeconds": 115.581191,
+        "vmDiskAwaitMs": 1.3997517976420777,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 31248.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4a",
+        "walCompression": "lz4",
+        "concurrency": 12,
+        "requests": 29280,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 29053,
+        "rps": 1815.81,
+        "p95_ms": 11.59,
+        "p99_ms": 19.85,
+        "verified_orders": 5856,
+        "readerHits": {
+          "shop-ro-2": 3650,
+          "shop-ro-1": 3679,
+          "shop-ro-3": 3710,
+          "shop-ro-4": 3601
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 14528,
+            "p50_ms": 4.67,
+            "p95_ms": 9.58,
+            "p99_ms": 16.36
+          },
+          "history": {
+            "samples": 8716,
+            "p50_ms": 4.06,
+            "p95_ms": 8.75,
+            "p99_ms": 15.15
+          },
+          "buy": {
+            "samples": 5809,
+            "p50_ms": 8.35,
+            "p95_ms": 15.92,
+            "p99_ms": 41.33
+          }
+        },
+        "walBytes": 13885296,
+        "cpuSeconds": 96.796344,
+        "vmDiskAwaitMs": 1.2264469443887007,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 6792.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4a",
+        "walCompression": "lz4",
+        "concurrency": 96,
+        "requests": 36480,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 34989,
+        "rps": 2186.81,
+        "p95_ms": 102.92,
+        "p99_ms": 188.92,
+        "verified_orders": 7296,
+        "readerHits": {
+          "shop-ro-1": 4618,
+          "shop-ro-3": 4634,
+          "shop-ro-2": 4396,
+          "shop-ro-4": 4592
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 17500,
+            "p50_ms": 26.54,
+            "p95_ms": 70.94,
+            "p99_ms": 107
+          },
+          "history": {
+            "samples": 10507,
+            "p50_ms": 28.36,
+            "p95_ms": 124.62,
+            "p99_ms": 226.55
+          },
+          "buy": {
+            "samples": 6982,
+            "p50_ms": 38.12,
+            "p95_ms": 131.66,
+            "p99_ms": 233.3
+          }
+        },
+        "walBytes": 14820408,
+        "cpuSeconds": 115.908412,
+        "vmDiskAwaitMs": 2.6502234863876475,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 7856.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4b",
+        "walCompression": "lz4",
+        "concurrency": 12,
+        "requests": 26400,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 26287,
+        "rps": 1642.94,
+        "p95_ms": 14.33,
+        "p99_ms": 38.2,
+        "verified_orders": 5280,
+        "readerHits": {
+          "shop-ro-1": 3339,
+          "shop-ro-3": 3309,
+          "shop-ro-2": 3271,
+          "shop-ro-4": 3281
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 13141,
+            "p50_ms": 4.65,
+            "p95_ms": 10.13,
+            "p99_ms": 19.17
+          },
+          "history": {
+            "samples": 7889,
+            "p50_ms": 3.87,
+            "p95_ms": 9.26,
+            "p99_ms": 19.28
+          },
+          "buy": {
+            "samples": 5257,
+            "p50_ms": 8.77,
+            "p95_ms": 27.43,
+            "p99_ms": 65.4
+          }
+        },
+        "walBytes": 13428328,
+        "cpuSeconds": 90.575936,
+        "vmDiskAwaitMs": 2.357066482915934,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 7456.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "lz4b",
+        "walCompression": "lz4",
+        "concurrency": 96,
+        "requests": 34560,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 33542,
+        "rps": 2096.38,
+        "p95_ms": 106.92,
+        "p99_ms": 193.81,
+        "verified_orders": 6912,
+        "readerHits": {
+          "shop-ro-3": 4458,
+          "shop-ro-4": 4377,
+          "shop-ro-2": 4182,
+          "shop-ro-1": 4263
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 16769,
+            "p50_ms": 33.51,
+            "p95_ms": 90.97,
+            "p99_ms": 156.44
+          },
+          "history": {
+            "samples": 10079,
+            "p50_ms": 27.15,
+            "p95_ms": 114.95,
+            "p99_ms": 220.27
+          },
+          "buy": {
+            "samples": 6694,
+            "p50_ms": 34.48,
+            "p95_ms": 126.8,
+            "p99_ms": 221
+          }
+        },
+        "walBytes": 14245168,
+        "cpuSeconds": 115.153434,
+        "vmDiskAwaitMs": 1.3744945529189183,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 657280.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "off",
+        "walCompression": "off",
+        "concurrency": 12,
+        "requests": 25200,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 25101,
+        "rps": 1568.81,
+        "p95_ms": 14.6,
+        "p99_ms": 38.91,
+        "verified_orders": 5040,
+        "readerHits": {
+          "shop-ro-1": 3188,
+          "shop-ro-2": 3066,
+          "shop-ro-3": 3209,
+          "shop-ro-4": 3137
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 12559,
+            "p50_ms": 4.51,
+            "p95_ms": 10.25,
+            "p99_ms": 23.9
+          },
+          "history": {
+            "samples": 7523,
+            "p50_ms": 3.82,
+            "p95_ms": 9.66,
+            "p99_ms": 22.65
+          },
+          "buy": {
+            "samples": 5019,
+            "p50_ms": 9.03,
+            "p95_ms": 27.15,
+            "p99_ms": 77.71
+          }
+        },
+        "walBytes": 24895976,
+        "cpuSeconds": 85.205962,
+        "vmDiskAwaitMs": 3.1051137696457896,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 9680.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      },
+      {
+        "cohort": "off",
+        "walCompression": "off",
+        "concurrency": 96,
+        "requests": 34560,
+        "timeouts": 0,
+        "failed": 0,
+        "measuredSeconds": 16,
+        "measuredSuccess": 33626,
+        "rps": 2101.63,
+        "p95_ms": 100.78,
+        "p99_ms": 210.51,
+        "verified_orders": 6912,
+        "readerHits": {
+          "shop-ro-3": 4372,
+          "shop-ro-4": 4414,
+          "shop-ro-2": 4344,
+          "shop-ro-1": 4150
+        },
+        "readerSocketsPerPod": 2,
+        "requestLatency": {
+          "catalog": {
+            "samples": 16844,
+            "p50_ms": 29.8,
+            "p95_ms": 68.23,
+            "p99_ms": 92.23
+          },
+          "history": {
+            "samples": 10090,
+            "p50_ms": 26.75,
+            "p95_ms": 127,
+            "p99_ms": 267.16
+          },
+          "buy": {
+            "samples": 6692,
+            "p50_ms": 37.42,
+            "p95_ms": 144.15,
+            "p99_ms": 327.71
+          }
+        },
+        "walBytes": 25811016,
+        "cpuSeconds": 111.718389,
+        "vmDiskAwaitMs": 2.0743089749651173,
+        "poolWaitSeconds": 0.0,
+        "endReplayLagBytes": 0.0,
+        "estimatedCostPer1000": null,
+        "prometheusMax": {
+          "sbi_pg_replay_lag_bytes": 132424.0,
+          "sbi_pool_backends": 17.0,
+          "sbi_pool_clients": 17.0,
+          "sbi_pool_waiting": 0.0
+        }
+      }
+    ]
+  }
+}

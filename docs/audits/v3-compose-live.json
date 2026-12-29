@@ -1,0 +1,99 @@
+{
+  "scope": "local isolated Docker, synthetic business data",
+  "source": "0c7a97f4",
+  "candidate": "5165529402c4f3435ea15947b80e0a01dc41def2",
+  "platform": "linux/arm64",
+  "schema": [
+    64,
+    68,
+    64,
+    68
+  ],
+  "receiptPhases": [
+    "rolled-back",
+    "ready"
+  ],
+  "workloadsUnchanged": [
+    "api-gw",
+    "auth",
+    "auth-templates",
+    "db",
+    "function-log-collector",
+    "functions",
+    "meta",
+    "realtime",
+    "rest",
+    "storage",
+    "studio",
+    "supavisor"
+  ],
+  "backups": [
+    {
+      "schemaAtCapture": 64,
+      "verified": true,
+      "drill": true,
+      "identity": true,
+      "scope": "local",
+      "coordinateStorage": true,
+      "storageLockMs": 62342,
+      "bytes": 5331283,
+      "templateSha256": "32ee0e8864cf3a67fa320abf58dfdf91a772210689ee89bb6343a91015baec8d",
+      "postgresVersion": 170006
+    },
+    {
+      "schemaAtCapture": 68,
+      "verified": true,
+      "drill": true,
+      "identity": true,
+      "scope": "local",
+      "coordinateStorage": true,
+      "storageLockMs": 2936,
+      "bytes": 5332241,
+      "templateSha256": "32ee0e8864cf3a67fa320abf58dfdf91a772210689ee89bb6343a91015baec8d",
+      "postgresVersion": 170006
+    }
+  ],
+  "orders": 4,
+  "auditAt64AfterRollback": {
+    "docker": "healthy",
+    "localPoints": 1,
+    "metadataRevision": 1,
+    "registered": true,
+    "revision": 1,
+    "state": "RUNNING",
+    "storedHealth": "HEALTHY"
+  },
+  "switches": [
+    {
+      "action": "apply",
+      "schema": 68,
+      "successfulReads": 32,
+      "failedReads": 0,
+      "ordersAfterWrite": 2,
+      "customerLogin": true,
+      "privateObjectRead": true,
+      "realtimeJoin": true
+    },
+    {
+      "action": "rollback",
+      "schema": 64,
+      "successfulReads": 27,
+      "failedReads": 0,
+      "ordersAfterWrite": 3,
+      "customerLogin": true,
+      "privateObjectRead": true,
+      "realtimeJoin": true
+    },
+    {
+      "action": "apply",
+      "schema": 68,
+      "successfulReads": 31,
+      "failedReads": 0,
+      "ordersAfterWrite": 4,
+      "customerLogin": true,
+      "privateObjectRead": true,
+      "realtimeJoin": true
+    }
+  ],
+  "candidateTarSHA256": "4c9d7fd87676998571ec0367ce4b65b8d22ba177f53daaf04afa428945c108bb"
+}

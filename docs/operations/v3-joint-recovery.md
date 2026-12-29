@@ -100,7 +100,7 @@ common=(--state "$STATE" --authorize-cluster "$CLUSTER_UID" --kubeconfig "$KUBEC
 
 ## 在本机复现
 
-使用[本地恢复基线](../audits/architecture-baseline.md)中的受信 SQL、K3s、Supabase 镜像和本地测试客户端 `sbi-ecs:patroni`。每次演练均创建独立的一次性 Docker 网络，需要可销毁的特权 K3s 实验环境。测试使用真实 Manager 数据库迁移和合成密钥，临时 kubeconfig 传输由实验容器内 kubectl 完成。不要对生产集群执行演练脚本。
+使用[本地恢复基线](../audits/architecture-baseline.md)中的受信 SQL、K3s、Supabase 镜像和本地测试客户端 `node:24-alpine`。每次演练均创建独立的一次性 Docker 网络，需要可销毁的特权 K3s 实验环境。测试使用真实 Manager 数据库迁移和合成密钥，临时 kubeconfig 传输由实验容器内 kubectl 完成。不要对生产集群执行演练脚本。
 
 ```bash
 lab=$(cd "$(mktemp -d)" && pwd -P)
@@ -113,7 +113,7 @@ python3 -B scripts/k3s/v3_joint_smoke.py --witness
 python3 -B scripts/k3s/v3_joint_smoke.py --manager --witness
 ```
 
-默认布局为 V3 single 加独立恢复节点。--witness 使用两数据节点、一见证和第四台非投票恢复节点。--manager 经 Go 认证路由和两个 Unix 套接字发起联合备份与恢复。在测试中延长持锁观察窗口 6 秒，验证写入被阻断，随后确认写入恢复。还会验证独立回执登记及篡改拒绝。验证中创建普通对象和 7 MiB 加 13 字节的对象。备份后覆盖同名文件并写入第二笔订单，检查恢复端仍为第一版，源端仍有新写入。只在断网容器内执行固定的合成函数，核对无令牌请求被拒绝、恢复令牌可以调用。脚本的成功条件包含独立的控制面恢复、加密字段解密和对象版本读回。不要把这些本机演练换算成跨物理机的 RPO 或 RTO。
+可选 --single-checks 在加入其他节点前复验重复安装、备份归档和只读 PITR。--manager 同时输出恢复点、源库观测时间、点龄和认证恢复任务耗时。任务耗时不含后续独立核验和业务切流。默认布局为 V3 single 加独立恢复节点。--witness 使用两数据节点、一见证和第四台非投票恢复节点。--manager 经 Go 认证路由和两个 Unix 套接字发起联合备份与恢复。在测试中延长持锁观察窗口 6 秒，验证写入被阻断，随后确认写入恢复。还会验证独立回执登记及篡改拒绝。验证中创建普通对象和 7 MiB 加 13 字节的对象。备份后覆盖同名文件并写入第二笔订单，检查恢复端仍为第一版，源端仍有新写入。只在断网容器内执行固定的合成函数，核对无令牌请求被拒绝、恢复令牌可以调用。脚本的成功条件包含独立的控制面恢复、加密字段解密和对象版本读回。不要把这些本机演练换算成跨物理机的 RPO 或 RTO。
 
 ### 组合验收
 

@@ -93,9 +93,9 @@ systemctl enable --now sbi-compute-observe.service
 journalctl -u sbi-compute-observe --no-pager -o cat -n 10
 ```
 
-示例使用 shop-private/shop。其他部署需替换 unit 的 namespace 和 name。每 10 秒采样，preview 为 true 时，action 仅表示建议。连续三个窗口满足扩容条件才给出 up。原有调度失败信号保留。主动模式新增以下条件：
+示例使用 shop-private/shop。其他部署需替换 unit 的 namespace 和 name。每 10 秒采样，preview 为 true 时，action 仅表示建议。独立观察器未绑定登记节点，只报告节点压力和调度失败等信号，不凭全局压力建议主动购机。已绑定的计算池按以下条件决策。
 
-- REST 或 Functions 达到副本上限，全部就绪，Prometheus 和 HPA 均高于该服务阈值，且可调度节点的加权 CPU 至少 75% 或内存至少 80%。
+- 独立 KEDA 路径要求同一应用到达副本上限、全部就绪、Prometheus 与 HPA 均超过该服务阈值，且所有该应用副本实测 CPU 之和超过请求总量的 70%（沿用 Manager 默认 CPU 目标）。仅统计登记的锚点和工作机中可调度的节点，按可分配资源加权，CPU 至少 75% 或内存至少 80%。登记身份、应用归属或最近 60 秒样本不全时不触发。默认连续三窗，主动扩容至少两窗，每轮 Pod 与节点样本均须晚于上一计入窗口。单纯资源不足导致的 Pending 仍走原调度判断。
 - 缩容要求两个应用回到最低副本，流量低于阈值的 35%，每个可调度节点 CPU 低于 35%、内存低于 60%，连续至少 600 秒。指标缺失、过期、所有权不稳定或存在正在退出的副本时保持 hold。
 - 正式计算池策略通过顶层 `"proactive": true` 开启。未配置时沿用原策略。正式运行仍需单独授权、通过库存与预算检查。观察服务不承担调度和节点加入，禁止将预览日志直接作为购买指令。
 
@@ -139,7 +139,7 @@ bash scripts/install-supabase-node.sh k3s ess-cycle \
 --fast --commerce-dir "$SHOP_DIR" --results "$NEW_RESULTS"
 ```
 
-快速模式在启动压测前校验离线包，派生仅含工作节点所需镜像的包。两台计量代理合计速率连续三次超过 REST 副本上限乘每副本阈值，且同时主机 CPU 至少 75%，才允许进入原有预算和购机检查。入群后若至少三个 REST 副本全部在 A 且就绪，尝试通过 Kubernetes Eviction API 腾出一个副本，由调度器重新安排。就绪及连接数不能直接推算订单占比。
+快速模式在启动压测前校验离线包，派生仅含工作节点所需镜像的包。两台计量代理合计速率连续三次超过 REST 副本上限乘每副本阈值，且同时主机 CPU 至少 75%，只唤醒常规计算池检查。仍须通过上述连续采样、应用和登记节点压力或有效调度失败判定，以及授权和预算检查。入群后若至少三个 REST 副本全部在 A 且就绪，尝试通过 Kubernetes Eviction API 腾出一个副本，由调度器重新安排。就绪及连接数不能直接推算订单占比。
 
 可选的签名模式需要一次性配置空伸缩组。已有账本必须保持原策略文件不变，使用 `ecs-console` 的验收在预检和正式运行时都追加 `--signed-identity`，只允许签名核验。新建策略可直接设置 `join.knownHosts` 为 `ecs-identity`。确保工作节点安全组仅允许 A 私网地址访问 TCP 19443。使用单独获准修改目标伸缩配置的部署身份执行以下命令。运行期无需配置修改权限。
 

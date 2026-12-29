@@ -83,6 +83,7 @@ func newNodeHTTPClient(t *testing.T) (nodeHTTPClient, *store.Store, *secrets.Cip
 	handler := NewRouter(RouterOptions{
 		Auth:           AuthOptions{Service: auth.NewService(db, hasher, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin, SecureCookies: true},
 		HAReservations: db,
+		HACipher:       cipher,
 		Nodes:          nodes.New(db, cipher, 8000, 8999),
 		HostResources:  hostResourcesProviderStub{},
 		Projects:       ProjectOptions{Projects: project.NewService(db, func() string { return "standalone-project" }, time.Now), Installer: &fakeInstaller{}},

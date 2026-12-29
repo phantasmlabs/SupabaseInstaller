@@ -23,10 +23,68 @@ sudo ./scripts/install-supabase-manager.sh \
   --certificate-key-file /etc/nginx/ssl/cloudflare-origin.key
 ```
 
-Choose **Standalone** for local Docker projects. The legacy `--mode cluster`
-flag enables [remote Docker hosts](managed-nodes.md) and their individual
-projects. It does not enable orchestration or automatic failover.
-Keep existing K3s and HA installations on their original release.
+On first interactive installation, select **1 Standalone** or **2 Cluster**. Both support single-server projects. Cluster adds a server pool and configured K3s projects. Scaling appears when a controller or dashboard is configured. The installer does not provision extra nodes or enable cloud purchases. Non-interactive installation defaults to `--mode standalone`. Upgrades preserve the
+saved mode. Changing the saved mode requires `--force`. The experimental
+`--mode cluster` enables node management. For V3, follow the [K3s guide](k3s-v3.md).
+Measured minimum resources for cluster mode are still pending. Follow the
+[managed node guide](managed-nodes.md) to configure a trusted HTTPS endpoint
+and pair a node. Nodes start read-only. With `--runtime` on a dedicated node,
+administrators can create standalone Servers on that host using the node CLI.
+The normal creation wizard continues to use the local host. Plan for the
+remote Servers before disabling node management. Switching modes does not
+move their data or enable failover.
+
+### Native HA compatibility
+
+The following steps apply to [native three-seat deployments](native-ha-compat.md). Existing native records retain their controls. On a fresh cluster Manager, enable this workflow explicitly with `SBI_NATIVE_HA=1`. K3s deployments use the [V3 workflow](k3s-v3.md).
+
+Open **Projects → New project → Native HA (Patroni)** to
+[review a three-node plan](ha-preflight.md). This read-only preview checks
+registered Agents, capacity, ports, recovery evidence and failure domains.
+After a successful check, **Reserve for 15 min** temporarily holds ports and
+capacity in Manager. Open **View reservations** to verify all three Agents,
+download an isolated database preview or release the plan. A reservation
+does not bind host sockets, start containers or promote a database.
+After **Verify again**, **Stage configuration** optionally writes one
+credential-free file per runtime Agent. **Recheck files** verifies all three
+files and the current reservation again. Manager retries incomplete cleanup. Use **Clean up** before
+releasing the reservation, rotating node credentials or disabling cluster mode.
+An expired reservation can still have files on an unreachable Agent.
+For new plans only, **Allocate resources** converts a verified stage to a
+[persistent allocation](ha-preflight.md#持久分配). The Manager claims survive
+restart and have no time limit. After automatic file cleanup, use **Recheck
+allocation** to check the original placement or **Release allocation** to
+return the capacity and ports. A failed cleanup keeps the claims in place.
+Optionally [prepare a Server identity](ha-preflight.md#准备-server-身份).
+This reserves the slug and HTTP host, stores encrypted project keys in Manager
+and records the first startup manifest. It does not start a cluster or send keys
+to Agents. Keep the Manager master key separate from database backups. Retire
+the identity before releasing the allocation. Retirement invalidates the keys.
+Finish cleanup before rotating credentials or disabling node management.
+### Create a private cluster
+
+For a fresh allocation, choose at least two writer proxy seats and two gateway
+seats. Each application seat needs PostgREST and Functions. For additional
+services, pass `--ha-app-services auth,storage,supavisor` or a comma-separated
+subset to the Manager installer in cluster mode. Storage also needs
+`--ha-storage-s3-endpoint`, `--ha-storage-s3-bucket` and `--ha-storage-s3-region`.
+Configure S3 credentials on the Agents only.
+
+After cleaning up staged files, open **Clusters → Manage allocation**.
+Choose [Create or resume private cluster](ha-preflight.md#创建或续建私有集群)
+and confirm with `CREATE <slug>`. This starts services on the allocated nodes.
+Resume the same allocation if interrupted. A `private-ready` receipt records
+private routing checks. Public DNS and traffic stay unchanged.
+
+Configure the [online backup policy and backup host timer](ha-delivery.md#管理-ha-在线备份策略)
+separately. For an existing Server follow the [migration runbook](ha-cutover.md).
+For regional recovery, [install the independent roles](ha-delivery.md#地域角色安装),
+[check their configuration](ha-region-check.md) and follow the
+[rebuild procedure](ha-rebuild.md) before [registering the recovered cluster](ha-region-report.md).
+See [local lab results](../superpowers/specs/2026-12-13-local-ha-validation.md)
+and [independent-host acceptance](ha-host-acceptance.md) before planning any cutover.
+
+### Shared backup operations
 
 Both modes support [manual backups for local PostgreSQL 17 Servers](database-backups.md).
 For remote standalone Servers in cluster mode, configure a [repository on each runtime Agent](database-backups.md#远端节点仓库).

@@ -105,7 +105,7 @@ bash /opt/sbi/scripts/install-supabase-node.sh k3s v3-ess-cycle \
   --approve-total-cents "$REVIEWED_CUMULATIVE_CENTS" --check-only
 ~~~
 
-只有单独授权购买后才能去掉 --check-only。应以独立系统服务运行，避免 SSH 中断。该命令为一次性验收，使用真实商品查询作为信号，不常驻监听线上流量。连续两个 3 秒窗口各至少 30 次成功才预留一台。只在身份核验后传输精简包。副本按原服务标签加入，按源 Pod 地址及 TCP 序号统计 HTTP 200 响应。停流后检查低负载，删除临时副本，排空并回收。异常清理不算正常缩容。若云端结果不明，按账本活动 ID 核对，禁止重买。
+只有单独授权购买后才能去掉 --check-only。应以独立系统服务运行，避免 SSH 中断。该命令为一次性验收，使用真实商品查询作为信号，不常驻监听线上流量。仅支持固定单 REST 副本、无其他 HPA 的单机验收布局。每 3 秒至少 30 次成功，还需 REST 实测 CPU 超过请求量的 70%，登记锚点 CPU ≥75% 或内存 ≥80%。要求 metrics-server 可用，至少两个独立窗口同时满足，重复采样不累计。只在身份核验后传输精简包。副本按原服务标签加入，按源 Pod 地址及 TCP 序号统计 HTTP 200 响应。停流后检查低负载，删除临时副本，排空并回收。异常清理不算正常缩容。若云端结果不明，按账本活动 ID 核对，禁止重买。
 
 参考 [ROS 栈操作](https://help.aliyun.com/en/ros/api-operation-examples-stack-operations)、[追加安全组](https://help.aliyun.com/zh/ros/developer-reference/aliyun-ecs-joinsecuritygroup)、[OSS S3 接口](https://help.aliyun.com/zh/oss/developer-reference/use-aws-sdks-to-access-oss)、[ESS 伸缩组启用](https://help.aliyun.com/zh/ros/developer-reference/aliyun-ess-scalinggroupenable)。
 

@@ -1,8 +1,8 @@
-# Dedicated recovery socket volume for standalone projects.
+# Standalone Manager overlay. A cluster can reuse its existing private socket volume.
 services:
   manager:
     environment:
-      RECOVERY_SOCKET_DIR: /run/recovery
+      CLUSTER_PROJECT_SOCKET_DIR: /run/recovery
     group_add: ["101"]
     volumes:
       - recovery-ops:/run/recovery:ro
