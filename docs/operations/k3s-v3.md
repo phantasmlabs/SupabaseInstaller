@@ -428,7 +428,7 @@ python3 -IBu scripts/k3s/v3_compare.py --steady-seconds 60 120 360 \
 * `readerHits` 按实际 HTTP 响应头统计各只读副本的商品请求，合计必须等于 `sources.replica`。暂停回放时另核对商品标记、回主来源、恢复后全部健康副本回流与最终排空。
 * 本地 `--readers 3`、`--readers 4` 和 `--readers 5` 均逐台暂停回放，每次写入新标记并核对其余各台的真实响应。恢复后必须命中全部副本，再测全组回主。逐台证据见 `replay.individual`。自有多机的 `--target-lab` 不执行故障注入。
 * 低并发对照可执行 `python3 -IBu scripts/k3s/v3_compare.py --steady-seconds 12 8 8 --local-reads --bind-images --reader-steps --readers 3 --output "$run_dir/three.json"`，再改为 4 和新输出文件。仅限本地，12 并发窗口为 1–15 秒。各中间副本数使用同源独立表，核对窗口前后的复制连接和每台命中。结果在 `intermediate`。该诊断组冷却 30 秒，另列于默认 60 秒策略之外。巡检发布通过固定代理镜像的 BusyBox wget 从标准输入向本 Pod 回环地址发送，禁用环境代理，保留原有租约和撤流检查。
-* `capacity.comparisons` 按并发列出吞吐变化、下单 P95 差值和每千次成功请求的成本系数。已知全套环境每小时费用时传 `--hourly-cost`，使用同一种货币。每千次费用等于小时费乘以窗口秒数再乘 1,000，除以 3,600 和窗口成功数。未知单价保持空值，系数不代表实际账单。基准、接管和恢复窗口分别报告。
+* `capacity.comparisons` 按并发列出吞吐变化、商品读实际分流占比、商品和下单 P95/P99 差值及每千次成功请求的成本系数。延迟差值为分流减主路径，负值表示改善。已知全套环境每小时费用时传 `--hourly-cost`，使用同一种货币。每千次费用等于小时费乘以窗口秒数再乘 1,000，除以 3,600 和窗口成功数。未知单价保持空值，系数不代表实际账单。基准、接管和恢复窗口分别报告。
 
 #### 自有多机的隔离项目
 

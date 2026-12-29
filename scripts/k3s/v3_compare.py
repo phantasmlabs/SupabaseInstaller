@@ -198,13 +198,21 @@ def capacity_summary(summary,environment):
             require(row["concurrency"]==n and row["measuredSeconds"]==seconds
                     and row["client"]=="dedicated" and row["inventory"]
                     and row["orders"]==row["verified_orders"] and not row["failed"] and not row["timeouts"]
-                    and row["measuredSuccess"]>0 and row["requestLatency"]["buy"]["p95_ms"],
+                    and row["measuredSuccess"]>0,
                     "unverified or mismatched capacity window")
+            for kind in ("catalog","buy"):
+                latency=row["requestLatency"].get(kind,{})
+                p95,p99=latency.get("p95_ms"),latency.get("p99_ms")
+                require(all(type(v) in (float,int) and math.isfinite(v) for v in (p95,p99))
+                        and 0<p95<=p99,"missing or invalid latency percentiles")
         require(a["writerPool"]==b["writerPool"] and a["replicaCatalogShare"]==0
-                and b["replicaCatalogShare"]>0,"invalid routing control")
+                and 0<b["replicaCatalogShare"]<=1,"invalid routing control")
         comparisons.append(dict(concurrency=n,seconds=seconds,
             throughputDeltaPct=round(100*(b["measuredSuccess"]/a["measuredSuccess"]-1),2),
-            buyP95DeltaMs=round(b["requestLatency"]["buy"]["p95_ms"]-a["requestLatency"]["buy"]["p95_ms"],2),
+            replicaCatalogShare=b["replicaCatalogShare"],
+            **{f"{kind}P{pct}DeltaMs":round(b["requestLatency"][kind][f"p{pct}_ms"]
+                                          -a["requestLatency"][kind][f"p{pct}_ms"],2)
+               for kind in ("catalog","buy") for pct in (95,99)},
             costPer1000AtHourlyRateOne={path:1000*seconds/(3600*r["measuredSuccess"])
                                        for path,r in (("primary",a),("split",b))}))
     return dict(environment=environment,comparisons=comparisons,

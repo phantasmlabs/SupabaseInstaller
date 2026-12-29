@@ -317,6 +317,10 @@ bootstrap() {
     *) usage >&2; exit 2 ;;
   esac
   shift
+  if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
+    usage
+    return
+  fi
   while (($#)); do
     if [[ $1 == --cleanup-worker ]]; then
       [[ $role != init && $cleanup == false ]] || fail 'expected --cleanup-worker once on an agent'

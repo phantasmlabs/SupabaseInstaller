@@ -270,16 +270,23 @@ process.once('beforeExit',()=>console.log(JSON.stringify(receipts)))
         import v3_compare as compare
         rows=[dict(concurrency=n,measuredSeconds=600,measuredSuccess=1200000,requests=1200500,
                    client="dedicated",inventory=True,verified_orders=240100,orders=240100,failed=0,timeouts=0,
-                   writerPool=16,replicaCatalogShare=0,requestLatency={"buy":{"p95_ms":100}}) for n in compare.LEVELS]
-        split=[dict(r,replicaCatalogShare=1,measuredSuccess=1080000,requestLatency={"buy":{"p95_ms":115}}) for r in rows]
+                   writerPool=16,replicaCatalogShare=0,requestLatency={"buy":{"p95_ms":100,"p99_ms":175},
+                   "catalog":{"p95_ms":60,"p99_ms":180}}) for n in compare.LEVELS]
+        split=[dict(r,replicaCatalogShare=1,measuredSuccess=1080000,requestLatency={
+               "buy":{"p95_ms":115,"p99_ms":165},"catalog":{"p95_ms":85,"p99_ms":145}}) for r in rows]
         sample=dict(primary=dict(stages=rows),split=dict(stages=split),drained=True,requestedSecondsPerStage=[600]*3)
         report=compare.capacity_summary(sample,"docker-shared-vm")
         self.assertEqual(report["verifiedOrders"],240100*6)
         last=report["comparisons"][-1]
         self.assertEqual((last["throughputDeltaPct"],last["buyP95DeltaMs"]),(-10,15))
+        self.assertEqual((last["catalogP95DeltaMs"],last["catalogP99DeltaMs"]), (25,-35))
+        self.assertEqual((last["buyP99DeltaMs"],last["replicaCatalogShare"]), (-10,1))
         self.assertAlmostEqual(last["costPer1000AtHourlyRateOne"]["primary"],1/7200)
         for change in (dict(client="storage"),dict(measuredSeconds=599),dict(failed=1),dict(concurrency=48),
-                       dict(verified_orders=1),dict(replicaCatalogShare=0),dict(writerPool=8)):
+                       dict(verified_orders=1),dict(replicaCatalogShare=0),dict(writerPool=8),
+                       dict(replicaCatalogShare=1.1),dict(requestLatency={}),
+                       *(dict(requestLatency=dict(split[0]["requestLatency"],catalog=dict(p95_ms=70,p99_ms=v)))
+                         for v in (None,True,float("nan"),float("inf"),69))):
             with self.subTest(change=change),self.assertRaises(ValueError):
                 compare.capacity_summary(dict(sample,split=dict(stages=split[:2]+[dict(split[2],**change)])),"test")
 
