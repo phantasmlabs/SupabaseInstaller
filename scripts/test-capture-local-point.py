@@ -18,7 +18,7 @@ class Capture(unittest.TestCase):
         (project/"volumes/storage").mkdir(parents=True)
         identity = dict(projectId="abc", slug="demo", revision=5)
         meta = dict(identity, configuration=dict(services=dict(storage=True), storage=dict(backend="local")))
-        (project/"project.json").write_bytes(m.site.encode(meta))
+        (project/"project.json").write_bytes(m.encode(meta))
         self.cfg = dict(projectId="abc", project=str(project),
                         units={k:["supabase-"+k+".service"] for k in ("ingress", "jobs", "storage")})
         self.log = []
@@ -28,7 +28,7 @@ class Capture(unittest.TestCase):
                         backup=dict(identity, scope="local", coordinateStorage=True, storageLockMs=10, backupId="capture1"))
         self.lost = False
         self.submitted = False
-        for mod, name, fn in [(m, "manager", self.manager), (m.site, "command", self.command),
+        for mod, name, fn in [(m, "manager", self.manager), (m, "command", self.command),
                               (m, "mount_info", lambda path: ("42:8:1", self.mode))]:
             obj = patch.object(mod, name, side_effect=fn)
             obj.start()
@@ -75,7 +75,7 @@ class Capture(unittest.TestCase):
         (self.root / "demo").rename(project)
         meta = m.read(project / "project.json")
         meta["slug"] = name
-        (project / "project.json").write_bytes(m.site.encode(meta))
+        (project / "project.json").write_bytes(m.encode(meta))
         self.cfg.update(project=str(project), slug="demo", nodeId="node-b")
         with self.assertRaises(ValueError):
             self.go()

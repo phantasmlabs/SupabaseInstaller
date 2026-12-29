@@ -21,10 +21,37 @@ class Distribution(unittest.TestCase):
         self.assertEqual(files["scripts/k3s/v3_fields.py"], installer.ROOT / "deploy/local-workers/settings.py")
         for key in ("v3", "v3_manager_settings", "v3_reads", "v3_recovery", "project_starter"):
             self.assertIn(f"scripts/k3s/{key}.py", files)
+        self.assertIn("scripts/migrate-ha-postgres.py", files)
+        self.assertNotIn("scripts/k3s/migration.py", files)
         for path in files:
             self.assertFalse(path.startswith(("deploy/local-workers/", "experiments/", "scripts/ha-lab/")), path)
             self.assertNotIn("ha-region", path)
             self.assertNotIn("ha-read-cache", path)
+
+    def test_packaged_dispatch_lists_only_installed_tools(self):
+        sql = full.installer.aliyun_boot.supabase_sql
+        import standard_envoy
+        with patch.object(sql, "read"), patch.object(standard_envoy, "official"):
+            files = full.installer.release_files()
+        entry = "scripts/install-supabase-node.sh"
+        for name in files:
+            target = self.root/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if name == entry:
+                target.write_bytes(files[name].read_bytes())
+            else:
+                target.touch()
+        def run(*args):
+            return subprocess.run(["bash", entry, *args], cwd=self.root, capture_output=True, text=True)
+        help_text=run("k3s","--help").stdout.split()[1].split("|")
+        self.assertIn("v3", help_text)
+        for command in ("migrate","evolve","cores","database","dashboard","core-shrink","social-resize","social-gateway"):
+            self.assertNotIn(command, help_text)
+            result=run("k3s",command,"--help")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("unavailable", result.stderr)
+        self.assertNotIn("workloads",run("--help-native-ha").stdout)
+        self.assertEqual(run("workloads","--help").returncode, 1)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

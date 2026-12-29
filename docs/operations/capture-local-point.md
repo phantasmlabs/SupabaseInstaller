@@ -7,7 +7,7 @@
 - 本机文件后端。项目下的 volumes/storage 须独占一个已挂载的 ext4 或 XFS 块设备文件系统，挂载点必须是文件系统根，不能有子挂载、链接或其他用途。安装后确认 Provisioner 已挂载同一存储。脚本检查 Linux mountinfo 上挂载点和文件系统本身均为只读，避免仅限制一个绑定挂载。普通项目目录、网络存储以及外部 S3 不适用。
 - 由管理员提前把全部入口、后台任务和 Storage API 分为三组独立 systemd vendor 单元，均以 enabled、active 运行，支持 mask 和按顺序恢复。停止单元必须排空连接并阻止自动重启，不能只停止一个空包装进程。禁止登记 PostgreSQL、Manager、Provisioner、监控协调器或 Docker 守护进程。单独处理未完成的分段上传。维护期间禁止其他控制面重新启动容器或重挂卷。
 - 备份仓库、密钥、可写状态目录和 PostgreSQL 数据都在该对象卷外。先确认 Manager 的本地备份与协调功能均可用。元数据表锁最多保持 5 分钟。较长的业务一致性停写需要额外规划。
-- root 在管理端执行，脚本与受信的 ha-site.py 同目录。通过独立方式将专用 Manager 会话写入仅 root 可读写的 0600 JSON 文件，键名为 session 和 csrf，分别为 supabase_manager_session 的值和对应的 CSRF token。脚本仅向配置的受信 HTTPS 源发送凭据，不跟随跳转。维护完成后撤销会话。
+- 由 root 在管理端独立执行。通过独立方式将专用 Manager 会话写入仅 root 可读写的 0600 JSON 文件，键名为 session 和 csrf，分别为 supabase_manager_session 的值和对应的 CSRF token。脚本仅向配置的受信 HTTPS 源发送凭据，不跟随跳转。维护完成后撤销会话。
 
 ## 操作
 

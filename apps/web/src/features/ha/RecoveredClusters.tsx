@@ -89,7 +89,7 @@ export function RecoveredClusters({ projectId }: { projectId?: string } = {}) {
       })}
       {!projectId && <details className="space-y-3">
         <summary className="cursor-pointer text-sm font-medium">Register a recovery</summary>
-        <p className={hint}>Paste only the public enrollment JSON from ha-region-report.py. Verify the signing key independently.</p>
+        <p className={hint}>Paste only the public enrollment JSON from the original recovery installation. Verify the signing key independently.</p>
         <textarea aria-label="Public enrollment JSON" className="min-h-24 w-full rounded-md border bg-background p-2 font-mono text-sm"
           value={draft} maxLength={4096} disabled={mutation.isPending} onChange={event => { setDraft(event.target.value); setConfirm('') }} />
         {draft && !item && <p role="alert">Invalid enrollment. Check the public file and its fields.</p>}

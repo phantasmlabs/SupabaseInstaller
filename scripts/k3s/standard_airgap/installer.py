@@ -33,6 +33,8 @@ sbi-project-guard@.service sbi-starter-guard.conf.example sbi-starter-ha@.servic
 
 def sources():
     sources = set(aliyun_boot.sources()) | {ROOT / "internal/contracts/social-audit.sql"}
+    # project_worker.complete uses the online physical backup helper.
+    sources.add(ROOT / "scripts/migrate-ha-postgres.py")
     sources.add(K3S / "v3_manager_backup@.service")
     sources.add(K3S/"realtime_replay.mjs")
     sources.add(SHARED_FIELDS)

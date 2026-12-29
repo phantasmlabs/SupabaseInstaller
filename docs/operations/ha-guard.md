@@ -1,5 +1,7 @@
 # AWS 专用地域的独立写权限控制
 
+> 历史记录。原生 HA 实验、离线迁移和区域恢复工具已退出主线，以下旧命令不适用于当前发行包。当前操作见 [V3 手册](k3s-v3.md)。
+
 [ha-guard.py](../../scripts/ha-guard.py) 对接[入口](ha-site.md)、[区域应用](ha-region-apps.md)和[见证](ha-region-control.md)。只支持 `region`。普通双向迁移仍需保留旧写主用于复制，必须使用普通迁移的授权程序。
 
 ## 适用边界

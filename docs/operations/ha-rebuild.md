@@ -1,5 +1,7 @@
 # 异地种子重建 PostgreSQL 三节点
 
+> 历史记录。原生 HA 实验、离线迁移和区域恢复工具已退出主线，以下旧命令不适用于当前发行包。当前操作见 [V3 手册](k3s-v3.md)。
+
 [重建工具](../../scripts/ha-rebuild.py)读取[区域恢复](ha-region-cluster.md)生成的 `isolated.json` 和 `pgdata/`，另从受信渠道取回原始清单摘要。只在新地域启动一主两从。原种子保留，A 从种子独立启动，B、C 经 TLS 从 A 执行基础备份和流复制。工具复查 PostgreSQL 系统标识、三份 pgsodium 密钥指纹、A 的两个加密流、B/C 的恢复角色和回放位置。
 
 ## 准备

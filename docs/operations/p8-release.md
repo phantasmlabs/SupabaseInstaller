@@ -16,7 +16,7 @@ python3 -IB scripts/k3s/p8_release.py verify --dir /tmp/p8-new-run
 
 选择尚不存在的目录。Docker 能导出完整 KEDA 镜像时可省略 `--keda-archive`。不要并发运行两套演练。任一步失败即停止，保留已生成的证据供排查。重试使用新目录。
 
-只运行回归检查时，先准备空目录，再运行 `python3 -IB scripts/k3s/p8_release.py checks --dir "$run_dir"`。当前检查直接运行 V3 故障接管、迁移和读副本测试。未安装旧 HA 命令及其模拟器时，通用测试发现会跳过仅用于旧迁移的联测。缺项、执行失败或模拟用例被跳过都会阻断放行，无需旧 HA 实验目录或专用缓存安装器。
+只运行回归检查时，先准备空目录，再运行 `python3 -IB scripts/k3s/p8_release.py checks --dir "$run_dir"`。当前检查直接运行 V3 故障接管、迁移和读副本测试。旧迁移脚本及联测已退出主线。独立检查本地恢复点和项目 Worker 的 PostgreSQL 在线备份。缺项、执行失败或模拟用例被跳过都会阻断放行，无需旧 HA 实验目录或专用缓存安装器。
 
 独立分项运行时，在升级后立即运行 p8_dashboard.py，使用同目录的 p8-upgrade.json，避免快照过期。收齐本轮报告后用 `seal` 汇总。执行 `python3 -IB scripts/k3s/p8_release.py verify --dir docs/superpowers/specs` 可离线核对仓库中已封存的旧版报告。旧检查清单仅允许按原始摘要核验，不能用于新封存。校验不重跑实验，摘要不能代替签名或证明当前源码与实验构建一致。
 

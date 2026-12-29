@@ -4,25 +4,87 @@ import argparse
 import fcntl
 import hashlib
 import http.client
-import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import urlsplit
 
-spec = importlib.util.spec_from_file_location("site_adapter", Path(__file__).with_name("ha-site.py"))
-site = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(site)
-check = site.check
+
+def check(ok):
+    if not ok:
+        raise ValueError("inconsistent site evidence")
+
+
+def unique(pairs):
+    result = dict(pairs)
+    check(len(result) == len(pairs))
+    return result
+
+
+def encode(obj):
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def safe(path):
+    p = Path(path)
+    check(p.is_absolute() and p.resolve(strict=True) == p)
+    for parent in p.parents:
+        st = parent.stat()
+        check(st.st_uid in (0, os.geteuid()) and (not st.st_mode & 0o022 or
+              (st.st_uid == 0 and st.st_mode & stat.S_ISVTX)))
+    st = p.stat()
+    check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid in (0, os.geteuid())
+          and not st.st_mode & 0o022)
+    return p.read_bytes()
+
+
+def atomic(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def command(args):
+    return subprocess.run(args, input=b"", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          check=True, timeout=240, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}).stdout
+
+
+def set_units(units, enabled, change=False):
+    system = "/usr/bin/systemctl"
+    for unit in units:
+        if change:
+            if enabled:
+                command([system, "unmask", unit])
+                command([system, "enable", "--now", unit])
+            else:
+                command([system, "mask", "--now", unit])
+        output = command([system, "show", "-p", "ActiveState", "-p", "UnitFileState", unit])
+        info = dict(line.split("=", 1) for line in output.decode().splitlines())
+        check(info == ({"ActiveState": "active", "UnitFileState": "enabled"} if enabled else
+                       {"ActiveState": "inactive", "UnitFileState": "masked"}))
+
 ID = "[A-Za-z0-9_-]{1,128}"
 
 
 def read(path):
-    return json.loads(site.safe(path), object_pairs_hook=site.unique)
+    return json.loads(safe(path), object_pairs_hook=unique)
 
 
 def manager(cfg, submit=False):
@@ -35,7 +97,7 @@ def manager(cfg, submit=False):
     check(all(re.fullmatch("[a-zA-Z0-9_=-]{16,256}", session[k]) for k in ("session", "csrf")))
     headers = {"Origin": origin, "Cookie": "supabase_manager_session=" + session["session"],
                "X-CSRF-Token": session["csrf"], "Content-Type": "application/json"}
-    body = site.encode(dict(scope="local", coordinateStorage=True)) if submit else None
+    body = encode(dict(scope="local", coordinateStorage=True)) if submit else None
     conn = http.client.HTTPSConnection(url.hostname, url.port or 443, timeout=20)
     try:
         conn.request("POST" if submit else "GET", "/api/projects/" + cfg["projectId"] + "/backups", body, headers)
@@ -43,7 +105,7 @@ def manager(cfg, submit=False):
         if submit and resp.status in (400, 401, 403, 404, 409):
             return {"rejected": True}
         check(resp.status == (202 if submit else 200))
-        return json.loads(resp.read(8 << 20), object_pairs_hook=site.unique)
+        return json.loads(resp.read(8 << 20), object_pairs_hook=unique)
     finally:
         conn.close()
 
@@ -81,7 +143,7 @@ class Capture:
         check(set(self.writers) == set(groups) and all(isinstance(self.writers[g], list) and self.writers[g] for g in groups))
         names = sum((self.writers[g] for g in groups), [])
         check(len(set(names)) == len(names) and all(re.fullmatch(r"supabase-[a-zA-Z0-9_@.-]+\.service", n) for n in names))
-        self.binding = site.digest(site.encode(cfg))
+        self.binding = digest(encode(cfg))
         if self.s:
             check(self.s["config"] == self.binding)
 
@@ -101,18 +163,18 @@ class Capture:
 
     def save(self, phase, **values):
         self.s.update(phase=phase, **values)
-        site.atomic(self.path, site.encode(self.s))
+        atomic(self.path, encode(self.s))
 
     def units(self, enable, change=False):
         groups = ["ingress", "jobs", "storage"]
         for group in (groups[::-1] if enable else groups):
-            site.Site.units(self, group, enable, change)
+            set_units(self.writers[group], enable, change)
 
     def mount(self, mode, change=False):
         ident, old = mount_info(self.volume)
         check(ident == self.s["mount"])
         if change and mode != old:
-            site.command(["/usr/bin/mount", "-o", "remount," + mode, str(self.volume)])
+            command(["/usr/bin/mount", "-o", "remount," + mode, str(self.volume)])
         check(mount_info(self.volume) == (ident, mode))
 
     def isolated(self):
@@ -212,7 +274,7 @@ def main():
             result = Capture(cfg, directory).run(args.adopt, args.cancel_before_submit)
         finally:
             os.close(project_fd)
-        print(site.encode(result).decode())
+        print(encode(result).decode())
         if result["result"] != "SUCCEEDED":
             sys.exit(1)
     finally:

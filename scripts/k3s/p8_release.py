@@ -24,6 +24,8 @@ CHECKS = {
     "v3-readers-simulation": DISCOVER + ["-p", "test_v3_reads.py", "-v"],
     "manager-installer": ["bash", "scripts/test-install-supabase-manager.sh"],
     "node-installer": ["bash", "scripts/test-install-supabase-node.sh"],
+    "local-point": PYTHON + ["scripts/test-capture-local-point.py"],
+    "worker-backup": PYTHON + ["scripts/test-migrate-ha-postgres.py"],
     "schema-rollback": PYTHON + ["scripts/test-manager-upgrade.py"],
     "budget-simulation": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts/k3s", "-p", "test_compute.py", "-v"],
     "ecs-simulation": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts/k3s", "-p", "test_ecs.py", "-v"],
@@ -67,7 +69,7 @@ def validate(kind, data, *, archived=False):
         expected=set(CHECKS)
         if archived:
             expected=expected.difference({"v3-failover-simulation","v3-move-simulation",
-                                          "v3-readers-simulation"}) | {"ha-guards","cache-installer"}
+                                          "v3-readers-simulation","local-point","worker-backup"}) | {"ha-guards","cache-installer"}
         require(set(data["checks"]) == expected and
                 all(item["exit_code"]==0 for item in data["checks"].values()), "incomplete regression suite")
         return

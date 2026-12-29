@@ -1,5 +1,7 @@
 # 新地域私有应用部署
 
+> 历史记录。原生 HA 实验、离线迁移和区域恢复工具已退出主线，以下旧命令不适用于当前发行包。当前操作见 [V3 手册](k3s-v3.md)。
+
 [应用工具](../../scripts/ha-region-apps.py)供独立的 [guard](../../scripts/ha-guard.py) 调用。适用于 [恢复拓扑](ha-rebuild.md) 的独立 A 主库、两个 TLS 从库和独立 S3 租户。恢复入口在部署期间保持关闭。部署由同一 Docker Compose 项目管理，固定一个应用 Docker context，不提供多应用主机调度。仅接受 region 操作。
 
 ## 准备材料

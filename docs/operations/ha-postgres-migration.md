@@ -1,5 +1,7 @@
 # PostgreSQL 17 双向迁移的隔离副本
 
+> 历史记录。原生 HA 实验、离线迁移和区域恢复工具已退出主线，以下旧命令不适用于当前发行包。在线基础备份仍由项目 Worker 使用。当前操作见 [V3 手册](k3s-v3.md)。
+
 [复制脚本](../../scripts/migrate-ha-postgres.py)支持单机升集群 `to-cluster` 与集群退回单机 `to-standalone`，两者均从当前有效写主采集一份新的物理全量副本。使用 PostgreSQL 17 原生 [pg_basebackup](https://www.postgresql.org/docs/17/app-pgbasebackup.html) 的 WAL 流与 [pg_verifybackup](https://www.postgresql.org/docs/17/app-pgverifybackup.html) 校验。脚本不会启动数据库、创建复制拓扑、接管业务写入或切换 DNS。输出不可直接用作运行目录。
 
 ## 准备与隔离

@@ -1,5 +1,7 @@
 # 保留复制通道的双向迁移授权
 
+> 历史记录。原生 HA 实验、离线迁移和区域恢复工具已退出主线，以下旧命令不适用于当前发行包。当前操作见 [V3 手册](k3s-v3.md)。
+
 [ha-migration-guard.py](../../scripts/ha-migration-guard.py) 随 [site 角色](ha-delivery.md#地域角色安装)安装，供[专用 Nginx 入口](ha-site.md)在 `to-cluster` 和 `to-standalone` 中使用。由独立于源和目标的唯一 Linux 管理端运行。地域灾难恢复使用[独立授权机](ha-guard.md)。
 
 ## 适用前提

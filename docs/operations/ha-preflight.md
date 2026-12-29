@@ -939,24 +939,7 @@ Agent 从本机登记和签名交接重新构造配置，核对提案后，安�
 
 ### 随写主接管的后台任务与 Realtime
 
-两项均默认关闭，单机安装不受影响。先在三席启用私网写入口及写许可，确认 PostgreSQL 的 `writer_hba.conf` 已加载 `ha_job_scheduler` 与 `ha_realtime` 对 `postgres` 库的 TLS 和 SCRAM 规则。旧实例升级后须按原维护流程重新加载数据库容器配置，更新 Agent 本身不会替换已经运行的数据库规则。管理员可查询 `pg_hba_file_rules` 检查两条规则。调度还需要 SQL 和 S3 的专用单例入口。
-
-1. 按[后台任务](../../deploy/ha-singleton/README.md)和[Realtime](../../deploy/ha-realtime/README.md)分别完成角色初始化、私网、镜像和凭据配置。Manager 的 `prepare-ha-workload` 子命令仅用于本机运维，在集群模式从项目加密记录生成专用文件。通过受保护渠道交付给各节点并移除临时副本。禁止复制数据库管理员口令或 Manager 主密钥到节点。
-2. 每个节点安装 Python 3.10+、Docker、iproute2 和 systemd，Realtime 另需系统 Python 的 psycopg2。三席分别执行以下命令。只使用一项时将 `both` 换成 `singleton` 或 `realtime`。检查阶段不启动容器。
-
-   ```sh
-   sudo ./scripts/install-supabase-node.sh workloads check both
-   sudo ./scripts/install-supabase-node.sh workloads install both
-   sudo ./scripts/install-supabase-node.sh workloads status both
-   ```
-
-3. 安装器将执行器及依赖放入 `/opt/supabase-ha-workloads`，保留 `/etc/supabase` 原始配置。重复安装会重启所选服务。双服务安装先检查两份配置，启动命令失败时回退本次文件变更并停用相应服务，修复后重试。systemd 运行状态仅代表本机进程，业务状态另查[Realtime 入口](ha-edge-admission.md#单活-realtime-入口)及任务认领记录。
-4. 计算容量时，Realtime 预算应覆盖元数据池、租户连接、逻辑复制和咨询锁，其他直连预算应计入任务及其调度连接。不要将示例中的 5 个连接当成已测上限。
-5. 整组维护、卸载 Agent 或销毁数据前，在所有席位执行 `sudo ./scripts/install-supabase-node.sh workloads stop both`，只安装一项时按该项停用。此操作保留配置和任务认领数据。
-
-### 隔离单例任务
-
-使用[单例任务启动器](../../deploy/ha-singleton/README.md)在本席专用网络上运行任务。部署前需要独占的 Docker bridge 和三席一致的专用源 IP 清单。任务容器仅能通过回环访问两条中继。启动器先探测本席 SQL 写入口，拒绝时不会启动任务。三席可选用[随写主切换的常驻服务](../../deploy/ha-singleton/README.md#随写主切换的常驻服务)。调度连接失效即停止中继和任务。一次性任务要求严格同步，认领成功后不会自动重放，已提交操作仍需对账。
+三席任务与 Realtime 的独立安装器已退出主线。已部署环境使用原版本的运维工具维护。K3s 项目见 [V3 手册](k3s-v3.md)。
 
 ### 跨节点数据库密码轮换
 

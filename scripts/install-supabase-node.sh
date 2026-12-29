@@ -41,10 +41,6 @@ native_ha_usage() {
 Native three-seat HA compatibility (separate from K3s V3)
 Usage: sudo ./scripts/install-supabase-node.sh ACTION [options]
 
-  workloads install|check|stop|status singleton|realtime|both
-                       Manage optional HA systemd services after Agent enrollment.
-                       Reads /etc/supabase/ha-singleton.conf and/or realtime.json.
-                       Stop these services before removing the Agent.
   prepare-next-term --ha-handoff PATH [--ha-standbys PATH] [--ha-output-dir PATH]
                        Ask the running replica Agent to verify one archived signed grant
                        (0600) and prepare the next enrollment without changing services.
@@ -101,7 +97,7 @@ Additional options for join and start:
                        Stop all replicas before disabling. No business functions are deployed.
   --ha-singleton-gates IP_A,IP_B,IP_C,SQL_PORT,S3_PORT,LIMIT|off
                        Reserve local SQL and S3 slots for one task IP per seat. Requires --ha-s3-gate.
-                       Launch the task through scripts/run-ha-singleton.py on its local Agent host.
+                       Requires the separate native HA singleton service on the Agent host.
   --ha-s3-gate PORT,UPSTREAM,LB_IP,LIMIT|off
                        Gate a private S3 TLS stream on the writer address.
                        UPSTREAM is a private IPv4:port. Only the trusted L4
@@ -126,38 +122,40 @@ case "${1:-}" in
   k3s)
     shift
     dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/k3s" && pwd)
+    # Release archives include only a subset of the source checkout tools.
+    # Use one dispatch table for both help and execution, including Bash 3.
+    actions=(
+      init:bootstrap.sh join-server:bootstrap.sh join-agent:bootstrap.sh
+      pack:bundle.py verify:bundle.py render:workloads.py
+      dashboard:dashboard.py database:database.py
+      aliyun-console:aliyun_console.py aliyun:aliyun_auto.py
+      standard:standard_install.py deploy-ha:standard_deploy.py v3:v3.py
+      elastic:elastic.py cores:cores.py core-postgres:core_pg.py
+      social-gateway:social_gateway.py social-resize:social_resize.py
+      core-shrink:core_shrink.py core-failover:core_failover.py
+      ess-identity:ess_identity.py v3-ess-cycle:v3_ess_cycle.py ess-cycle:ess_cycle.py
+      compute:compute.py keda:keda.py autoscale:autoscale.py
+      evolve:evolve.py deploy:release.py rollback:release.py
+    )
+    available=
+    for entry in "${actions[@]}"; do
+      name=${entry%%:*}
+      file="$dir/${entry#*:}"
+      [[ -f "$file" ]] || continue
+      available="${available:+$available|}$name"
+      [[ "${1:-}" == "$name" ]] || continue
+      case "$name" in
+        init|join-server|join-agent) exec /bin/bash "$file" "$@" ;;
+        pack|verify|render|deploy|rollback) exec /usr/bin/python3 -I -B "$file" "$@" ;;
+        aliyun|aliyun-console) shift; exec python3 -I -B "$file" "$@" ;;
+        *) shift; exec /usr/bin/python3 -I -B "$file" "$@" ;;
+      esac
+    done
     case "${1:-}" in
-      init|join-server|join-agent) exec /bin/bash "$dir/bootstrap.sh" "$@" ;;
-      pack|verify) exec /usr/bin/python3 -I -B "$dir/bundle.py" "$@" ;;
-      render) exec /usr/bin/python3 -I -B "$dir/workloads.py" "$@" ;;
-      dashboard) shift; exec /usr/bin/python3 -I -B "$dir/dashboard.py" "$@" ;;
-      database) shift; exec /usr/bin/python3 -I -B "$dir/database.py" "$@" ;;
-      aliyun-console) shift; exec python3 -I -B "$dir/aliyun_console.py" "$@" ;;
-      aliyun) shift; exec python3 -I -B "$dir/aliyun_auto.py" "$@" ;;
-      standard) shift; exec /usr/bin/python3 -I -B "$dir/standard_install.py" "$@" ;;
-      deploy-ha) shift; exec /usr/bin/python3 -I -B "$dir/standard_deploy.py" "$@" ;;
-      v3) shift; exec /usr/bin/python3 -I -B "$dir/v3.py" "$@" ;;
-      elastic) shift; exec /usr/bin/python3 -I -B "$dir/elastic.py" "$@" ;;
-      cores) shift; exec /usr/bin/python3 -I -B "$dir/cores.py" "$@" ;;
-      core-postgres) shift; exec /usr/bin/python3 -I -B "$dir/core_pg.py" "$@" ;;
-      social-gateway) shift; exec /usr/bin/python3 -I -B "$dir/social_gateway.py" "$@" ;;
-      social-resize) shift; exec /usr/bin/python3 -I -B "$dir/social_resize.py" "$@" ;;
-      core-shrink) shift; exec /usr/bin/python3 -I -B "$dir/core_shrink.py" "$@" ;;
-      core-failover) shift; exec /usr/bin/python3 -I -B "$dir/core_failover.py" "$@" ;;
-      ess-identity) shift; exec /usr/bin/python3 -I -B "$dir/ess_identity.py" "$@" ;;
-      v3-ess-cycle) shift; exec /usr/bin/python3 -I -B "$dir/v3_ess_cycle.py" "$@" ;;
-      ess-cycle) shift; exec /usr/bin/python3 -I -B "$dir/ess_cycle.py" "$@" ;;
-      compute) shift; exec /usr/bin/python3 -I -B "$dir/compute.py" "$@" ;;
-      keda) shift; exec /usr/bin/python3 -I -B "$dir/keda.py" "$@" ;;
-      autoscale) shift; exec /usr/bin/python3 -I -B "$dir/autoscale.py" "$@" ;;
-      evolve) shift; exec /usr/bin/python3 -I -B "$dir/evolve.py" "$@" ;;
-      migrate) shift; exec /usr/bin/python3 -I -B "$dir/migration.py" "$@" ;;
-      deploy|rollback) exec /usr/bin/python3 -I -B "$dir/release.py" "$@" ;;
-      -h|--help) echo 'k3s standard|deploy-ha|pack|verify|init|join-server|join-agent|render|deploy|rollback|evolve|migrate|keda|autoscale|elastic|v3|aliyun|aliyun-console|compute|ess-identity|ess-cycle|cores|core-postgres|core-failover|core-shrink|social-gateway|social-resize|database|dashboard [options] (see docs/operations/k3s.md)' ;;
-      *) die 'unknown K3s action; use k3s --help' ;;
+      -h|--help) echo "k3s $available [options] (see docs/operations/k3s.md)" ;;
+      *) die 'unknown or unavailable K3s action; use k3s --help' ;;
     esac
     exit 0 ;;
-  workloads) shift; exec /usr/bin/python3 -I -B "$(dirname "${BASH_SOURCE[0]}")/install-ha-workloads.py" "$@" ;;
   prepare|prepare-next-term|activate-next-term|join|start|stop) action=$1; shift ;;
   *) usage >&2; exit 1 ;;
 esac
