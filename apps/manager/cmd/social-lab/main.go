@@ -41,15 +41,12 @@ func (m mock) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	code := r.Form.Get("code")
-	id := "9007199254740993"
-	if code == "second" {
-		id = "9007199254740994"
-	} else if code == "link" {
-		id = "9007199254740995"
-	} else if code != "fixture" {
-		return nil, io.EOF
-	}
 	endpoints := map[string]string{"douyin": "open.douyin.com/oauth/access_token/", "tiktok": "open.tiktokapis.com/v2/oauth/token/", "wechat": "api.weixin.qq.com/sns/oauth2/access_token", "weibo": "api.weibo.com/oauth2/access_token", "taobao": "oauth.taobao.com/token", "alipay": "openapi.alipay.com/gateway.do"}
+	profiles := map[string]string{"douyin": "open.douyin.com/oauth/userinfo/", "tiktok": "open.tiktokapis.com/v2/user/info/", "wechat": "api.weixin.qq.com/sns/userinfo", "weibo": "api.weibo.com/2/users/show.json", "taobao": "eco.taobao.com/router/rest", "alipay": "openapi.alipay.com/gateway.do"}
+	profile := code == ""
+	if profile {
+		endpoints = profiles
+	}
 	if m.provider == "multi" {
 		for name, endpoint := range endpoints {
 			if r.URL.Host+r.URL.Path == endpoint {
@@ -61,22 +58,74 @@ func (m mock) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.URL.Scheme != "https" || endpoints[m.provider] != r.URL.Host+r.URL.Path {
 		return nil, io.EOF
 	}
+	if profile {
+		access := r.Form.Get("access_token")
+		switch m.provider {
+		case "douyin":
+			var body struct {
+				Access string `json:"access_token"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil {
+				return nil, io.EOF
+			}
+			access = body.Access
+		case "tiktok":
+			access = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		case "alipay":
+			access = r.PostForm.Get("auth_token")
+		case "taobao":
+			access = strings.Replace(r.PostForm.Get("nick"), "taobao-", "mock-", 1)
+		}
+		var ok bool
+		if code, ok = strings.CutPrefix(access, "mock-"); !ok || code == "no-profile" {
+			return nil, io.EOF
+		}
+	}
+	id := "9007199254740993"
+	if code == "second" {
+		id = "9007199254740994"
+	} else if code == "link" {
+		id = "9007199254740995"
+	} else if code != "fixture" && code != "no-profile" {
+		return nil, io.EOF
+	}
+	access, name := "mock-"+code, m.provider+"-"+code
+	avatar := "https://cdn.example.test/" + name + ".jpg"
 	var body string
 	switch m.provider {
 	case "wechat":
-		body = `{"access_token":"mock","openid":"offline-` + code + `"}`
+		body = `{"access_token":"` + access + `","openid":"offline-` + code + `"}`
+		if profile {
+			body = `{"openid":"offline-` + code + `","nickname":"` + name + `","headimgurl":"` + avatar + `"}`
+		}
 	case "weibo":
-		body = `{"access_token":"mock","uid":` + id + `}`
+		body = `{"access_token":"` + access + `","uid":` + id + `}`
+		if profile {
+			body = `{"id":` + id + `,"screen_name":"` + name + `","avatar_large":"` + avatar + `"}`
+		}
 	case "douyin":
-		body = `{"data":{"error_code":0,"access_token":"mock","open_id":"` + id + `"}}`
+		body = `{"data":{"error_code":0,"access_token":"` + access + `","open_id":"` + id + `"}}`
+		if profile {
+			body = `{"err_no":0,"data":{"error_code":"0","open_id":"` + id + `","nickname":"` + name + `","avatar":"` + avatar + `"}}`
+		}
 	case "tiktok":
-		body = `{"access_token":"mock","open_id":"` + id + `"}`
+		body = `{"access_token":"` + access + `","open_id":"` + id + `"}`
+		if profile {
+			body = `{"error":{"code":"ok"},"data":{"user":{"open_id":"` + id + `","display_name":"` + name + `","avatar_url":"` + avatar + `"}}}`
+		}
 	case "taobao":
-		body = `{"access_token":"mock","taobao_user_id":"` + id + `"}`
+		body = `{"access_token":"` + access + `","taobao_user_id":"` + id + `","taobao_user_nick":"` + name + `"}`
+		if profile {
+			body = `{"user_avatar_get_response":{"avatar":"` + avatar + `"}}`
+		}
 	case "alipay":
 		f := r.PostForm
 		sig, err := base64.StdEncoding.DecodeString(f.Get("sign"))
-		if err != nil || f.Get("sign_type") != "RSA2" || f.Get("method") != "alipay.system.oauth.token" {
+		method := "alipay.system.oauth.token"
+		if profile {
+			method = "alipay.user.info.share"
+		}
+		if err != nil || f.Get("sign_type") != "RSA2" || f.Get("method") != method {
 			return nil, io.EOF
 		}
 		var fields []string
@@ -90,13 +139,16 @@ func (m mock) RoundTrip(r *http.Request) (*http.Response, error) {
 		if rsa.VerifyPKCS1v15(&m.app.PublicKey, crypto.SHA256, digest[:], sig) != nil {
 			return nil, io.EOF
 		}
-		data := `{"access_token":"mock","open_id":"` + id + `"}`
+		data := `{"access_token":"` + access + `","open_id":"` + id + `"}`
+		if profile {
+			data = `{"code":"10000","open_id":"` + id + `","nick_name":"` + name + `","avatar":"` + avatar + `"}`
+		}
 		hash := sha256.Sum256([]byte(data))
 		signed, err := rsa.SignPKCS1v15(rand.Reader, m.platform, crypto.SHA256, hash[:])
 		if err != nil {
 			return nil, err
 		}
-		body = `{"alipay_system_oauth_token_response":` + data + `,"sign":"` + base64.StdEncoding.EncodeToString(signed) + `"}`
+		body = `{"` + strings.ReplaceAll(method, ".", "_") + `_response":` + data + `,"sign":"` + base64.StdEncoding.EncodeToString(signed) + `"}`
 	default:
 		return nil, io.EOF
 	}

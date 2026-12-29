@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -25,6 +26,47 @@ func grantScope(id string, c Config, stage string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// Keep old subject-only grants readable. A separate scope prevents a legacy
+// replica from ever treating a serialized profile as a different account ID.
+const profileKeyPrefix = "p1."
+const maxGrantBytes = 8192
+
+func (g *Gateway) issueIdentity(ctx context.Context, scope func(string) string, stage string, identity loginIdentity) (string, error) {
+	if identity.Name != "" || identity.Picture != "" {
+		payload, err := json.Marshal(identity)
+		if err != nil {
+			return "", err
+		}
+		if len(payload) <= maxGrantBytes {
+			key, err := g.grants.Issue(ctx, scope(stage+"/profile-v1"), string(payload), time.Minute)
+			if err != nil || key == "" {
+				return "", err
+			}
+			return profileKeyPrefix + key, nil
+		}
+	}
+	return g.grants.Issue(ctx, scope(stage), identity.Subject, time.Minute)
+}
+
+func (g *Gateway) takeIdentity(ctx context.Context, scope func(string) string, stage, key string) (loginIdentity, error) {
+	key, profiled := strings.CutPrefix(key, profileKeyPrefix)
+	if profiled {
+		stage += "/profile-v1"
+	}
+	value, err := g.grants.Take(ctx, scope(stage), key)
+	if err != nil || value == "" {
+		return loginIdentity{}, err
+	}
+	if !profiled {
+		return loginIdentity{Subject: value}, nil
+	}
+	var identity loginIdentity
+	if err := json.Unmarshal([]byte(value), &identity); err != nil {
+		return loginIdentity{}, err
+	}
+	return identity, nil
+}
+
 type grantRequest struct {
 	Scope string
 	Value string
@@ -35,7 +77,7 @@ func grantHandler(store Grants) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		var in grantRequest
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&in) != nil || len(in.Scope) != 64 || in.Value == "" || len(in.Value) > 8192 {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&in) != nil || len(in.Scope) != 64 || in.Value == "" || len(in.Value) > maxGrantBytes {
 			w.WriteHeader(400)
 			return
 		}

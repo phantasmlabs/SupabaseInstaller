@@ -21,6 +21,7 @@ export function SocialIntegration({ channel, projectUrl }: { channel: Channel; p
       </div>
       <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs"><code>{code}</code></pre>
       <p>Call <code>start()</code> from your sign-in button and <code>complete()</code> on the callback page in the same browser and origin. Handle errors before navigating away.</p>
+      <p>After sign-in, read <code>session.user.user_metadata.nickname</code> and <code>session.user.user_metadata.avatar_url</code> from the session returned by <code>complete()</code>. These fields depend on {channel.name} permissions and may be missing. For a linked account, read the matching <code>custom:{channel.id}</code> identity’s <code>identity_data</code> from <code>getUser()</code>.</p>
       <p>To link an account, enable manual linking and allow <code>/auth/link/callback</code> on the same origin. Call <code>link()</code> while signed in, then <code>complete()</code> on that callback. If you receive <code>identity_already_exists</code>, keep both accounts separate.</p>
       <p>After the user confirms, pass the selected identity’s <code>identity_id</code> to <code>unlink()</code>. Keep another working sign-in method.</p>
     </div>

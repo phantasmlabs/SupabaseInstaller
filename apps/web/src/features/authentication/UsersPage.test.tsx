@@ -1,6 +1,6 @@
 import { LoginTrends, LocalReport, TrendChart } from './LoginTrends'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { UsersPage } from './UsersPage'
@@ -26,7 +26,7 @@ it('shows email-less identities and filters on the current project page', async 
   expect(screen.getByRole('menuitem', { name: 'Create new user' })).toBeVisible()
   await user.keyboard('{Escape}')
   expect(screen.getByText('bob@example.test')).toBeVisible()
-  expect(screen.getAllByRole('columnheader').map(h=>h.textContent)).toEqual(['','Providers','Last sign in at','UID','Email'])
+  expect(screen.getAllByRole('columnheader').map(h=>h.textContent)).toEqual(['','Display name','Providers','Last sign in at','UID','Email'])
   expect(screen.getByPlaceholderText('Search by email')).toBeVisible()
   await user.selectOptions(screen.getByLabelText('Search field'), 'provider')
   await user.selectOptions(screen.getByLabelText('Filter identities on this page'), 'custom:wechat')
@@ -34,6 +34,35 @@ it('shows email-less identities and filters on the current project page', async 
   await user.selectOptions(screen.getByLabelText('Search field'), 'email')
   await user.type(screen.getByRole('textbox'), 'wrong')
   expect(screen.getByText('No matching users on this page.')).toBeVisible()
+})
+
+it('shows social profiles, filters names and falls back when a CDN image expires', async () => {
+  const user = userEvent.setup()
+  const avatar = 'https://p3.douyinpic.com/aweme/avatar.jpeg?expire=123&sign=abc'
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ users: [
+    { id: 'a', identities: [{ provider: 'custom:douyin' }], user_metadata: { nickname: '小雨', display_name: ' ', avatar_url: avatar } },
+    { id: 'b', identities: [], user_metadata: { full_name: 'Lee', picture: 'https://wx.qlogo.cn/avatar' } },
+    { id: 'c', identities: [], user_metadata: { name: 'Sam', avatar_url: 'https://douyinpic.com.untrusted.test/a' } },
+    { id: 'd', identities: [], user_metadata: { name: {}, nickname: 'Amy', picture: 'javascript:alert(1)' } },
+  ] })))
+  const { container } = render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/bee']}>
+    <Routes><Route path="/:projectId" element={<UsersPage />} /></Routes>
+  </MemoryRouter></QueryClientProvider>)
+  const row = (await screen.findByText('小雨')).closest('tr')!
+  expect(row).toHaveTextContent('Douyin')
+  const image = row.querySelector('img')!
+  expect(image).toHaveAttribute('src', avatar)
+  expect(image).toHaveAttribute('referrerpolicy', 'no-referrer')
+  expect(container.querySelectorAll('img')).toHaveLength(2)
+  expect(screen.getByText('Lee').closest('tr')!.querySelector('img')).toHaveAttribute('src', 'https://wx.qlogo.cn/avatar')
+  expect(screen.getByText('Amy')).toBeVisible()
+  fireEvent.error(image)
+  expect(row.querySelector('img')).toBeNull()
+  expect(row.querySelector('.auth-user-avatar')).toHaveTextContent('小')
+  await user.selectOptions(screen.getByLabelText('Search field'), 'name')
+  await user.type(screen.getByRole('textbox'), '小雨')
+  expect(screen.queryByText('Lee')).toBeNull()
+  expect(screen.getByText('小雨')).toBeVisible()
 })
 
 it('keeps token and userinfo events out of the callback success ratio', async () => {

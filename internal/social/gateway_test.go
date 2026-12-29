@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -42,10 +41,16 @@ func testWeChatFlow(t *testing.T, project bool) {
 	calls := 0
 	g.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		calls++
+		if r.URL.Path == "/sns/userinfo" {
+			if r.Method != "GET" || r.URL.Host != "api.weixin.qq.com" || r.URL.Query().Get("access_token") != "private-token" || r.URL.Query().Get("openid") != "alice" || r.URL.Query().Has("secret") {
+				t.Fatal("bad profile request")
+			}
+			return mockJSON(`{"openid":"alice","nickname":"小爱","headimgurl":"https://wx.qlogo.cn/face","unionid":"different","email":"private@example.com"}`), nil
+		}
 		if r.URL.Host != "api.weixin.qq.com" || r.URL.Query().Get("code") != "from-wechat" || r.URL.Query().Get("secret") != cfg.AppSecret {
 			t.Fatal("bad exchange")
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"private-token","openid":"alice","unionid":"different"}`))}, nil
+		return mockJSON(`{"access_token":"private-token","openid":"alice","unionid":"different"}`), nil
 	})
 	peer := New(g.lookup, g.grants)
 	peer.client.Transport = g.client.Transport
@@ -112,12 +117,13 @@ func testWeChatFlow(t *testing.T, project bool) {
 	}
 	bearer := result["access_token"].(string)
 	info := send("GET", "/wechat/p/userinfo", "", bearer, 200)
-	if !strings.Contains(info.Body.String(), `"sub":"wx12345678:alice"`) || strings.Contains(info.Body.String(), "email") {
+	var claims map[string]string
+	if err := json.Unmarshal(info.Body.Bytes(), &claims); err != nil || claims["sub"] != "wx12345678:alice" || claims["avatar_url"] != "https://wx.qlogo.cn/face" || claims["name"] != "小爱" || len(claims) != 7 {
 		t.Fatal(info.Body.String())
 	}
 	send("GET", "/wechat/p/userinfo", "", bearer, 401)
 	denied := redirect("/wechat/p/callback?state=" + redirect(start).Query().Get("state"))
-	if denied.Query().Get("error") != "access_denied" || calls != 1 {
+	if denied.Query().Get("error") != "access_denied" || calls != 2 {
 		t.Fatal("denial did not fail closed")
 	}
 	expired, _ := g.grants.Issue(context.Background(), grantScope("p", cfg, "/callback"), "original", -time.Second)

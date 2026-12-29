@@ -106,18 +106,35 @@ func (s *Service) ListUsers(ctx context.Context, projectID, search string) ([]Us
 func (s *Service) UsersPage(ctx context.Context, projectID, search string, page int) ([]User, error) {
 	query := url.Values{"page": {strconv.Itoa(page)}, "per_page": {"100"}}
 	var response struct {
-		Users []User `json:"users"`
+		Users []struct {
+			User
+			AppMetadata struct {
+				Provider  string   `json:"provider"`
+				Providers []string `json:"providers"`
+			} `json:"app_metadata"`
+		} `json:"users"`
 	}
 	if err := s.request(ctx, projectID, http.MethodGet, "/admin/users?"+query.Encode(), nil, &response); err != nil {
 		return nil, err
 	}
 	needle := strings.ToLower(strings.TrimSpace(search))
-	if needle == "" {
-		return response.Users, nil
-	}
 	filtered := make([]User, 0, len(response.Users))
-	for _, user := range response.Users {
-		if strings.Contains(strings.ToLower(user.ID), needle) || strings.Contains(strings.ToLower(user.Email), needle) || strings.Contains(strings.ToLower(user.Phone), needle) {
+	for _, row := range response.Users {
+		user := row.User
+		// GoTrue's paginated admin response may omit the identity rows even
+		// though app_metadata lists the linked providers. Leave dates unknown.
+		if len(user.Identities) == 0 {
+			providers := row.AppMetadata.Providers
+			if len(providers) == 0 && row.AppMetadata.Provider != "" {
+				providers = []string{row.AppMetadata.Provider}
+			}
+			for _, provider := range providers {
+				if provider != "" {
+					user.Identities = append(user.Identities, Identity{Provider: provider})
+				}
+			}
+		}
+		if needle == "" || strings.Contains(strings.ToLower(user.ID), needle) || strings.Contains(strings.ToLower(user.Email), needle) || strings.Contains(strings.ToLower(user.Phone), needle) {
 			filtered = append(filtered, user)
 		}
 	}

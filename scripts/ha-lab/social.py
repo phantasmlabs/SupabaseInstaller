@@ -171,9 +171,28 @@ def run(d, lab, root, standard, provider, browser, sdk, multi):
         user=json.loads(call(auth+"/user",headers=("-H","Authorization: Bearer "+session["access_token"])))
         require(user["id"]==session["user"]["id"],"user mismatch")
         require(allow_email or not user.get("email"),"mock login unexpectedly assigned an email")
+        if code != "no-profile":
+            name = provider + "-" + code
+            avatar = "https://cdn.example.test/" + name + ".jpg"
+            identity = next(i for i in user["identities"] if i["provider"] == "custom:" + provider)
+            for profile in (session["user"]["user_metadata"], user["user_metadata"], identity["identity_data"]):
+                require(all(profile.get(key) == name for key in ("name", "nickname", "full_name")),
+                        "missing or mismatched nickname")
+                require(all(profile.get(key) == avatar for key in ("picture", "avatar_url")),
+                        "missing or mismatched avatar")
+            require("mock-" not in json.dumps(user), "platform token reached user data")
         return session
+    if provider == "douyin":
+        original = finish(begin(), "no-profile")["user"]
+        require(not original["user_metadata"].get("nickname"), "unexpected initial profile")
     first=finish(begin())
     uid,refresh=first["user"]["id"],first["refresh_token"]
+    if provider == "douyin":
+        require(uid == original["id"], "profile backfill created a new account")
+        degraded = finish(begin(), "no-profile")["user"]
+        require(degraded["id"] == uid and degraded["user_metadata"].get("avatar_url") == first["user"]["user_metadata"]["avatar_url"],
+                "temporary profile failure lost the account or avatar")
+        print("Douyin profile backfill and unavailable profile verified", flush=True)
     d.run("edge-a","test","-f","/tmp/tunnel")
     lab.sql("pg-a", """
     CREATE TABLE public.social_rows (id int PRIMARY KEY, owner_id uuid NOT NULL, note text NOT NULL);

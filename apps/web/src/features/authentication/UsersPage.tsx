@@ -20,6 +20,44 @@ import { channels } from './SocialCredentials'
 type CreateUserInput = { email: string; password: string; email_confirm: boolean }
 
 const display = (provider: string) => channels.find(c => 'custom:' + c.id === provider)?.name ?? providerLabel(provider)
+
+function displayName(user: AuthUser) {
+  for (const key of ['display_name', 'name', 'full_name', 'nickname', 'preferred_username', 'user_name']) {
+    const value = user.user_metadata?.[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+// User metadata is editable. Don't make an administrator's browser load
+// arbitrary URLs from it. The SDK still receives the provider's original URL.
+const avatarDomains = [
+  'douyinpic.com', 'byteimg.com', 'byteacctimg.com', 'pstatp.com', 'douyincdn.com',
+  'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'tiktokcdn-in.com',
+  'qlogo.cn', 'qpic.cn', 'sinaimg.cn', 'sinaimg.com', 'alipayobjects.com', 'tfsimg.alipay.com',
+  'alicdn.com', 'taobaocdn.com', 'tbcdn.cn', 'googleusercontent.com', 'avatars.githubusercontent.com',
+  'pbs.twimg.com', 'cdn.discordapp.com', 'fbcdn.net', 'avatars.slack-edge.com',
+]
+
+function avatarURL(user: AuthUser) {
+  for (const value of [user.user_metadata?.avatar_url, user.user_metadata?.picture]) {
+    if (typeof value !== 'string' || !URL.canParse(value)) continue
+    const url = new URL(value)
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      avatarDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) return url.href
+  }
+  return ''
+}
+
+function UserAvatar({ name, src }: { name: string; src: string }) {
+  const [failed, setFailed] = useState(false)
+  return <span className="auth-user-avatar" aria-hidden="true" title={name}>
+    {src && !failed
+      ? <img className="size-6 rounded-full object-cover" src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      : Array.from(name)[0]?.toUpperCase() || <UserRound />}
+  </span>
+}
+
 function dateLabel(value: string | undefined) {
   if (!value) return '—'
   const date = new Date(value)
@@ -66,16 +104,16 @@ function Directory({ project }: { project: string }) {
   const [audit, setAudit] = useState(false)
   const [field, setField] = useState('email')
   const [selected, setSelected] = useState<string[]>([])
-  const [hidden, setHidden] = useState<string[]>(['Display name','Phone','Provider type','Created at'])
+  const [hidden, setHidden] = useState<string[]>(['Phone','Provider type','Created at'])
   const [ascending, setAscending] = useState(true)
   const needle = search.trim().toLowerCase()
   const visible = all.filter(user => (!provider || user.identities?.some(i => i.provider === provider)) &&
-    Object.entries({id:user.id,email:user.email,phone:user.phone}).some(([key,value]) =>
+    Object.entries({id:user.id,email:user.email,phone:user.phone,name:displayName(user)}).some(([key,value]) =>
       (field === 'provider' || field === 'all' || field === key) && (!needle || value?.toLowerCase().includes(needle))))
     .sort((a,b) => a.id.localeCompare(b.id) * (ascending ? 1 : -1))
   const providers = [...new Set([...channels.map(c => 'custom:'+c.id), ...all.flatMap(u => u.identities?.map(i=>i.provider) ?? []), provider])].filter(Boolean)
-  const columns = ['Providers','Last sign in at','UID','Email','Display name','Phone','Provider type','Created at']
-  const widths = [400,260,280,300,160,150,140,260]
+  const columns = ['Display name','Providers','Last sign in at','UID','Email','Phone','Provider type','Created at']
+  const widths = [160,240,260,280,300,150,140,260]
   const shown = columns.filter(c => !hidden.includes(c))
   const empty = users.isError ? users.error.message : users.isPending ? 'Loading users…' :
     needle || provider ? 'No matching users on this page.' : 'No users found'
@@ -85,7 +123,7 @@ function Directory({ project }: { project: string }) {
       <div className="auth-users-search">
         <Search aria-hidden="true" />
         <select className="auth-users-search-type" aria-label="Search field" value={field} onChange={e=>{setField(e.target.value);setProvider('');setSearch('')}}>
-          <option value="email">Email address</option><option value="all">All fields</option><option value="provider">Provider</option><option value="phone">Phone</option><option value="id">UID</option>
+          <option value="email">Email address</option><option value="name">Display name</option><option value="all">All fields</option><option value="provider">Provider</option><option value="phone">Phone</option><option value="id">UID</option>
         </select>
         {field==='provider' ? <select className="min-w-0 flex-1 bg-transparent px-2 text-xs" aria-label="Filter identities on this page" value={provider} onChange={e=>setProvider(e.target.value)}>
         <option value="">All providers</option>
@@ -117,21 +155,23 @@ function Directory({ project }: { project: string }) {
           <colgroup><col style={{width:95}} />{columns.map((c,i)=>!hidden.includes(c) && <col key={c} style={{width:widths[i]}} />)}</colgroup>
           <thead><tr><th aria-label="Avatar" />{shown.map(c=><th key={c}>{c}</th>)}</tr></thead>
           <tbody>{!visible.length || users.isError ? <tr><td colSpan={shown.length+1} className="auth-users-empty" role={users.isError?'alert':'status'}>{empty}</td></tr> : visible.map(user=>{
-            const name=String(user.user_metadata?.display_name ?? user.user_metadata?.name ?? user.user_metadata?.full_name ?? '')
+            const name = displayName(user)
+            const avatar = avatarURL(user)
             const ids=user.identities ?? []
             const linked = [...new Set(ids.map(i=>i.provider))].sort()
             if (!linked.length && user.email) linked.push('email')
             const cells=[
-              <div className="flex items-center gap-1" title={ids.map(i=>display(i.provider)+' · '+dateLabel(i.last_sign_in_at)).join('\n')}>
+              <span title={name}>{name || '—'}</span>,
+              <div className="flex items-center gap-1" title={ids.map(i=>display(i.provider)+(i.last_sign_in_at?' · '+dateLabel(i.last_sign_in_at):'')).join('\n')}>
                 <span className="flex -space-x-2" aria-hidden="true">{linked.map(id=><span key={id} className={'auth-provider-icon auth-provider-'+id.replace(':','-')}>{id==='email'?<Mail />:display(id).slice(0,1)}</span>)}</span>
                 <span className="truncate">{linked.map(display).join(', ') || '—'}</span>
               </div>,
               dateLabel(user.last_sign_in_at),
               <div className="group relative"><code className="font-sans">{user.id}</code><span className="absolute right-0 top-0 opacity-0 bg-background group-hover:opacity-100 group-focus-within:opacity-100"><CopyButton label="user ID" value={user.id} /></span></div>,
-              user.email || '—',name || '—',user.phone || '—',
+              user.email || '—',user.phone || '—',
               ids.some(i=>!['email','phone'].includes(i.provider))?'Social':'—',dateLabel(user.created_at)]
             return <tr key={user.id} className="hover:bg-muted/40" aria-selected={selected.includes(user.id)}>
-              <td><div className="auth-users-select"><Checkbox aria-label={'Select '+user.id} checked={selected.includes(user.id)} onCheckedChange={checked=>setSelected(checked?[...selected,user.id]:selected.filter(id=>id!==user.id))} /><span className="auth-user-avatar">{name.slice(0,1).toUpperCase() || <UserRound />}</span></div></td>
+              <td><div className="auth-users-select"><Checkbox aria-label={'Select '+user.id} checked={selected.includes(user.id)} onCheckedChange={checked=>setSelected(checked?[...selected,user.id]:selected.filter(id=>id!==user.id))} /><UserAvatar key={avatar} name={name} src={avatar} /></div></td>
               {columns.map((c,i)=>!hidden.includes(c) && <td key={c} className="truncate">{cells[i]}</td>)}
             </tr>
           })}</tbody>

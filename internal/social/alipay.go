@@ -66,13 +66,57 @@ func signingDigest(form url.Values) [32]byte {
 	return sha256.Sum256([]byte(strings.Join(keys, "&")))
 }
 
-func (g *Gateway) alipay(ctx context.Context, c Config, code string) string {
-	priv, pub, ids := c.keys()
-	if priv == nil || strings.ContainsAny(code, "&\r\n") {
-		return ""
+func (g *Gateway) alipay(ctx context.Context, c Config, code string) platformToken {
+	if strings.ContainsAny(code, "&\r\n") {
+		return platformToken{}
 	}
-	form := url.Values{"app_id": {c.AppID}, "method": {"alipay.system.oauth.token"}, "format": {"JSON"}, "charset": {"utf-8"}, "sign_type": {"RSA2"},
-		"timestamp": {time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")}, "version": {"1.0"}, "grant_type": {"authorization_code"}, "code": {code}}
+	form := url.Values{"method": {"alipay.system.oauth.token"}, "grant_type": {"authorization_code"}, "code": {code}}
+	var info struct {
+		OpenID      string `json:"open_id"`
+		UserID      string `json:"user_id"`
+		AccessToken string `json:"access_token"`
+	}
+	if !g.alipayCall(ctx, c, form, &info) {
+		return platformToken{}
+	}
+	return platformToken{id: info.OpenID, access: info.AccessToken, alipayUID: info.UserID}
+}
+
+func (g *Gateway) alipayProfile(ctx context.Context, c Config, token platformToken) (profile, string) {
+	form := url.Values{"method": {"alipay.user.info.share"}, "auth_token": {token.access}}
+	var info struct {
+		Code    string `json:"code"`
+		OpenID  string `json:"open_id"`
+		UserID  string `json:"user_id"`
+		Name    string `json:"nick_name"`
+		Picture string `json:"avatar"`
+	}
+	if strings.ContainsAny(token.access, "&\r\n") || !g.alipayCall(ctx, c, form, &info) || info.Code != "10000" {
+		return profile{}, "unavailable"
+	}
+	// Older profile responses only contain user_id. Compare it to the
+	// signed token response, never use it as a substitute for the subject.
+	if info.OpenID != "" {
+		if info.OpenID != token.id {
+			return profile{}, "identity_mismatch"
+		}
+	} else if info.UserID == "" || info.UserID != token.alipayUID {
+		return profile{}, "identity_mismatch"
+	}
+	return profile{info.Name, info.Picture}, ""
+}
+
+func (g *Gateway) alipayCall(ctx context.Context, c Config, form url.Values, out any) bool {
+	priv, pub, ids := c.keys()
+	if priv == nil {
+		return false
+	}
+	form.Set("app_id", c.AppID)
+	form.Set("format", "JSON")
+	form.Set("charset", "utf-8")
+	form.Set("sign_type", "RSA2")
+	form.Set("timestamp", time.Now().In(time.FixedZone("CST", 8*3600)).Format(time.DateTime))
+	form.Set("version", "1.0")
 	if ids.app != "" {
 		form.Set("app_cert_sn", ids.app)
 		form.Set("alipay_root_cert_sn", ids.roots)
@@ -80,31 +124,29 @@ func (g *Gateway) alipay(ctx context.Context, c Config, code string) string {
 	digest := signingDigest(form)
 	signature, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, digest[:])
 	if err != nil {
-		return ""
+		return false
 	}
 	form.Set("sign", base64.StdEncoding.EncodeToString(signature))
 	var result struct {
 		CertSN  string          `json:"alipay_cert_sn"`
-		Payload json.RawMessage `json:"alipay_system_oauth_token_response"`
+		Token   json.RawMessage `json:"alipay_system_oauth_token_response"`
+		Profile json.RawMessage `json:"alipay_user_info_share_response"`
 		Sign    string          `json:"sign"`
 	}
 	if !g.post(ctx, "https://openapi.alipay.com/gateway.do", form, &result) {
-		return ""
+		return false
 	}
 	if ids.platform != "" && result.CertSN != ids.platform {
-		return ""
+		return false
+	}
+	payload := result.Token
+	if form.Get("method") == "alipay.user.info.share" {
+		payload = result.Profile
 	}
 	sig, err := base64.StdEncoding.DecodeString(result.Sign)
-	hash := sha256.Sum256(result.Payload)
+	hash := sha256.Sum256(payload)
 	if err != nil || rsa.VerifyPKCS1v15(pub, crypto.SHA256, hash[:], sig) != nil {
-		return ""
+		return false
 	}
-	var info struct {
-		OpenID      string `json:"open_id"`
-		AccessToken string `json:"access_token"`
-	}
-	if json.Unmarshal(result.Payload, &info) != nil || info.AccessToken == "" || info.OpenID == "" {
-		return ""
-	}
-	return c.AppID + ":" + info.OpenID
+	return json.Unmarshal(payload, out) == nil
 }

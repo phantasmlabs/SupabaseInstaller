@@ -54,6 +54,7 @@ func TestAlipayCertificates(t *testing.T) {
 	}
 	g := New(nil, nil)
 	responseSN := certSN(platformCert)
+	profileSN := responseSN
 	g.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.PostFormValue("app_cert_sn") != certSN(application) || r.PostFormValue("alipay_root_cert_sn") != certSN(root) {
 			t.Fatal("wrong certificate IDs")
@@ -64,18 +65,27 @@ func TestAlipayCertificates(t *testing.T) {
 			t.Fatal("certificate fields not signed")
 		}
 		payload := `{"access_token":"mock","open_id":"alice"}`
+		field, sn := "alipay_system_oauth_token_response", responseSN
+		if r.PostFormValue("method") == "alipay.user.info.share" {
+			field, sn = "alipay_user_info_share_response", profileSN
+			payload = `{"code":"10000","open_id":"alice","nick_name":"Alice","avatar":"https://example.test/a.jpg"}`
+		}
 		hash := sha256.Sum256([]byte(payload))
 		signed, e := rsa.SignPKCS1v15(rand.Reader, platform, crypto.SHA256, hash[:])
 		if e != nil {
 			t.Fatal(e)
 		}
-		return mockJSON(`{"alipay_system_oauth_token_response":` + payload + `,"sign":"` + base64.StdEncoding.EncodeToString(signed) + `","alipay_cert_sn":"` + responseSN + `"}`), nil
+		return mockJSON(`{"` + field + `":` + payload + `,"sign":"` + base64.StdEncoding.EncodeToString(signed) + `","alipay_cert_sn":"` + sn + `"}`), nil
 	})
-	if g.exchange(context.Background(), c, "test") != input.AppID+":alice" {
+	if got := g.exchange(context.Background(), c, "test"); got.Subject != input.AppID+":alice" || got.Name != "Alice" {
 		t.Fatal("certificate exchange failed")
 	}
+	profileSN = "wrong"
+	if got := g.exchange(context.Background(), c, "test"); got.Subject != input.AppID+":alice" || got.Name != "" {
+		t.Fatal("unrecognized profile certificate accepted or login lost")
+	}
 	responseSN = "wrong"
-	if g.exchange(context.Background(), c, "test") != "" {
+	if g.exchange(context.Background(), c, "test").Subject != "" {
 		t.Fatal("unrecognized certificate accepted")
 	}
 	_, expired := issue(4, platform, root, time.Now().Add(-time.Hour))

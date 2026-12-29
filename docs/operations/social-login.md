@@ -1,6 +1,6 @@
 # 第三方网站登录
 
-单机开发版已通过隔离容器启动和重启检查。真实平台和公网回调仍待验收。同一台 Manager 的项目共用独立的 oauth-gateway 容器。项目凭据按项目 ID 和平台加密保存在 Manager 中。网关通过专用 Unix 套接字获取当前启用渠道的配置，不挂载 Manager 数据库、主密钥或 Docker 套接字。GoTrue 使用单独生成的 OAuth 客户端凭据。
+单机开发版已通过隔离容器启动和重启检查。抖音已通过真实账号授权和公网回调验证，登录后可以看到头像和用户信息。其余渠道的资料回传仍待实测。同一台 Manager 的项目共用独立的 oauth-gateway 容器。项目凭据按项目 ID 和平台加密保存在 Manager 中。网关通过专用 Unix 套接字获取当前启用渠道的配置，不挂载 Manager 数据库、主密钥或 Docker 套接字。GoTrue 使用单独生成的 OAuth 客户端凭据。
 
 ## X 与 Twitter
 
@@ -35,6 +35,7 @@ sudo ./scripts/install-supabase-manager.sh --mode standalone --non-interactive \
 | 渠道 | 输入 | 身份依据与限制 |
 | --- | --- | --- |
 | 抖音 | Client Key、Client Secret | 默认登记 `https://项目域名/oauth/v1/douyin/callback`，以 Manager 显示的完整地址为准。启用后以 `custom:douyin` 发起登录。 |
+| TikTok | Client Key、Client Secret | Login Kit for Web，需要 `user.info.basic`。登录标识为 `custom:tiktok`。 |
 | 微信 | 网站应用 AppID、AppSecret | 扫码，AppID + OpenID。无小程序或公众号支持 |
 | 微博 | App Key、AppSecret | 网站应用，App Key + uid |
 | 支付宝 | AppID、应用私钥、支付宝公钥或三个证书文件 | RSA2 2048 位，私钥支持 PKCS#1、PKCS#8，公钥使用 SPKI。需要 auth_user 和 open_id |
@@ -106,13 +107,13 @@ python3 -I -B scripts/ha-lab/social.py --standard "$work"
 python3 -I -B scripts/ha-lab/social.py "$work"
 ```
 
-通过 `--provider wechat|weibo|alipay|taobao` 选择渠道，默认微信。默认使用一个渠道和独立测试库，添加 `--multi` 则在同一库注册四个渠道。微博使用大整数 uid，淘宝使用字符串 taobao_user_id。支付宝使用临时生成的两对 RSA 密钥，模拟平台验证应用请求签名后签发带签名的响应，回调使用 auth_code。这里验证的是公钥模式。模拟平台响应由仅在 sociallab 构建标签下编译的程序返回。测试使用真实 GoTrue 会话和 PostgREST。临时表 `public.social_rows` 的 RLS 策略同时使用 `USING (owner_id = auth.uid())` 和 `WITH CHECK (owner_id = auth.uid())`。两个用户分别创建自己的记录。验证读取仅返回本人记录、伪造所有者和转移归属返回 403、跨用户更新与删除影响零行。此策略仅应用于演练表，不修改业务表权限。
+通过 `--provider wechat|weibo|alipay|taobao|douyin|tiktok` 选择渠道，默认微信。默认使用一个渠道和独立测试库，添加 `--multi` 则在同一库注册六个渠道。使用 `--provider douyin` 还会检查老账号补齐资料、资料接口不可用时账号 ID 和已有头像保持不变。微博使用大整数 uid，淘宝使用字符串 taobao_user_id。支付宝使用临时生成的两对 RSA 密钥，模拟平台验证应用请求签名后签发带签名的响应，回调使用 auth_code。这里验证的是公钥模式。模拟平台响应由仅在 sociallab 构建标签下编译的程序返回。测试使用真实 GoTrue 会话和 PostgREST。临时表 `public.social_rows` 的 RLS 策略同时使用 `USING (owner_id = auth.uid())` 和 `WITH CHECK (owner_id = auth.uid())`。两个用户分别创建自己的记录。验证读取仅返回本人记录、伪造所有者和转移归属返回 403、跨用户更新与删除影响零行。此策略仅应用于演练表，不修改业务表权限。
 
 HA 模式在主库退出后立即提交回调，记录至少一次失败的渠道探测，随后验证同一请求恢复、重复回调被拒、原用户 ID 不变、旧会话刷新成功、两个用户的数据仍然隔离。2026-12-15 首轮联合演练从停止主库到全部复查用时 58.65 秒，使用双地址 TLS 连接复测为 57.39 秒。测试在单 Docker 引擎上运行，登录网关处理器与临时状态服务共用一个容器，模拟管理客户端代替实际 Manager UI。尚未覆盖跨主机故障、生产证书、公网 API 或真实平台。
 
 ## 在创建向导中预配置
 
-单机创建向导的第 3 步 Security & integrations 下，在 Auth 开启时展开 Social login 中需要的渠道。可以一次配置四个渠道。最后一步仅列出选中的渠道名称，关闭 Auth 会使本次创建请求省略全部第三方登录凭据。
+单机创建向导的第 3 步 Security & integrations 下，在 Auth 开启时展开 Social login 中需要的渠道。可以一次配置多个渠道。最后一步仅列出选中的渠道名称，关闭 Auth 会使本次创建请求省略全部第三方登录凭据。
 
 项目和渠道草稿在同一数据库事务内创建。草稿独立加密存储，不进入普通项目配置或 Compose 文件。安装成功后，留在向导中的用户会进入首个所选渠道的设置页。若中途离开，可从项目的 Third-Party Auth 重新进入。逐个复制项目专属回调地址、登记到开放平台、启用并保存。只有启用时才向 GoTrue 注册。
 
@@ -130,16 +131,49 @@ HA 模式在主库退出后立即提交回调，记录至少一次失败的渠�
 
 ## 业务调用示例
 
-### 四渠道兼容范围
+### 头像和昵称
+
+升级所有 `oauth-gateway` 副本后，已有用户需要用原渠道重新完成一次授权登录。刷新 Supabase 会话不会访问第三方平台。无需删除用户、重建渠道或迁移数据库。旧网关不能消费带资料的新版一次性凭据，混合版本期间未完成的登录可能需要重新发起。升级 Manager 和 Web 后，在 Authentication → Users 查看头像、显示名和渠道。
+
+网关用平台换码结果确定原账号，再按各平台接口查询公开资料。GoTrue 的 [OAuth 资料字段](https://github.com/supabase/auth/blob/v2.199.0/internal/api/provider/provider.go) 包含 `nickname`、`name`、`full_name`、`avatar_url`、`picture`。平台仅返回其中一项时，只填写对应字段。平台令牌不写入资料、一次性凭据或应用日志。
+
+| 渠道 | 资料来源和前提 |
+| --- | --- |
+| 抖音 | 网站应用在开放平台开通「获取用户基本信息」并获得 `user_info` 授权。网关调用[获取用户公开信息](https://developer.open-douyin.com/docs/resource/zh-CN/dop/develop/openapi/account-permission/get-account-open-info)，读取 `data.nickname` 和 `data.avatar`。 |
+| TikTok | [User Info](https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info) 的 `user.info.basic` 提供 `display_name` 和 `avatar_url`。 |
+| 微信网站扫码 | 使用网站授权的 access token 请求 `/sns/userinfo`，读取 `nickname` 和 `headimgurl`。 |
+| 微博 | 请求 [users/show](https://open.weibo.com/wiki/2/users/show)，核对 uid 后优先读取 `screen_name` 和 `avatar_large`。 |
+| 支付宝 | 需要 `auth_user` 和[会员授权信息查询](https://developer.alibaba.com/docs/api.htm?apiId=1218&docType=4)权限。换码和资料响应分别验签，读取 `nick_name` 和 `avatar`。 |
+| 淘宝 | 使用[换码返回的账号名](https://developer.alibaba.com/docs/doc.htm?articleId=102635&docType=1) `taobao_user_nick`，平台可能返回混淆值。[头像接口](https://developer.alibaba.com/docs/api.htm?apiId=26303)要求混淆 nick，普通账号名或权限不足时可能只有昵称。 |
+
+使用控制台提供的登录模块，`const session = await login.complete()` 后即可读取 `session.user.user_metadata?.nickname` 和 `session.user.user_metadata?.avatar_url`。网关不会写入业务应用自建的 `public.profiles` 表。
+
+同一账号关联多个平台时，用户级字段可能随最近一次登录更新。手动绑定成功时，资料可能只写入对应身份。需要特定渠道的资料时，使用当前用户的身份记录。
+
+```js
+const { data, error } = await login.client.auth.getUser()
+if (error) throw error
+const profile = data.user.identities?.find(i => i.provider === 'custom:douyin')?.identity_data
+const nickname = profile?.nickname ?? profile?.name ?? profile?.full_name
+const avatar = profile?.avatar_url ?? profile?.picture
+```
+
+昵称和图片只用于展示。账号关联与权限判定继续使用用户 ID。Users 页面仅自动加载已列入管理台名单的 HTTPS 图片域名，地址过期、域名未收录或加载失败时显示首字或默认图标。若 SDK 返回了地址但没有图片，检查该地址是否过期，避免记录带签名的完整地址。
+
+如果 SDK 也没有资料，在网关日志查找 `social profile incomplete`。抖音返回 `permission_denied` 时检查应用能力及用户授权，`identity_mismatch` 表示账号或应用标识校验失败，`missing_fields` 表示部分字段缺失或不可用，`unavailable` 表示平台调用、解析或验签失败。资料查询最多等待 3 秒。失败时登录仍可继续，网关省略缺失字段，已有用户资料不会被空值覆盖。网关的 `/userinfo` 返回成功只能说明身份已交给 GoTrue。
+
+### 渠道兼容范围
 
 | 渠道 | SDK provider | 身份字段 | 已验证 | 待确认 |
 | --- | --- | --- | --- | --- |
+| 抖音 | `custom:douyin` | open_id | 真实账号授权、回调和资料展示，模拟测试覆盖 GoTrue v2.199.0 PKCE 和已有账号补齐资料 | — |
+| TikTok | `custom:tiktok` | open_id | 模拟资料、GoTrue v2.199.0 PKCE | Login Kit 真实授权 |
 | 微信网站扫码 | `custom:wechat` | openid | 模拟换码、GoTrue 登录及刷新、RLS | 网站应用审核、真实扫码 |
 | 微博 | `custom:weibo` | uid | 大整数 uid、PKCE、刷新、RLS | 应用权限及真实回调 |
 | 支付宝 | `custom:alipay` | open_id | 公钥模式 RSA2 签名及验签、PKCE、刷新、RLS、证书配置 | 网页授权及实际返回字段 |
 | 淘宝 | `custom:taobao` | taobao_user_id | 字符串 ID、缺字段拒绝、PKCE、刷新、RLS | 消费者授权范围 |
 
-单机 GoTrue v2.189.0 与 HA v2.199.0 已验证四个标识并存。2026-12-15 分别使用四个模拟渠道，单机版均通过 Chrome、Supabase JS 2.120.0 和真实 GoTrue 的 PKCE 登录、页面重载恢复和刷新，用户 ID 保持不变。各轮独立建库，另验证了每个渠道分别绑定到已有邮箱账号。另在单机与双 Auth 环境验证同一个账号同时保有邮箱和四个渠道，逐个登录均返回同一用户 ID，解绑单个渠道不影响其他身份。登录身份无合成邮箱，不自动合并账号。真实平台均未验收。
+单机 GoTrue v2.189.0 与 HA v2.199.0 已验证四个标识并存。2026-12-15 分别使用四个模拟渠道，单机版均通过 Chrome、Supabase JS 2.120.0 和真实 GoTrue 的 PKCE 登录、页面重载恢复和刷新，用户 ID 保持不变。各轮独立建库，另验证了每个渠道分别绑定到已有邮箱账号。另在单机与双 Auth 环境验证同一个账号同时保有邮箱和四个渠道，逐个登录均返回同一用户 ID，解绑单个渠道不影响其他身份。登录身份无合成邮箱，不自动合并账号。该轮演练使用模拟平台。
 
 2026-12-15 双 GoTrue v2.199.0 的模拟渠道切主结果如下。计时从故障注入前开始，包含选举中回调恢复、原用户核对、旧会话刷新、身份数与双用户 RLS 复查，不能作为可用性承诺。
 
@@ -162,7 +196,7 @@ npm install --prefix "$tools_dir" --ignore-scripts --no-audit --no-fund \
   @supabase/supabase-js@2.120.0 @playwright/cli@0.1.26
 export PLAYWRIGHT_CLI="$tools_dir/node_modules/.bin/playwright-cli"
 sdk="$tools_dir/node_modules/@supabase/supabase-js/dist/umd/supabase.js"
-for provider in wechat weibo alipay taobao
+for provider in wechat weibo alipay taobao douyin tiktok
 do
   python3 -I -B scripts/ha-lab/social.py --standard --provider "$provider" --browser-sdk "$sdk" "$work" || break
 done
@@ -222,7 +256,7 @@ python3 -I -B scripts/ha-lab/social.py --multi "$work"
 python3 -I -B scripts/ha-lab/social.py --multi --browser-sdk "$sdk" "$work"
 ```
 
-前两条分别使用标准版和双 Auth。第三条另在 Chrome 中使用 SDK 验证默认微信渠道登录及绑定回调。四渠道并存验证通过 HTTP 客户端完成，包含身份冲突、五种身份共存、四次独立 PKCE 登录、RLS 及按渠道解绑。此模式不触发数据库切主。演练使用临时容器和模拟平台，未执行生产滚动升级。
+前两条分别使用标准版和双 Auth。第三条另在 Chrome 中使用 SDK 验证默认微信渠道登录及绑定回调。多渠道验证通过 HTTP 客户端完成，包含身份冲突、邮箱和六个渠道共存、逐个渠道的 PKCE 登录、昵称和头像、RLS 及按渠道解绑。此模式不触发数据库切主。演练使用临时容器和模拟平台，未执行生产滚动升级。
 
 ### 业务应用接入
 
@@ -254,7 +288,7 @@ const updatedUser = await account.unlink(selectedIdentity.identity_id)
 
 ## 用户管理和审计
 
-- 单机项目的 Authentication → Users 展示每页最多 100 个账号。可按当前页的 UUID、邮箱、电话或渠道筛选，查看用户及各身份的最近登录时间，也可创建或邀请账号。创建时自动确认邮箱默认关闭。无邮箱的第三方账号按 UUID 识别。
+- 单机项目的 Authentication → Users 展示每页最多 100 个账号。可按当前页的显示名、UUID、邮箱、电话或渠道筛选，也可创建或邀请账号。GoTrue 列表未返回身份明细时，渠道取自 `app_metadata`，单个身份的最近登录时间留空。创建时自动确认邮箱默认关闭。无邮箱的第三方账号按 UUID 识别。
 - 单机和 HA 的 Third-Party Auth → Gateway activity 展示该项目、该渠道最近 100 条事件。回调成功率只统计其中的 callback，拒绝、重放和授权失败都会影响分母。token 和 userinfo 单独展示。绑定也会经过网关，网关无法判断下游会话是否签发。
 - Manager 迁移 062 按项目和渠道最多保留 1000 条事件。网关通过私有 Unix 套接字发送固定阶段、结果和耗时，Manager 记录时间。无授权码、令牌、平台身份、请求参数或错误原文。投递超时按 250 毫秒处理，失败会告警并可能漏计，不中断用户授权。升级时先更新 Manager 再更新网关。
 - 普通项目在 Authentication → Users → Social login activity 自动加载统计。升级 Manager、Provisioner 和远程项目所在节点后生效。接口 `GET /api/projects/{id}/auth/login-report` 使用已绑定项目的数据库，只执行内置只读查询，SQL 超时 5 秒。接口不接受自定义 SQL。查询失败时单独显示不可用，不影响用户列表。

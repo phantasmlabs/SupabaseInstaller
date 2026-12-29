@@ -89,7 +89,11 @@ func TestListUsersUsesProjectServiceRoleKeyWithoutReturningIt(t *testing.T) {
 			t.Fatalf("unexpected GoTrue request: %s %s", r.URL.Path, r.Header.Get("Authorization"))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"users":[{"id":"u1","email":"a@example.com","identities":[{"provider":"email"}]}]}`))
+		_, _ = w.Write([]byte(`{"users":[
+			{"id":"u1","email":"a@example.com","identities":[{"provider":"email","last_sign_in_at":"existing"}],"app_metadata":{"providers":["email"]}},
+			{"id":"u2","identities":null,"app_metadata":{"providers":["custom:douyin"],"internal":"private"},"user_metadata":{"nickname":"小爱","avatar_url":"https://example.test/a"}},
+			{"id":"u3","app_metadata":{"provider":"custom:wechat"}}
+		]}`))
 	}))
 	defer server.Close()
 	service := New(database, cipher, server.Client(), func(contracts.NetworkConfig) string { return server.URL + "/auth/v1" })
@@ -97,8 +101,14 @@ func TestListUsersUsesProjectServiceRoleKeyWithoutReturningIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(users) != 1 || users[0].Email != "a@example.com" {
+	if len(users) != 3 || users[0].Email != "a@example.com" || len(users[0].Identities) != 1 || users[0].Identities[0].LastSignIn != "existing" {
 		t.Fatalf("users = %#v", users)
+	}
+	if len(users[1].Identities) != 1 || users[1].Identities[0].Provider != "custom:douyin" || users[1].UserMetadata["nickname"] != "小爱" || users[1].UserMetadata["avatar_url"] != "https://example.test/a" || len(users[2].Identities) != 1 || users[2].Identities[0].Provider != "custom:wechat" {
+		t.Fatal("missing social user profile or provider")
+	}
+	if body, err := json.Marshal(users); err != nil || bytes.Contains(body, []byte("private")) || bytes.Contains(body, []byte("service-key")) {
+		t.Fatal("unexpected admin metadata or credential")
 	}
 }
 

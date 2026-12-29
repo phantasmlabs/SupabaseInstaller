@@ -3,14 +3,11 @@ package social
 
 import (
 	"context"
-
 	"crypto/subtle"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
-
 	"time"
 
 	"supabase-manager/internal/contracts"
@@ -142,7 +139,7 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c Config, path 
 		}
 		if code == "" || q.Get("error") != "" {
 			out.Set("error", "access_denied")
-		} else if subject := g.exchange(r.Context(), c, code); subject != "" {
+		} else if identity := g.exchange(r.Context(), c, code); identity.Subject != "" {
 			if id := r.PathValue("id"); strings.HasPrefix(id, "ha.") {
 				if g.waitAuth == nil {
 					http.Error(w, "Sign-in unavailable. Return to the application and start a new login.", http.StatusServiceUnavailable)
@@ -160,7 +157,7 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c Config, path 
 					return
 				}
 			}
-			ticket, err := g.grants.Issue(r.Context(), scope("/token"), subject, time.Minute)
+			ticket, err := g.issueIdentity(r.Context(), scope, "/token", identity)
 			if err != nil || ticket == "" {
 				out.Set("error", "temporarily_unavailable")
 			} else {
@@ -189,16 +186,16 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c Config, path 
 			respond(w, 400, map[string]string{"error": "invalid_request"})
 			return
 		}
-		sub, err := g.grants.Take(r.Context(), scope(path), f.Get("code"))
+		identity, err := g.takeIdentity(r.Context(), scope, path, f.Get("code"))
 		if err != nil {
 			w.WriteHeader(503)
 			return
 		}
-		if sub == "" {
+		if identity.Subject == "" {
 			respond(w, 400, map[string]string{"error": "invalid_grant"})
 			return
 		}
-		token, err := g.grants.Issue(r.Context(), scope("/userinfo"), sub, time.Minute)
+		token, err := g.issueIdentity(r.Context(), scope, "/userinfo", identity)
 		if err != nil {
 			w.WriteHeader(503)
 			return
@@ -214,37 +211,15 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c Config, path 
 			w.WriteHeader(401)
 			return
 		}
-		sub, err := g.grants.Take(r.Context(), scope(path), bearer)
+		identity, err := g.takeIdentity(r.Context(), scope, path, bearer)
 		if err != nil {
 			w.WriteHeader(503)
 			return
 		}
-		if sub == "" {
+		if identity.Subject == "" {
 			w.WriteHeader(401)
 			return
 		}
-		respond(w, 200, map[string]string{"sub": sub, "id": sub})
+		respond(w, 200, identity.claims())
 	}
-}
-
-func (g *Gateway) wechat(ctx context.Context, c Config, code string) string {
-	values := url.Values{"appid": {c.AppID}, "secret": {c.AppSecret}, "code": {code}, "grant_type": {"authorization_code"}}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.weixin.qq.com/sns/oauth2/access_token?"+values.Encode(), nil)
-	if err != nil {
-		return ""
-	}
-	res, err := g.client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer res.Body.Close()
-	var info struct {
-		OpenID      string `json:"openid"`
-		AccessToken string `json:"access_token"`
-		ErrCode     int    `json:"errcode"`
-	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&info) != nil || info.ErrCode != 0 || info.OpenID == "" || info.AccessToken == "" {
-		return ""
-	}
-	return c.AppID + ":" + info.OpenID
 }

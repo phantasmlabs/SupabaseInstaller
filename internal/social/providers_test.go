@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -39,12 +40,8 @@ func TestSocialIdentifiers(t *testing.T) {
 				}
 				return mockJSON(tc.body), nil
 			})
-			want := ""
-			if tc.id != "" {
-				want = c.AppID + ":" + tc.id
-			}
-			if got := g.exchange(context.Background(), c, "code"); got != want {
-				t.Fatalf("identity %q, want %q", got, want)
+			if got := g.exchangeToken(context.Background(), c, "code"); got.id != tc.id {
+				t.Fatalf("identity %q, want %q", got.id, tc.id)
 			}
 		})
 	}
@@ -70,31 +67,46 @@ func TestAlipaySignedExchange(t *testing.T) {
 	}
 	g := New(nil, nil)
 	tamper := false
+	tamperProfile := false
 	g.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		if err := r.ParseForm(); err != nil {
 			t.Fatal(err)
 		}
 		signature, err := b64.DecodeString(r.PostForm.Get("sign"))
 		digest := signingDigest(r.PostForm)
-		if err != nil || r.URL.Host != "openapi.alipay.com" || r.PostForm.Get("code") != "code" || rsa.VerifyPKCS1v15(&app.PublicKey, crypto.SHA256, digest[:], signature) != nil {
+		if err != nil || r.URL.Host != "openapi.alipay.com" || rsa.VerifyPKCS1v15(&app.PublicKey, crypto.SHA256, digest[:], signature) != nil {
 			t.Fatal("bad request signature")
 		}
-		body := `{"access_token":"platform-secret","open_id":"alice"}`
+		field := "alipay_system_oauth_token_response"
+		body := `{"access_token":"platform-secret","open_id":"alice","user_id":"old-id"}`
+		if r.PostForm.Get("method") == "alipay.user.info.share" {
+			if r.PostForm.Get("auth_token") != "platform-secret" || r.PostForm.Has("code") {
+				t.Fatal("bad user info authorization")
+			}
+			field = "alipay_user_info_share_response"
+			body = `{"code":"10000","user_id":"old-id","nick_name":"alice","avatar":"https://tfsimg.alipay.com/avatar.jpg"}`
+		} else if r.PostForm.Get("code") != "code" {
+			t.Fatal("bad exchange")
+		}
 		hash := sha256.Sum256([]byte(body))
 		sig, err := rsa.SignPKCS1v15(rand.Reader, platform, crypto.SHA256, hash[:])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tamper {
+		if tamper || tamperProfile && field == "alipay_user_info_share_response" {
 			body = strings.Replace(body, "alice", "bob", 1)
 		}
-		return mockJSON(`{"alipay_system_oauth_token_response":` + body + `,"sign":"` + b64.EncodeToString(sig) + `"}`), nil
+		return mockJSON(`{"` + field + `":` + body + `,"sign":"` + b64.EncodeToString(sig) + `"}`), nil
 	})
-	if g.exchange(context.Background(), c, "code") != c.AppID+":alice" {
+	if got := g.exchange(context.Background(), c, "code"); got.Subject != c.AppID+":alice" || got.Name != "alice" || got.Picture == "" {
 		t.Fatal("signed response rejected")
 	}
+	tamperProfile = true
+	if got := g.exchange(context.Background(), c, "code"); got.Subject != c.AppID+":alice" || got.profile != (profile{}) {
+		t.Fatal("tampered profile accepted or identity lost")
+	}
 	tamper = true
-	if g.exchange(context.Background(), c, "code") != "" {
+	if g.exchange(context.Background(), c, "code").Subject != "" {
 		t.Fatal("tampered response accepted")
 	}
 }
@@ -113,13 +125,27 @@ func TestVideoPlatformLogin(t *testing.T) {
 			g := New(nil, nil)
 			for _, test := range []struct{ body, want string }{{tc.body, "test_client:user"}, {tc.invalid, ""}, {"{}", ""}} {
 				g.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path == "/oauth/userinfo/" && test.want != "" && tc.name == "douyin" {
+						var body map[string]string
+						if r.Method != "POST" || r.URL.String() != "https://open.douyin.com/oauth/userinfo/" || r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 2 || body["access_token"] != "token" || body["open_id"] != "user" {
+							t.Fatal("wrong Douyin profile request")
+						}
+						return mockJSON(`{"err_no":0,"data":{"error_code":"0","open_id":"user","nickname":"小明","avatar":"https://cdn.example.test/avatar","client_key":"test_client"}}`), nil
+					}
+					if r.URL.Path == "/v2/user/info/" && test.want != "" && tc.name == "tiktok" {
+						if r.Method != "GET" || r.URL.String() != "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url" || r.Header.Get("Authorization") != "Bearer token" {
+							t.Fatal("wrong TikTok profile request")
+						}
+						return mockJSON(`{"error":{"code":"ok"},"data":{"user":{"open_id":"user","display_name":"小明","avatar_url":"https://cdn.example.test/avatar"}}}`), nil
+					}
 					if r.Method != "POST" || r.URL.String() != tc.token || r.PostFormValue("client_secret") != c.AppSecret || r.PostFormValue("code") != "fixture" || r.PostFormValue("client_key") != c.AppID || tc.name == "tiktok" && r.PostFormValue("redirect_uri") != c.Base+"/callback" {
 						t.Fatal("token exchange")
 					}
 					return mockJSON(test.body), nil
 				})
-				if got := g.exchange(context.Background(), c, "fixture"); got != test.want {
-					t.Fatalf("got %q", got)
+				got := g.exchange(context.Background(), c, "fixture")
+				if got.Subject != test.want || test.want != "" && (got.Name != "小明" || got.Picture != "https://cdn.example.test/avatar") {
+					t.Fatalf("got %+v", got)
 				}
 			}
 		})
