@@ -7,16 +7,18 @@
 准备 Go 1.27、Node 和 npm 工作区依赖、Python 3、Bash、OpenSSL 3、Docker Compose V2 和可运行特权 K3s 容器的专用本地 Docker。保留 Git 提交 `8575c27c23df6478b88acd9de37acef5bb79a04d`，用于旧版 Manager 数据迁移测试。按[控制面跨版本升级](p8-control.md)、[应用升级](p8-upgrade.md)、[故障注入](p8-fault.md)、[备份恢复](p8-restore.md)准备本机架构镜像与离线材料。基线应为已知可登录且与候选版本不同的旧版 Manager 镜像，示例标签为本次实验本地标签。准备好构建缓存和依赖后运行。
 
 ```sh
-make test-v2-p8 P8_DIR=/tmp/p8-new-run \
-  KEDA_MANIFEST=/absolute/path/to/keda.yaml \
-  KEDA_ARCHIVE=/absolute/path/to/verified-keda.tar \
-  P8_BASELINE=supabase-manager:ecs-lab-20261215
-make verify-v2-p8 P8_DIR=/tmp/p8-new-run
+python3 -IB scripts/k3s/p8_release.py run --dir /tmp/p8-new-run \
+  --keda-manifest /absolute/path/to/keda.yaml \
+  --keda-archive /absolute/path/to/verified-keda.tar \
+  --baseline supabase-manager:ecs-lab-20261215
+python3 -IB scripts/k3s/p8_release.py verify --dir /tmp/p8-new-run
 ```
 
-选择尚不存在的目录。Docker 能导出完整 KEDA 镜像时可省略 KEDA_ARCHIVE。不要并发运行两套演练。任一步失败即停止，保留已生成的证据供排查。重试使用新目录。
+选择尚不存在的目录。Docker 能导出完整 KEDA 镜像时可省略 `--keda-archive`。不要并发运行两套演练。任一步失败即停止，保留已生成的证据供排查。重试使用新目录。
 
-本次分项运行后通过 `python3 -I -B scripts/k3s/p8_release.py seal --dir docs/superpowers/specs` 汇总。独立运行时，在升级后立即运行 p8_dashboard.py，使用同目录的 p8-upgrade.json，避免快照过期。执行 `make verify-v2-p8` 可离线核对仓库记录的断言、快照对应关系和 SHA-256。校验不重跑实验，摘要不能代替签名或证明当前源码与实验构建一致。
+只运行回归检查时，先准备空目录，再运行 `python3 -IB scripts/k3s/p8_release.py checks --dir "$run_dir"`。当前检查直接运行 V3 故障接管、迁移和读副本测试。未安装旧 HA 命令及其模拟器时，通用测试发现会跳过仅用于旧迁移的联测。缺项、执行失败或模拟用例被跳过都会阻断放行，无需旧 HA 实验目录或专用缓存安装器。
+
+独立分项运行时，在升级后立即运行 p8_dashboard.py，使用同目录的 p8-upgrade.json，避免快照过期。收齐本轮报告后用 `seal` 汇总。执行 `python3 -IB scripts/k3s/p8_release.py verify --dir docs/superpowers/specs` 可离线核对仓库中已封存的旧版报告。旧检查清单仅允许按原始摘要核验，不能用于新封存。校验不重跑实验，摘要不能代替签名或证明当前源码与实验构建一致。
 
 ## 放行与回退
 

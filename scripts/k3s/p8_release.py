@@ -11,6 +11,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PYTHON = [sys.executable, "-I", "-B"]
+DISCOVER = PYTHON + ["-m", "unittest", "discover", "-s", "scripts/k3s"]
 CHECKS = {
     "go": ["go", "test", "./..."],
     "vet": ["go", "vet", "./..."],
@@ -18,15 +19,19 @@ CHECKS = {
     "web": ["npm", "run", "test", "--workspace", "apps/web", "--", "--run", "--maxWorkers=2"],
     "k3s": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts/k3s"],
     "bootstrap-simulation": ["bash", "scripts/k3s/test-bootstrap.sh"],
-    "ha-guards": ["make", "test-lab-guards"],
+    "v3-failover-simulation": DISCOVER + ["-p", "test_v3_failover.py", "-v"],
+    "v3-move-simulation": DISCOVER + ["-p", "test_v3_move.py", "-v"],
+    "v3-readers-simulation": DISCOVER + ["-p", "test_v3_reads.py", "-v"],
     "manager-installer": ["bash", "scripts/test-install-supabase-manager.sh"],
     "node-installer": ["bash", "scripts/test-install-supabase-node.sh"],
-    "cache-installer": ["bash", "scripts/test-install-ha-read-cache.sh"],
     "schema-rollback": PYTHON + ["scripts/test-manager-upgrade.py"],
     "budget-simulation": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts/k3s", "-p", "test_compute.py", "-v"],
     "ecs-simulation": [sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts/k3s", "-p", "test_ecs.py", "-v"],
 }
 LABS = ("manager", "upgrade", "dashboard", "fault", "restore", "load", "control")
+# Only verify may read the original sealed V2 regression report. Never use
+# its retired checks to satisfy a new run or seal.
+ARCHIVED_CHECKS_SHA256 = "3dc5be9ae6fe8d04629c5297d6928ee71f1ff2182d9212257f7f957575d6a964"
 
 
 def require(value, message):
@@ -56,10 +61,14 @@ def checks(folder):
     save(folder/"p8-checks.json",dict(status="passed", checks=evidence))
 
 
-def validate(kind, data):
+def validate(kind, data, *, archived=False):
     require(data["status"] == "passed", kind+" did not pass")
     if kind=="checks":
-        require(set(data["checks"]) == set(CHECKS) and
+        expected=set(CHECKS)
+        if archived:
+            expected=expected.difference({"v3-failover-simulation","v3-move-simulation",
+                                          "v3-readers-simulation"}) | {"ha-guards","cache-installer"}
+        require(set(data["checks"]) == expected and
                 all(item["exit_code"]==0 for item in data["checks"].values()), "incomplete regression suite")
         return
     require(data["cleanup"] is True,kind+" resource cleanup unconfirmed")
@@ -124,15 +133,16 @@ def validate(kind, data):
                     "restore verification failed")
 
 
-def summary(folder):
+def summary(folder, *, verify=False):
     hashes={}
     reports={}
     for key in ("checks",)+LABS:
         path=folder/("p8-"+key+".json")
         raw=path.read_bytes()
         reports[key]=json.loads(raw)
-        validate(key,reports[key])
         hashes[path.name]=hashlib.sha256(raw).hexdigest()
+        archived=verify and key=="checks" and hashes[path.name]==ARCHIVED_CHECKS_SHA256
+        validate(key,reports[key],archived=archived)
     require(reports["upgrade"]["dashboard"]["at"]==reports["dashboard"]["source_at"] and
             reports["upgrade"]["dashboard"]["application"]==reports["dashboard"]["application"],
             "dashboard sample mismatch")
@@ -167,7 +177,7 @@ def main():
             if key=="manager":
                 cmd+=["--baseline",a.baseline]
             subprocess.run(cmd,check=True,cwd=ROOT)
-    report=summary(folder)
+    report=summary(folder,verify=a.action=="verify")
     path=folder/"p8-release.json"
     if a.action=="verify":
         recorded=json.loads(path.read_bytes())

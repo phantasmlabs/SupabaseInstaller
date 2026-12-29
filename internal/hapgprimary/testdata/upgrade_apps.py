@@ -12,23 +12,28 @@ driver = MagicMock()
 sys.modules["psycopg2"] = driver
 scope = "sbi-ha-" + "a" * 32
 manifest = dict(id="a" * 32, scope=scope, manifestSha256="b" * 64, state="prepared")
-module = runpy.run_path("../../scripts/upgrade-ha-app-services.py")
-upgrade = module["upgrade"]
-inspect = f"{'1'*64} /{scope}-pg-a true {'2'*64} /bin/bash adopt 123"
-with patch.dict(upgrade.__globals__, check_local_engine=lambda: None,
-                run=MagicMock(side_effect=[inspect, "upgrade-required"])) as env:
-    assert upgrade(manifest, "123", False) == "upgrade-required"
-    args = env["run"].call_args.args
-    assert args[3] == "1" * 64 and args[-1] == "check"
-    program = env["run"].call_args.kwargs["program"]
-    compile(program, "upgrade", "exec")
-for case in (inspect.replace("adopt 123", "adopt 124"), inspect.replace("true", "false")):
-    with patch.dict(upgrade.__globals__, check_local_engine=lambda: None, run=MagicMock(return_value=case)) as env:
-        try:
-            upgrade(manifest, "123", True)
-            raise AssertionError("wrong primary")
-        except module["Failure"]:
-            assert env["run"].call_count == 1
+# The primary embeds these sources even when the standalone HA CLI isn't shipped.
+source = Path(__file__).resolve().parents[1]
+program = "\n".join((source / name).read_text() for name in ("rest.py", "quorum.py", "upgrade_apps.py")) + "\nmain()\n"
+compile(program, "upgrade", "exec")
+cli = source.parents[1] / "scripts/upgrade-ha-app-services.py"
+if cli.is_file():
+    module = runpy.run_path(str(cli))
+    upgrade = module["upgrade"]
+    inspect = f"{'1'*64} /{scope}-pg-a true {'2'*64} /bin/bash adopt 123"
+    with patch.dict(upgrade.__globals__, check_local_engine=lambda: None,
+                    run=MagicMock(side_effect=[inspect, "upgrade-required"])) as env:
+        assert upgrade(manifest, "123", False) == "upgrade-required"
+        args = env["run"].call_args.args
+        assert args[3] == "1" * 64 and args[-1] == "check"
+        assert env["run"].call_args.kwargs["program"] == program
+    for case in (inspect.replace("adopt 123", "adopt 124"), inspect.replace("true", "false")):
+        with patch.dict(upgrade.__globals__, check_local_engine=lambda: None, run=MagicMock(return_value=case)) as env:
+            try:
+                upgrade(manifest, "123", True)
+                raise AssertionError("wrong primary")
+            except module["Failure"]:
+                assert env["run"].call_count == 1
 
 code = {}
 exec(program.removesuffix("\nmain()\n"), code)

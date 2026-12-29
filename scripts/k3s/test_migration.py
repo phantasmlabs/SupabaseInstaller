@@ -6,11 +6,18 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+# Only this pre-V3 integration suite needs the separately installed HA
+# coordinator and its simulator. A partial installation must still fail.
+scripts = Path(__file__).resolve().parents[1]
+if __name__ != "__main__" and not any((scripts / name).exists() for name in
+                                      ("ha-cutover.py", "test-ha-cutover.py")):
+    raise unittest.SkipTest("optional legacy HA cutover tools not installed")
+
 import migration as m
 
 # Use the same fenced-site simulator as the legacy coordinator without
 # inheriting or changing its original test suite.
-spec = importlib.util.spec_from_file_location("site_fixture", Path(__file__).resolve().parents[1] / "test-ha-cutover.py")
+spec = importlib.util.spec_from_file_location("site_fixture", scripts / "test-ha-cutover.py")
 legacy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(legacy)
 

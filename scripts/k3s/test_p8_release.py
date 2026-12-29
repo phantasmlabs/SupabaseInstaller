@@ -1,8 +1,36 @@
+import json
+import tempfile
 import unittest
-from p8_release import CHECKS, validate
+from pathlib import Path
+from p8_release import CHECKS, ROOT, summary, validate
 
 
 class ReleaseGate(unittest.TestCase):
+    def test_checks_use_tracked_v3_suites_without_lab_make_targets(self):
+        self.assertTrue({"v3-failover-simulation","v3-move-simulation","v3-readers-simulation"} <= CHECKS.keys())
+        self.assertTrue({"ha-guards","cache-installer"}.isdisjoint(CHECKS))
+        for key,cmd in CHECKS.items():
+            with self.subTest(key=key):
+                self.assertNotEqual(cmd[0],"make")
+                for arg in cmd:
+                    if arg.startswith("scripts/"):
+                        self.assertTrue((ROOT/arg).exists(),arg)
+                if "-p" in cmd:
+                    self.assertTrue((ROOT/cmd[cmd.index("-s")+1]/cmd[cmd.index("-p")+1]).is_file())
+
+    def test_historical_checks_can_only_verify_original_evidence(self):
+        folder=ROOT/"docs/superpowers/specs"
+        recorded=json.loads((folder/"p8-release.json").read_bytes())
+        recorded.pop("sealed_at")
+        self.assertEqual(summary(folder,verify=True),recorded)
+        with self.assertRaisesRegex(ValueError,"incomplete regression suite"):
+            summary(folder)
+        with tempfile.TemporaryDirectory() as d:
+            file=Path(d)/"p8-checks.json"
+            file.write_bytes((folder/file.name).read_bytes()+b"\n")
+            with self.assertRaisesRegex(ValueError,"incomplete regression suite"):
+                summary(Path(d),verify=True)
+
     def test_incomplete_or_failed_checks(self):
         results = {k:dict(exit_code=0) for k in CHECKS}
         data = dict(status="passed",checks=results)
