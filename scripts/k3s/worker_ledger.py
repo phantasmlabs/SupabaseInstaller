@@ -4,6 +4,7 @@ import fcntl
 import hmac
 import os
 from pathlib import Path
+import re
 import secrets
 import time
 
@@ -60,8 +61,14 @@ def project_lock(path,*,protected=False):
         os.close(fd)
 
 
+def candidate_upgrade(review):
+    return review["kind"]=="topology" and review.get("name")=="candidate-upgrade"
+
+
 def revision_matches(before,after,review,evidence):
     if review["kind"]=="topology":
+        if candidate_upgrade(review):
+            return candidate_matches(before,after,review,evidence)
         return (review["name"] in ("pair","single","election") and
                 before["revision"]==after["revision"]==review["revision"]
                 and before["functions"]==after["functions"] and before["projection"]==after["projection"]
@@ -77,6 +84,43 @@ def revision_matches(before,after,review,evidence):
             and review["original"]!=review["target"]==evidence["target"]
             and review["grant"]==evidence["grant"] and len(review["seats"])==2
             and all(len({s[k] for s in review["seats"]})==2 for k in ("name","uid","ip")))
+
+
+def candidate_matches(before,after,review,evidence):
+    """Read an offline, pre-approved V3 maintenance receipt. Never a deployment or election."""
+    from db_promote import _lsn
+    old,new=review["controller"],evidence["controller"]
+    return (before==after and review["revision"]==after["revision"]
+            and all(re.fullmatch("[0-9a-f]{64}",v) for v in
+                    (review["origin"],evidence["journal"],review["invariant"],review["recovery"],
+                     review["candidate"],review["legacy"],review["grant"],old["epoch"],new["epoch"]))
+            and review["state"]==evidence["target"]==digest(after)
+            and review["grant"]==evidence["grant"] and review["writer"]==evidence["writer"]
+            and review["origin"]!=evidence["journal"] and review["invariant"]==evidence["invariant"]
+            and review["candidate"]==evidence["candidate"] and review["candidate"]!=review["legacy"]
+            and isinstance(review["writer"],str) and review["writer"]
+            and type(review["previousStart"]) is type(evidence["started"]) is int
+            and 0<review["previousStart"]<evidence["started"]
+            and _lsn(evidence["floor"])>=_lsn(review["floor"]) and review["recovery"]==evidence["recovery"]
+            and old["uid"] and old["uid"]==new["uid"] and type(old["term"]) is type(new["term"]) is int
+            and old["term"]>0 and new["term"]==old["term"]+1
+            and old["epoch"]!=new["epoch"] and old["holder"]!=new["holder"]
+            and all(re.fullmatch(re.escape(review["writer"])+"/[a-f0-9]{32}",c["holder"]) for c in (old,new))
+            and evidence["source"]==review["references"][review["source"]]
+            and evidence["realtime"]=={})
+
+
+def check_candidate(secret,entry,owner,head,prior,journal,realtime):
+    review=entry["review"]
+    # Both the original approval and the pre-change intent survive a restart.
+    issued=review["issued"]
+    token=str(issued)+"."+signature(secret,b"worker-review-v1",[issued,review])
+    need(prior is None and realtime is None and review["origin"]==journal
+         and review["scope"]==owner and review["head"]==head and "role" not in review
+         and review["revision"]==entry["before"]["revision"] and review["source"] in review["references"]
+         and review["state"]==digest(entry["before"]) and type(issued) is int
+         and 0<=entry["at"]-issued<=300 and hmac.compare_digest(entry["approved"],digest(token)),
+         "missing or stale candidate maintenance authorization")
 
 
 class Ledger:
@@ -120,10 +164,17 @@ class Ledger:
             names.remove(start)
             need(entry["previous"]==self.head and entry["before"]==self.current and
                  entry["scope"]==owner,"mismatched change receipt")
+            candidate=candidate_upgrade(entry["review"])
+            if candidate:
+                check_candidate(self.secret,entry,owner,self.head,self.topology,self.journal,self.realtime)
             prepared = n+".prepared"
             if prepared in names:
                 saved = self.read(prepared)
                 need(saved["intent"]==digest(entry),"mismatched prepared source")
+                if candidate:
+                    review=entry["review"]
+                    need(set(saved)=={"intent","source","uid"} and saved["uid"] and
+                         saved["source"]==review["references"][review["source"]],"unexpected migration source")
                 names.remove(prepared)
             else:
                 saved = None
@@ -140,6 +191,8 @@ class Ledger:
             review = entry["review"]
             if review["kind"]=="topology":
                 evidence=record["evidence"]
+                if candidate:
+                    need(evidence["configUID"]==saved["uid"],"changed migration source UID")
                 need(review["origin"]==self.journal,"forked topology receipt")
                 self.journal=evidence["journal"]
                 self.topology=dict(origin=scope["journal"],journal=self.journal,writer=evidence["writer"])
@@ -171,12 +224,19 @@ class Ledger:
 
     def begin(self,review,proof):
         need(self.pending is None and review["head"]==self.head,"concurrent Worker change")
-        self.pending = dict(scope=self.pin,previous=self.head,before=self.current,review=review,
-                            approved=digest(proof),at=int(time.time()))
-        self.append("intent",self.pending)
+        pending = dict(scope=self.pin,previous=self.head,before=self.current,review=review,
+                       approved=digest(proof),at=int(time.time()))
+        if candidate_upgrade(review):
+            check_candidate(self.secret,pending,self.pin,self.head,self.topology,self.journal,self.realtime)
+        self.append("intent",pending)
+        self.pending = pending
 
     def prepare(self,source,variables=None,*,tenant=None):
         need(self.pending is not None and self.saved is None,"unexpected source receipt")
+        review=self.pending["review"]
+        if candidate_upgrade(review):
+            need(variables is None and tenant is None and source["metadata"]["uid"] and
+                 digest(source)==review["references"][review["source"]],"unexpected migration source")
         self.saved = dict(intent=digest(self.pending),source=digest(source),uid=source["metadata"]["uid"])
         if tenant:
             self.saved["tenant"] = tenant
