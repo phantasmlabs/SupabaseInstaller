@@ -1,6 +1,8 @@
 # 集群部署预检与容量规划（预览）
 
-本页适用于[原生三席 HA 兼容模式](native-ha-compat.md)。已有原生 HA 记录的集群版 Manager 自动保留入口。新环境如需这套方案，在集群版 Manager 设置 `SBI_NATIVE_HA=1` 并重启服务。K3s 项目使用 [V3 流程](k3s-v3.md)。
+> 仅供[原生三席 HA 存量项目](native-ha-compat.md)核对。新建 K3s 项目请使用 [V3 操作手册](k3s-v3.md)。
+
+本页用于核对已登记的服务、镜像及持久卷。旧版 etcd 和初始化镜像构建材料、Edge 编排及外部见证安装工具已经退役。缺少对应的原始交付物时不要照搬旧部署步骤，也不要用 V3 镜像替代。
 
 以管理员登录，从 **Projects → New project → Native HA (Patroni)** 进入 `/ha/preflight`。单机 Manager 不显示这个入口，也不注册预检 API。已有项目和 **New project** 保持原来的单机流程。节点接入见[节点管理手册](managed-nodes.md)。
 
@@ -170,26 +172,13 @@ go run ./apps/provisioner/cmd/ha-app-check --live --gateway "$sample/allocation.
 
 ### 启停三成员 etcd
 
-**仅用于独立的实验 Server。** 此操作会在三台节点的工作目录内写入 etcd 数据。停止服务保留全部数据，非空工作目录会阻止普通清理、退役和释放分配。当前没有带数据退役功能。若只想验证安装，优先用下方的一次性隔离测试。不要对需要随后释放的分配执行启动。
+**仅供原生 HA 存量环境复核。** 启动会写入 etcd 数据，停止保留数据，非空目录阻止普通清理、退役和释放。
 
-1. 在每台运行时 Agent 上准备同版本的 Linux etcd 3.6.10 镜像。下面的构建脚本接受可信的静态 Linux 可执行文件，架构须与 Docker 服务端相同。也可用下方的 arm64 实验缓存。用 `--ha-etcd-image` 指定本机完整镜像 ID。旧 Agent 需先升级到带此功能的 Provisioner，原有自定义参数按[接入手册](managed-nodes.md)保留。
-
-```bash
-image=$(bash scripts/build-ha-etcd.sh /absolute/path/to/linux-etcd)
-sudo ./scripts/install-supabase-node.sh start --runtime --ha-etcd-image "$image"
-```
-
+1. 核对三台 Agent 既有 Linux etcd 3.6.10 镜像和登记的完整本机 ID。后文 `$image` 指本机已核实的 etcd 镜像 ID。未取得原始镜像时停止。
 2. 私网由管理员预先配置。名称等于启动清单中的 `scope`，且只允许本次 Server 的服务接入。单引擎可以用内部 bridge，多主机需要互通的 internal、attachable overlay。不得在三台主机分别创建同名但互不连通的 bridge。Agent 不自动创建网络或拉取镜像，不发布宿主机端口。容器以 Agent 的 UID 和 GID 访问数据，etcd 和探测客户端各自只读挂载所需证书。
 3. 在准备好的 Server 下，先完成[节点工作目录](#准备节点工作目录)和[证书下发](#下发-etcd-证书)。证书剩余有效期须超过 10 分钟。在 **etcd members** 选择 **Start etcd → Confirm etcd startup**。三席环境探测成功后才登记启动。Manager 收到三台确认，并由每台在私网上通过 mTLS 对三端执行 v3 线性一致读，确认集群 ID 相同、成员 ID 各异，才记录 **Running**。此处不启动 PostgreSQL 或应用，不开放业务流量。
 4. **Refresh etcd** 读取最近记录。**Recheck etcd** 重新核实容器和三端仲裁。运行期间不自动重建容器，也不会因证书过期清除挂载。过期时仍允许停止。请在过期前[停服更换整组证书](#停服更换整组证书)。
 5. **Stop etcd → Confirm etcd shutdown** 停止并移除本轮容器。无法确认时恢复原 Agent 后用 **Retry etcd shutdown**。Manager 启动时和每分钟会继续未完成的停止，或撤销已超时 90 秒的启动。重试只处理未确认席位。成功停止后可用新操作 ID 在原数据目录启动，旧操作不能再次写入。普通 **Recheck workspaces** 要求空目录，已有数据请用 etcd 的复核入口。Agent 安装脚本的 `stop` 只关闭 Agent，不能替代停止 etcd。
-
-在仓库根目录运行隔离测试时，`$work` 指向[本机实验缓存](ha-lab.md)，本机需要已缓存的 arm64 PostgreSQL 镜像和对应 APK。此命令使用临时 Manager、三个回环 Agent、临时目录与独立网络，不操作已登记的 Server。
-
-```bash
-image=$(bash scripts/build-ha-etcd.sh "$work/etcd-3.6.10-r1.apk")
-HA_DCS_TEST_IMAGE="$image" go test -tags=integration -count=1 -run '^TestAllocatedBootstrapFixture$' ./apps/manager/internal/httpapi
-```
 
 ### JWT 身份与存量 HA 库升级
 
@@ -209,23 +198,11 @@ psql -X -w -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -f internal/hapgseed
 
 旧版仅含 etcd 证书的分配仍可复核原卷，但无法新建数据库。新建前请先停止 etcd，升级三席 Agent，移除旧证书后重新签发，再启动 etcd。重复点击安装只会复核旧证书。
 
-1. 仅在 A 席配置初始化镜像。保留原来的状态目录、私有根目录和自定义参数。在可信仓库根目录构建，预先缓存 `public.ecr.aws/supabase/postgres:17.6.1.156`。下例沿用上一节的 etcd 镜像 ID。
-
-```bash
-seed_image=$(docker build --pull=false --network=none -q -f deploy/Dockerfile.ha-seed scripts/k3s/supabase-init)
-sudo ./scripts/install-supabase-node.sh start --runtime --ha-etcd-image "$image" --ha-seed-image "$seed_image"
-```
-
+1. 仅在 A 席核对已登记的 PostgreSQL 17 初始化镜像。后文 `$seed_image` 指该席已核实的完整镜像 ID。保留原来的状态目录、私有根目录和自定义参数。
 2. 保留初始化镜像及完整 ID，复核时必须相同。`--ha-seed-image off` 会关闭能力，不会删除数据。确认三席 etcd 正在运行且证书有效期还剩 10 分钟以上。在 **PostgreSQL 17 · Seat A** 选择 **Initialize PostgreSQL → Confirm initialization**。
 3. Manager 复核三席后，仅向 A 席通过双向 TLS 发送数据库密码和 JWT 密钥。Agent 用标准输入交给禁用网络的临时容器。初始化容器只读挂载本席 PostgreSQL 证书目录，私钥副本只存于内存盘。SQL 与物理复制连接都使用 `verify-full` 校验 `pg-a`。专用账号 `ha_repl` 使用独立 SCRAM 密码执行 `IDENTIFY_SYSTEM`，结果须与 SQL 系统标识一致。该检查不创建复制槽或传输 WAL。初始化完成后 PostgreSQL 停机，独立只读容器核对系统标识。**Refresh initialization** 查看记录，**Recheck offline volumes** 从原卷重新验证。
 4. 数据和配置分别保存在 Docker 命名卷 `<scope>-data-a` 和 `<scope>-config-a`。工作目录的 `pgdata` 和 `pgconfig` 仍为空，单独复制工作目录无法恢复。请一并保护两个卷、配置中的根密钥、Agent 工作目录和 Manager 的加密记录及解密密钥。
 5. 若回执丢失，恢复原 Agent 和 etcd 后选择 **Retry initialization**。Manager 优先只读核对。Agent 已登记写入意图后，即使两个卷都丢失也不会重新建库。若写入中断且无法验证完成标记，请保留现场并人工检查，不要删除标记或清空卷。
-
-本机隔离复现使用上述两个镜像、临时卷和私网。测试会模拟回执丢失，并在独立测试卷上移走完成标记。
-
-```bash
-HA_PG_SEED_IMAGE="$seed_image" HA_DCS_TEST_IMAGE="$image" go test -tags=integration -count=1 -run '^(TestAllocatedBootstrapFixture|TestLive)$' ./apps/manager/internal/httpapi ./internal/hapgseed
-```
 
 ### 运行 A 席 Patroni
 
@@ -477,7 +454,7 @@ Manager 先解密核验目标制品，并检查另一席网关。事务核对原
 此模式仅适用于同一个隔离 Docker 网络内的单个实验 Server。网关必须全部使用本席路由。新增的 ha-edge 只代理 `/rest/v1/` 和 `/functions/v1/`，没有公网鉴权或 TLS 终止。不要发布端口。不要将其作为生产高可用入口。
 
 1. 用单独的持久目录作为 `HA_EDGE_STATE`。宿主机目录应属于容器用户 UID 10001，权限 0700，文件系统须支持 Unix 套接字和文件锁。设置 `HA_EDGE_SERVER` 为 32 位 HA Server ID，`HA_EDGE_SEATS` 为 AB、AC、BC 或 ABC，须与本次全部应用席位一致。确认外部网络 `sbi-ha-$HA_EDGE_SERVER` 已存在，节点能通过该网络访问所有 `managed-gateway-<小写席位>:8080`。
-2. 在原有 Manager 配置上叠加 `deploy/docker-compose.ha-edge.yml`。例如从仓库根目录执行 `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.ha-edge.yml config --quiet`，核对通过后使用相同的文件参数构建并启动 manager 和 ha-edge。只读挂载供 Manager 连接控制套接字，ha-edge 持有唯一写锁。单机默认 Compose 不加载此文件。
+2. 核对原部署私网、控制套接字和目录映射。Manager 只读挂载控制目录，ha-edge 持有唯一写锁。当前发行包不提供旧入口的 Compose 模板。
 3. 将项目私网内的所有请求切到 `http://ha-edge:8080`，确认两条业务路径正常。直接访问旧网关、共享 DNS 或应用的请求不受控制。发布期间不要并行执行手工维护或其他发布。
 4. 在 **Review seat versions → Review managed rollout** 核对席位和摘要，再选 **Start managed rollout**。Manager 按计划最低可用数核算移除目标席后的网关、PostgREST、Functions 和已运行的 Auth、Storage、Supavisor。一个运行中本席网关计 1，应用按核验快照的副本数计。默认三项最低各 2，只有两个单副本席位时拒绝在线摘流。
 5. 上游先实际探测其他席的两条 HTTP 路径，再持久化摘流标记，停止向该席发送新请求，等待已有请求结束。Manager 再次检查同伴，调用原有受保护排空及恢复流程。替换后复核各入口，上游直连新席两条路径均返回 200 才恢复转发。
@@ -489,14 +466,7 @@ Manager 先解密核验目标制品，并检查另一席网关。事务核对原
 
 每个入口启动时并行探测各席的 `/rest/v1/` 和 `/functions/v1/health`，两项均须返回 200。之后每 2 秒安排一轮，单轮超时 3 秒，轮次不重叠。首次成功即可接流，失败立即摘除，结果超过 8 秒也停止转发。失败或过期后连续两次成功才恢复。发布期间的持久摘流优先，健康恢复不会自动取消维护。无可用席位时业务路径和 `GET /readyz` 都返回 503。就绪仅表示至少一席可接流，不代表满足发布容量。
 
-1. 先完成单入口准备，另设独立持久目录 `HA_EDGE_SECOND_STATE`，与首个目录的所有者和权限相同。两个目录不能共用。依次叠加以下文件，先检查合并配置，确认后再按原部署流程启用这三个服务。
-
-   ```sh
-   docker compose -f deploy/docker-compose.yml \
-     -f deploy/docker-compose.ha-edge.yml \
-     -f deploy/docker-compose.ha-edge-pair.yml config --quiet
-   ```
-
+1. 对已有双入口部署，核对两个独立的持久目录。两者不能共用，所有者和权限要求相同。
 2. 私网负载均衡应分别检查 `http://ha-edge:8080/readyz` 和 `http://ha-edge-second:8080/readyz`，只将流量交给健康入口。共享 DNS 名 `ha-edge-pool` 仅用于发现，不能保证客户端自动换地址。两个容器位于同一故障域，宿主机故障仍会同时影响两者。不要自动重放结果未知的写请求。
 3. 管理页发布确认框应显示两个入口。API 请求增加 `edgeCount: 2`。单入口使用 1，兼容旧客户端省略。Manager 先独占两个控制会话，两个入口都确认排空后才允许停止后端。任一控制端失联时停止推进，保留已完成的操作，禁止降级为单入口继续发布。
 4. 丢回执后检查两个目录的 `<server-id>.held`。只有一方有标记时，恢复连接后刷新并重试，Manager 会按该席位继续对账。若标记指向不同席位，必须先隔离外部流量，查明两边状态和发布记录，不要强行清除标记。
@@ -705,7 +675,7 @@ PostgREST 按需建立业务连接。Agent 在创建容器时依据预检分配�
 
 请求等待连接超时会得到 504 和 `PGRST003`，不影响已经运行的事务。空闲连接可在下次借用时更新，不能据此减少预检预算。写实例还要为数据库通知额外保留一条 LISTEN 连接。池上限不会随流量自行改变，调节上限和超时需重新预检并滚动重建。
 
-按[查询诊断手册](../../scripts/ha-query-health.md)采样主备节点，核对活跃查询、索引使用、缓存块访问和执行计划。商品表聚簇脚本只适用于刚初始化的实验库。它需要排他锁，未接入租户安装或升级流程。
+排查读取延迟时，分别核对主备节点的活跃查询、索引使用、缓存块访问与执行计划。V3 商城压测的读来源与延迟口径见 [P5 操作手册](k3s-v3.md#p5-连续阶梯压测)。
 
 ## 重连预算
 
@@ -782,7 +752,7 @@ sudo ./scripts/install-supabase-node.sh start --runtime \
 
 ### 分布式接管实验
 
-在现任主库健康且租约有效时，为另外两席分别准备采样配置和签名写入口。控制器须部署在主库之外，可与其中一席的采样服务共用 Agent。先按[独立见证手册](ha-witness.md)配置管理主机。新安装默认关闭。已注册的备库可用以下命令启动，先将两个镜像变量设为本机完整的 sha256 镜像 ID。
+旧版分布式接管实验依赖独立见证和专用管理服务，当前发行包无法从零部署。本节仅供核实现有配置。未核实隔离证据前禁止提升。
 
 ```bash
 sudo ./scripts/install-supabase-node.sh start --runtime \

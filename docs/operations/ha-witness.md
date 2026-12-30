@@ -1,53 +1,12 @@
 # 独立电源和存储见证
 
-在独立于三个数据库节点的 Linux systemd 管理主机上部署一个见证进程。控制器和两台采样服务的隔离请求由同一个 `PowerWitness` 串行核验。见证只读取管理面的实时证据，断电、持续禁止重启、卷排他隔离和离线 WAL 读取能力均须由受信管理面提供。没有可信设备证据时保持停写。
+> 旧实验的安装流程已退役，本页仅保留存量系统的识别与核对信息。V3 项目请使用 [K3s 操作手册](k3s-v3.md)。
 
-先部署[只读管理服务](ha-management.md)并绑定本任期的主机和数据卷。使用 KVM 专用实验环境时，先核对[设备适配前提](ha-device.md)。
-
-## 安装与停止
-
-在可信 Linux 构建环境编译，将对应架构的二进制、安装脚本和预置材料带到管理主机。安装源目录必须由 root 持有、权限 0700，仅包含以下 0600 普通文件。不要放入链接、子目录或备份文件。
-
-```bash
-go build -o ha-witness ./apps/provisioner/cmd/ha-witness
-sudo ./scripts/install-ha-witness.sh install --binary "$PWD/ha-witness" --config-dir /root/witness-enrollment
-sudo systemctl status supabase-ha-witness.service
-sudo journalctl -u supabase-ha-witness.service
-```
-
-安装脚本为专用账号准备目录，执行离线预检后部署。预检只检查本地材料和任期历史。systemd 收到 `READY=1` 表示所有配置端口均已绑定。还需确认私网连通性、管理 API 和 etcd 可达，并按[分布式接管实验](ha-preflight.md#分布式接管实验)核对控制器和采样服务日志。
-
-需要停用时执行 `sudo ./scripts/install-ha-witness.sh stop`。停止会中断隔离证明续签。首次成功核验后，进程会在签名发出前将任期使用记录同步落盘。正在运行的同一进程可以持续核验原有的隔离锁和最终 WAL。进程重启后无法证明锁在中断期间的连续性，因而拒绝重新启用已使用的同一任期。保留 `/var/lib/supabase-ha-witness`，禁止删除记录或启动无历史的第二实例。核对实际主库、新任期和隔离状态后，使用新主机及卷的不可变 ID、新租约和匹配的节点信任材料重新执行安装。先确认当前写入口不再依赖原见证，否则更换见证会停写。
+旧见证依赖[独立管理服务](ha-management.md)和持久化任期记录。保留原有密钥、身份、登记材料及状态，由原维护流程核对，不要用新建空目录替代。
 
 ## 为下一任期生成见证登记
 
-仅在已安装支持该命令的见证版本、旧登记尚未过期且旧任期已有签发记录时使用。以 A→B 为例，安全取得 B 保存的完整签名交接档案。另从可信部署清单、设备管理面和各客户端证书准备 `/root/b-plan.json`。两份文件必须是 root 所有、权限 0600 的单链接普通文件。不要从待验签档案中提取公钥当作信任依据。
-
-| 计划字段 | 独立核对的值 |
-| --- | --- |
-| `grantKey` | 控制器授权签名公钥，32 字节标准 Base64 编码，与见证密钥分离 |
-| `manifest`、`generation`、`strict` | 部署清单 SHA-256、节点代次、严格同步布尔值。异步须显式写 `false` |
-| `seat`、`host`、`volume` | B 席位名、实际主机和数据卷的不可变 ID，不能沿用 A 的硬件映射 |
-| `peers` | 与下表相同的客户端登记数组。按实际拓扑列出控制器、两席采样以及可选替代席的独立地址和指纹 |
-
-```sh
-sudo ./scripts/install-ha-witness.sh prepare-next-term \
-  --ha-handoff /root/a-to-b.json --plan /root/b-plan.json \
-  --ha-output-dir /root/witness-next
-```
-
-新目录中仅生成 `witness.json`，省略目录时输出到标准输出。命令校验签名、旧任期使用记录和新任期未使用状态，保留管理端点、DCS、见证身份和到期时间。它不会访问硬件、执行隔离、修改签发记录或重启服务。
-
-独立确认 B 的实时主租约和硬件映射。确保 B 的本机写入口已经脱离原见证续签，再按[跨任期更新管理目标](ha-management.md#跨任期更新管理目标)生成并启用管理配置。核对管理服务已就绪，把生效的 `management.json` 副本以 root 所有、0600 权限单独放在见证机。执行以下命令启用新任期。
-
-```sh
-sudo ./scripts/install-ha-witness.sh activate-next-term \
-  --ha-handoff /root/a-to-b.json --plan /root/b-plan.json \
-  --management /root/management-next/management.json --confirm-writer-recovered
-sudo systemctl is-active supabase-ha-witness.service
-```
-
-安装器在替换服务之前复核历史签名、已用任期、硬件目标、管理地址、管理配置有效期和见证客户端证书指纹。这里校验的是本机收到的管理配置副本，管理服务连通性和设备实际隔离状态仍需独立核验。保留原签发历史目录，禁止通过删除记录重新启用旧任期。
+原安装与更新工具已退出交付。已有部署应核对签名交接档案、[管理目标](ha-management.md#跨任期更新管理目标)和任期。缺少原始材料时保持阻断，不得自行签发替代证明。
 
 ## 预置文件
 
