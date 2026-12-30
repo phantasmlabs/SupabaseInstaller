@@ -232,6 +232,13 @@ class JoinTest(unittest.TestCase):
             self.assertFalse((state/'preview.json').exists())
             with self.assertRaises(ValueError):
                 join.starter_request(args,dict(future,action="starterJoin",hostname="worker"),nodes)
+            mixed = dict(target,role="mixed")
+            join.starter_request(args,dict(req,target=mixed),nodes)
+            with patch("project_balance.preflight",side_effect=ValueError("placement blocked")), \
+                 patch.object(join,"join") as admit, self.assertRaisesRegex(ValueError,"placement blocked"):
+                join.starter_request(args,dict(apply,target=mixed),nodes)
+            admit.assert_not_called()
+            self.assertFalse((state/'hosts.json').exists())
             self.assertEqual(join.starter_request(args,req,nodes)["hostname"],'worker')
             self.assertFalse((state/'hosts.json').exists())
             self.assertNotIn(req["key"],(state/'preview.json').read_text())

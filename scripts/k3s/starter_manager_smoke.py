@@ -3,6 +3,7 @@ import argparse
 import json
 import sys
 import time
+from itertools import product
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,15 +32,23 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     def traffic(expected):
         count = 1 if faults else 20
         pods=json.loads(call("get","pods","-o","json"))["items"]
-        for role in ("rest","functions"):
+        for node,role in product((args.database_node,b),("rest","functions")):
             pod,=[p for p in pods if p["metadata"]["name"].startswith("shop-"+role+"-")
-                  and p["spec"]["nodeName"]==b and not p["metadata"].get("deletionTimestamp")]
+                  and p["spec"]["nodeName"]==node and not p["metadata"].get("deletionTimestamp")]
             url="http://"+pod["status"]["podIP"]+(":3000/starter_orders?order=id.desc&limit=1" if role=="rest" else ":9000/health")
             body=lab.docker("exec",args.database_node,"sh","-ec",
                             'for i in $(seq 1 "$2");do wget -q -T 5 -O- "$1"; echo; done',"check",url,str(count))
             replies=body.strip().splitlines()
             require(len(replies)==count and all((json.loads(x)==[{"id":expected}] if role=="rest" else x=="ok")
-                                             for x in replies), "mixed endpoint mismatch")
+                                             for x in replies), "mixed endpoint mismatch: "+node+"/"+role)
+        print("REST and Functions verified on A and B, latest order",expected,flush=True)
+    def orders(name,expected,standby=False):
+        # The primary key is unique. Check the complete 1..N range, including
+        # after the former primary has rejoined as a replica.
+        query="SELECT count(*), min(id), max(id) FROM starter_orders"
+        if standby:
+            query+=" WHERE pg_is_in_recovery()"
+        return sql(name,query)==f"{expected}|1|{expected}"
     sql("shop-pg", "CREATE TABLE starter_orders(id int PRIMARY KEY); INSERT INTO starter_orders SELECT generate_series(1,100); GRANT SELECT ON starter_orders TO anon; NOTIFY pgrst,'reload schema'")
     join("mixed")
     if faults:
@@ -66,7 +75,9 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
                           server=before["identity"]["db"]["ip"],kubeconfig="lab")
     with patch.object(cluster_join.release,"kubectl",return_value=call):
         peer, = [n for n in cluster_join.status(cfg) if n["name"]==b]
+        project_balance.preflight(cfg)
         project_balance.apply(cfg,peer)
+        project_balance.verify_mixed(cfg,before["identity"]["db"],peer)
         print("REST and Functions endpoints distributed",flush=True)
     traffic(100)
     if faults and not faults.entry_controller:
@@ -103,7 +114,7 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     require(sql("shop-pg", "SHOW synchronous_commit") in ("on","remote_apply"), "unsafe durability")
     sql("shop-pg", "INSERT INTO starter_orders VALUES (101)")
     peer, = state()["receiverNames"]
-    lab.wait(lambda: sql(peer, "SELECT count(*) FROM starter_orders WHERE pg_is_in_recovery()") == "101")
+    lab.wait(lambda: orders(peer,101,standby=True))
     require(sql(peer,"SHOW shared_buffers")=="48MB" and sql(peer,"SHOW work_mem")=="1MB", "missing compact settings")
     traffic(101)
     if observe:
@@ -171,12 +182,12 @@ if [ -s /run/working-set ]; then sort -rn /run/working-set | head -1; else echo 
     lab.wait(lambda: arm(1), 240)
     require(state()["anchor"]["name"] == b, "wrong writer")
     writer = state()["primary"]
-    require(sql(writer, "SELECT count(*) FROM starter_orders") == "101", "lost rows")
+    require(orders(writer,101), "order range mismatch after takeover")
     require(sql(writer, "SHOW synchronous_commit") in ("on","remote_apply") and
             sql(writer, "SHOW shared_buffers")=="48MB", "unsafe promoted writer")
     sql(writer, "INSERT INTO starter_orders VALUES (102)")
     old, = state()["receiverNames"]
-    lab.wait(lambda: sql(old, "SELECT count(*) FROM starter_orders WHERE pg_is_in_recovery()") == "102")
+    lab.wait(lambda: orders(old,102,standby=True))
     for role in ("rest","functions","realtime"):
         call("rollout","status","deployment/shop-"+role,"--timeout=120s")
     traffic(102)

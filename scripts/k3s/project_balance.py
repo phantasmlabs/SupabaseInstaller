@@ -199,6 +199,8 @@ def _unchanged(current, previous, hpa):
     def spec(obj):
         return {k:v for k,v in obj['spec'].items() if not hpa or k!='replicas'}
     return (current['metadata']['uid']==previous['metadata']['uid']
+            and current['metadata']['annotations'].get(topology.WORKER_RELEASE)
+            == previous['metadata']['annotations'].get(topology.WORKER_RELEASE)
             and current['metadata']['annotations'].get(MARK)==previous['metadata']['annotations'].get(MARK)
             and spec(current)==spec(previous))
 
@@ -214,10 +216,25 @@ def _budget(pair, count):
             require(v3_pool.fits_rest_budget(obj['spec'], peak), 'PgBouncer client budget exceeded')
 
 
+def _require_unsigned(pair):
+    require(all(topology.WORKER_RELEASE not in obj["metadata"]["annotations"] for obj,_ in pair.values()),
+            "Worker-managed placement requires a signed change")
+
+
 def preflight(args):
     _, pair, seats = _inspect(args)
+    _require_unsigned(pair)
     _budget(pair, len(seats)+1)
     return True
+
+
+def verify_mixed(args, anchor, peer):
+    # Re-read both live EndpointSlices and their shared layout after rollout.
+    # Existing application workers can also occupy seats.
+    _, pair, seats = _inspect(args)
+    a, b = ({k:node[k] for k in ('name','ip','uid')} for node in (anchor,peer))
+    require(seats[0] == a and b in seats[1:], 'Mixed placement does not match the database pair')
+    _budget(pair, len(seats))
 
 
 def _patch(call, obj, seats, replicas):
@@ -254,8 +271,7 @@ def _wait(call,args,role,changed,seats):
 
 def _change(args,worker,remove):
     call, pair, before = _inspect(args)
-    require(all(topology.WORKER_RELEASE not in obj["metadata"]["annotations"] for obj,_ in pair.values()),
-            "Worker-managed placement requires a signed change")
+    _require_unsigned(pair)
     seat = {k:worker[k] for k in ('name','ip','uid')}
     elastic = bool(getattr(args, 'ess_call', None))
     if elastic and remove:

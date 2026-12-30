@@ -123,7 +123,13 @@ def start(args,call,nodes,req):
                 record["pairedController"]=registration["controller"]
             options["registration"]=register
         params = (call,journal,peer["name"],witness["name"] if witness else None,peer["role"])
-        starter_evolve.start(*params,preview=True,**options)
+        preview = starter_evolve.start(*params,preview=True,**options)
+        # Only a new mixed transition freezes writes. Resume and witness
+        # binding must still work with an existing database journal.
+        if peer["role"] == "mixed" and preview.get("freeze"):
+            import project_balance
+            target = preview["target"]
+            project_balance.verify_mixed(args,target["db"],target["replicas"][0])
         require(starter_evolve.start(*params,**options)["stage"]=="complete")
         if not registration and witness and peer["role"]=="mixed":
             path=cluster_join.STARTER_STATE/("controller-"+args.operation+".json")

@@ -41,8 +41,34 @@ class BalanceTest(unittest.TestCase):
     def test_signed_functions_block_unrecorded_placement_before_rest_changes(self):
         self.objects["deployment/shop-functions"]["metadata"]["annotations"][b.topology.WORKER_RELEASE]="signed"
         with self.assertRaisesRegex(ValueError,"signed change"):
+            b.preflight(self.args)
+        with self.assertRaisesRegex(ValueError,"signed change"):
             b.apply(self.args,self.worker)
         self.assertFalse(self.patches)
+
+    def test_signed_functions_during_rest_rollout_stops_and_reverts_rest(self):
+        wait = b._wait
+        def concurrent_release(*args):
+            wait(*args)
+            self.objects["deployment/shop-functions"]["metadata"]["annotations"][b.topology.WORKER_RELEASE]="signed"
+        with patch.object(b,"_wait",side_effect=concurrent_release), self.assertRaisesRegex(ValueError,"changed"):
+            b.apply(self.args,self.worker)
+        self.assertEqual(self.patches,["deployment/shop-rest"]*2)
+        self.assertNotIn(b.MARK,self.objects["deployment/shop-rest"]["metadata"]["annotations"])
+
+    def test_mixed_requires_both_live_services_on_the_bound_nodes(self):
+        with self.assertRaisesRegex(ValueError,"Mixed"):
+            b.verify_mixed(self.args,self.anchor,self.worker)
+        b.apply(self.args,self.worker)
+        b.verify_mixed(self.args,self.anchor,self.worker)
+        for a,peer in [(self.anchor,self.other),(dict(self.anchor,uid="other"),self.worker),
+                       (self.anchor,dict(self.worker,uid="other"))]:
+            with self.assertRaisesRegex(ValueError,"Mixed"):
+                b.verify_mixed(self.args,a,peer)
+        for endpoints in ([False,True],[True,False]):
+            with patch.object(b,"_endpoints",side_effect=endpoints), self.assertRaisesRegex(ValueError,"endpoints"):
+                b.verify_mixed(self.args,self.anchor,self.worker)
+        self.assertEqual(len(self.patches),2)
 
     def observe(self,obj):
         obj['status']=dict(observedGeneration=obj['metadata']['generation'], **{

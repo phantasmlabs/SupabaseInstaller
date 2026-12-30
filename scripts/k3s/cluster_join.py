@@ -190,9 +190,11 @@ def starter_request(args, req, nodes):
             (STARTER_STATE/"preview.json").unlink()
             if not migrated and target not in config["hosts"]:
                 local.pending_trust = dict(scope=binding["scope"],hosts=config["hosts"]+[target])
-        worker = join(local,target,req['key'],req['hostname'])
         if target['role']=='mixed':
             import project_balance
+            project_balance.preflight(local)
+        worker = join(local,target,req['key'],req['hostname'])
+        if target['role']=='mixed':
             try:
                 return project_balance.apply(local,worker)
             except Exception:

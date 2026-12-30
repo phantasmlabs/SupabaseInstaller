@@ -57,7 +57,7 @@ def placement(args):
     try:
         require(cluster_join._guard(args, "placementCheck") is True)
     except (ValueError, OSError) as exc:
-        raise ssh.CheckFailure("Cluster placement check failed. Check REST and Functions readiness, replica limits and database connection capacity.") from exc
+        raise ssh.CheckFailure("Check REST and Functions readiness, replica limits and database connection capacity. Worker-managed deployments require a signed placement change.") from exc
 
 
 def starter(args):
@@ -222,7 +222,7 @@ class Console:
                 network = dict(network, peers=sorted(n[2] for n in members))
                 project_network.notice(network, target, report)
             node = self.join_one(dict(step, network=network), key)
-            project_ha.check(not node.get("placementFailed"), "Application rollout failed. Check service endpoints.")
+            project_ha.check(not node.get("placementFailed"), "Mixed node joined. Database evolution did not start. Check REST and Functions endpoints.")
             require(node["name"] == step["hostname"] and node["ip"] == target["host"])
             members.append([node["ip"],node["name"],node["uid"]])
             return node
@@ -251,6 +251,10 @@ class Console:
                 require(ssh.preflight(run, worker=True, role=target.get("role", "worker")) == record["hostname"])
             project_network.apply(record["network"], cluster_join.status(args), target)
         result = cluster_join.join(args, record["target"], key, record["hostname"])
+        # Admission survives a failed rollout. Both workflows need the node
+        # identity, but neither may start database evolution on that result.
+        if result.get("placementFailed"):
+            return result
         role = record["target"].get("role")
         if role in ("mixed","standby") or (role=="witness" and record.get("upgradePair")):
             try:
@@ -263,7 +267,7 @@ class Console:
         try:
             result = self.join_one(record, key)
             if result.pop("placementFailed", False):
-                updated = dict(phase="failed", node=result, error="Worker joined but application rollout failed. Check service endpoints.")
+                updated = dict(phase="failed", node=result, error="Server joined but application rollout failed. Check REST and Functions endpoints.")
             else:
                 updated = dict(phase="joined", node=result)
         except Exception as exc:

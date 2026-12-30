@@ -61,6 +61,29 @@ class Integration(unittest.TestCase):
             self.service.execute(dict(target=dict(role="witness"),hostname="w",upgradePair=True),"private")
             guard.assert_called_once_with(self.args,"starterStart",uid="b")
 
+    def test_mixed_rollout_failure_keeps_membership_without_starting_ha(self):
+        node = self.nodes[2]
+        with patch.object(ps.cluster_join,"join",return_value=dict(node,placementFailed=True)), patch.object(
+                ps.cluster_join,"_guard") as guard:
+            self.service.execute(dict(target=dict(role="mixed"),hostname="b"),"private")
+            guard.assert_not_called()
+        self.assertEqual(self.service.record["phase"],"failed")
+        self.assertEqual(self.service.record["node"],node)
+
+    def test_guard_rechecks_mixed_endpoints_before_freeze(self):
+        import project_balance
+        target = dict(db=self.nodes[0], replicas=[self.nodes[2]])
+        with patch.object(ha.cluster_join,"starter_config",return_value=dict(hosts=self.hosts)), patch.object(
+             ha.checkpoint,"locked") as locked, patch.object(starter_evolve,"start",
+             return_value=dict(stage="preview",freeze=True,target=target)) as start, patch.object(
+             project_balance,"verify_mixed",side_effect=ValueError("endpoint missing")) as verify:
+            locked.return_value.__enter__.return_value.read.return_value=self.record
+            with self.assertRaisesRegex(ValueError,"endpoint missing"):
+                ha.start(self.args,None,self.nodes[::2],dict(action="starterStart",uid="b"))
+            verify.assert_called_once_with(self.args,self.nodes[0],self.nodes[2])
+            start.assert_called_once()
+            self.assertTrue(start.call_args.kwargs["preview"])
+
     def test_live_status_never_infers_sync_from_membership(self):
         with patch.object(ha.cluster_join,"starter_config",return_value=dict(hosts=self.hosts)),patch.object(
              ha.checkpoint,"snapshot",return_value=self.record):

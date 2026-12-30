@@ -103,6 +103,13 @@ class ElasticHA(unittest.TestCase):
         self.assertNotIn("secret-marker",self.service.path.read_text())
         return self.request("status")
 
+    def test_mixed_rollout_failure_stops_before_evolution_and_witness(self):
+        ps.cluster_join.join.side_effect = lambda *args: dict(self.join(*args),placementFailed=True)
+        self.deploy()
+        self.assertEqual(self.service.record["phase"],"failed")
+        self.assertEqual(self.actions,["mixed"])
+        self.assertNotIn("starterStart",[c.args[1] for c in ps.cluster_join._guard.call_args_list])
+
     def test_simultaneous_approval_starts_only_one_ha_operation(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier, Event
