@@ -290,6 +290,73 @@ process.once('beforeExit',()=>console.log(JSON.stringify(receipts)))
             with self.subTest(change=change),self.assertRaises(ValueError):
                 compare.capacity_summary(dict(sample,split=dict(stages=split[:2]+[dict(split[2],**change)])),"test")
 
+    def test_preflight_cli_refuses_ambiguous_or_local_load_options(self):
+        from pathlib import Path
+        import sys
+        script=Path(__file__).with_name("v3_compare.py")
+        for args in ([],["--output","unused"],["--steady-seconds","1","2","3"],
+                     ["--bind-images"],["--move"],["--reader-steps"]):
+            with self.subTest(args=args):
+                target=["--target-lab","unused"] if args else []
+                result=subprocess.run([sys.executable,"-IB",str(script),"--check-only",*target,*args],
+                                      capture_output=True,text=True)
+                self.assertEqual(result.returncode,2,result.stderr)
+                self.assertIn("--check-only",result.stderr)
+                self.assertNotIn("Traceback",result.stderr)
+
+    def test_owned_target_checks_all_node_identities_and_readiness(self):
+        import v3_capacity_target as adapter
+        expected=[dict(name=n,uid=n+"-uid") for n in ("db","meter")]
+        nodes=[dict(metadata=m,status={"conditions":[dict(type="Ready",status="True")]}) for m in expected]
+        adapter.ready_nodes(nodes,expected)
+        for bad in (nodes[:1],nodes+nodes[:1],[nodes[0]]*2,
+                    [nodes[0],dict(nodes[1],metadata=dict(expected[1],uid="foreign"))],
+                    [nodes[0],dict(nodes[1],metadata=dict(expected[1],deletionTimestamp="now"))],
+                    [nodes[0],dict(nodes[1],status={})],
+                    [nodes[0],dict(nodes[1],status={"conditions":[dict(type="Ready",status="False")]})]):
+            with self.assertRaises(ValueError):
+                adapter.ready_nodes(bad,expected)
+
+    def test_owned_preflight_never_publishes_or_mutates(self):
+        import v3_capacity_target as adapter
+        target=adapter.Target.__new__(adapter.Target)
+        target.record={"name":"shop"}
+        target.observe=Mock(return_value=dict(members=[],healthy=[]))
+        target.call=Mock()
+        with patch.object(adapter.v3_evolve,"_get",return_value={"metadata":dict(uid="u",generation=7)}), \
+                patch.object(adapter.v3_route,"sample") as sample:
+            target.check_idle()
+            sample.assert_called_once_with(target.call,target.record,{},publish=False,expected_route=("u",7))
+            for field in ("members","healthy"):
+                target.observe.return_value=dict(dict(members=[],healthy=[]),**{field:["reader"]})
+                with self.assertRaisesRegex(ValueError,"drained"):
+                    target.check_idle()
+            self.assertEqual(sample.call_count,1)
+            target.call.assert_not_called()
+
+    def test_owned_preflight_requires_usable_metrics(self):
+        import v3_compare as compare
+        import v3_capacity_target as adapter
+        config=Mock()
+        config.read_text.return_value='{}'
+        with patch.object(adapter,"Target") as ctor,patch.object(compare,"database_counters") as counters, \
+                patch.object(compare,"peaks") as peaks:
+            target=ctor.return_value
+            for lag in (None,-1,float("nan")):
+                counters.return_value=dict(lag=lag,wal=1,wait=0)
+                with self.assertRaisesRegex(ValueError,"counters"):
+                    compare.owned_target(config)
+            counters.return_value=dict(lag=0,wal=1,wait=0)
+            peaks.side_effect=ValueError("missing Prometheus data")
+            with self.assertRaisesRegex(ValueError,"Prometheus"):
+                compare.owned_target(config)
+            peaks.side_effect=None
+            self.assertIs(compare.owned_target(config),target)
+            self.assertEqual(ctor.call_args.args[1],["p5b_12_products","p5b_48_products","p5b_96_products"])
+            target.guard.assert_called_once_with()
+            target.check_idle.assert_called_once_with()
+            target.create_load.assert_not_called()
+
     def test_owned_target_refuses_wrong_project_policy_and_node_before_writes(self):
         import v3_capacity_target as adapter
         tables=["p5b_12_products","p5b_48_products","p5b_96_products"]

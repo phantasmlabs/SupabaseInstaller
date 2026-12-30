@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "mode": "elastic",
+  "namespace": "lab",
+  "name": "shop",
+  "projectOrigin": "https://app.example.test",
+  "s3Files": "/etc/sbi/shop-s3",
+  "databaseNode": "data-a",
+  "applicationNode": "app-a",
+  "replicaNodes": [
+    "data-b",
+    "data-c"
+  ],
+  "readerNodes": [
+    "read-a",
+    "read-b",
+    "read-c"
+  ],
+  "readPolicy": {
+    "eventualTables": [
+      "p5b_12_products",
+      "p5b_48_products",
+      "p5b_96_products"
+    ]
+  }
+}

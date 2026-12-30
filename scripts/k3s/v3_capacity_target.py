@@ -13,6 +13,18 @@ import release
 import v3_evolve
 import v3_reads
 import v3_recovery
+import v3_route
+
+
+def ready_nodes(nodes, expected):
+    require(len(nodes)==len(expected) and
+            {n["metadata"]["name"]:n["metadata"]["uid"] for n in nodes}==
+            {n["name"]:n["uid"] for n in expected},"node identity changed")
+    for node in nodes:
+        require(not node["metadata"].get("deletionTimestamp") and
+                any(c["type"]=="Ready" and c["status"]=="True"
+                    for c in node.get("status",{}).get("conditions",[])),
+                "P5 requires ready nodes")
 
 
 class Target:
@@ -43,7 +55,7 @@ class Target:
         self.writer=r["database"]["failover"]["primary"]
         self.load_uid=None
         self.guard()
-        require(not self.observe()["members"],"begin with drained readers")
+        self.check_idle()
         require(not self.call("get","pod/shop-load","--ignore-not-found","-o","name").strip(),
                 "load pod already exists")
         require(core_pg.sql(self.call,self.writer,"supabase_admin","""
@@ -54,6 +66,14 @@ class Target:
                             AND proname LIKE 'p5%')
         """)=="t","P5 requires a fresh disposable installation without business data")
         self.resources()  # Verify access before creating fixtures.
+
+    def check_idle(self):
+        state=self.observe()
+        require(not state["members"] and not state["healthy"],"begin with drained readers")
+        dep=v3_evolve._get(self.call,self.record,"deployment/shop-read")
+        m=dep["metadata"]
+        # Check the installed command and allowlist without publishing a lease.
+        v3_route.sample(self.call,self.record,{},publish=False,expected_route=(m["uid"],m["generation"]))
 
     def read(self):
         return self.record
@@ -90,8 +110,7 @@ class Target:
             require(pod["metadata"]["uid"]==self.load_uid and not pod["metadata"].get("deletionTimestamp"),
                     "load Pod replaced")
         nodes=json.loads(self.call("get",*("node/"+n["name"] for n in self.members),"-o","json"))["items"]
-        require({n["metadata"]["name"]:n["metadata"]["uid"] for n in nodes}==
-                {n["name"]:n["uid"] for n in self.members},"node identity changed")
+        ready_nodes(nodes,self.members)
 
     def observe(self):
         # The installed watch is the sole publisher. Never start a second one.

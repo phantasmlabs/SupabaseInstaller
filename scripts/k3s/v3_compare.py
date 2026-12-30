@@ -236,6 +236,19 @@ def tables(split,diagnose=False):
     return [prefix+str(n)+"_" for n in LEVELS]+([prefix+"remote_96_"] if diagnose else [])
 
 
+def owned_target(path):
+    """Check the same prerequisites for a dry check and a measured run."""
+    from v3_capacity_target import Target
+    target=Target(json.loads(path.read_text()),[p+"products" for p in tables(True)])
+    db=database_counters(target.call,target.writer)
+    require(all(isinstance(db[k],(float,int)) and math.isfinite(db[k]) and db[k]>=0
+                for k in ("lag","wal","wait")),"missing writer counters")
+    peaks(target.call,20)
+    target.guard()
+    target.check_idle()
+    return target
+
+
 def step_tables(count):
     return {n:f"p5b_step_{n}_12_" for n in range(1,count)}
 
@@ -675,8 +688,21 @@ if __name__=="__main__":
                         help="Stream matched 12/48/96-client windows from a dedicated worker, 1–3600 seconds each")
     parser.add_argument("--target-lab",type=Path,help="Owned disposable lab/shop JSON. Seeds the empty project and restarts REST.")
     parser.add_argument("--hourly-cost",type=float,help="Total hourly rate for all lab nodes in your chosen currency")
-    parser.add_argument("--output",type=Path,required=True)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output",type=Path)
+    mode.add_argument("--check-only",action="store_true",
+                      help="Check the owned lab without creating a Pod, seeding tables or restarting REST.")
     options=parser.parse_args()
+    if options.check_only:
+        if not options.target_lab or any((options.seconds,options.steady_seconds,options.move,
+                options.services,options.bind_images,options.local_reads,options.pool_control,
+                options.diagnose,options.dedicated_only,options.reader_steps,options.isolate,
+                options.hourly_cost is not None,options.readers!=1)):
+            parser.error("--check-only requires --target-lab and no load options")
+        checked=owned_target(options.target_lab)
+        print(json.dumps(dict(mode="check-only",project="lab/shop",readers=len(checked.args.reader_node),
+                              nodes=len(checked.members),loadStarted=False)))
+        sys.exit(0)
     if options.reader_steps:
         require(not options.target_lab and options.readers>1 and options.steady_seconds and
                 1<=options.steady_seconds[0]<=15,"reader steps require 2–5 local readers and 1–15 seconds at 12 clients")
@@ -734,8 +760,7 @@ if __name__=="__main__":
         routed.extend(step_tables(options.readers).values())
     allowed=[p+"products" for p in routed]
     if options.target_lab:
-        from v3_capacity_target import Target
-        lab_target=Target(json.loads(options.target_lab.read_text()),allowed)
+        lab_target=owned_target(options.target_lab)
         try:
             run(lab_target.call,lab_target.args,lab_target)
         finally:

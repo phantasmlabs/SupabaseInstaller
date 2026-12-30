@@ -435,6 +435,8 @@ python3 -IBu scripts/k3s/v3_compare.py --steady-seconds 60 120 360 \
 
 #### 自有多机的隔离项目
 
+首次按 [V3 §5](../supabase-v3.md#5-真机验收顺序) 从一台只读节点开始。需要对照多副本时，可在独立的新项目套用[三读节点 P5 样例](../examples/v3-elastic-p5.json)，替换节点名、域名和 S3 文件目录。它仅将 `readerNodes` 上限设为三台，保留默认读阈值。读节点从零按需启动。用五台对照时，在另一个同规格空环境将 `readerNodes` 增至五台，保持数据、负载、阈值和时间窗口相同。不要改写已有账本。分别核对吞吐、商品及下单 P95/P99，若下单退化则保留原配置。参见[本机对照与适用边界](../audits/v3-p5-capacity.md)。
+
 此入口会在**一次性空项目**里建表、持续下单、滚动重启 REST 并创建发压 Pod。只在完成 §5 开测前检查的专用集群使用。禁用购机与其他自动变更，先验基线备份。命名空间必须是 `lab`，项目名必须是 `shop`。标准 elastic 或从 single 演进完成的同规格项目使用默认读阈值，仅将 `p5b_12_products`、`p5b_48_products`、`p5b_96_products` 放入白名单。等待唯一 watch 工作且读副本已排空。额外准备一台可信、独立的发压节点，预载同版 Storage 镜像。管理机须能访问原账本、节点统计、数据库磁盘计数和项目内的 Prometheus。
 
 在管理机创建私有的 `lab.json`，用实际值替换占位项。磁盘填主库数据盘在主库容器 `/proc/diskstats` 中的设备名，避免同时统计整盘和分区。
@@ -450,6 +452,14 @@ python3 -IBu scripts/k3s/v3_compare.py --steady-seconds 60 120 360 \
   "writerDisk": "nvme0n1"
 }
 ```
+
+先单独预检。它检查账本与项目归属、节点 UID 和 Ready 状态、空项目、watch 时效、读副本排空、路由版本与白名单、数据库和 Prometheus 指标、节点与磁盘计数。只使用查询和容器内只读命令，不发布路由租约、不创建 Pod、不建表、不重启 REST。退出码为 0 且输出 `loadStarted: false` 表示预检通过。节点 UID 不足以证明物理隔离，仍需按 §5 核实机器、存储和基线备份。
+
+```sh
+python3 -IBu scripts/k3s/v3_compare.py --target-lab /absolute/path/to/lab.json --check-only
+```
+
+确认预检通过且环境可供独占后，再执行下面的压测。压测会重新执行预检。
 
 ```sh
 python3 -IBu scripts/k3s/v3_compare.py --target-lab /absolute/path/to/lab.json \

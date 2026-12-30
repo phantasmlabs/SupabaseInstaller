@@ -42,6 +42,27 @@ class Profile(unittest.TestCase):
                     else:
                         self.assertNotIn("readerSockets",record)
 
+    def test_p5_three_reader_profile_matches_owned_lab(self):
+        import v3_compare
+        import v3_reads
+        import v3_route
+        path=str(EXAMPLES/"v3-elastic-p5.json")
+        catalogs=[prefix+"products" for prefix in v3_compare.tables(True)]
+        for action in ("plan","install","preview","evolve"):
+            with self.subTest(action=action):
+                args=profiles.expand([action,"--profile",path])
+                self.assertEqual(args[args.index("--name")+1],"shop")
+                self.assertEqual(args[args.index("--namespace")+1],"lab")
+                readers=[args[i+1] for i,arg in enumerate(args) if arg=="--reader-node"]
+                self.assertEqual(readers,["read-a","read-b","read-c"])
+                self.assertEqual(args.count("--replica-node"),2)
+                policy=json.loads(args[args.index("--read-policy")+1])
+                self.assertEqual(policy,v3_reads.policy(dict(eventualTables=catalogs)))
+                record=dict(identity=dict(readers=readers,readPolicy=policy))
+                v3_route.pin_proxy(record)
+                self.assertEqual(v3_route.socket_limit(record,3),3)
+                self.assertEqual(v3_route.queued_socket_limit(record,3),2)
+
     def test_no_overrides(self):
         plain = ["plan","--name","shop"]
         self.assertEqual(profiles.expand(plain),plain)
