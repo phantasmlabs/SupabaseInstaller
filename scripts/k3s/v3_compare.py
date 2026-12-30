@@ -657,6 +657,24 @@ def partial_load(path,stage):
 
 
 @contextmanager
+def finish_load(target,progress):
+    failed=False
+    try:
+        yield
+    except BaseException:
+        failed=True
+        raise
+    finally:
+        if target is not None and target.load_uid:
+            try:
+                target.cleanup()
+            except Exception as exc:
+                progress["cleanup"]={"status":"failed","error":type(exc).__name__}
+                if not failed:
+                    raise
+
+
+@contextmanager
 def record_failures(output,hourly):
     progress={"completed":[]}
     try:
@@ -732,8 +750,9 @@ if __name__=="__main__":
         if options.local_reads:
             import v3_reader_lab
             transport=v3_reader_lab.observations(call,args)
+        target=getattr(args,"target",None)
         with record_failures(options.output,options.hourly_cost) as progress:
-            with receipts.open("x+") as ledger,transport as (read,stats):
+            with finish_load(target,progress),receipts.open("x+") as ledger,transport as (read,stats):
                 summary=compare(call,args,journal,options.seconds,options.hourly_cost,ledger,progress=progress,
                                 dedicated_only=options.dedicated_only,isolate=options.isolate,reader_call=read,
                                 pool_control=options.pool_control,steady=options.steady_seconds,reader_steps=options.reader_steps)
@@ -741,6 +760,9 @@ if __name__=="__main__":
                     summary["observations"]=stats
                 if options.steady_seconds:
                     summary["capacity"]=capacity_summary(summary,"owned-lab" if options.target_lab else "docker-shared-vm")
+            if target is not None:
+                require(target.load_uid is None,"load cleanup incomplete")
+                summary["loadPodRemoved"]=True
         with options.output.open("x") as out:
             json.dump(summary,out,indent=2,allow_nan=False)
         if options.move:
@@ -761,10 +783,7 @@ if __name__=="__main__":
     allowed=[p+"products" for p in routed]
     if options.target_lab:
         lab_target=owned_target(options.target_lab)
-        try:
-            run(lab_target.call,lab_target.args,lab_target)
-        finally:
-            lab_target.cleanup()
+        run(lab_target.call,lab_target.args,lab_target)
     else:
         v3_smoke.run(run,meter_worker=options.diagnose,bind_images=options.bind_images,readers=options.readers,
                      reader_policy=dict(eventualTables=allowed,cooldown=30 if options.reader_steps else 60))

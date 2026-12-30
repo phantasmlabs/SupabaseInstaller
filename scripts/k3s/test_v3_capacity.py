@@ -415,11 +415,43 @@ process.once('beforeExit',()=>console.log(JSON.stringify(receipts)))
         target.call.assert_not_called()
         target.create_load(dict(spec={}),[60,120,360])
         self.assertEqual(json.loads(target.call.call_args.kwargs["body"])["spec"]["restartPolicy"],"Never")
+        target.call.return_value=b""
         target.cleanup()
-        self.assertEqual(target.call.call_args.args[:3],("delete","--raw","/api/v1/namespaces/lab/pods/shop-load"))
-        self.assertEqual(json.loads(target.call.call_args.kwargs["body"])["preconditions"],dict(uid="created"))
+        _,delete,wait,check=target.call.call_args_list
+        self.assertEqual(delete.args[:3],("delete","--raw","/api/v1/namespaces/lab/pods/shop-load"))
+        self.assertEqual(json.loads(delete.kwargs["body"])["preconditions"],dict(uid="created"))
+        self.assertEqual(wait.args,("wait","--for=delete","pod/shop-load","--timeout=90s"))
+        self.assertGreater(wait.kwargs["timeout"],90)
+        self.assertEqual(check.args,("get","pod/shop-load","--ignore-not-found","-o","name"))
         target.cleanup()
-        self.assertEqual(target.call.call_count,2)
+        self.assertEqual(target.call.call_count,4)
+
+    def test_load_cleanup_blocks_success_without_deleting_a_replacement(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import v3_compare as compare
+        from v3_capacity_target import Target
+        for workload_failed in (False,True):
+            for replies in ([b"",ValueError("wait timeout")],[b"",b"",b"pod/shop-load"]):
+                target=Target.__new__(Target)
+                target.load_uid="created"
+                target.call=Mock(side_effect=replies)
+                with self.subTest(workload_failed=workload_failed,replies=replies),TemporaryDirectory() as tmp:
+                    output=Path(tmp)/"result.json"
+                    expected=RuntimeError if workload_failed else ValueError
+                    with self.assertRaises(expected),compare.record_failures(output,None) as progress:
+                        with compare.finish_load(target,progress):
+                            progress["completed"].append({"orders":42})
+                            if workload_failed:
+                                raise RuntimeError("private diagnostic")
+                    report=json.loads(output.read_text())
+                    self.assertEqual(report["status"],"failed")
+                    self.assertEqual(report["error"],expected.__name__)
+                    self.assertEqual(report["cleanup"],dict(status="failed",error="ValueError"))
+                    self.assertEqual(report["completed"],[{"orders":42}])
+                    self.assertNotIn("private diagnostic",output.read_text())
+                    self.assertEqual(target.load_uid,"created")
+                    self.assertEqual(sum(c.args[0]=="delete" for c in target.call.call_args_list),1)
 
     def test_per_stage_report(self):
         import v3_compare as compare

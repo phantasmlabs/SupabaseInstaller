@@ -4,6 +4,13 @@ from v3_order_drill import reconcile
 
 
 class Orders(unittest.TestCase):
+    def test_each_recovery_readback_must_finish_before_twenty_seconds(self):
+        from v3_ha_smoke import require_readbacks
+        require_readbacks([12.6,19.9999],2)
+        for durations in ([],[12.6],[20,12.6],[12.6,20.41],[12.6,float("nan")],[0,1]):
+            with self.subTest(durations=durations),self.assertRaises(ValueError):
+                require_readbacks(durations,2)
+
     def setUp(self):
         self.sent=dict(oid="key",sub="customer",sku=17,ack=True,status="ok",readback=True)
         self.row=["key","customer",17,117]

@@ -82,7 +82,7 @@ def exercise(call,args,journal,root):
             v3_restore.cleanup(call,record,pod)
         recover(r,ref,target,"1,2")
         require(sql("SELECT id FROM p5_events")=="3","source overwritten")
-        v3_ha_smoke.verify(call,args,journal,False,2)
+        readbacks=v3_ha_smoke.verify(call,args,journal,False,2)
         current=journal.read()
         require(json.loads(sql(v3_capacity.AUDIT))==audit,"acknowledged orders lost")
         reject(lambda:recovery.seal(call,current,root,ref))
@@ -95,4 +95,6 @@ def exercise(call,args,journal,root):
         recovery.seal(call,current,root,fresh["ref"])
         recover(current,fresh["ref"],latest,"3,4")
         require(sql("SELECT count(*) FROM p5_events")=="0","live data changed")
+        # Finish checking both backup chains even if one takeover missed its deadline.
+        v3_ha_smoke.require_readbacks(readbacks,2)
         print("P5 passed: both timelines, 624 commerce writes, 206 HA orders",flush=True)

@@ -42,6 +42,27 @@ class Profile(unittest.TestCase):
                     else:
                         self.assertNotIn("readerSockets",record)
 
+    def test_five_reader_catalog_requires_sustained_demand(self):
+        import v3_reads
+        path=str(EXAMPLES/"v3-elastic-catalog-five.json")
+        for action in ("plan","install","preview","evolve"):
+            args=profiles.expand([action,"--profile",path])
+            self.assertEqual(args.count("--reader-node"),5)
+            self.assertEqual(args.count("--replica-node"),2)
+            policy=json.loads(args[args.index("--read-policy")+1])
+            self.assertEqual(policy,v3_reads.policy(dict(eventualTables=["catalog_items"],upRps=500)))
+        self.assertEqual(v3_reads.policy()["upRps"],100)
+        for count,threshold in enumerate((500,500,1000,1500,2000)):
+            with self.subTest(readers=count):
+                state=dict(members=[dict(phase="active") for _ in range(count)])
+                requests=0
+                decisions=[]
+                for i,rps in enumerate((0,threshold,threshold-1,threshold,threshold)):
+                    requests+=rps*2
+                    sample=dict(requests=requests,active=1,epoch="p5")
+                    decisions.append(v3_reads.demand(state,sample,policy,i*2))
+                self.assertEqual(decisions,[0,0,0,0,1])
+
     def test_p5_three_reader_profile_matches_owned_lab(self):
         import v3_compare
         import v3_reads

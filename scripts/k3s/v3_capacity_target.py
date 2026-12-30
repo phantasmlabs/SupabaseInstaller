@@ -89,6 +89,10 @@ class Target:
             options=dict(apiVersion="v1",kind="DeleteOptions",preconditions=dict(uid=self.load_uid))
             self.call("delete","--raw","/api/v1/namespaces/lab/pods/shop-load","-f","-",
                       body=json.dumps(options).encode())
+            # A successful DELETE can leave the Pod terminating for its grace period.
+            self.call("wait","--for=delete","pod/shop-load","--timeout=90s",timeout=100)
+            require(not self.call("get","pod/shop-load","--ignore-not-found","-o","name").strip(),
+                    "load Pod still present or replaced")
             self.load_uid=None
 
     def guard(self):

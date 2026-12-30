@@ -103,8 +103,15 @@ def management_loss(call,args,journal):
               generation=s["generation"],readOnlyPeers=len(initial["receiverNames"]),restoredQuorum=2)),flush=True)
 
 
+def require_readbacks(durations,rounds):
+    require(rounds>0 and len(durations)==rounds,"incomplete REST readback timing")
+    for number,seconds in enumerate(durations,1):
+        require(0<seconds<20,f"round {number}: REST commit and readback must take less than 20s")
+
+
 def verify(call,args,journal,partition,rounds=1,delay_rejoin=False,traffic=None):
     old=args.database_node
+    readbacks=[]
     def sql(query,target="shop-pg"):
         return core_pg.sql(call,target,"supabase_admin",query)
     def get(ref):
@@ -239,7 +246,9 @@ def verify(call,args,journal,partition,rounds=1,delay_rejoin=False,traffic=None)
                     '--post-data='+json.dumps(dict(id=offset+101)),rest.split("?")[0])
                 require(json.loads(result)==[{"id":offset+101}],"unexpected REST response")
                 read_orders(offset+101)
-                print("REST commit and readback",round(time.monotonic()-started,2),flush=True)
+                elapsed=time.monotonic()-started
+                readbacks.append(elapsed)
+                print("REST commit and readback",round(elapsed,3),"under20s",elapsed<20,flush=True)
                 require(get("service/shop-pg")["metadata"]["uid"]==service,"writer service replaced")
                 require(sql(f"SELECT count(*) FROM orders WHERE id={offset+101}",writer)=="1","REST write missing")
                 if partition:
@@ -288,12 +297,13 @@ def verify(call,args,journal,partition,rounds=1,delay_rejoin=False,traffic=None)
                     call("rollout","status","deployment/shop-"+role,"--timeout=120s")
                 tenant_ready()
                 session=core_apps_smoke.verify(call,"shop-storage",session)
-                print(f"V3 HA passed: {offset+103} orders, old primary read-only, 2 TLS replicas, original apps and metrics",flush=True)
+                print(f"V3 HA integrity verified for {offset+103} orders, old primary read-only, 2 TLS replicas, original apps and metrics",flush=True)
                 partition=not partition
         finally:
             stop.set()
             if traffic:
                 traffic.close()
+    return readbacks
 
 
 if __name__=="__main__":
@@ -308,4 +318,7 @@ if __name__=="__main__":
             parser.error("management loss is a standalone drill")
         v3_smoke.run(management_loss,bind_images=True)
         sys.exit(0)
-    v3_smoke.run(lambda call,options,journal:verify(call,options,journal,args.partition,args.rounds,args.delay_rejoin))
+    def check(call,options,journal):
+        times=verify(call,options,journal,args.partition,args.rounds,args.delay_rejoin)
+        require_readbacks(times,args.rounds)
+    v3_smoke.run(check)
