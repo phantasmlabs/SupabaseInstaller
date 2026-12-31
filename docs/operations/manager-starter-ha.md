@@ -63,6 +63,8 @@ TestServer 仅验证首页及脚本版本、单机项目状态、备库和混合
 
 这些值是安装保护线。应用 Worker 的 1024 MiB 预算包括 REST、Functions 的 384 MiB 调度请求，给 K3s 和容器运行时预留 384 MiB，另留 256 MiB。已有业务会争用内存，持续负载还要观察实际消耗和驱逐情况。新建完整 V3 项目继续单独检查 3 GiB 物理内存和 20 GiB 可用磁盘。
 
-标称 2 核 2 GiB 的混合节点适合轻量 REST 和 Functions 负载。安装时为 K3s 和系统分别预留 320 MiB 和 256 MiB 的调度空间。按一组数据库、连接池、监控、REST 和 Functions 计算，Pod 的内存请求合计 976 MiB。再计入系统和 K3s 预留及 100 MiB 驱逐余量，共 1652 MiB，向上取整到 1664 MiB。可用内存低于 1152 MiB 时预览会提示风险，不影响通过。额外的常驻进程或副本会挤占这部分空间。该节点的 PostgreSQL 使用 48 MiB shared_buffers、1 MiB work_mem，关闭 JIT 和单次查询的并行执行，提升为主库后沿用。保留同步提交和隔离要求，自动接管仍需独立仲裁。已有应用占用较高时，请先释放内存或用独立备库。
+标称 2 核 2 GiB 的混合节点适合轻量 REST 和 Functions 负载。安装时为 K3s 和系统分别预留 320 MiB 和 256 MiB 的调度空间。轻量混合节点生成的 PostgreSQL 请求为 320 MiB，不设内存硬上限。PgBouncer、数据库监控、REST、Functions 分别请求 32、48、128、256 MiB，合计含数据库 784 MiB。监控进程关闭 V8 即时编译并缩小新生代空间，保留原采样周期和退出处理。旧模板按 512 MiB 请求数据库，合计 976 MiB。升级管理程序不会重写已有数据库模板。仍沿用覆盖旧模板的 1664 MiB 安装保护线，保留 100 MiB 驱逐余量。可用内存低于 1152 MiB 时预览会提示风险，不影响通过。额外的常驻进程或副本会挤占这部分空间。该节点的 PostgreSQL 使用 48 MiB shared_buffers、1 MiB work_mem，关闭 JIT 和单次查询的并行执行，提升为主库后沿用。保留同步提交和隔离要求，自动接管仍需独立仲裁。已有应用占用较高时，请先释放内存或用独立备库。
+
+轻量配置的调度核算须逐机进行，并计入其他命名空间的请求。以 B 可调度内存 1114.6 MiB 为例，增加一个 256 MiB 的 Realtime 成员或 Functions 临时副本后合计 1040 MiB。两者同时存在需 1296 MiB，此时不得放行 Functions 滚动发布。按[发布容量检查](project-worker.md#functions-滚动发布容量诊断)另查实时可用内存、CPU、Pod 槽和压力状态。调度请求的差额不代表物理内存的降幅。已有签名项目还须按受审流程迁移并核对同步、仲裁、原卷与 Worker 回执，禁止直接修改备库或清除授权。
 
 本地运行 `python3 -IB scripts/k3s/worker_memory_smoke.py` 可验证隔离 Docker 网络内的 K3s agent、离线镜像导入、角色准入和双节点应用端点。运行 `python3 -IB scripts/k3s/starter_manager_smoke.py --mixed-mib 1280` 可验证混合节点的同步复制、REST 查询、Functions 健康检查、主库进程故障接管和旧主回归。容器限额用于测量应用与运行时需求，不包含完整宿主系统。

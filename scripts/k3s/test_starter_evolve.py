@@ -66,11 +66,47 @@ class Starter(unittest.TestCase):
         self.layout["compactMixed"]=True
         for node in ("a","b"):
             command=["postgres","-c","synchronous_commit=on"]
-            pod=dict(nodeName=node,containers=[dict(command=command)])
+            requests=dict(cpu="500m",memory="512Mi")
+            pod=dict(nodeName=node,containers=[dict(command=command,resources=dict(requests=requests))])
             ev.v3.compact_mixed(pod,self.layout)
+            self.assertEqual(requests,dict(cpu="500m",memory="320Mi" if node=="b" else "512Mi"))
             self.assertEqual("shared_buffers=48MB" in command,node=="b")
             self.assertIn("synchronous_commit=on",command)
             self.assertNotIn("synchronous_commit=off",command)
+
+    def test_compact_profile_preserves_custom_requests_and_non_mixed_candidates(self):
+        for label,role,memory in ((True,"mixed","1Gi"),(False,"mixed","512Mi"),
+                                  (True,"standby","512Mi"),("false","mixed","512Mi")):
+            db=dict(command=["postgres"],resources=dict(requests=dict(cpu="500m",memory=memory)))
+            ev.v3.compact_mixed(dict(nodeName="b",containers=[db]),
+                                dict(self.layout,compactMixed=label,starterRole=role))
+            self.assertEqual(db["resources"]["requests"]["memory"],memory)
+
+    def test_compact_writer_keeps_pool_metrics_and_shutdown(self):
+        import v3_pool
+        layout = dict(self.layout, compactMixed=True, cidr="10.42.0.0/24",
+                      replicationHBA=["hostssl replication sbi_stream 10.42.1.0/24 scram-sha-256"])
+        data = {key:("postgres://"+role+":"+"a"*64+"@localhost/postgres").encode()
+                for role,key in v3_pool.ROLES.items()}
+        data.update({"ca.crt":b"ca","monitor.password":b"test"})
+        v3_pool.configure(data)
+        for node in ("a","b"):
+            db = dict(name="postgres", command=["postgres","-c","synchronous_commit=on"],
+                      env=[dict(name="RULES",value=layout["replicationHBA"][0])],
+                      resources=dict(requests=dict(cpu="500m",memory="512Mi")))
+            pod = dict(nodeName=node,containers=[db],volumes=[])
+            ev.v3.attach_writer(pod,dict(self.record,identity=layout),data)
+            db,pool,collector = pod["containers"]
+            self.assertIn("synchronous_commit=on",db["command"])
+            self.assertIn("max_connections=100",db["command"])
+            self.assertNotIn("limits",db["resources"])
+            self.assertEqual(pool["lifecycle"]["preStop"]["exec"]["command"][-1],"kill -INT 1")
+            self.assertIn("process.once('SIGTERM'",collector["command"][-1])
+            self.assertEqual(collector["command"][:-2],["node","--jitless","--max-semi-space-size=1"]
+                             if node=="b" else ["node"])
+            self.assertEqual(collector["resources"]["limits"]["memory"],"128Mi")
+            self.assertEqual(sum(int(c["resources"]["requests"]["memory"][:-2])
+                                 for c in pod["containers"]),400 if node=="b" else 592)
 
     def test_pair_promotes_into_replication_only_mode_then_waits_for_return(self):
         winner="shop-pg-x-b"

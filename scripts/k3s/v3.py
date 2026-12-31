@@ -147,12 +147,18 @@ def fast_stop(pod):
 
 def compact_mixed(pod, layout):
     # The same candidate becomes the writer in-place. Keep A and other profiles unchanged.
-    if (layout.get("starterRole") == "mixed" and layout.get("compactMixed")
+    if (layout.get("starterRole") == "mixed" and layout.get("compactMixed") is True
             and pod["nodeName"] == layout["replicas"][0]["name"]):
         db = pod["containers"][0]
+        # Size the generated candidate and the rebuilt writer alike. Never
+        # cap PostgreSQL or overwrite an explicit allocation.
+        if db["resources"] == dict(requests=dict(cpu="500m", memory="512Mi")):
+            db["resources"]["requests"]["memory"] = "320Mi"
         for option in ("shared_buffers=48MB", "work_mem=1MB", "maintenance_work_mem=32MB",
                        "autovacuum_work_mem=16MB", "jit=off", "max_parallel_workers_per_gather=0"):
             db["command"].extend(["-c", option])
+        return True
+    return False
 
 
 def writer_clients(layout, node):
@@ -179,11 +185,16 @@ def attach_writer(pod,record,data):
     require(len(set(replication))==(1 if record["identity"].get("starterRole") else 2),"missing replication networks")
     rules["value"]="\n".join(writer_clients(record["identity"],pod["nodeName"])+replication+read_rules(record["identity"]))
     db["command"].extend(["-c","max_connections=100","-c","wal_sender_timeout=2s","-c","wal_keep_size=256MB"])
-    compact_mixed(pod,record["identity"])
+    compact = compact_mixed(pod,record["identity"])
     require({"monitor.password","stats.password","pool.ini","pool.users"}<=data.keys(),"missing pool or monitoring keys")
     v3_pool.attach(pod,record["name"],record["namespace"],data)
     v3_metrics.attach(pod,record["name"],record["namespace"],data)
     fast_stop(pod)
+    if compact:
+        # The private exporter runs two fixed queries. Avoid JIT code and
+        # oversized V8 nursery pages without changing its sampling interval.
+        exporter, = [c for c in pod["containers"] if c["name"] == "db-metrics"]
+        exporter["command"][1:1] = ["--jitless", "--max-semi-space-size=1"]
 
 
 def database(call,args,journal,record):
