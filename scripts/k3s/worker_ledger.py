@@ -65,13 +65,26 @@ def candidate_upgrade(review):
     return review["kind"]=="topology" and review.get("name")=="candidate-upgrade"
 
 
+# BGS's approved 5 -> 3 pool transition, witnessed before the maintenance
+# handoff. Bind the signed intent, both complete states and all evidence.
+# This is a receipt reader only. It cannot authorize a new topology plan.
+_BGS_PAIR_SEAL = "a42af57885e12fafa42c736cde90ebeaf5c616fd4346082cfad825924f8075ad"
+
+
+def _paired_projection(before,after,review,evidence):
+    return (review["name"]=="pair" and digest([review,before,after,evidence])==_BGS_PAIR_SEAL
+            and review["references"][review["source"]]==evidence["source"])
+
+
 def revision_matches(before,after,review,evidence):
     if review["kind"]=="topology":
         if candidate_upgrade(review):
             return candidate_matches(before,after,review,evidence)
         return (review["name"] in ("pair","single","election") and
                 before["revision"]==after["revision"]==review["revision"]
-                and before["functions"]==after["functions"] and before["projection"]==after["projection"]
+                and before["functions"]==after["functions"]
+                and (before["projection"]==after["projection"] or
+                     _paired_projection(before,after,review,evidence))
                 and before["assets"]!=after["assets"] and review["grant"]==evidence["grant"]
                 and review["origin"]!=evidence["journal"] and evidence["target"]==digest(after))
     if review["kind"]!="placement":
