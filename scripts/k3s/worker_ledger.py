@@ -86,6 +86,56 @@ def revision_matches(before,after,review,evidence):
             and all(len({s[k] for s in review["seats"]})==2 for k in ("name","uid","ip")))
 
 
+# Only the independently reviewed BGS predecessor and its original assets.
+# The seal covers the pre-upgrade writer, volume, units, grant, recovery
+# point, controller, source references and both reviewed candidate specs.
+_BGS_RETURN = "154272abf6faa197017a14db8f043b0f31ca6ef36f9cf0685ef90672db7b9afa"
+
+
+def _return_bound(review):
+    fields = ("predecessor","origin","state","grant","recovery","controller","writer",
+              "invariant","candidate","legacy","previousStart","source","references","rollback")
+    return digest({k:review.get(k) for k in fields})==_BGS_RETURN
+
+
+def _original_candidate(review,evidence):
+    from db_promote import _lsn
+    old,new=review["controller"],evidence["controller"]
+    if not (_return_bound(review) and evidence["rollback"]==review["rollback"]
+            and evidence["configUID"]==review["rollback"]["sourceUID"]
+            and evidence["candidate"]==review["legacy"]
+            and evidence["started"]>=review["previousStart"]):
+        return False
+    if new==old:
+        return ("intermediate" not in evidence and evidence["journal"]==review["origin"]
+                and evidence["started"]==review["previousStart"])
+    if evidence["journal"]==review["origin"]:
+        return False
+    chain=[old,new]
+    if "intermediate" in evidence:
+        # A second term requires an independently signed observation before
+        # returning to the original unit. Never infer it from the final term.
+        mid=evidence["intermediate"]["record"]
+        if not (mid["invariant"]==review["invariant"] and mid["writer"]==review["writer"]
+                and mid["candidate"] in (review["legacy"],review["candidate"])
+                and _lsn(review["floor"])<=_lsn(mid["floor"])<=_lsn(evidence["floor"])):
+            return False
+        chain.insert(1,mid["controller"])
+    return (len({c["epoch"] for c in chain})==len({c["holder"] for c in chain})==len(chain)
+            and all(c["uid"]==old["uid"] and type(c["term"]) is int and c["term"]==old["term"]+i
+                    and re.fullmatch("[a-f0-9]{64}",c["epoch"])
+                    and re.fullmatch(re.escape(review["writer"])+"/[a-f0-9]{32}",c["holder"])
+                    for i,c in enumerate(chain)))
+
+
+def _return_proof(secret,entry,saved,evidence):
+    if "intermediate" in evidence:
+        step=evidence["intermediate"]
+        expected=signature(secret,b"worker-bgs-return-v1",[digest(entry),digest(saved),step["record"]])
+        need("rollback" in evidence and hmac.compare_digest(expected,step["mac"]),
+             "unverified intermediate controller")
+
+
 def candidate_matches(before,after,review,evidence):
     """Read an offline, pre-approved V3 maintenance receipt. Never a deployment or election."""
     from db_promote import _lsn
@@ -96,22 +146,28 @@ def candidate_matches(before,after,review,evidence):
                      review["candidate"],review["legacy"],review["grant"],old["epoch"],new["epoch"]))
             and review["state"]==evidence["target"]==digest(after)
             and review["grant"]==evidence["grant"] and review["writer"]==evidence["writer"]
-            and review["origin"]!=evidence["journal"] and review["invariant"]==evidence["invariant"]
-            and review["candidate"]==evidence["candidate"] and review["candidate"]!=review["legacy"]
+            and review["invariant"]==evidence["invariant"] and review["candidate"]!=review["legacy"]
             and isinstance(review["writer"],str) and review["writer"]
             and type(review["previousStart"]) is type(evidence["started"]) is int
-            and 0<review["previousStart"]<evidence["started"]
+            and 0<review["previousStart"]
             and _lsn(evidence["floor"])>=_lsn(review["floor"]) and review["recovery"]==evidence["recovery"]
             and old["uid"] and old["uid"]==new["uid"] and type(old["term"]) is type(new["term"]) is int
-            and old["term"]>0 and new["term"]==old["term"]+1
-            and old["epoch"]!=new["epoch"] and old["holder"]!=new["holder"]
+            and old["term"]>0
             and all(re.fullmatch(re.escape(review["writer"])+"/[a-f0-9]{32}",c["holder"]) for c in (old,new))
             and evidence["source"]==review["references"][review["source"]]
-            and evidence["realtime"]=={})
+            and evidence["realtime"]=={}
+            and (_original_candidate(review,evidence) if "rollback" in evidence else
+                 ("intermediate" not in evidence and review["origin"]!=evidence["journal"]
+                  and review["candidate"]==evidence["candidate"]
+                  and review["previousStart"]<evidence["started"] and new["term"]==old["term"]+1
+                  and old["epoch"]!=new["epoch"] and old["holder"]!=new["holder"])))
 
 
-def check_candidate(secret,entry,owner,head,prior,journal,realtime):
+def check_candidate(secret,entry,owner,head,prior,journal,realtime,predecessor=None):
     review=entry["review"]
+    if "rollback" in review:
+        need(_return_bound(review) and review["predecessor"]==predecessor and owner==head
+             and review["revision"]==2,"unapproved candidate return path")
     # Both the original approval and the pre-change intent survive a restart.
     issued=review["issued"]
     token=str(issued)+"."+signature(secret,b"worker-review-v1",[issued,review])
@@ -141,11 +197,13 @@ class Ledger:
         self.last = None
         self.sources = {}
         self.tenant = None
+        self.predecessor = None
         self.realtime = None
         self.realtime_at = None
         names = set(os.listdir(self.path))
         while True:
             while boundary and self.sequence==boundary["sequence"]:
+                self.predecessor = boundary["scope"]
                 need(self.head==boundary["head"] and self.current==boundary["state"],
                      "runtime chain changed at Worker handoff")
                 boundary = next(handoffs,None)
@@ -166,7 +224,7 @@ class Ledger:
                  entry["scope"]==owner,"mismatched change receipt")
             candidate=candidate_upgrade(entry["review"])
             if candidate:
-                check_candidate(self.secret,entry,owner,self.head,self.topology,self.journal,self.realtime)
+                check_candidate(self.secret,entry,owner,self.head,self.topology,self.journal,self.realtime,self.predecessor)
             prepared = n+".prepared"
             if prepared in names:
                 saved = self.read(prepared)
@@ -192,6 +250,7 @@ class Ledger:
             if review["kind"]=="topology":
                 evidence=record["evidence"]
                 if candidate:
+                    _return_proof(self.secret,entry,saved,evidence)
                     need(evidence["configUID"]==saved["uid"],"changed migration source UID")
                 need(review["origin"]==self.journal,"forked topology receipt")
                 self.journal=evidence["journal"]
@@ -227,7 +286,7 @@ class Ledger:
         pending = dict(scope=self.pin,previous=self.head,before=self.current,review=review,
                        approved=digest(proof),at=int(time.time()))
         if candidate_upgrade(review):
-            check_candidate(self.secret,pending,self.pin,self.head,self.topology,self.journal,self.realtime)
+            check_candidate(self.secret,pending,self.pin,self.head,self.topology,self.journal,self.realtime,self.predecessor)
         self.append("intent",pending)
         self.pending = pending
 
@@ -248,6 +307,8 @@ class Ledger:
         need(self.pending and self.saved and revision_matches(self.current,after,self.pending["review"],evidence) and
              evidence["configUID"]==self.saved["uid"] and evidence["source"]==self.saved["source"],
              "unexpected Worker commit")
+        if candidate_upgrade(self.pending["review"]):
+            _return_proof(self.secret,self.pending,self.saved,evidence)
         self.append("verified",dict(prepared=digest(self.saved),after=after,evidence=evidence,
                                     at=int(time.time())))
 

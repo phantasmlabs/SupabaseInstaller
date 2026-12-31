@@ -52,6 +52,80 @@ class Candidate(unittest.TestCase):
         with self.assertRaises(host.Stop):
             confirmed.begin(self.plan,token)
 
+    def return_fixture(self):
+        self.scope["protocol"]=2
+        previous=host.digest(self.scope)
+        self.scope["handoffs"]=[dict(sequence=0,head=previous,scope=previous,state=self.log.current)]
+        self.log=ledger.Ledger(self.files,self.scope)
+        original=dict(primary="writer",standby="standby",identity="project",volumes="data",
+                      system="db",timeline=1,primaryUnit="a",peerPackage="b",sourceUID="fn")
+        self.plan.update(predecessor=previous,head=self.log.pin,scope=self.log.pin,rollback=original)
+        self.proof.update(rollback=copy.deepcopy(original),candidate=self.plan["legacy"])
+        fields={k:v for k,v in self.plan.items() if k not in ("issued","scope","head","kind","name","revision","floor")}
+        with self.assertRaises(host.Stop):
+            self.return_begin()
+        seal=patch.object(ledger,"_BGS_RETURN",host.digest(fields))
+        seal.start()
+        self.addCleanup(seal.stop)
+
+    def return_begin(self):
+        with patch.object(ledger.time,"time",return_value=self.plan["issued"]):
+            token,_=ledger.approval(self.log.secret,self.plan)
+            self.log.begin(self.plan,token)
+        self.log.prepare(self.source)
+
+    def test_return_only_to_reviewed_program_and_storage(self):
+        self.return_fixture()
+        for k in self.plan["rollback"]:
+            prior=self.plan["rollback"][k]
+            self.plan["rollback"][k]="other"
+            with self.assertRaises(host.Stop):
+                self.return_begin()
+            self.plan["rollback"][k]=prior
+        self.return_begin()
+        for k in self.proof["rollback"]:
+            other=copy.deepcopy(self.proof)
+            other["rollback"][k]="different"
+            with self.assertRaises(host.Stop):
+                self.log.finish(self.log.current,other)
+        self.log.finish(self.log.current,self.proof)
+        self.assertEqual(ledger.active(self.files,self.scope)["journal"],self.proof["journal"])
+
+    def test_return_without_primary_restart_requires_same_journal_and_start(self):
+        self.return_fixture()
+        self.return_begin()
+        self.proof["controller"]=self.plan["controller"]
+        with self.assertRaises(host.Stop):
+            self.log.finish(self.log.current,self.proof)
+        self.proof["journal"]=self.plan["origin"]
+        with self.assertRaises(host.Stop):
+            self.log.finish(self.log.current,self.proof)
+        self.proof["started"]=self.plan["previousStart"]
+        self.log.finish(self.log.current,self.proof)
+        self.assertEqual(ledger.Ledger(self.files,self.scope).sequence,1)
+
+    def test_return_second_term_needs_independent_signed_step(self):
+        self.return_fixture()
+        self.return_begin()
+        log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
+        mid={k:self.proof[k] for k in ("controller","invariant","writer","floor","candidate")}
+        self.proof["controller"]=dict(mid["controller"],term=3,holder="a/"+"c"*32,epoch="7"*64)
+        with self.assertRaises(host.Stop):
+            log.finish(log.current,self.proof)
+        def sign(step):
+            return dict(record=step,mac=ledger.signature(log.secret,b"worker-bgs-return-v1",
+                       [host.digest(log.pending),host.digest(log.saved),step]))
+        for step in (dict(mid,writer="b"),dict(mid,floor="0/1"),dict(mid,candidate="other"),
+                     dict(mid,controller=dict(mid["controller"],term=3))):
+            with self.assertRaises(host.Stop):
+                log.finish(log.current,dict(self.proof,intermediate=sign(step)))
+        with self.assertRaises(host.Stop):
+            log.finish(log.current,dict(self.proof,intermediate=dict(sign(mid),mac="0"*64)))
+        with self.assertRaises(host.Stop):
+            ledger.active(self.files,self.scope)
+        log.finish(log.current,dict(self.proof,intermediate=sign(mid)))
+        self.assertEqual(ledger.active(self.files,self.scope)["journal"],self.proof["journal"])
+
     def test_reject_drift(self):
         current=self.log.current
         for key,value in dict(journal=self.log.journal,writer="b",candidate="0"*64,invariant="8"*64,
