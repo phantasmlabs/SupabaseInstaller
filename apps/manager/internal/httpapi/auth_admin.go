@@ -120,28 +120,6 @@ func (handlers projectHandlers) social(response http.ResponseWriter, request *ht
 	handlers.socialSettings(response, request, id)
 }
 
-func (handlers projectHandlers) haSocial(response http.ResponseWriter, request *http.Request) {
-	id := request.PathValue("id")
-	if !reservationID.MatchString(id) {
-		writeError(response, 400, "INVALID_HA_REQUEST", "Invalid HA identity")
-		return
-	}
-	handlers.socialSettings(response, request, "ha."+id)
-}
-
-func (handlers projectHandlers) k3sSocial(w http.ResponseWriter, r *http.Request) {
-	id := handlers.options.AuthAdmin.K3sID()
-	if id == "" || r.URL.Query().Get("project") != id {
-		writeError(w, 409, "K3S_PROJECT_CHANGED", "Reload the active K3s project before changing its settings.")
-		return
-	}
-	if user, ok := IdentityFromContext(r.Context()); !ok || user.MustChangePassword {
-		writeError(w, 403, "PASSWORD_CHANGE_REQUIRED", "Change your password before managing K3s login")
-		return
-	}
-	handlers.socialSettings(w, r, id)
-}
-
 func (handlers projectHandlers) socialSettings(response http.ResponseWriter, request *http.Request, id string) {
 	service := handlers.options.AuthAdmin
 	if service == nil {

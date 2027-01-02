@@ -26,7 +26,6 @@ function CaptchaSettings({ projectId, auth, revision, services, requestSave }: A
   const [secret, setSecret] = useState<UpdateSecretInput>({ action: '' })
   const [error, setError] = useState('')
   const [generation, reset] = useState(0)
-  const k3s = projectId.startsWith('ha.k3s-')
   const configured = saved.secretSet && provider === saved.provider
   const dirty = { enabled: enabled !== saved.enabled, provider: provider !== saved.provider, siteKey: siteKey !== saved.siteKey, secret: secret.action === 'replace' || secret.action === 'remove' }
   const changed = Object.values(dirty).some(Boolean)
@@ -37,7 +36,6 @@ function CaptchaSettings({ projectId, auth, revision, services, requestSave }: A
     if (secret.action === 'replace' && (!secret.value.trim() || secret.value === siteKey)) return setError('Enter the private secret, distinct from the public site key.')
     if (enabled && secret.action !== 'replace' && (!configured || secret.action === 'remove')) return setError('Enter the secret key for this provider before enabling CAPTCHA.')
     if (saved.secretSet && !configured && secret.action !== 'replace') return setError('Changing providers requires a new secret key.')
-    if (k3s && !enabled && secret.action === 'replace') return setError('K3s stores a secret only while CAPTCHA is enabled.')
     const value: CaptchaConfig = { enabled, provider, siteKey, secretSet: configured, secret: configured && !secret.action ? { action: 'retain' } : secret }
     setError('')
     requestSave({ section: 'captcha', value, dirty, setError: (_, message) => setError(message), onQueued: () => { setSecret({ action: '' }); reset(n => n + 1) } })
@@ -50,7 +48,6 @@ function CaptchaSettings({ projectId, auth, revision, services, requestSave }: A
       <div className="space-y-5 p-6">
         <Toggle id="captcha-enabled" label="Enable CAPTCHA" checked={enabled} disabled={!services.auth} onChange={setEnabled} description="Update your clients first. Requests without a valid token will fail. OAuth redirects are unaffected." />
         {!services.auth && <p role="alert">Enable the Auth service before turning on CAPTCHA.</p>}
-        {k3s && <p className="muted">Disabling CAPTCHA on K3s removes its stored secret.</p>}
         <div className="grid gap-5 sm:grid-cols-2">
           <label className="grid gap-2 text-sm font-medium">Provider
             <select className="h-9 rounded-md border bg-background px-3" value={provider} onChange={e => { setProvider(e.target.value as CaptchaConfig['provider']); setSiteKey(''); setSecret({ action: '' }); setError('') }}>
@@ -83,7 +80,7 @@ if (typeof captchaToken === 'string' && captchaToken) {
 }`}</pre>
       <p className="text-sm text-muted-foreground">For REST requests, send the token in <code>gotrue_meta_security.captcha_token</code>. Use a fresh token for each request.</p>
     </section>
-    {!k3s && !changed && saved.secretSet && saved.siteKey && <CaptchaTest id={projectId} revision={revision} />}
+    {!changed && saved.secretSet && saved.siteKey && <CaptchaTest id={projectId} revision={revision} />}
   </main>
 }
 

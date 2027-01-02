@@ -81,11 +81,10 @@ func newNodeHTTPClient(t *testing.T) (nodeHTTPClient, *store.Store, *secrets.Cip
 	}
 	hasher := auth.NewPasswordHasher(auth.Params{Memory: 1024, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32})
 	handler := NewRouter(RouterOptions{
-		Auth:           AuthOptions{Service: auth.NewService(db, hasher, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin, SecureCookies: true},
-		HAReservations: db,
-		Nodes:          nodes.New(db, cipher, 8000, 8999),
-		HostResources:  hostResourcesProviderStub{},
-		Projects:       ProjectOptions{Projects: project.NewService(db, func() string { return "standalone-project" }, time.Now), Installer: &fakeInstaller{}},
+		Auth:          AuthOptions{Service: auth.NewService(db, hasher, rand.Reader, time.Now), PublicOrigin: nodeTestOrigin, SecureCookies: true},
+		Nodes:         nodes.New(db, cipher, 8000, 8999),
+		HostResources: hostResourcesProviderStub{},
+		Projects:      ProjectOptions{Projects: project.NewService(db, func() string { return "standalone-project" }, time.Now), Installer: &fakeInstaller{}},
 	})
 	return authenticatedHTTPClient(t, handler), db, cipher
 }
@@ -326,5 +325,19 @@ func TestOfflineRemoteNodeLeavesStandaloneRoutesAvailable(t *testing.T) {
 	admin.request(t, "GET", "/api/projects/standalone-project", nil, http.StatusOK, "")
 	if d, err := db.GetProjectDeployment(ctx, "standalone-project"); err != nil || d != contracts.LocalDeployment() {
 		t.Fatalf("changed standalone project placement: %v", err)
+	}
+}
+
+func TestRetiredClusterLoginRoutesAreAbsent(t *testing.T) {
+	client, _, _ := newNodeHTTPClient(t)
+	for _, path := range []string{
+		"/api/elastic/auth/social",
+		"/api/elastic/auth/social/wechat",
+		"/api/ha/servers/0123456789abcdef0123456789abcdef/auth/login-report",
+		"/api/ha/servers/0123456789abcdef0123456789abcdef/auth/social/wechat",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			client.request(t, method, path, nil, http.StatusNotFound, "")
+		}
 	}
 }

@@ -98,7 +98,7 @@ it('accepts aggregate HA rows locally and discards unexpected payloads', async (
   expect(screen.getByLabelText('Audit totals JSON')).toHaveValue('')
 })
 
-it('loads the bound HA report and marks a failed refresh unavailable', async () => {
+it('loads the project report and marks a failed refresh unavailable', async () => {
   const user = userEvent.setup()
   const fetchReport = vi.fn()
     .mockResolvedValueOnce(Response.json({ days: [{
@@ -107,10 +107,10 @@ it('loads the bound HA report and marks a failed refresh unavailable', async () 
     }] }))
     .mockResolvedValueOnce(Response.json({}, { status: 503 }))
   vi.stubGlobal('fetch', fetchReport)
-  render(<QueryClientProvider client={new QueryClient()}><LoginTrends project="ha-one" ha /></QueryClientProvider>)
+  render(<QueryClientProvider client={new QueryClient()}><LoginTrends project="local" /></QueryClientProvider>)
   expect(await screen.findByLabelText('Total attributed logins')).toHaveTextContent('13')
-  expect(fetchReport.mock.calls[0][0]).toBe('/api/ha/servers/ha-one/auth/login-report')
+  expect(fetchReport.mock.calls[0][0]).toBe('/api/projects/local/auth/login-report')
   await user.click(screen.getByRole('button', { name: 'Refresh report' }))
-  expect(await screen.findByText(/Report unavailable.*node agent versions/)).toBeVisible()
+  expect(await screen.findByText(/Report unavailable.*Provisioner version/)).toBeVisible()
   expect(screen.queryByLabelText('Total attributed logins')).toBeNull()
 })

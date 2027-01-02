@@ -26,7 +26,7 @@
 
 ## 2026-12-16 本地验证记录
 
-按[操作说明](../../operations/aliyun-elastic-single.md)运行两组三节点 Docker 演练。停止原主 Pod 和隔离整节点网络均通过。模拟提升响应丢失后，原 TLS 地址可写入。旧主作为备库回归，三份订单一致，控制器重新进入监控。断网组首次回归时遇到 K3s 执行通道 502，增加只读 WAL 进度检查的有限重试后整轮复跑通过。
+按[操作说明](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md)运行两组三节点 Docker 演练。停止原主 Pod 和隔离整节点网络均通过。模拟提升响应丢失后，原 TLS 地址可写入。旧主作为备库回归，三份订单一致，控制器重新进入监控。断网组首次回归时遇到 K3s 执行通道 502，增加只读 WAL 进度检查的有限重试后整轮复跑通过。
 
 两组均验证四渠道配置、密码登录用户的访问令牌和刷新令牌、共享 S3 对象内容及 Realtime 租户健康。断网组还在切换前后核对四渠道 PKCE 授权跳转和回调地址。使用隔离的 MinIO 和测试域名，未调用真实平台。这两次基础演练未覆盖 K3s 经 Manager 配置、授权回调换取会话、WebSocket 重连或物理断电。
 
@@ -35,7 +35,7 @@
 
 Manager 数据库迁移 064 后，在 Projects 页通过 K3s social login 管理绑定项目。读取与写入渠道时均核对项目标识。控制面通过集群 UID、安装 ID、项目、命名空间、域名与服务凭据指纹限制绑定。只在管理侧挂载项目服务令牌。双网关通过专用证书访问同一授权账本。
 
-新增 [--social 演练](../../operations/k3s-social-gateway.md#本地联合演练)补充上一轮未覆盖的管理保存、四渠道跨节点回调、重放拒绝和 PKCE 换取会话。外部平台使用模拟响应。Manager 调用内部业务逻辑，未在此演练中运行完整管理后台浏览器。原有单机和传统 HA 流程保留。
+新增 [--social 演练](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-social-gateway.md#本地联合演练)补充上一轮未覆盖的管理保存、四渠道跨节点回调、重放拒绝和 PKCE 换取会话。外部平台使用模拟响应。Manager 调用内部业务逻辑，未在此演练中运行完整管理后台浏览器。原有单机和传统 HA 流程保留。
 
 
 ## P5 带登录的缩回和二次扩展

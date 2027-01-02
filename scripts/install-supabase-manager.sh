@@ -28,7 +28,7 @@ Options:
   --non-interactive               Require all configuration values as flags.
   --mode standalone|cluster       Local or enrolled remote Docker hosts. Interactive first installs prompt (default standalone).
                                   Upgrades keep the saved mode unless changed with --force.
-  --social-origin URL             Optional separate HTTPS login origin. Cluster mode requires HA_SOCIAL_* settings.
+  --social-origin URL             Optional separate HTTPS login origin.
   --public-origin URL             Public Manager URL, such as https://manager.example.com.
   --certificate-file PATH         Cloudflare Origin Certificate PEM path.
   --certificate-key-file PATH     Cloudflare Origin Certificate private-key path.
@@ -348,7 +348,7 @@ verify_deployment() {
 main() {
   check_host
   resolve_manager_mode
-  if [[ -f "$ENVIRONMENT_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?((HA_APP_SERVICES|HA_STORAGE_S3_[A-Z_]+|CLUSTER_PROJECT_SOCKET_DIR|CLUSTER_PROJECT_BINDING_FILE|SBI_PROJECT_INVENTORY|PROJECT_SERVERS_SOCKET|MANAGER_VOLUME_ID|HA_ELASTIC_SNAPSHOT|ELASTIC_COMPUTE_SOCKET)=[^[:space:]]+|(MANAGER_FAILOVER|MANAGER_RELOCATABLE|MANAGER_PROJECT_ONLY)=([^0[:space:]]|0[^[:space:]]))' "$ENVIRONMENT_FILE"; then
+  if [[ -f "$ENVIRONMENT_FILE" ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?((K3S_SOCIAL_BINDING_FILE|HA_SOCIAL_SERVER_ID|HA_APP_SERVICES|HA_STORAGE_S3_[A-Z_]+|CLUSTER_PROJECT_SOCKET_DIR|CLUSTER_PROJECT_BINDING_FILE|SBI_PROJECT_INVENTORY|PROJECT_SERVERS_SOCKET|MANAGER_VOLUME_ID|HA_ELASTIC_SNAPSHOT|ELASTIC_COMPUTE_SOCKET)=[^[:space:]]+|(MANAGER_FAILOVER|MANAGER_RELOCATABLE|MANAGER_PROJECT_ONLY)=([^0[:space:]]|0[^[:space:]]))' "$ENVIRONMENT_FILE"; then
     die "existing HA or cluster deployment requires its original installer"
   fi
   install_prerequisites
@@ -358,7 +358,6 @@ main() {
   PROJECT_OAUTH_PORT=""
   if [[ -n "$REQUESTED_SOCIAL_ORIGIN" || -n "$(read_env_value SOCIAL_GATEWAY_ORIGIN)" ]]; then
     source "$REPOSITORY_ROOT/scripts/social-gateway-install.sh"
-    HA_APP_SERVICES=${HA_APP_SERVICES:-}
     resolve_social_gateway
   elif [[ "$MANAGER_MODE" == standalone ]]; then
     SOCIAL_GATEWAY_PORT=$(read_env_value SOCIAL_GATEWAY_PORT)

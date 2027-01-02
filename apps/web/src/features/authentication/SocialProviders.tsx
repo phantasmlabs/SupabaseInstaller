@@ -1,4 +1,4 @@
-import { LoginReport, SocialActivity, type Activity } from './SocialActivity'
+import { SocialActivity, type Activity } from './SocialActivity'
 import { SocialIntegration } from './SocialIntegration'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -29,21 +29,19 @@ type Settings = {
   needsSync: boolean
 }
 
-export function SocialProviders({ projectId, initial, ha = false, k3s = false }: { k3s?: boolean; ha?: boolean; projectId: string; initial?: string | null }) {
+export function SocialProviders({ projectId, initial }: { projectId: string; initial?: string | null }) {
   const [selected, select] = useState(() => channels.find(channel => channel.id === initial)?.id)
   return <section className="dashboard-section">
     <div><h2>Auth Providers</h2><p className="muted mt-1">Authenticate your users through third-party login providers.</p></div>
     <div className="auth-settings-card auth-provider-list">
-      {channels.map(channel => <Provider key={channel.id} channel={channel} projectId={projectId} ha={ha} k3s={k3s}
+      {channels.map(channel => <Provider key={channel.id} channel={channel} projectId={projectId}
         open={selected === channel.id} onOpenChange={open => select(open ? channel.id : undefined)} />)}
     </div>
   </section>
 }
 
-function Provider({ projectId, channel, ha, k3s, open, onOpenChange }: { k3s: boolean; ha: boolean; projectId: string; channel: Channel; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const path = k3s
-    ? `/api/elastic/auth/social/${channel.id}?project=${encodeURIComponent(projectId)}`
-    : `/api/${ha ? 'ha/servers' : 'projects'}/${encodeURIComponent(projectId)}/auth/social/${channel.id}`
+function Provider({ projectId, channel, open, onOpenChange }: { projectId: string; channel: Channel; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const path = `/api/projects/${encodeURIComponent(projectId)}/auth/social/${channel.id}`
   const query = useQuery({
     queryKey: [path],
     queryFn: () => apiFetch<Settings>(path),
@@ -62,16 +60,15 @@ function Provider({ projectId, channel, ha, k3s, open, onOpenChange }: { k3s: bo
       <>
         <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
           <div role="status" className="text-sm">
-            <span className="font-medium">{query.data.gateway === 'degraded' ? 'One gateway replica offline' : query.data.gateway === 'ready' ? (ha ? 'Both gateway replicas connected' : 'Gateway connected') : query.data.gateway === 'unavailable' ? 'Gateway unavailable' : 'Gateway not configured'}</span>
+            <span className="font-medium">{query.data.gateway === 'ready' ? 'Gateway connected' : query.data.gateway === 'unavailable' ? 'Gateway unavailable' : 'Gateway not configured'}</span>
             <p className="mt-1 text-xs text-muted-foreground">{query.data.gateway === 'ready'
               ? 'Register the callback URL below with your provider, then save and test sign-in.'
-              : query.data.gateway === 'degraded' ? 'Login remains available. Check both gateway containers before maintenance.' : query.data.gateway === 'unavailable' ? 'Check the oauth-gateway container and its private connection to Manager.' : ha || k3s ? 'Check the cluster gateway configuration.' : 'Check the project HTTPS domain and update the standalone installation.'}</p>
+              : query.data.gateway === 'unavailable' ? 'Check the oauth-gateway container and its private connection to Manager.' : 'Check the project HTTPS domain and update the standalone installation.'}</p>
           </div>
           <Button type="button" variant="outline" disabled={query.isFetching} onClick={() => query.refetch()}>{query.isFetching ? 'Checking…' : 'Check again'}</Button>
         </div>
         <SettingsForm channel={channel} key={path + query.data.revision} path={path} saved={query.data} />
         <SocialActivity events={query.data.activity} />
-        {ha && <LoginReport local />}
       </>}
         </div>
       </SheetContent>
@@ -103,7 +100,7 @@ function SettingsForm({ path, saved, channel }: { path: string; saved: Settings;
       <CredentialFields channel={channel} saved={saved} value={credentials} update={patch => setCredentials(current => ({ ...current, ...patch }))} />
       {save.isError && <p role="alert" className="text-sm text-destructive">{save.error.message}</p>}
       <div className="flex flex-wrap items-center justify-end gap-4">
-        {saved.enabled && !saved.needsSync && (saved.gateway === 'ready' || saved.gateway === 'degraded') && saved.loginUrl && <a href={saved.loginUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm">Test saved login <ExternalLink size={14} /></a>}
+        {saved.enabled && !saved.needsSync && saved.gateway === 'ready' && saved.loginUrl && <a href={saved.loginUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm">Test saved login <ExternalLink size={14} /></a>}
         <Button type="submit" disabled={save.isPending || (enabled && (!saved.callback || saved.gateway === 'unavailable'))}>{save.isPending ? 'Saving…' : `Save ${channel.name} settings`}</Button>
       </div>
     </fieldset>

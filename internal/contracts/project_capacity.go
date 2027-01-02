@@ -148,3 +148,15 @@ func (cfg ProjectConfiguration) CapacityErrorsFor(functionsViaPool bool) map[str
 	}
 	return errs
 }
+
+// HAConnections is also the deployed standalone connection budget contract.
+type HAConnections struct {
+	Limit        int `json:"limit"`
+	Steady       int `json:"steady"`
+	Overlap      int `json:"overlap"`
+	Reconnect    int `json:"reconnect"`
+	Operations   int `json:"operations"`
+	Headroom     int `json:"headroom"`
+	PoolClients  int `json:"poolClients"`
+	PoolCapacity int `json:"poolCapacity"`
+}

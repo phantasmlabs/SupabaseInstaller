@@ -2,14 +2,14 @@
 
 **2026-12-15 主线复核**　[原始路线图](2026-12-12-supabase-deployment-modes-ha-dr-roadmap.md#2026-12-15-按原计划复核)已将现场验证与功能分列。新增节点备份、对象历史、隔离恢复、三席换证、停服快照、Functions 历史回收与双向迁移的写入隔离。
 
-**2026-12-15 P6.4**　[地域离线包](../../operations/ha-delivery.md#地域角色安装)、分角色部署检查、离线升级回退和本地回归入口 `make test-ha-delivery` 已接入。独立主机报告、压测与地域 RTO/RPO 仍待实测。
+**2026-12-15 P6.4**　[地域离线包](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-delivery.md#地域角色安装)、分角色部署检查、离线升级回退和本地回归入口 `make test-ha-delivery` 已接入。独立主机报告、压测与地域 RTO/RPO 仍待实测。
 
-**2026-12-15 P6 功能进度**　P6.1 已接入[私有集群创建与续建](../../operations/ha-preflight.md#创建或续建私有集群)和独立在线备份定时器。P6.2 已接通[迁移切换编排](../../operations/ha-cutover.md)。P6.3 已支持[本地恢复点和 Manager 还原](../../operations/ha-region.md)、[PG17 和 S3 异地还原](../../operations/ha-region-cluster.md)与地域接管回执。已接入[Manager 备份策略](../../operations/ha-delivery.md)、[专用 Nginx 站点](../../operations/ha-site.md)和[三节点恢复](../../operations/ha-rebuild.md)。[新地域控制器与见证](../../operations/ha-region-control.md)、[AWS 授权机](../../operations/ha-guard.md)、[应用部署](../../operations/ha-region-apps.md)和[分角色安装](../../operations/ha-delivery.md#地域角色安装)已在本地串联。已接入[一次同步接管](../../operations/ha-region-control.md#恢复后的自动选主)、[Manager 登记](../../operations/ha-region-report.md)与[连续归档](../../operations/ha-region-archive.md)。现场配置、故障演练与 P6.4 生产发布仍待完成。
+**2026-12-15 P6 功能进度**　P6.1 已接入[私有集群创建与续建](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#创建或续建私有集群)和独立在线备份定时器。P6.2 已接通[迁移切换编排](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-cutover.md)。P6.3 已支持[本地恢复点和 Manager 还原](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region.md)、[PG17 和 S3 异地还原](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region-cluster.md)与地域接管回执。已接入[Manager 备份策略](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-delivery.md)、[专用 Nginx 站点](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-site.md)和[三节点恢复](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-rebuild.md)。[新地域控制器与见证](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region-control.md)、[AWS 授权机](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-guard.md)、[应用部署](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region-apps.md)和[分角色安装](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-delivery.md#地域角色安装)已在本地串联。已接入[一次同步接管](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region-control.md#恢复后的自动选主)、[Manager 登记](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region-report.md)与[连续归档](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region-archive.md)。现场配置、故障演练与 P6.4 生产发布仍待完成。
 
-**2026-12-14 P5 功能进度**　P5.1 至 P5.4 已接入项目容量、[单例任务和 Realtime](../../operations/ha-preflight.md#随写主接管的后台任务与-realtime)、[托管发布与回滚](../../operations/ha-preflight.md#按席位更新已有函数)、[分批扩缩容](../../operations/ha-preflight.md#运行中分批扩缩容)及[入口限额热更新](../../operations/ha-edge-admission.md#在线调整并发与排队)。后文保留历史批次记录。P5.5 故障演练、跨机联合验收和压测暂缓。实际恢复能力和容量仍待测量。
+**2026-12-14 P5 功能进度**　P5.1 至 P5.4 已接入项目容量、[单例任务和 Realtime](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#随写主接管的后台任务与-realtime)、[托管发布与回滚](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#按席位更新已有函数)、[分批扩缩容](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#运行中分批扩缩容)及[入口限额热更新](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-edge-admission.md#在线调整并发与排队)。后文保留历史批次记录。P5.5 故障演练、跨机联合验收和压测暂缓。实际恢复能力和容量仍待测量。
 
 
-2026-12-13 · [原始路线图](2026-12-12-supabase-deployment-modes-ha-dr-roadmap.md) · [本地结果](../specs/2026-12-13-local-ha-validation.md) · [独立主机验收](../../operations/ha-host-acceptance.md)
+2026-12-13 · [原始路线图](2026-12-12-supabase-deployment-modes-ha-dr-roadmap.md) · [本地结果](../specs/2026-12-13-local-ha-validation.md) · [独立主机验收](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-host-acceptance.md)
 
 目标是用同一个 Manager 管理单机和集群，保留单机安装、升级和操作方式。以下编号对应原路线图各阶段未勾选项的出现顺序，共 26 项。每行是一个交付目标，可能包含多项实现和验收。已在本地完成的子任务不代表整行通过。
 
@@ -31,38 +31,38 @@
 ## 第一批交付和依赖
 
 - P2.1 已交付[挂载目录增量同步、轮询与演练历史](../../operations/isolated-recovery.md#增量同步到已挂载的仓库)。下一步把同步进度、失败和副本完整性接到节点状态，另行验证异地挂载故障。
-- P3.4 已交付[受控 TCP 入口](../../../apps/provisioner/internal/hapooler/ingress.go)和真实 SQL 排空演练。下一步由 Agent 持有维护租约、控制全部副本并核对旁路，再接 P3.5 双入口重连。
-- P5.1、P6.1 已交付[席位明细和分步预检](../../operations/ha-preflight.md)。项目运行时配额、完整管理界面与生产创建仍待接通。
+- P3.4 已交付[受控 TCP 入口](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/apps/provisioner/internal/hapooler/ingress.go)和真实 SQL 排空演练。下一步由 Agent 持有维护租约、控制全部副本并核对旁路，再接 P3.5 双入口重连。
+- P5.1、P6.1 已交付[席位明细和分步预检](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md)。项目运行时配额、完整管理界面与生产创建仍待接通。
 
 ## 第二批交付和依赖
 
 - P2.3 已实现[本机恢复点对象对比](../../operations/isolated-recovery.md#比较两份恢复点中的对象)。仍需接入外部对象历史、后台任务与直接写入隔离。
 - P3.2 已支持生成按角色区分的双 CA 根证书集。下一步为三席收集受信回执，分批重载后再移除旧 CA。
 - P3.4、P3.5 已实现同进程多入口联合维护。仍需跨节点租约、旁路封禁和双入口重连。
-- P5.3 已接入[批量启动和复核](../../operations/ha-preflight.md#托管私网应用副本)。后续并行推进多文件制品、节点日志汇总及第三批的恢复模式分离。实机验收和压测单列。
+- P5.3 已接入[批量启动和复核](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#托管私网应用副本)。后续并行推进多文件制品、节点日志汇总及第三批的恢复模式分离。实机验收和压测单列。
 
 ## 第三批交付和依赖
 
 - P2.4 [停库恢复卷核验](../../operations/isolated-recovery.md#核对并停库)已接入 CLI。克隆和重新加入仍需分别处理已有数据和中断恢复。
 - P3.2 节点可以暂存两份已安装证书的双 CA 记录并验证摘要。下一步接 Manager 下发、回执持久化、分席重载与退役。
 - P4.1 已实现写主观测和切换准入判定。仍需接入连续控制、可信隔离设备和候选回放证据，当前不能自动切流。
-- P5.3 [按席位汇总日志计数](../../operations/ha-preflight.md#按节点查看应用日志计数)已接通安装脚本、Agent、Manager 和界面。仍需多文件制品、完整日志去重与滚动回退。
+- P5.3 [按席位汇总日志计数](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#按节点查看应用日志计数)已接通安装脚本、Agent、Manager 和界面。仍需多文件制品、完整日志去重与滚动回退。
 - 上批遗留的外部对象版本、写入隔离和跨机连接池维护仍开放。多机验收与压力测试继续独立安排。
 
 ## 第四批交付和依赖
 
-- P2.4 [备库启动](../../operations/ha-preflight.md#克隆和管理-bc-备库)已区分首次克隆与已认领卷重入。下阶段处理分叉旧主的修复与重新加入，禁止自动清空卷。
+- P2.4 [备库启动](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#克隆和管理-bc-备库)已区分首次克隆与已认领卷重入。下阶段处理分叉旧主的修复与重新加入，禁止自动清空卷。
 - P3.2 Manager 可以对两套已安装的同席证书发起双 CA 暂存与复核。三席必须全部确认暂存才能进入只读复核。仍需两代证书并存的持久状态、更新入口、分批重载和退役。
 - P4.1 节点持续核验并提供可撤销写入许可。后续需让实际入口消费撤销信号，并由可信设备提供隔离证据。
-- P5.3 [多文件函数](../../operations/ha-preflight.md#私网函数版本管理)已覆盖上传、加密、摘要、选择、下发与只读加载。当前切换仍需停机。下一步按应用代次固定制品，再实现逐席排空、回滚和旧文件回收。
+- P5.3 [多文件函数](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#私网函数版本管理)已覆盖上传、加密、摘要、选择、下发与只读加载。当前切换仍需停机。下一步按应用代次固定制品，再实现逐席排空、回滚和旧文件回收。
 - P2.3 外部对象版本和写入隔离、P3.5 双入口重连、P5.2 其他应用服务仍开放。实机和负载验收另列。
 
 ## 第五批交付和依赖
 
 - P2.4 旧主停库后可只读核对卷、角色、时间线和修复前提。未运行 pg_rewind。下一步先用隔离副本验证修复预演和恢复路径。
-- P3.2 [候选证书准备和复核](../../operations/ha-preflight.md#准备轮换候选证书)已接通 Manager、Agent、SQLite 042 和界面。仍需逐席重载、失败回退及旧代退役。
+- P3.2 [候选证书准备和复核](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#准备轮换候选证书)已接通 Manager、Agent、SQLite 042 和界面。仍需逐席重载、失败回退及旧代退役。
 - P4.1 私网 TCP 写入口已消费可撤销许可，默认不启动。真实隔离证明、Agent 生命周期与生产流量接线仍开放。
-- P5.3 [逐席更新和回退](../../operations/ha-preflight.md#按席位更新已有函数)已接通 SQLite 043、管理接口和版本页。托管网关必须停机。下一步让网关逐席摘除旧实例并验证新实例，保留旧制品直到引用归零，再回收节点文件。
+- P5.3 [逐席更新和回退](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md#按席位更新已有函数)已接通 SQLite 043、管理接口和版本页。托管网关必须停机。下一步让网关逐席摘除旧实例并验证新实例，保留旧制品直到引用归零，再回收节点文件。
 - 前批未完成的对象写入隔离、双入口重连、其他业务服务与迁移流程仍按下表推进。真实多机、区域灾备及容量验收继续单列。
 
 ## 第六批交付和剩余范围

@@ -129,4 +129,4 @@ install -d -m 0700 /srv/isolated-check
   /srv/export/bee-assets.enc /srv/restore/bee-assets < /srv/keys/bee-assets.key
 ```
 
-先验证项目和备份身份、密文、证书与私钥配对，再将文件发布到新的 `0700` 目录。目录含三份入口文件、恢复点证据 `backup.json` 和按密钥种类映射到 Base64 值的 `project-secrets.json`。按明文敏感数据保护该目录。核对恢复点摘要、证书链、有效期及配置路径后才可另行执行切换。命令不启动业务、不写入 Manager，也不替代[完整控制面备份](ha-region.md)、外部对象版本保护和源站隔离。
+先验证项目和备份身份、密文、证书与私钥配对，再将文件发布到新的 `0700` 目录。目录含三份入口文件、恢复点证据 `backup.json` 和按密钥种类映射到 Base64 值的 `project-secrets.json`。按明文敏感数据保护该目录。核对恢复点摘要、证书链、有效期及配置路径后才可另行执行切换。命令不启动业务、不写入 Manager，也不替代[完整控制面备份](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-region.md)、外部对象版本保护和源站隔离。

@@ -9,7 +9,6 @@ export interface SessionResponse {
   mustChangePassword: boolean
   csrfToken: string
   remoteNodes?: boolean
-  k3sSocial?: { studioPort?: string; storage?: string; cluster?: string; id: string; namespace: string; name: string; api: string; site: string }
 }
 
 // AuthenticatedShell owns the request. Observing the cached capability

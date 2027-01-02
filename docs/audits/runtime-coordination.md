@@ -16,4 +16,4 @@
 
 五个本地节点启用 K3s NetworkPolicy，使用 REST 和 Functions 两条已有入口策略。两台不同主机上的 Envoy 通过同一 Service 接入。带测试网关标签的客户端能访问两个端口、完成鉴权订单，普通 Storage Pod 到两个端口均被拒绝。聚合 API 刚注册时一次返回 503，随后两次读到有效的空闲样本。原策略、函数和项目记录未变，数据库写入口及两条流复核通过。可用 `python3 -B scripts/k3s/demand_smoke.py --isolate` 单独复现。
 
-完整六组隔离清单的规则重建、默认拒绝、策略替换和未知规则拒绝由单元测试覆盖，未在带有完整网关、见证、两个额外 Worker 的生产同构环境切流。安装器不替换既有入口，不自动修改业务上游。见[计量接入说明](../operations/cluster-observability.md)与[版本边界](../operations/official-template.md)。
+完整六组隔离清单的规则重建、默认拒绝、策略替换和未知规则拒绝由单元测试覆盖，未在带有完整网关、见证、两个额外 Worker 的生产同构环境切流。安装器不替换既有入口，不自动修改业务上游。见[计量接入说明](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/cluster-observability.md)与[版本边界](../operations/official-template.md)。

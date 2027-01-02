@@ -1,6 +1,6 @@
 # Supabase PostgreSQL 同机接管验证
 
-2026-12-13，macOS 上的 Docker Desktop，Linux arm64，引擎内存 8 GiB。测试只使用随机命名的内部网络与临时卷。Manager 全程未启动。演练方式见[运行手册](../../operations/ha-lab.md)。
+2026-12-13，macOS 上的 Docker Desktop，Linux arm64，引擎内存 8 GiB。测试只使用随机命名的内部网络与临时卷。Manager 全程未启动。演练方式见[运行手册](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md)。
 
 ## 首轮通过记录
 

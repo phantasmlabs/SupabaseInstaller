@@ -33,4 +33,4 @@
 
 到 /ha/preflight 选择三个节点，按 A、B、C 顺序填入 node-a、node-b、node-c，选择严格同步并允许暂停写入。新建实验可使用 api.demo.test、sql.demo.test、writer.demo.test，端口按 HTTP、会话、事务、写入口顺序选择 8100 至 8103，须以实时预检结果为准。Run preflight 仅读取资源。未选择迁移恢复点时不具备迁移验收依据。
 
-实际新建会产生持久资源。预留、校验、暂存配置、持久分配后，按[部署手册](../../operations/ha-preflight.md)为新 scope 在 Swarm 创建独立的 internal、attachable overlay。再从 Clusters 的 Manage allocation 选择 Create or resume private cluster，并按提示确认新 slug。不要复用已有集群的端口、名称或网络。实验域名不会自动发布到公网。当前三台机器已有集群，第二套的可用容量需另行核实。
+实际新建会产生持久资源。预留、校验、暂存配置、持久分配后，按[部署手册](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md)为新 scope 在 Swarm 创建独立的 internal、attachable overlay。再从 Clusters 的 Manage allocation 选择 Create or resume private cluster，并按提示确认新 slug。不要复用已有集群的端口、名称或网络。实验域名不会自动发布到公网。当前三台机器已有集群，第二套的可用容量需另行核实。

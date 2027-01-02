@@ -1,7 +1,5 @@
-import { readConfiguration } from '../ha/runtimeConfiguration'
+import { settingsQuery } from '@/api/workspace'
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { SocialProviders } from "./SocialProviders";
-import { useLocation } from "react-router-dom";
 import { useState } from "react";
 import {
   Navigate,
@@ -72,31 +70,9 @@ export function useAuthenticationWorkspace() {
 
 export function AuthenticationWorkspace() {
   const { projectId = "" } = useParams();
-  const path = useLocation().pathname.replace(/\/$/, "");
-  if (!projectId.startsWith("ha.")) return <StandaloneAuthenticationWorkspace />;
-  if (path.endsWith("/authentication")) return <Navigate replace to="sign-in-providers" />;
-  const k3s = projectId.startsWith("ha.k3s-");
-  if (k3s && !path.endsWith("/users")) return <StandaloneAuthenticationWorkspace />;
-  const unsupported = path.endsWith("/sign-in-providers")
-    ? <SocialProviders k3s={k3s} ha={!k3s} projectId={k3s ? projectId : projectId.slice(3)} />
-    : <p>This cluster does not expose this Auth setting.</p>
-  return <section className="authentication-workspace" data-density="dashboard">
-    <AuthenticationNavigation />
-    <div className="authentication-content">
-      {path.endsWith("/users") ? <Outlet /> : <main className="page auth-page">
-        {unsupported}
-      </main>}
-    </div>
-  </section>;
-}
-
-function StandaloneAuthenticationWorkspace() {
-  const { projectId = "" } = useParams();
   const queryClient = useQueryClient();
   const configuration = useQuery({
-    queryKey: ["project-configuration", projectId],
-    queryFn: () =>
-      readConfiguration(projectId),
+    ...settingsQuery(projectId),
     enabled: Boolean(projectId),
   });
   const [pending, setPending] = useState<
@@ -241,8 +217,7 @@ function StandaloneAuthenticationWorkspace() {
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
             <AlertDialogAction
-              disabled={update.isPending} onClick={(event) => {
-                  if (projectId.startsWith("ha.k3s-")) event.preventDefault()
+              disabled={update.isPending} onClick={() => {
                   if (pending) update.mutate(pending)
                 }}
             >
@@ -285,9 +260,7 @@ export function MultiFactorRoute() {
 
 export function URLConfigurationRoute() {
   const { auth, general, requestSave } = useAuthenticationWorkspace();
-  const { projectId = "" } = useParams()
-  const siteKey = projectId.startsWith("ha.k3s-") ? "authSiteUrl" : "siteUrl"
-  const savedSite = general[siteKey] || general.siteUrl
+  const savedSite = general.siteUrl;
   const [siteUrl, setSiteUrl] = useState(savedSite);
   const [redirectUrls, setRedirectUrls] = useState(auth.redirectUrls);
   const siteDirty = siteUrl !== savedSite;
@@ -311,8 +284,8 @@ export function URLConfigurationRoute() {
             event.preventDefault();
             requestSave({
               section: "general",
-              value: { ...general, [siteKey]: siteUrl },
-              dirty: { [siteKey]: true },
+              value: { ...general, siteUrl },
+              dirty: { siteUrl: true },
             });
           }}
         >

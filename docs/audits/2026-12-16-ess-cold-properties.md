@@ -6,7 +6,7 @@
 
 在相同测试夹具中，每次只读 CLI 请求模拟等待 20 毫秒，串行和并行各执行 11 次完整 preflight。中位数从 120.09 毫秒降到 25.74 毫秒，约 4.67 倍。主线程查组，四个线程查规则、伸缩配置、镜像和价格。购机前仍重新校验，云端修改不并行。该数据不含真实云端排队、传输、K3s 启动或业务就绪。
 
-签名模式在工作节点拒绝连接时，先在同一私网地址每 250 毫秒短暂重试，减少重复查询云库存。连接后响应限制为 32 KiB 和 6 秒。签名不合法不会切回日志或跳过主机密钥校验。旧账本使用原始策略加 --signed-identity，详见[部署说明](../operations/k3s-ess.md)。
+签名模式在工作节点拒绝连接时，先在同一私网地址每 250 毫秒短暂重试，减少重复查询云库存。连接后响应限制为 32 KiB 和 6 秒。签名不合法不会切回日志或跳过主机密钥校验。旧账本使用原始策略加 --signed-identity，详见[部署说明](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-ess.md)。
 
 ## 可推导的性质及边界
 
@@ -16,7 +16,7 @@
 - 标签反例。原集合转字典时，先出现错误的 sbi-cluster 后出现正确值，后者会覆盖前者。现在诊断与执行共享同一判断，要求标签键的去重基数等于列表长度，且预期键值为其子集。穷举七类偏差的 127 种非空组合均拒绝提交。
 - 账本反例。直接修改已绑定策略的 knownHosts 改变策略摘要，原控制器拒绝启动。显式签名模式只在运行期选择身份验证方式，策略字节内容、集群及预算绑定保留。错误配置或未安装签名脚本均不得回退到旧核验方式。
 
-[性质测试](../../scripts/k3s/test_ess_properties.py)可通过以下命令复查。
+[性质测试](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/scripts/k3s/test_ess_properties.py)可通过以下命令复查。
 
 ```sh
 cd scripts/k3s

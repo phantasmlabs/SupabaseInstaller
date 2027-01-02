@@ -1,28 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cloud, ChevronDown, Terminal, ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
+import { ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
 import { useProjectInventory, type ProjectRow } from "./useProjectInventory"
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AsyncState } from '@/components/app/AsyncState'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { apiFetch } from '../../api/client'
-import { sessionQueryOptions } from '../../api/session'
 import { resourcesQuery } from '../../api/workspace'
 import type { Project } from '../../api/types'
 
-const SocialProviders = lazy(() => import('../authentication/SocialProviders').then(m => ({ default: m.SocialProviders })))
-
 export function ProjectsPage() {
-  const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
-  const login = session?.k3sSocial
-  const [showLogin, setShowLogin] = useState(false)
   const [search, setSearch] = useState('')
   const { rows: projects, loading, errors } = useProjectInventory()
   const resources = useQuery(resourcesQuery)
@@ -68,20 +62,6 @@ export function ProjectsPage() {
         <Metric icon={<HardDrive />} label="Disk" loading={resources.isLoading} value={resources.data ? `${formatBytes(resources.data.diskUsedBytes)} / ${formatBytes(resources.data.diskTotalBytes)}` : 'Unavailable'} detail={resources.data ? `${usagePercent(resources.data.diskUsedBytes, resources.data.diskTotalBytes)}% used` : 'Server data volume'} />
       </section>
 
-      {login && <Card>
-        <CardHeader>
-          <CardTitle>K3s social login</CardTitle>
-          <CardDescription>{login.namespace}/{login.name} · {login.api}</CardDescription>
-          <CardAction>
-            <Button variant="outline" aria-expanded={showLogin} onClick={() => setShowLogin(!showLogin)}>
-              {showLogin ? 'Hide providers' : 'Manage providers'}
-            </Button>
-          </CardAction>
-        </CardHeader>
-        {showLogin && <CardContent>
-          <Suspense fallback={<Skeleton className="h-12" />}><SocialProviders key={login.id} k3s projectId={login.id} /></Suspense>
-        </CardContent>}
-      </Card>}
     </main>
   )
 }

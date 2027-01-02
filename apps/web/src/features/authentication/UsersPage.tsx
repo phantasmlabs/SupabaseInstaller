@@ -185,7 +185,7 @@ function Directory({ project }: { project: string }) {
     <Sheet open={audit} onOpenChange={setAudit}><SheetContent aria-describedby={undefined} className="overflow-y-auto sm:max-w-2xl">
       <SheetHeader><SheetTitle>Login audit</SheetTitle></SheetHeader>
       <div className="grid gap-4 px-5">
-        {!project.startsWith('ha.k3s-') && <LoginTrends project={project.startsWith('ha.') ? project.slice(3) : project} ha={project.startsWith('ha.')} />}
+        <LoginTrends project={project} />
         <LoginReport />
       </div>
     </SheetContent></Sheet>

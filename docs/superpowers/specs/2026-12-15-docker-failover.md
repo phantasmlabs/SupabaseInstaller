@@ -1,6 +1,6 @@
 # Docker 多节点故障与自动接管验收
 
-[本轮数据](2026-12-15-docker-failover.json) · [复现步骤](../../operations/ha-lab.md#一次运行本机故障演练) · [独立主机验收](../../operations/ha-host-acceptance.md)
+[本轮数据](2026-12-15-docker-failover.json) · [复现步骤](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#一次运行本机故障演练) · [独立主机验收](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-host-acceptance.md)
 
 单台 Docker Desktop，三个 PostgreSQL 数据卷、三成员 etcd、Patroni、两个写入口和合成业务。实验期间没有 Manager 发出提升命令。各场景独立计时，均为单次观测，不能作为生产 RTO。
 

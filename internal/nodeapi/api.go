@@ -1,5 +1,4 @@
-// Package nodeapi defines the Agent protocol. Staging is separate from the
-// project runtime and accepts only inputs for the embedded HA renderer.
+// Package nodeapi defines the managed Docker host agent protocol.
 package nodeapi
 
 import (
@@ -61,11 +60,6 @@ func NewAgentHandler(id string, generation int64, host Host, root string, runtim
 		}
 	}
 	mux := http.NewServeMux()
-	// Never route HA checks or staging through a project handler, which can
-	// acquire project locks or run containers.
-	if runtime != nil {
-		mux.HandleFunc("POST "+HALoginPath, loginHandler(id, generation, nodeidentity.Capabilities(version), root))
-	}
 	mux.HandleFunc("GET "+nodeidentity.HeartbeatPath, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(nodeidentity.Heartbeat{NodeID: id, Generation: generation, Capabilities: nodeidentity.Capabilities(version)})
 	})
@@ -118,9 +112,6 @@ func NewAgentHandler(id string, generation int64, host Host, root string, runtim
 			return
 		}
 		limit := 2500 * time.Millisecond
-		if runtime != nil && r.URL.Path == HALoginPath {
-			limit = 145 * time.Second
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
 		mux.ServeHTTP(w, r.WithContext(ctx))

@@ -12,7 +12,7 @@
 
 - [单机渲染样例](../../../apps/provisioner/internal/render/testdata/standard.golden.yml)中的 Studio 镜像为 `2026.08.03-sha-022b374`。进程环境含 Meta、数据库、API、JWT 和项目密钥，且挂载 snippets 与只读 functions。仅改变入口 URL 无法证明所有操作都已切换。
 - [项目站点](../../../apps/nginxproxy/internal/site/site.go)在根路径用 Basic Auth 保护独立 Studio。[端口分配](../../../apps/manager/internal/ports/allocator.go)及项目配置需要兼容旧版本。
-- [集群渲染](../../../apps/provisioner/internal/render/cluster.go)提供 Meta 和 Studio 数据库地址覆盖。该配置不能证明 HA 已实际启动 Meta 或具备跨主机访问路径。以[私有集群手册](../../operations/ha-preflight.md)和实机探测为准。
+- [集群渲染](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/apps/provisioner/internal/render/cluster.go)提供 Meta 和 Studio 数据库地址覆盖。该配置不能证明 HA 已实际启动 Meta 或具备跨主机访问路径。以[私有集群手册](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md)和实机探测为准。
 
 优先验证固定版本官方镜像能否完整传递项目上下文。若服务端读取进程级配置、写本地文件或使用固定项目引用且无法通过受支持接口替换，维护小范围上游补丁，集中改项目上下文、服务端客户端工厂、文件适配和选择器。记录源码提交、镜像摘要、构建方式和每个补丁的回归用例。禁止在请求间改写全局环境变量。若无法可靠隔离，保留独立模式，暂停共享发布。
 

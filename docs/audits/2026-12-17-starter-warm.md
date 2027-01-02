@@ -1,6 +1,6 @@
 # 起步版原地升主复测
 
-[前版三轮基线](2026-12-17-starter-timing.md) · [本次分段数据](2026-12-17-starter-warm.json) · [起步版配置](../operations/k3s-compute.md#起步版双数据节点和独立仲裁)
+[前版三轮基线](2026-12-17-starter-timing.md) · [本次分段数据](2026-12-17-starter-warm.json) · [起步版配置](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-compute.md#起步版双数据节点和独立仲裁)
 
 在本机使用预载镜像，执行 `TMPDIR="$PWD" python3 -I -B scripts/k3s/starter_smoke.py --full`。每次清理后重建。A 2C4GiB、B 2C2GiB、W 1C1GiB，临时 C 2C4GiB。控制器运行在宿主，共享 MinIO 独立，管理通道由 docker exec 模拟。只注入 A 的 eth0 双向断网，不模拟掉电。
 

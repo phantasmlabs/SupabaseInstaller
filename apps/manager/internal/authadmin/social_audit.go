@@ -21,14 +21,8 @@ func (s *Service) RecordSocialEvent(ctx context.Context, e social.AuditEvent) er
 	}
 	source := "SELECT 1 FROM social_login WHERE project_id=? AND provider=?"
 	id := e.Project
-	if strings.HasPrefix(id, k3sPrefix) {
-		if !s.k3sReady(ctx, id) {
-			return errHAUnavailable
-		}
-		source = "SELECT 1 FROM k3s_social_login WHERE project_id=? AND provider=?"
-	} else if strings.HasPrefix(id, "ha.") {
-		id = strings.TrimPrefix(id, "ha.")
-		source = "SELECT 1 FROM ha_social_login WHERE server_id=? AND provider=?"
+	if strings.HasPrefix(id, "ha.") {
+		return errInvalidSocialProject
 	}
 	_, err := s.store.DB().ExecContext(ctx, "INSERT INTO social_events(scope,provider,stage,result,elapsed_ms) SELECT ?,?,?,?,? WHERE EXISTS("+source+")", e.Project, e.Provider, e.Stage, e.Result, e.Elapsed, id, "social:"+e.Provider)
 	return err

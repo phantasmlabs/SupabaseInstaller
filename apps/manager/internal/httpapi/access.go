@@ -6,10 +6,6 @@ import (
 )
 
 func accessProjects(r *http.Request, o RouterOptions, u auth.Identity) ([]auth.ProjectGrant, error) {
-	b := o.Auth.k3sSocial
-	if b != nil {
-		return nil, auth.ErrUnauthenticated
-	}
 	return o.Auth.Service.ProjectDirectory(r.Context(), u)
 }
 

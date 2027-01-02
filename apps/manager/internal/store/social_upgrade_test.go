@@ -45,8 +45,7 @@ func TestSocialUpgradeKeepsCredentials(t *testing.T) {
 			var serverID string
 			oldStore := &Store{db: legacy}
 			if version >= 60 {
-				d, _, _ := readyDCS(t, oldStore)
-				serverID = d.ServerID
+				serverID = legacySocialServer(t, oldStore)
 			}
 			channels := []string{"wechat", "weibo", "alipay", "taobao"}
 			for _, channel := range channels {
@@ -56,7 +55,7 @@ func TestSocialUpgradeKeepsCredentials(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err = oldStore.SaveHASocialLogin(t.Context(), serverID, kind, haEnvelope); err != nil {
+					if _, err = legacy.Exec("INSERT INTO ha_social_login(server_id,provider,envelope_version,nonce,ciphertext) VALUES(?,?,?,?,?)", serverID, kind, haEnvelope.Version, haEnvelope.Nonce, haEnvelope.Ciphertext); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -86,7 +85,8 @@ func TestSocialUpgradeKeepsCredentials(t *testing.T) {
 				for _, channel := range channels {
 					kind := "social:" + channel
 					if serverID != "" {
-						stored, err := current.HASocialLogin(t.Context(), serverID, kind)
+						var stored secrets.Envelope
+						err := current.DB().QueryRow("SELECT envelope_version,nonce,ciphertext FROM ha_social_login WHERE server_id=? AND provider=?", serverID, kind).Scan(&stored.Version, &stored.Nonce, &stored.Ciphertext)
 						if err != nil {
 							t.Fatal(err)
 						}

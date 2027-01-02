@@ -59,7 +59,7 @@ export function SignInProvidersPage() {
         </section>
       </TabsContent>
       <TabsContent value="third-party" className="dashboard-stack">
-        <SocialProviders k3s={projectId.startsWith('ha.k3s-')} projectId={projectId} initial={initial} />
+        <SocialProviders projectId={projectId} initial={initial} />
       </TabsContent>
     </Tabs>
     <ProviderSheet canCorrectX={canCorrectX} key={provider ?? 'closed'} provider={provider} auth={auth} revision={revision} general={general} onClose={() => setProvider(undefined)} onSave={requestSave} />

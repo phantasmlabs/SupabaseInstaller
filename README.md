@@ -31,6 +31,11 @@ local projects or the legacy `--mode cluster` flag for [enrolled remote
 Docker hosts](docs/operations/managed-nodes.md). The latter only enables
 node management. It does not create a Kubernetes or HA deployment.
 
+See [Manager accounts and MFA](docs/operations/manager-access.md) and
+[standalone social login](docs/operations/social-login.md). Historical distributed
+operations are archived on `archive/v3-distributed-20270102`. Keep the original
+database migrations for catalog verification and existing project upgrades.
+
 Keep existing K3s and native HA installations on their original release.
 This installer does not migrate or dismantle them. Do not replace their
 Manager, Provisioner, agents or service definitions with this build.

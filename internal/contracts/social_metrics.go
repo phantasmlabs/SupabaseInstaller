@@ -41,19 +41,3 @@ func (r LoginReport) Valid() bool {
 var loginSQL string
 
 func LoginSQL() string { return strings.TrimSuffix(strings.TrimSpace(loginSQL), ";") }
-
-// The report RPC has no operation, credential, or SQL parameters.
-type HALoginQuery struct {
-	PrimaryID string       `json:"primaryId"`
-	StandbyID string       `json:"standbyId,omitempty"`
-	SeedID    string       `json:"seedId"`
-	SystemID  string       `json:"systemId"`
-	DCS       HADCSRequest `json:"dcs"`
-}
-
-func (q HALoginQuery) ValidAt(now time.Time) bool {
-	if q.DCS.Workspace.Seat == "A" {
-		return q.StandbyID == "" && (HAPrimaryRequest{ID: q.PrimaryID, SeedID: q.SeedID, SystemID: q.SystemID, Action: "check", DCS: q.DCS}).ValidAt(now)
-	}
-	return (HAStandbyRequest{ID: q.StandbyID, PrimaryID: q.PrimaryID, SeedID: q.SeedID, SystemID: q.SystemID, Action: "check", DCS: q.DCS}).ValidAt(now)
-}

@@ -37,16 +37,6 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 case "${1:-}" in
   --help|-h) usage; exit 0 ;;
-  # Preserve only the two legacy third-party login commands.
-  k3s)
-    shift
-    dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/k3s" && pwd)
-    case "${1:-}" in
-      social-gateway) shift; exec /usr/bin/python3 -I -B "$dir/social_gateway.py" "$@" ;;
-      social-resize) shift; exec /usr/bin/python3 -I -B "$dir/social_resize.py" "$@" ;;
-      *) die "unsupported node operation" ;;
-    esac
-    ;;
   prepare|join|start|stop) action=$1; shift ;;
   *) usage >&2; exit 1 ;;
 esac

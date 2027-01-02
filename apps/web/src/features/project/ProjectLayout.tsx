@@ -1,10 +1,9 @@
-import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom'
+import { Navigate, Outlet, useParams } from 'react-router-dom'
 import { Card, CardContent } from '@/components/ui/card'
 
 export function ProjectLayout() {
   const { projectId = '' } = useParams()
-  const { pathname } = useLocation()
-  if (projectId.startsWith('ha.') && !/\/authentication(?:\/|$)/.test(pathname)) return <Navigate to="/" replace />
+  if (projectId.startsWith('ha.')) return <Navigate to="/" replace />
   return <Outlet key={projectId} />
 }
 

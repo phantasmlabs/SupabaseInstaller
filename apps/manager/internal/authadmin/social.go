@@ -42,21 +42,10 @@ type SocialStatus struct {
 
 func (s *Service) SocialConfig(ctx context.Context, id, provider string) (social.Config, error) {
 	var c social.Config
-	lookup := s.store.SocialLogin
-	storageID := id
-	if strings.HasPrefix(id, k3sPrefix) {
-		if !s.k3sReady(ctx, id) {
-			return c, errHAUnavailable
-		}
-		lookup = s.store.K3sSocialLogin
-	} else if strings.HasPrefix(id, "ha.") {
-		if !s.haSocialReady(ctx, id) {
-			return c, errHAUnavailable
-		}
-		lookup = s.store.HASocialLogin
-		storageID = s.SocialHA.ServerID
+	if strings.HasPrefix(id, "ha.") {
+		return c, errInvalidSocialProject
 	}
-	env, err := lookup(ctx, storageID, "social:"+provider)
+	env, err := s.store.SocialLogin(ctx, id, "social:"+provider)
 	if err != nil {
 		return c, err
 	}
@@ -70,11 +59,7 @@ func (s *Service) SocialConfig(ctx context.Context, id, provider string) (social
 	if c.Provider != provider {
 		return social.Config{}, errors.New("provider mismatch")
 	}
-	if c.Enabled && strings.HasPrefix(id, k3sPrefix) {
-		c.Enabled = c.Base == s.socialBase(id, provider, "") && c.Redirect == s.k3s.binding.API+"/auth/v1/callback"
-	} else if c.Enabled && strings.HasPrefix(id, "ha.") {
-		c.Enabled = c.Base == s.socialBase(id, provider, "") && c.Redirect == s.SocialHA.API+"/auth/v1/callback"
-	} else if c.Enabled {
+	if c.Enabled {
 		snap, err := s.store.GetConfiguration(ctx, id)
 		if err != nil {
 			return social.Config{}, err
@@ -96,18 +81,6 @@ func (s *Service) saveSocial(ctx context.Context, id string, c social.Config) er
 	env, err := s.cipher.Encrypt(id, "social:"+c.Provider, data)
 	if err != nil {
 		return err
-	}
-	if strings.HasPrefix(id, k3sPrefix) {
-		if !s.k3sReady(ctx, id) {
-			return errHAUnavailable
-		}
-		return s.store.SaveK3sSocialLogin(ctx, id, "social:"+c.Provider, env)
-	}
-	if strings.HasPrefix(id, "ha.") {
-		if !s.haSocialReady(ctx, id) {
-			return errHAUnavailable
-		}
-		return s.store.SaveHASocialLogin(ctx, s.SocialHA.ServerID, "social:"+c.Provider, env)
 	}
 	return s.store.SaveSocialLogin(ctx, id, "social:"+c.Provider, env)
 }
@@ -134,31 +107,17 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 		}
 		defer s.socialWrite.Unlock()
 	}
-	var domain string
-	var legacyCaddy bool
-	if strings.HasPrefix(id, k3sPrefix) {
-		if !s.k3sReady(ctx, id) {
-			return status, errHAUnavailable
-		}
-		domain = strings.TrimPrefix(s.k3s.binding.API, "https://")
-	} else if strings.HasPrefix(id, "ha.") {
-		if !s.haSocialReady(ctx, id) {
-			return status, errHAUnavailable
-		}
-		domain = strings.TrimPrefix(s.SocialHA.API, "https://")
-	} else {
-		var err error
-		ctx, _, err = deployment.Resolve(ctx, s.store, s.Nodes, id, "")
-		if err != nil {
-			return status, err
-		}
-		snapshot, err := s.store.GetConfiguration(ctx, id)
-		if err != nil {
-			return status, err
-		}
-		domain = snapshot.Configuration.General.Domain
-		legacyCaddy = s.ProjectSocial && snapshot.Configuration.Network.HTTPSMode == contracts.HTTPSModeCaddy
+	var err error
+	ctx, _, err = deployment.Resolve(ctx, s.store, s.Nodes, id, "")
+	if err != nil {
+		return status, err
 	}
+	snapshot, err := s.store.GetConfiguration(ctx, id)
+	if err != nil {
+		return status, err
+	}
+	domain := snapshot.Configuration.General.Domain
+	legacyCaddy := s.ProjectSocial && snapshot.Configuration.Network.HTTPSMode == contracts.HTTPSModeCaddy
 	old, err := s.SocialConfig(ctx, id, provider)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return status, err
@@ -174,8 +133,6 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 			count := s.SocialReady(ctx)
 			if count == 0 {
 				health = "unavailable"
-			} else if (s.SocialHA != nil || s.k3s != nil && !s.K3sSingleGateway) && count < 2 {
-				health = "degraded"
 			}
 		}
 	}
@@ -227,12 +184,6 @@ func (s *Service) Social(ctx context.Context, id, provider string, input *Social
 	if domain != "" {
 		status.ProjectURL = "https://" + domain
 	}
-	// A restored GoTrue database can predate the Manager configuration.
-	// Do not advertise a working login URL until the bound writer agrees.
-	// Keep the saved revision so an operator can reconcile with an explicit save.
-	if input == nil && strings.HasPrefix(id, k3sPrefix) && status.Enabled && !status.NeedsSync {
-		status.NeedsSync = !s.CallbackReady(ctx, id, old)
-	}
 	if status.Enabled && !status.NeedsSync && status.ProjectURL != "" {
 		status.LoginURL = status.ProjectURL + "/auth/v1/authorize?provider=custom%3A" + provider
 	}
@@ -253,7 +204,7 @@ type providerState struct {
 func (s *Service) syncSocial(ctx context.Context, id string, old, c social.Config) error {
 	channelPath := providerPath + "/custom:" + c.Provider
 	var remote providerState
-	err := s.socialRequest(ctx, id, "GET", channelPath, nil, &remote)
+	err := s.request(ctx, id, "GET", channelPath, nil, &remote)
 	var admin *Error
 	create := errors.As(err, &admin) && admin.Status == 404
 	if err != nil && !create {
@@ -285,11 +236,11 @@ func (s *Service) syncSocial(ctx context.Context, id string, old, c social.Confi
 	if !c.Enabled {
 		data = map[string]any{"enabled": false}
 	}
-	if err = s.socialRequest(ctx, id, method, path, data, nil); err != nil {
+	if err = s.request(ctx, id, method, path, data, nil); err != nil {
 		return err
 	}
 	var actual providerState
-	err = s.socialRequest(ctx, id, "GET", channelPath, nil, &actual)
+	err = s.request(ctx, id, "GET", channelPath, nil, &actual)
 	if err == nil && (actual.ClientID != c.ClientID || actual.Enabled != c.Enabled || c.Enabled && (!actual.Optional || actual.TokenURL != c.Base+"/token" || actual.AuthURL != c.Base+"/authorize" || actual.InfoURL != c.Base+"/userinfo")) {
 		err = &Error{502, "SYNC_MISMATCH", "GoTrue did not retain the requested provider settings."}
 	}
@@ -305,7 +256,7 @@ func (s *Service) syncSocial(ctx context.Context, id string, old, c social.Confi
 	if old.Enabled {
 		rollback = registration(old)
 	}
-	if e := s.socialRequest(recovery, id, "PUT", channelPath, rollback, nil); e != nil {
+	if e := s.request(recovery, id, "PUT", channelPath, rollback, nil); e != nil {
 		return &Error{502, "SYNC_INCOMPLETE", "Provider verification and rollback failed. Retry the save to reconcile GoTrue."}
 	}
 	return err
@@ -331,6 +282,6 @@ func (in SocialInput) disableOnly(old social.Config) bool {
 // CallbackReady reads through GoTrue's writer route. Never retry registration.
 func (s *Service) CallbackReady(ctx context.Context, id string, c social.Config) bool {
 	var actual providerState
-	return s.socialRequest(ctx, id, "GET", providerPath+"/custom:"+c.Provider, nil, &actual) == nil &&
+	return s.request(ctx, id, "GET", providerPath+"/custom:"+c.Provider, nil, &actual) == nil &&
 		actual.Enabled && actual.Optional && actual.ClientID == c.ClientID && actual.TokenURL == c.Base+"/token" && actual.InfoURL == c.Base+"/userinfo" && actual.AuthURL == c.Base+"/authorize"
 }

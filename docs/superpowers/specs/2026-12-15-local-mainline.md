@@ -1,6 +1,6 @@
 # P0–P6 本机功能验收
 
-[原路线图](../plans/2026-12-12-supabase-deployment-modes-ha-dr-roadmap.md) · [实验依赖](../../operations/ha-lab.md) · [独立主机清单](../../operations/ha-host-acceptance.md)
+[原路线图](../plans/2026-12-12-supabase-deployment-modes-ha-dr-roadmap.md) · [实验依赖](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md) · [独立主机清单](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-host-acceptance.md)
 
 ## 范围与执行顺序
 

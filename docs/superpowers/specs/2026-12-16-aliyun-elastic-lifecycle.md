@@ -1,6 +1,6 @@
 # V2 后续主线 · 阿里云单机起步与自动伸缩
 
-首期只接入阿里云 ECS。保留现有 Compose、手工部署及独立 HA 路径。新安装显式选择弹性模式，初始只用用户的一台服务器 A，Manager 与控制器同机运行。无需常驻第二台管理机。旧站迁移沿用[迁移流程](../../operations/k3s-migration.md)，单独安排停写窗口。
+首期只接入阿里云 ECS。保留现有 Compose、手工部署及独立 HA 路径。新安装显式选择弹性模式，初始只用用户的一台服务器 A，Manager 与控制器同机运行。无需常驻第二台管理机。旧站迁移沿用[迁移流程](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-migration.md)，单独安排停写窗口。
 
 ## 交付顺序
 
@@ -18,7 +18,7 @@
 ## 首个可用版本 P0–P3
 
 - 安装时预检 A 的资源、VPC 私网、交换机、安全组、实例配额、可信镜像和云权限。只保存授权引用。台数含 A，费用预占仅统计控制器管理的新增资源。示例上限 3 台，购买授权和预算由用户明确设置。
-- [应用伸缩](../../operations/k3s-autoscale.md)先增加副本。[计算控制器](../../operations/k3s-compute.md)在持续高负载、目标副本增加且因资源不足无法调度时优先复用已有节点，再通过 [ECS 适配器](../../operations/k3s-ecs.md)逐台购买。初期沿用连续 3 次扩容信号、12 次缩容信号、变更冷却 300 秒，采样间隔显式展示。配置错误、数据库瓶颈与镜像拉取失败不得触发盲目加机。
+- [应用伸缩](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-autoscale.md)先增加副本。[计算控制器](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-compute.md)在持续高负载、目标副本增加且因资源不足无法调度时优先复用已有节点，再通过 [ECS 适配器](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-ecs.md)逐台购买。初期沿用连续 3 次扩容信号、12 次缩容信号、变更冷却 300 秒，采样间隔显式展示。配置错误、数据库瓶颈与镜像拉取失败不得触发盲目加机。
 - 扩容流程为预占预算、持久化操作号、创建、私网加入、Ready、业务探针和流量验证。购买结果不明先对账。缩容先确认剩余容量及健康副本，再停止调度、排空、核验无持久状态、释放并核对云库存。仅释放本集群购入的专用工作节点。预算预占无法代替云账单告警。
 - 单机 A 仍是故障点。两台或更多计算节点均不代表 HA。首版不承诺数据库写吞吐随节点数线性提高。突发流量存在购机和启动延迟，保留容量余量及过载保护。
 
@@ -34,19 +34,19 @@
 
 ## P0 实施记录
 
-策略、操作账本与锁复用 k3s compute。[单机起步命令](../../operations/k3s-compute.md#阿里云单机起步策略)已支持 initial-policy、plan、pause、resume。真实单节点 Docker K3s 验证了策略生成、未部署应用时保持原状、暂停、重启读取、恢复和事件记录。单节点必须同时满足 Ready 和可调度。模拟测试覆盖 1→2→3→2→1、购买回执丢失、异常指标、预算与初始主机保护。未创建或释放真实 ECS。
+策略、操作账本与锁复用 k3s compute。[单机起步命令](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-compute.md#阿里云单机起步策略)已支持 initial-policy、plan、pause、resume。真实单节点 Docker K3s 验证了策略生成、未部署应用时保持原状、暂停、重启读取、恢复和事件记录。单节点必须同时满足 Ready 和可调度。模拟测试覆盖 1→2→3→2→1、购买回执丢失、异常指标、预算与初始主机保护。未创建或释放真实 ECS。
 
 P1 尚需整合全套服务及资源预检。P2 尚需把真实工作负载、调度压力、节点引导和流量验证接入同一次本地演练。P3–P5 保持原计划。
 
 ## P1、P2 实施记录
 
-新增[单机弹性安装](../../operations/aliyun-elastic-single.md)，包括可选 Manager 和 K3s 引导、已有数据库接入、REST 与 Functions 部署、Prometheus、KEDA/HPA 以及中断续装。Ubuntu 主机级编排使用模拟测试，应用层使用真实 Docker K3s。仍需预先准备 PostgreSQL 项目和证书，不自动迁移原项目或修改公网入口。
+新增[单机弹性安装](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md)，包括可选 Manager 和 K3s 引导、已有数据库接入、REST 与 Functions 部署、Prometheus、KEDA/HPA 以及中断续装。Ubuntu 主机级编排使用模拟测试，应用层使用真实 Docker K3s。仍需预先准备 PostgreSQL 项目和证书，不自动迁移原项目或修改公网入口。
 
 [SQLite 实验](aliyun-elastic-sqlite.json)和[嵌入式 etcd 实验](aliyun-elastic-etcd.json)各完成一次 1→2→1。REST 从 1 份扩至 4 份并回到 1 份，Functions 保持 1 份。负载由 JWT 请求驱动，限制单节点 Pod 容量触发扩容。第二轮在工作节点启动前预置镜像，报告显式记录工作节点业务查询和回收后复核。真实调度与排空由 K3s 和计算控制器执行，ECS、SSH 和凭据检查使用本地替身。没有验证云上计费、购买释放或真实跨机性能。P3 为 Manager 统一配置和启停。
 
 ## P1 新库与 P3 控制面进度
 
-[单机安装和 Manager 控制说明](../../operations/aliyun-elastic-single.md)新增两条可选路径，沿用原有导入和 CLI 流程。
+[单机安装和 Manager 控制说明](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md)新增两条可选路径，沿用原有导入和 CLI 流程。
 
 - P1 增加 --init-postgres。Docker K3s 实测 PostgreSQL 17 初始化、写入订单、重启、重复安装、PostgREST TLS 读取、Functions JWT 探针。它为私有应用创建空业务库及最小角色，不包含完整托管 Supabase 项目生成和已有项目迁移。
 - P3 已接通 Projects 页面、受认证的 /api/host/compute、Unix 套接字、计算控制器与持久账本。支持预算及节点上限、暂停恢复、撤销购买、事件与待处理阶段。云厂商凭据和地域、机型、网络、镜像、首次购买授权仍由主机管理员预设，网页可在暂停且无受管工作节点或未完成操作时选择预先批准的 ecsTemplates。
@@ -58,19 +58,19 @@ P1 尚需整合全套服务及资源预检。P2 尚需把真实工作负载、�
 ## 连续计算扩容和核心机保护
 
 - P2 [三节点报告](aliyun-elastic-three.json)记录一次 Docker K3s 1 → 2 → 3 → 2 → 1。两个工作节点都通过独立订单查询，REST 峰值 6 份、Functions 1 份。每次变更后重新加载账本，回收后探针和清理通过。ECS 和 SSH 仍由本地适配器模拟。
-- P4 [核心节点登记](../../operations/k3s-compute.md#三台核心机的计算回收保护)在另一套 Docker 环境实测三个 K3s server 顺序加入。计算控制器拒绝未登记的控制面拓扑，三台身份绑定后可重开账本。尚需接入持久核心机自动购建、数据库复制和故障隔离、共享存储及入口与管理面恢复。当前不能据此宣称整站 HA。
+- P4 [核心节点登记](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-compute.md#三台核心机的计算回收保护)在另一套 Docker 环境实测三个 K3s server 顺序加入。计算控制器拒绝未登记的控制面拓扑，三台身份绑定后可重开账本。尚需接入持久核心机自动购建、数据库复制和故障隔离、共享存储及入口与管理面恢复。当前不能据此宣称整站 HA。
 
 ## P4 持久核心机扩建
 
-[核心机扩建命令](../../operations/k3s-compute.md#自动创建两台持久核心机)接入独立授权、双可用区新增计划、创建前预算与镜像校验、释放保护、逐台加入、身份登记和中断恢复。必须显式启动，完成后保持计算池暂停。本地 Docker 模拟丢失第一次创建回执和第二次加入回执，真实 K3s 控制面由一台增至三台。未在云上验证实例创建、地域及网络、SSH 和费用。控制面扩建只覆盖 P4 的一个环节，跨主机数据库、共享存储、入口与管理面接管仍待集成。
+[核心机扩建命令](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-compute.md#自动创建两台持久核心机)接入独立授权、双可用区新增计划、创建前预算与镜像校验、释放保护、逐台加入、身份登记和中断恢复。必须显式启动，完成后保持计算池暂停。本地 Docker 模拟丢失第一次创建回执和第二次加入回执，真实 K3s 控制面由一台增至三台。未在云上验证实例创建、地域及网络、SSH 和费用。控制面扩建只覆盖 P4 的一个环节，跨主机数据库、共享存储、入口与管理面接管仍待集成。
 
 ## P4 核心机数据库复制
 
-[core-postgres 部署流程](../../operations/aliyun-elastic-single.md#p4-在两台已登记的核心机上建立-postgresql-物理备库)在登记的两台核心机上建立 PostgreSQL 17 物理备库，支持显式开启 ANY 1 同步提交。本地 Docker 独立验证了 Supabase 与轻量模式。每组使用三台 K3s server，先写入订单，建立双备库，再停掉一台备库 Pod，确认主库继续提交且另一台回放。恢复后重复安装并写入新订单，两台备库均查询到四条记录。覆盖备库进程中断，未模拟整台主机故障。主库隔离、选主、故障后的入口切换、旧主回归、对象与管理面恢复尚未接入此流程。
+[core-postgres 部署流程](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md#p4-在两台已登记的核心机上建立-postgresql-物理备库)在登记的两台核心机上建立 PostgreSQL 17 物理备库，支持显式开启 ANY 1 同步提交。本地 Docker 独立验证了 Supabase 与轻量模式。每组使用三台 K3s server，先写入订单，建立双备库，再停掉一台备库 Pod，确认主库继续提交且另一台回放。恢复后重复安装并写入新订单，两台备库均查询到四条记录。覆盖备库进程中断，未模拟整台主机故障。主库隔离、选主、故障后的入口切换、旧主回归、对象与管理面恢复尚未接入此流程。
 
 ## P4 数据库故障自动接管与旧主回归
 
-[部署和演练说明](../../operations/aliyun-elastic-single.md#p4-数据库进程故障接管)。单一常驻控制器在三台核心机仍可达时执行本地目录隔离、WAL 对比、不可变选举记录、提升、双备库重建与原 PostgreSQL Service 切换。旧主机使用新目录重新加入，已隔离的数据保留。该控制器只对本项目的同步物理复制生效，不接管已有 Patroni 集群。
+[部署和演练说明](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md#p4-数据库进程故障接管)。单一常驻控制器在三台核心机仍可达时执行本地目录隔离、WAL 对比、不可变选举记录、提升、双备库重建与原 PostgreSQL Service 切换。旧主机使用新目录重新加入，已隔离的数据保留。该控制器只对本项目的同步物理复制生效，不接管已有 Patroni 集群。
 
 |本地 Docker 三节点故障场景|轻量 PostgreSQL|Supabase 初始化库|
 |---|---|---|
@@ -82,7 +82,7 @@ P1 尚需整合全套服务及资源预检。P2 尚需把真实工作负载、�
 
 ## P4 节点网络分区与旧主回归
 
-[独立管理通道](../../operations/aliyun-elastic-single.md#可选的独立管理通道与节点断网接管)支持备用 K3s API 和按 UID 绑定的独立 SSH 管理地址。故障域外保留单一控制器和账本。轻量库和 Supabase 初始化库分别在 Docker 三节点通过以下演练。
+[独立管理通道](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md#可选的独立管理通道与节点断网接管)支持备用 K3s API 和按 UID 绑定的独立 SSH 管理地址。故障域外保留单一控制器和账本。轻量库和 Supabase 初始化库分别在 Docker 三节点通过以下演练。
 
 1. 初始写入 42，健康采样后提交 43，双向阻断主库所在节点的 eth0，确认旧主容器仍运行。通过幸存节点 API 和 Docker 管理通道执行隔离。
 2. 撤销旧主启动标记、核实停机、提升并故意丢弃提升回执。通过原候选恢复，在旧主仍断网时使用原 TLS 写入口提交 44，保持一主一同步备库。
@@ -97,10 +97,10 @@ P1 尚需整合全套服务及资源预检。P2 尚需把真实工作负载、�
 
 ## P4 应用及第三方登录联合接管
 
-[部署与联合演练](../../operations/k3s-social-gateway.md)覆盖现有 Manager 的 K3s 项目绑定、独立管理接口、双网关、双向 TLS 和共享的一次性授权记录。三台 Docker K3s 节点中，主库与第一台网关所在节点断网后，通过另一台网关完成微信、微博、支付宝、淘宝的模拟回调，拒绝重复回调，核实 GoTrue PKCE 会话。旧主离线期间原 TLS 服务可写，原密码用户可刷新，MinIO 共享对象逐字节一致，Realtime 租户健康。旧主回归后订单和复制状态一致。尚未验证真实平台、浏览器公网入口和 Manager 失去持久卷后的恢复。
+[部署与联合演练](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-social-gateway.md)覆盖现有 Manager 的 K3s 项目绑定、独立管理接口、双网关、双向 TLS 和共享的一次性授权记录。三台 Docker K3s 节点中，主库与第一台网关所在节点断网后，通过另一台网关完成微信、微博、支付宝、淘宝的模拟回调，拒绝重复回调，核实 GoTrue PKCE 会话。旧主离线期间原 TLS 服务可写，原密码用户可刷新，MinIO 共享对象逐字节一致，Realtime 租户健康。旧主回归后订单和复制状态一致。尚未验证真实平台、浏览器公网入口和 Manager 失去持久卷后的恢复。
 
 ## P5 主动降级和再次扩展
 
-[安全缩回操作](../../operations/aliyun-core-shrink.md)以维护窗口、明确授权和可恢复的备份为前提。先使用 social-resize single 将管理和登录服务归位，再将数据库迁回初始节点 A，按成员逐台退出，最后确认单机写入。重新扩展后恢复同步复制和第二个网关。计算池自动扩缩不触发此降级过程。
+[安全缩回操作](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-core-shrink.md)以维护窗口、明确授权和可恢复的备份为前提。先使用 social-resize single 将管理和登录服务归位，再将数据库迁回初始节点 A，按成员逐台退出，最后确认单机写入。重新扩展后恢复同步复制和第二个网关。计算池自动扩缩不触发此降级过程。
 
 轻量库已在隔离 Docker 中完成三台缩至一台、单机写入、重新加入两台新节点并恢复同步复制。云实例释放和站点专属恢复检查使用测试替身。真实 ECS 计费、释放保护、磁盘迁移、异地备份恢复及多机容量待独立验收。

@@ -1,4 +1,4 @@
-import { readConfiguration } from '../ha/runtimeConfiguration'
+import { settingsQuery } from '@/api/workspace'
 import { useQuery } from '@tanstack/react-query'
 import { Eye, EyeOff, Search, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -57,8 +57,7 @@ const newDraft = (id: number): SecretDraft => ({ id, name: '', value: '', visibl
 export function FunctionSecretsPage() {
   const { projectId = '' } = useParams()
   const configuration = useQuery({
-    queryKey: ['project-configuration', projectId],
-    queryFn: () => readConfiguration(projectId),
+    ...settingsQuery(projectId),
     enabled: Boolean(projectId),
   })
   const [pending, setPending] = useState<PendingConfigurationSave>()

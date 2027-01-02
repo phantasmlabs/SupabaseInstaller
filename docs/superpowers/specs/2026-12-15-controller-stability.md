@@ -7,7 +7,7 @@
 | 整节点断网 extra01–10 | 10/10 | 46.858 | 48.220 | 52.641 |
 | 先拒签再恢复 bad09–13 | 5/5 | 48.270 | 50.919 | 51.523 |
 
-按[联合演练步骤](../../operations/ha-lab.md#联合接管与-realtime-跨席迁移)分别重复执行 `make test-ha-whole-node` 和 `make test-ha-invalid-witness`，每次指定独立 HA_REPORT。最多同时运行两套集群，双集群期间暂停全量回归。最终批次只观察到 B 获得新授权，未观察到双写入口。旧主换卷只读回归，控制器停止后授权到期，入口关闭。Realtime 补齐事件，RLS 隔离检查通过。全部 31 次演练结束后按各自标签查询的容器、网络和卷均为空。
+按[联合演练步骤](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#联合接管与-realtime-跨席迁移)分别重复执行 `make test-ha-whole-node` 和 `make test-ha-invalid-witness`，每次指定独立 HA_REPORT。最多同时运行两套集群，双集群期间暂停全量回归。最终批次只观察到 B 获得新授权，未观察到双写入口。旧主换卷只读回归，控制器停止后授权到期，入口关闭。Realtime 补齐事件，RLS 隔离检查通过。全部 31 次演练结束后按各自标签查询的容器、网络和卷均为空。
 
 ## 失败与边界
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"supabase-manager/internal/contracts"
@@ -43,7 +44,7 @@ func checkReservedNames(ctx context.Context, tx *sql.Tx, projectID, slug, domain
 	err := tx.QueryRowContext(ctx, `SELECT project_id FROM configuration_reservations
  WHERE resource_kind='domain' AND resource_key=? AND project_id<>?
  UNION ALL SELECT id FROM ha_servers WHERE active_id IS NOT NULL
- AND (slug=lower(?) OR (http_host<>'' AND http_host=?)) LIMIT 1`, domain, projectID, slug, haDomainKey(domain)).Scan(&other)
+ AND (slug=lower(?) OR (http_host<>'' AND http_host=?)) LIMIT 1`, domain, projectID, slug, strings.TrimRight(strings.ToLower(strings.TrimSpace(domain)), ".")).Scan(&other)
 	if err == nil {
 		return fmt.Errorf("%w: %s", ErrConfigurationConflict, other)
 	}

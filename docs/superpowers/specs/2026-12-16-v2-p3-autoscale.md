@@ -1,6 +1,6 @@
 # V2 P3 三节点应用伸缩验证
 
-在同一台 Mac 的 Docker Desktop 中创建隔离网络，运行 K3s v1.35.2+k3s1 单控制节点和两台 agent。三个节点均可调度，使用外部 PostgreSQL 17.6、TLS 和 SCRAM。应用从 P1 各单副本开始，无 P2 固定节点限制。集群通过 KEDA 2.19.0 的 Prometheus scaler 和外部指标 API 驱动标准 HPA。未启用 CPU 指标或手工扩容。配置见[操作手册](../../operations/k3s-autoscale.md)。
+在同一台 Mac 的 Docker Desktop 中创建隔离网络，运行 K3s v1.35.2+k3s1 单控制节点和两台 agent。三个节点均可调度，使用外部 PostgreSQL 17.6、TLS 和 SCRAM。应用从 P1 各单副本开始，无 P2 固定节点限制。集群通过 KEDA 2.19.0 的 Prometheus scaler 和外部指标 API 驱动标准 HPA。未启用 CPU 指标或手工扩容。配置见[操作手册](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-autoscale.md)。
 
 ## 方法
 

@@ -1,5 +1,0 @@
-services:
-  social-edge:
-    build: !reset null
-    image: supabase-social-edge:${SOCIAL_OFFLINE_TAG:?set the preloaded image tag}
-    pull_policy: never

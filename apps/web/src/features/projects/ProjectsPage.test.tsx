@@ -183,7 +183,7 @@ it('keeps the project-list search, destination, and empty-state consistent acros
   expect(screen.getByText('Server data volume')).toBeVisible()
 })
 
-it('limits K3s provider management to the session-bound project', async () => {
+it('ignores obsolete cluster login metadata', async () => {
   const client = new QueryClient()
   const id = 'ha.k3s-0123456789abcdef0123456789abcdef'
   client.setQueryData(['session'], { k3sSocial: { id, name: 'shop', namespace: 'lab', api: 'https://api.example.com' } })
@@ -196,10 +196,7 @@ it('limits K3s provider management to the session-bound project', async () => {
     return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
   }))
   render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
-  expect(screen.getByText('lab/shop · https://api.example.com')).toBeVisible()
+  expect(await screen.findByText('No projects yet')).toBeVisible()
+  expect(screen.queryByText('K3s social login')).toBeNull()
   expect(requests.some(url => url.includes('/auth/social/'))).toBe(false)
-  await userEvent.click(screen.getByRole('button', { name: 'Manage providers' }))
-  await userEvent.click(await screen.findByRole('button',{name:'WeChat Disabled'}))
-  expect(await screen.findByText('One gateway replica offline')).toBeVisible()
-  expect(requests.filter(url => url.includes('/auth/social/')).sort()).toEqual(['wechat','weibo','alipay','taobao','douyin','tiktok'].map(channel=>'/api/elastic/auth/social/'+channel+'?project='+id).sort())
 })

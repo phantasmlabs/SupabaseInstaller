@@ -259,9 +259,8 @@ func main() {
 	lifecycleManager := lifecycle.NewService(database, operations, provisionerClient)
 	lifecycleManager.Nodes = nodeService
 	var gateway *http.Server
-	binding := os.Getenv("K3S_SOCIAL_BINDING_FILE")
-	if binding != "" && (os.Getenv("SOCIAL_GATEWAY_ORIGIN") == "" || os.Getenv("HA_SOCIAL_SERVER_ID") != "") {
-		slog.Error("K3s social login requires a separate gateway origin and one exclusive project binding")
+	if os.Getenv("K3S_SOCIAL_BINDING_FILE") != "" || os.Getenv("HA_SOCIAL_SERVER_ID") != "" || (cfg.Mode != "standalone" && os.Getenv("SOCIAL_GATEWAY_ORIGIN") != "") {
+		slog.Error("legacy cluster login requires its original Manager")
 		os.Exit(1)
 	}
 	authAdmin.ProjectSocial = cfg.Mode == "standalone" && os.Getenv("SOCIAL_PROJECT_DOMAINS") == "1" && os.Getenv("SOCIAL_GATEWAY_ORIGIN") == ""
@@ -273,32 +272,6 @@ func main() {
 		}
 		authAdmin.SocialOrigin = origin
 		endpoints := []string{"http://oauth-gateway:8081/health/ready"}
-		if binding != "" {
-			if err := authAdmin.BindK3sSocial(context.Background(), binding); err != nil {
-				slog.Error("cannot verify K3s Auth project binding")
-				os.Exit(1)
-			}
-			switch os.Getenv("K3S_SOCIAL_GATEWAYS") {
-			case "1":
-				authAdmin.K3sSingleGateway = true
-			case "", "2":
-				endpoints = append(endpoints, "http://oauth-gateway-b:8081/health/ready")
-			default:
-				slog.Error("K3S_SOCIAL_GATEWAYS must be 1 or 2")
-				os.Exit(1)
-			}
-		} else if cfg.Mode == "cluster" {
-			ha := authadmin.HAConnection{AdminIPs: os.Getenv("HA_SOCIAL_ADMIN_IPS"), ServerID: os.Getenv("HA_SOCIAL_SERVER_ID"), API: os.Getenv("HA_SOCIAL_API_ORIGIN"), Site: os.Getenv("HA_SOCIAL_SITE_ORIGIN"), Admin: os.Getenv("HA_SOCIAL_ADMIN_ORIGIN")}
-			if ip := os.Getenv("HA_SOCIAL_LOGIN_IP"); ip != "" {
-				ha.Egress = strings.TrimPrefix(origin, "https://") + ":" + ip
-			}
-			if !ha.Valid() || ha.Admin == origin || ha.API == origin || ha.Site == origin || ha.Admin == strings.TrimSuffix(cfg.PublicOrigin, "/") {
-				slog.Error("cluster social login requires a server ID and distinct trusted HTTPS endpoints")
-				os.Exit(1)
-			}
-			authAdmin.SocialHA = &ha
-			endpoints = append(endpoints, "http://oauth-gateway-b:8081/health/ready")
-		}
 		ledger, err := socialstate.Configured(filepath.Join(filepath.Dir(cfg.DatabasePath), "social-grants.db"), cipher)
 		if err != nil {
 			slog.Error("cannot open social grant store")
@@ -342,7 +315,6 @@ func main() {
 		Backups:           backupManager,
 		RecoverySocketDir: os.Getenv("RECOVERY_SOCKET_DIR"),
 		Nodes:             nodeService,
-		HAReservations:    database,
 		Auth:              httpapi.AuthOptions{TurnstileSiteKey: cfg.TurnstileSiteKey, TurnstileSecret: cfg.TurnstileSecret, TurnstileHost: cfg.TurnstileHost, Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
 		Projects:          httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient, Preserved: held},
 		HostResources:     provisionerClient,

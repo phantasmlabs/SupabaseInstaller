@@ -21,7 +21,6 @@ type AuthOptions struct {
 	PublicOrigin                                     string
 	SecureCookies                                    bool
 	remoteNodes                                      bool
-	k3sSocial                                        map[string]string
 }
 
 type authHandlers struct {
@@ -121,11 +120,9 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 	}
 	writeJSON(response, http.StatusOK, struct {
 		contracts.SessionResponse
-		K3sSocial   map[string]string `json:"k3sSocial,omitempty"`
-		RemoteNodes bool              `json:"remoteNodes,omitempty"`
+		RemoteNodes bool `json:"remoteNodes,omitempty"`
 	}{
 		SessionResponse: contracts.SessionResponse{ViewID: hex.EncodeToString(view[:]), Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
-		K3sSocial:       h.options.k3sSocial,
 		RemoteNodes:     h.options.remoteNodes,
 	})
 }

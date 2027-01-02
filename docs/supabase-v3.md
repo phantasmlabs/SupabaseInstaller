@@ -1,12 +1,14 @@
 # Supabase V3 最终方案与真机验收基线
 
-[集群观测、告警、操作审计和 HPA 业务指标](operations/cluster-observability.md)
+> 本文保留分布式版本的历史规划。实现与操作手册已归档至 `archive/v3-distributed-20270102`。当前单节点版本请参阅[安装手册](operations/install.md)。
+
+[集群观测、告警、操作审计和 HPA 业务指标](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/cluster-observability.md)
 
 2026-12-18 · 本地 main · 代码基线 `2fc70bd` · 适用于自托管 Supabase Installer
 
 **当前决策**　保留现有单机部署。需要在线演进的新项目从 K3s V3 single 起步，在节点就绪后直接演进到 ha 或 elastic。下一步验证真实主机上的数据安全、接管、恢复和容量。
 
-本文统一部署选择和验收口径。[原始规划](superpowers/plans/2026-12-17-v3-elastic.md)保留设计演变，[操作手册](operations/k3s-v3.md)提供完整命令、版本和故障处理。下列实测数字均来自已有本地记录。
+本文统一部署选择和验收口径。[原始规划](superpowers/plans/2026-12-17-v3-elastic.md)保留设计演变，[操作手册](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-v3.md)提供完整命令、版本和故障处理。下列实测数字均来自已有本地记录。
 
 ## 1. 部署选择
 
@@ -14,9 +16,9 @@
 |---|---:|---|
 | 现有 Compose 单机 | 1 | 继续使用原安装和升级流程。V3 evolve 不接管 Compose 数据 |
 | [V3 single](examples/v3-single.json) | 1 | 应用、池、监控和数据库同机。可备份、恢复和演进，整机故障会中断服务 |
-| [起步版 Elastic HA](operations/manager-starter-ha.md) | 2 数据 + 1 仲裁 | 适合可接受写入暂停的项目。严格同步，支持数据库进程故障接管 |
-| [V3 ha](examples/v3-ha.json) | 4 | 1 应用 + 3 数据，独立主库和两台同步候选。覆盖数据库单节点故障 |
-| [V3 elastic](examples/v3-elastic.json) | 5–9 | ha 加 1–5 台专用读节点。示例使用 2 台，最小实验只保留 read-a |
+| [起步版 Elastic HA](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/manager-starter-ha.md) | 2 数据 + 1 仲裁 | 适合可接受写入暂停的项目。严格同步，支持数据库进程故障接管 |
+| [V3 ha](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/examples/v3-ha.json) | 4 | 1 应用 + 3 数据，独立主库和两台同步候选。覆盖数据库单节点故障 |
+| [V3 elastic](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/examples/v3-elastic.json) | 5–9 | ha 加 1–5 台专用读节点。示例使用 2 台，最小实验只保留 read-a |
 
 原有 A/B 加仲裁 W 的起步版仍可使用。W 不保存 WAL，失去一个数据节点后无法维持两份持久副本。V3 标准高可用采用三数据节点。表中台数只计算工作负载，完整生产部署还需规划多副本应用、冗余入口、K3s 控制面仲裁、独立管理通道与共享存储。单应用节点仍是故障点。
 
@@ -43,7 +45,7 @@ Storage → 共享 HTTPS S3 兼容存储
 
 | 负载 | 当前处理方式 | 真机需要区分的结果 |
 |---|---|---|
-| 应用 CPU、请求压力 | [既有应用弹性方案](operations/aliyun-elastic-single.md)使用 HPA/KEDA 与云容量控制器 | Pod 增加、ECS 入群、实际分流、排空释放分开计时。V3 profile 不自动接通 ESS |
+| 应用 CPU、请求压力 | [既有应用弹性方案](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/aliyun-elastic-single.md)使用 HPA/KEDA 与云容量控制器 | Pod 增加、ECS 入群、实际分流、排空释放分开计时。V3 profile 不自动接通 ESS |
 | 容许延迟的读压力 | 在预纳管读节点创建异步副本，空闲撤流排空后缩至零 | 缩至零只释放副本工作负载，保留节点且云主机可能继续计费 |
 | 主库写压力 | 提高已有候选的 CPU 和内存预留，经备份、冻结和核账后计划换主 | 不自动购买或升配 ECS。回退执行反向同步切换，保留迁移后的写入 |
 
@@ -71,7 +73,7 @@ Manager 为 REST 和 Functions 各维护一个绑定 Deployment UID 的 CPU HPA�
 | P5 商城短测 | 3,120 次请求，624 笔新增订单，失败 0，库存核对通过 | 各档仅 0.32–1.23 秒，不能据此定生产容量 |
 | P5 数据恢复 | 误删前只读恢复 6.96 秒，换主前后备份分别恢复，损坏和越界请求被拒绝 | 未包含业务回填、异地恢复及生产切流 |
 
-详细记录见[各阶段实测及复验命令](operations/k3s-v3.md)。同一台 Docker 宿主机共享 CPU、磁盘和网络，既有阿里云单机结果也不代表 V3 多机表现。
+详细记录见[各阶段实测及复验命令](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-v3.md)。同一台 Docker 宿主机共享 CPU、磁盘和网络，既有阿里云单机结果也不代表 V3 多机表现。
 
 ## 5. 真机验收顺序
 
@@ -88,7 +90,7 @@ Manager 为 REST 和 Functions 各维护一个绑定 Deployment UID 的 CPU HPA�
 
 - [ ] 确认授权范围、预算、故障窗口、待回收资源清单。首轮禁用计费扩容，数据节点不得进入回收组。
 - [ ] 核对集群 UID、节点身份、故障域、时钟、私网 DNS、TLS、镜像、磁盘和 S3 读写。验证业务网络断开时管理路径仍可达。
-- [ ] 按[操作手册](operations/k3s-v3.md)检查 profile 和密钥文件。确认 HA、备份 systemd 服务与日志，持久采集指标。演练前实际恢复一次基线备份。
+- [ ] 按[操作手册](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-v3.md)检查 profile 和密钥文件。确认 HA、备份 systemd 服务与日志，持久采集指标。演练前实际恢复一次基线备份。
 - [ ] 使用隔离项目和合成数据。记录配置、镜像、机器规格、磁盘、跨区延迟和每小时成本。保留每笔请求的幂等键及结果，日志不留令牌。
 
 ### 分阶段放行

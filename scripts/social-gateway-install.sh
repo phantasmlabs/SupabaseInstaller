@@ -13,33 +13,7 @@ resolve_social_gateway() {
   openssl x509 -in "$CERTIFICATE_FILE" -noout -checkhost "$hostname" | grep -Fq 'does match certificate' || die "origin certificate must cover $hostname"
   export SOCIAL_GATEWAY_ORIGIN SOCIAL_GATEWAY_PORT
   COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.social.yml")
-  SOCIAL_PEER=""
-  if [[ "$MANAGER_MODE" == cluster ]]; then
-    [[ ",$HA_APP_SERVICES," == *,auth,* ]] || die "cluster social login requires the auth workload"
-    local key value
-    [[ $(grep -c '^HA_SOCIAL_MANUAL_LINKING=' "$ENVIRONMENT_FILE" || true) -le 1 ]] || die "duplicate HA_SOCIAL_MANUAL_LINKING"
-    HA_SOCIAL_MANUAL_LINKING=$(read_env_value HA_SOCIAL_MANUAL_LINKING)
-    HA_SOCIAL_MANUAL_LINKING=${HA_SOCIAL_MANUAL_LINKING:-false}
-    [[ "$HA_SOCIAL_MANUAL_LINKING" == true || "$HA_SOCIAL_MANUAL_LINKING" == false ]] || die "invalid HA_SOCIAL_MANUAL_LINKING"
-    export HA_SOCIAL_MANUAL_LINKING
-    for key in HA_SOCIAL_SERVER_ID HA_SOCIAL_API_ORIGIN HA_SOCIAL_ADMIN_ORIGIN HA_SOCIAL_SITE_ORIGIN; do
-      [[ $(grep -c "^$key=" "$ENVIRONMENT_FILE" || true) == 1 ]] || die "set $key exactly once in deploy/.env"
-      value=$(read_env_value "$key")
-      if [[ "$key" == HA_SOCIAL_SERVER_ID ]]; then
-        [[ "$value" =~ ^[a-f0-9]{32}$ ]] || die "invalid HA_SOCIAL_SERVER_ID"
-      else
-        [[ "$value" =~ ^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ && "$value" != "$SOCIAL_GATEWAY_ORIGIN" ]] || die "invalid $key"
-      fi
-      export "$key=$value"
-    done
-    [[ "$HA_SOCIAL_ADMIN_ORIGIN" != "$HA_SOCIAL_API_ORIGIN" && "$HA_SOCIAL_ADMIN_ORIGIN" != "$HA_SOCIAL_SITE_ORIGIN" && "$HA_SOCIAL_ADMIN_ORIGIN" != "$PUBLIC_ORIGIN" ]] || die "provide a dedicated private Auth admin endpoint"
-    SOCIAL_GATEWAY_PEER_PORT=$(read_env_value SOCIAL_GATEWAY_PEER_PORT)
-    SOCIAL_GATEWAY_PEER_PORT=${SOCIAL_GATEWAY_PEER_PORT:-18082}
-    [[ "$SOCIAL_GATEWAY_PEER_PORT" =~ ^[1-9][0-9]{3,4}$ && "$SOCIAL_GATEWAY_PEER_PORT" -le 65535 && "$SOCIAL_GATEWAY_PEER_PORT" != "$SOCIAL_GATEWAY_PORT" ]] || die "invalid second gateway port"
-    export SOCIAL_GATEWAY_PEER_PORT
-    SOCIAL_PEER="server 127.0.0.1:$SOCIAL_GATEWAY_PEER_PORT max_fails=1 fail_timeout=5s;"
-    COMPOSE_FILES+=(-f "$REPOSITORY_ROOT/deploy/docker-compose.social-ha.yml")
-  fi
+  [[ "$MANAGER_MODE" == standalone ]] || die "social login requires standalone mode"
 }
 
 deploy_social_gateway() (
@@ -60,7 +34,6 @@ deploy_social_gateway() (
 $marker
 upstream sbi_social_nodes {
     server 127.0.0.1:$SOCIAL_GATEWAY_PORT max_fails=1 fail_timeout=5s;
-    $SOCIAL_PEER
 }
 limit_req_zone \$binary_remote_addr zone=sbi_social:10m rate=50r/s;
 server {

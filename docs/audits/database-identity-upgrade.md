@@ -19,5 +19,5 @@ K3s V3 使用 `sbi.v3_jwt_v1`。备份仓库的 `database-identity` 回执只保
 ## 可复验入口
 
 - 远程路由与真实容器使用 `TestRemoteProjectRouting` 和设置 `SBI_TEST_BACKUP_IMAGE` 的 `TestStartupIdentityDocker`。
-- 原生 HA 使用[隔离联调](../operations/ha-preflight.md)的 `TestLive` 及启用 `HA_APP_TEST=1 HA_SIGNING_ONLY=1` 的 `TestAllocatedBootstrapFixture`。
+- 原生 HA 使用[隔离联调](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md)的 `TestLive` 及启用 `HA_APP_TEST=1 HA_SIGNING_ONLY=1` 的 `TestAllocatedBootstrapFixture`。
 - K3s 使用 `scripts/k3s/v3_single_recovery_smoke.py` 与 `scripts/k3s/v3_recovery_smoke.py`。两者会启动临时特权容器，仅在隔离测试机上执行。

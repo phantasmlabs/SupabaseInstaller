@@ -156,14 +156,6 @@ func (m mock) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func main() {
-	if os.Getenv("K3S_GATEWAY") == "1" {
-		serveK3sGateway()
-		return
-	}
-	if os.Getenv("K3S_LAB") == "1" {
-		serveK3sManager()
-		return
-	}
 	if os.Getenv("PROVISIONER_HEALTH_STUB") == "1" {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })

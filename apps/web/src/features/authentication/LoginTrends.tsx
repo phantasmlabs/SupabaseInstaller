@@ -13,8 +13,8 @@ type Day = {
   recorded_unlinks: number
 }
 
-export function LoginTrends({ project, ha = false }: { project: string; ha?: boolean }) {
-  const path = `/api/${ha ? 'ha/servers' : 'projects'}/${encodeURIComponent(project)}/auth/login-report`
+export function LoginTrends({ project }: { project: string }) {
+  const path = `/api/projects/${encodeURIComponent(project)}/auth/login-report`
   const report = useQuery({
     queryKey: [path], queryFn: () => apiFetch<{days: Day[]}>(path),
     retry: false, staleTime: 60_000, refetchInterval: 60_000, gcTime: 0,
@@ -25,7 +25,7 @@ export function LoginTrends({ project, ha = false }: { project: string; ha?: boo
       <Button size="sm" variant="outline" disabled={report.isFetching} onClick={() => report.refetch()}>Refresh report</Button>
     </div>
     {report.isPending ? <p role="status">Loading login report…</p> :
-      report.isError ? <p className="text-sm text-muted-foreground">Report unavailable. {ha ? 'Check the active writer and node agent versions or import totals below.' : 'Check the project database and Provisioner version or use the audit SQL below.'}</p> :
+      report.isError ? <p className="text-sm text-muted-foreground">Report unavailable. Check the project database and Provisioner version or use the audit SQL below.</p> :
       <TrendChart rows={report.data.days} />}
   </section>
 }

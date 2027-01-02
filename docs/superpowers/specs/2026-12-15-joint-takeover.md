@@ -2,7 +2,7 @@
 
 [连续演练、失败记录和回归结果](2026-12-15-controller-stability.md)
 
-[复现命令](../../operations/ha-lab.md#联合接管与-realtime-跨席迁移) · [前轮分组件验收](2026-12-15-docker-failover.md)
+[复现命令](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#联合接管与-realtime-跨席迁移) · [前轮分组件验收](2026-12-15-docker-failover.md)
 
 ## 本地复测与见证签名故障
 
@@ -13,13 +13,13 @@
 | [正常断网](2026-12-15-controller-repeat.json) | 19.873 | 42.826 | 43.038 | 50.818 |
 | [先损坏见证签名，再恢复](2026-12-15-controller-invalid-witness.json) | 19.797 | 41.215 | 41.323 | 50.536 |
 
-第二组在旧租约消失后翻转签名的一位。见证明确拒绝，etcd 无新主和预留，B、C 都是只读副本且没有写许可。恢复有效证据后，同一控制器自动完成提升、签发和续期。A 换卷后只读加入，停止控制器后所有写入口与订阅关闭。[复现步骤](../../operations/ha-lab.md#损坏见证签名后恢复)
+第二组在旧租约消失后翻转签名的一位。见证明确拒绝，etcd 无新主和预留，B、C 都是只读副本且没有写许可。恢复有效证据后，同一控制器自动完成提升、签发和续期。A 换卷后只读加入，停止控制器后所有写入口与订阅关闭。[复现步骤](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#损坏见证签名后恢复)
 
 首轮前端并发测试有 12 项未找到目标控件。限制为两个 worker 后 613 项全部通过。另通过 72 项 Python 离线测试、Go 全量测试、接管与写入口相关竞态检查、跨任期见证与独立数据库联合接管测试。仅覆盖单机实验条件。
 
 ## 生产常驻控制器自动预留与续签
 
-[本轮原始记录](2026-12-15-resident-controller.json) · [复现和测试边界](../../operations/ha-lab.md#三个常驻-patroni-和三个-agent-同一次整节点断网) · [实机租用计划](../../operations/ha-aliyun-lab.md)
+[本轮原始记录](2026-12-15-resident-controller.json) · [复现和测试边界](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#三个常驻-patroni-和三个-agent-同一次整节点断网) · [实机租用计划](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-aliyun-lab.md)
 
 通过。单独编译未修改的生产 provisioner，加载控制器配置并在故障前固定旧任期和两个采样端。A 收到事件 11 后，断开其唯一 Docker 网络。独立观察进程直接将签名证据交给 PowerWitness。生产控制器自动写入 etcd 预留、请求提升、发放和续签写许可。演练脚本只读核对预留记录、Patroni 票据及一次性钩子回执。
 
@@ -36,7 +36,7 @@ A 换卷并更换身份后以只读副本加入，只有 B 接受应用写入。
 
 ## 前轮三个常驻 Patroni、三个 Agent、独立见证和 Realtime 同一次断网
 
-[前轮 Docker 运行记录](2026-12-15-resident-whole-node.json) · [复现命令与范围](../../operations/ha-lab.md#三个常驻-patroni-和三个-agent-同一次整节点断网)
+[前轮 Docker 运行记录](2026-12-15-resident-whole-node.json) · [复现命令与范围](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#三个常驻-patroni-和三个-agent-同一次整节点断网)
 
 通过。断网前确认三台 Patroni 常驻、三席 Agent 的 mTLS 心跳、独立见证和 A 的用户订阅。仅断开 A 数据库容器的唯一内部网络。以下时间从发起 Docker 断网开始，包含各项检查耗时。
 
@@ -53,7 +53,7 @@ Realtime 旧席关闭至新席取得服务资格间隔 43.456 秒。A 使用新�
 
 ## 前轮守护进程及 A 到 etcd 的网络分区
 
-[三组 Docker 记录](2026-12-15-daemon-partition.json) · [复现及适配范围](../../operations/ha-lab.md#控制器与-realtime-同故障联动)
+[三组 Docker 记录](2026-12-15-daemon-partition.json) · [复现及适配范围](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#控制器与-realtime-同故障联动)
 
 | 故障 | 关键观测 | A 关闭到 B 获得服务资格 |
 | --- | --- | ---: |
@@ -73,7 +73,7 @@ Realtime 旧席关闭至新席取得服务资格间隔 43.456 秒。A 使用新�
 
 ## 前轮 Patroni 钩子和 Agent 写入口联合验收
 
-[两组并行 Docker 演练记录](2026-12-15-patroni-ingress.json) · [复现方法与模拟边界](../../operations/ha-lab.md#控制器与-realtime-同故障联动)
+[两组并行 Docker 演练记录](2026-12-15-patroni-ingress.json) · [复现方法与模拟边界](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#控制器与-realtime-同故障联动)
 
 | 故障 | 切换前置条件 | A 关闭到 B 获得服务资格 |
 | --- | --- | ---: |
@@ -86,7 +86,7 @@ Realtime 旧席关闭至新席取得服务资格间隔 43.456 秒。A 使用新�
 
 ## 前轮使用实验适配器的同故障联动
 
-[两次 Docker 运行记录](2026-12-15-linked-realtime.json) · [复现方法及边界](../../operations/ha-lab.md#控制器与-realtime-同故障联动)
+[两次 Docker 运行记录](2026-12-15-linked-realtime.json) · [复现方法及边界](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-lab.md#控制器与-realtime-同故障联动)
 
 | 故障起点 | 控制器与见证 | A 关闭到 B 获得服务资格 |
 | --- | --- | ---: |

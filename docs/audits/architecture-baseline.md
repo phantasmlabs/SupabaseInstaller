@@ -25,7 +25,7 @@ Manager 已认证的 POST /api/projects/{id}/backups → clusterProjects → 项
 
 ## 复现
 
-按[官方模板与离线构建](../operations/official-template.md)选择受信缓存并生成 SQL，按 [V3 联测](../operations/k3s-v3.md)准备本地镜像。资源有限时依次执行各个 Docker 测试。临时 K3s 容器需要特权模式，仅用于隔离实验机。测试不会读取宿主机 kubeconfig。
+按[官方模板与离线构建](../operations/official-template.md)选择受信缓存并生成 SQL，按 [V3 联测](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/k3s-v3.md)准备本地镜像。资源有限时依次执行各个 Docker 测试。临时 K3s 容器需要特权模式，仅用于隔离实验机。测试不会读取宿主机 kubeconfig。
 
 ```sh
 go test -count=1 ./apps/manager/internal/{httpapi,configuration,install} ./apps/provisioner/internal/{projectfs,dbbackup,compose,server,runtime,officialtemplate}
@@ -71,7 +71,7 @@ python3 -B scripts/k3s/manager_recovery_smoke.py K3D
 
 ## 原生 HA 复现与边界
 
-在隔离的本地 Docker 上准备 [HA 种子镜像](../operations/ha-preflight.md) 并标记为 `sbi-ecs:seed`。准备本地 `sbi-ecs:patroni` 客户端镜像（含 psycopg2、PG17 客户端工具）、上述 K3s 演练使用的 MinIO 及支持 -addext 的 OpenSSL。依赖目录仅提供 Python 模块，在 Linux 容器内只读使用。禁止把凭据目录当依赖目录。按顺序执行。
+在隔离的本地 Docker 上准备 [HA 种子镜像](https://github.com/phantasmlabs/SupabaseInstaller/blob/f0a758164c84a0f6a0e2edf5d7e4aec969ef54fa/docs/operations/ha-preflight.md) 并标记为 `sbi-ecs:seed`。准备本地 `sbi-ecs:patroni` 客户端镜像（含 psycopg2、PG17 客户端工具）、上述 K3s 演练使用的 MinIO 及支持 -addext 的 OpenSSL。依赖目录仅提供 Python 模块，在 Linux 容器内只读使用。禁止把凭据目录当依赖目录。按顺序执行。
 
 ```sh
 lab=$(mktemp -d)

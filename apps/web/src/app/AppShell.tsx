@@ -56,14 +56,10 @@ export function AppShell() {
   const isBackups = Boolean(matchPath('/backups', projectPath))
   const isConfiguration = Boolean(matchPath('/configuration', projectPath))
   const showSidebar = !isProjectsLanding && !isProjectCreation
-  const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
   const [dismissHover, setDismissHover] = useState(false)
-  const [switching, setSwitching] = useState(false)
-  const bound = session?.k3sSocial
-  const list = isProjectRoute && (switching || !bound || bound.id !== projectId)
   type Names = { projects: Pick<Project, 'id' | 'name'>[] }
   const { data } = useQuery({
-    enabled: list,
+    enabled: isProjectRoute,
     queryKey: ['projects', 'names'],
     queryFn: () => apiFetch<Names>('/api/projects?view=names'),
     initialData: () => queryClient.getQueryData<Names>(['projects']),
@@ -71,7 +67,7 @@ export function AppShell() {
   })
   const projects = data?.projects ?? []
   const [projectSearch, setProjectSearch] = useState('')
-  const activeProject = bound && bound.id === projectId ? bound : projects.find((project) => project.id === projectId)
+  const activeProject = projects.find((project) => project.id === projectId)
   const searchTerm = projectSearch.trim().toLocaleLowerCase()
   const visibleProjects = searchTerm ? projects.filter(project => project.name.toLocaleLowerCase().includes(searchTerm)) : projects
   const logout = useMutation({
@@ -122,7 +118,7 @@ export function AppShell() {
           {showSidebar && <ResponsiveSidebarTrigger />}
           <div className="topbar-left">
             <Link className="workspace-home" to="/projects" aria-label="Workspace home"><Database size={18} /><span>Supabase Manager</span></Link>
-            {isProjectRoute && <><span className="topbar-slash" aria-hidden="true" /><DropdownMenu onOpenChange={(open) => { setSwitching(open); if (!open) setProjectSearch('') }}><DropdownMenuTrigger className="topbar-project-trigger" aria-label="Show projects"><Database /><span>{activeProject?.name ?? projectId}</span><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-project-menu" sideOffset={8} align="start"><label className="topbar-project-search"><Search /><input aria-label="Find projects" autoFocus value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Find projects..." /></label>{visibleProjects.map((project) => <DropdownMenuItem key={project.id} render={<Link to={`/projects/${encodeURIComponent(project.id)}/overview`} />} className="topbar-menu-item" data-current={project.id === projectId || undefined}><span>{project.name}</span>{project.id === projectId && <span className="topbar-menu-current">✓</span>}</DropdownMenuItem>)}<DropdownMenuSeparator /><DropdownMenuItem render={<Link to="/projects/new" />} className="topbar-menu-item topbar-menu-create"><Plus /><span>New project</span></DropdownMenuItem></DropdownMenuContent></DropdownMenu><span className="topbar-slash" aria-hidden="true" /><DropdownMenu><DropdownMenuTrigger className="topbar-project-trigger topbar-branch-trigger" aria-label="Show branches"><span>main</span><Badge variant="outline">Local</Badge><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-branch-menu" sideOffset={8} align="start"><DropdownMenuRadioGroup value="main"><DropdownMenuRadioItem value="main" className="topbar-menu-item"><span>main</span><Badge variant="outline">Local</Badge></DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu></>}
+            {isProjectRoute && <><span className="topbar-slash" aria-hidden="true" /><DropdownMenu onOpenChange={(open) => { if (!open) setProjectSearch('') }}><DropdownMenuTrigger className="topbar-project-trigger" aria-label="Show projects"><Database /><span>{activeProject?.name ?? projectId}</span><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-project-menu" sideOffset={8} align="start"><label className="topbar-project-search"><Search /><input aria-label="Find projects" autoFocus value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Find projects..." /></label>{visibleProjects.map((project) => <DropdownMenuItem key={project.id} render={<Link to={`/projects/${encodeURIComponent(project.id)}/overview`} />} className="topbar-menu-item" data-current={project.id === projectId || undefined}><span>{project.name}</span>{project.id === projectId && <span className="topbar-menu-current">✓</span>}</DropdownMenuItem>)}<DropdownMenuSeparator /><DropdownMenuItem render={<Link to="/projects/new" />} className="topbar-menu-item topbar-menu-create"><Plus /><span>New project</span></DropdownMenuItem></DropdownMenuContent></DropdownMenu><span className="topbar-slash" aria-hidden="true" /><DropdownMenu><DropdownMenuTrigger className="topbar-project-trigger topbar-branch-trigger" aria-label="Show branches"><span>main</span><Badge variant="outline">Local</Badge><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-branch-menu" sideOffset={8} align="start"><DropdownMenuRadioGroup value="main"><DropdownMenuRadioItem value="main" className="topbar-menu-item"><span>main</span><Badge variant="outline">Local</Badge></DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu></>}
             {!isProjectRoute && <span className="edition-label">Standalone</span>}
           </div>
           {isProjectRoute && projectId && <StudioLink projectId={projectId} />}
