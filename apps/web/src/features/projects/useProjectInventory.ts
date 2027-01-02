@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch } from '@/api/client'
+import { projectsQuery } from '@/api/workspace'
 import type { Project } from '@/api/types'
 
 export type ProjectRow = {
@@ -10,8 +10,8 @@ export type ProjectRow = {
   single: Project
 }
 
-export function useProjectInventory(enabled = true) {
-  const projects = useQuery({ enabled, queryKey: ['projects'], queryFn: () => apiFetch<{ projects: Project[] }>('/api/projects') })
+export function useProjectInventory() {
+  const projects = useQuery(projectsQuery)
   const rows: ProjectRow[] = (projects.data?.projects ?? []).map(p => ({
     name: p.name, detail: p.domain ? 'https://' + p.domain : p.slug,
     href: '/projects/' + encodeURIComponent(p.id) + '/overview',

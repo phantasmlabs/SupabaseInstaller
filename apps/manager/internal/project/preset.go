@@ -9,18 +9,14 @@ func ApplyPreset(preset Preset) Services {
 		Studio:       true,
 		PostgresMeta: true,
 	}
-	switch preset {
-	case PresetStandard:
+	if preset == PresetStandard || preset == PresetFull {
 		services.Realtime = true
 		services.Storage = true
 		services.Functions = true
 		services.Supavisor = true
-	case PresetFull:
-		services.Realtime = true
-		services.Storage = true
+	}
+	if preset == PresetFull {
 		services.Imgproxy = true
-		services.Functions = true
-		services.Supavisor = true
 		services.Logs = true
 		services.Vector = true
 	}

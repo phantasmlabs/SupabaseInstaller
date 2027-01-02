@@ -343,7 +343,7 @@ func main() {
 		RecoverySocketDir: os.Getenv("RECOVERY_SOCKET_DIR"),
 		Nodes:             nodeService,
 		HAReservations:    database,
-		Auth:              httpapi.AuthOptions{Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
+		Auth:              httpapi.AuthOptions{TurnstileSiteKey: cfg.TurnstileSiteKey, TurnstileSecret: cfg.TurnstileSecret, TurnstileHost: cfg.TurnstileHost, Service: adminAuth, PublicOrigin: cfg.PublicOrigin, SecureCookies: cfg.SecureCookies},
 		Projects:          httpapi.ProjectOptions{Projects: projects, AuthAdmin: authAdmin, Installer: installer, Inspector: provisionerClient, Lifecycle: lifecycleManager, ManagedTLS: provisionerClient, Preserved: held},
 		HostResources:     provisionerClient,
 		Operations:        operations,

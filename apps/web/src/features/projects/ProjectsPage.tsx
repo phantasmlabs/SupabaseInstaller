@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cloud, ChevronDown, Terminal, ChevronRight, Cpu, Database, HardDrive, MemoryStick, Network, Plus, RotateCw, Search } from 'lucide-react'
 import { useProjectInventory, type ProjectRow } from "./useProjectInventory"
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AsyncState } from '@/components/app/AsyncState'
 import { PageHeader } from '@/components/app/PageHeader'
@@ -14,8 +14,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { apiFetch } from '../../api/client'
 import { sessionQueryOptions } from '../../api/session'
-import { SocialProviders } from '../authentication/SocialProviders'
-import type { HostResources, Project } from '../../api/types'
+import { resourcesQuery } from '../../api/workspace'
+import type { Project } from '../../api/types'
+
+const SocialProviders = lazy(() => import('../authentication/SocialProviders').then(m => ({ default: m.SocialProviders })))
 
 export function ProjectsPage() {
   const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
@@ -23,7 +25,7 @@ export function ProjectsPage() {
   const [showLogin, setShowLogin] = useState(false)
   const [search, setSearch] = useState('')
   const { rows: projects, loading, errors } = useProjectInventory()
-  const resources = useQuery({ queryKey: ['host-resources'], queryFn: () => apiFetch<HostResources>('/api/host/resources'), staleTime: 30_000, retry: false })
+  const resources = useQuery(resourcesQuery)
   const term = search.trim().toLowerCase()
   const filteredProjects = projects.filter(p => [p.name, p.detail, 'single server']
     .some(value => value.toLowerCase().includes(term)))
@@ -77,7 +79,7 @@ export function ProjectsPage() {
           </CardAction>
         </CardHeader>
         {showLogin && <CardContent>
-          <SocialProviders key={login.id} k3s projectId={login.id} />
+          <Suspense fallback={<Skeleton className="h-12" />}><SocialProviders key={login.id} k3s projectId={login.id} /></Suspense>
         </CardContent>}
       </Card>}
     </main>

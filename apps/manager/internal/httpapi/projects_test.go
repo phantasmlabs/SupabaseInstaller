@@ -268,3 +268,34 @@ type fakeInspector struct{ health contracts.HealthStatus }
 func (fake fakeInspector) Inspect(_ context.Context, request contracts.InspectProjectRequest) (contracts.InspectProjectResponse, error) {
 	return contracts.InspectProjectResponse{ProjectID: request.ProjectID, Health: fake.health}, nil
 }
+
+type forbiddenInspection struct{ t *testing.T }
+
+func (i forbiddenInspection) Inspect(context.Context, contracts.InspectProjectRequest) (contracts.InspectProjectResponse, error) {
+	i.t.Fatal("project switcher probed the runtime")
+	return contracts.InspectProjectResponse{}, nil
+}
+
+func TestProjectSwitcherOnlyReturnsNames(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	projects := project.NewService(db, func() string { return "project-1" }, time.Now)
+	p, err := projects.Create(context.Background(), projectDraftFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.UpdateProjectStatus(context.Background(), p.ID, contracts.ProjectStatusFailed, contracts.HealthUnhealthy); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RegisterProjectRoutes(mux, ProjectOptions{Projects: projects, Inspector: forbiddenInspection{t}})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/projects?view=names", nil))
+	var out struct{ Projects []map[string]string }
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Projects) != 1 || len(out.Projects[0]) != 2 || out.Projects[0]["id"] != p.ID || out.Projects[0]["name"] != p.Name {
+		t.Fatal(rec.Body.String())
+	}
+}

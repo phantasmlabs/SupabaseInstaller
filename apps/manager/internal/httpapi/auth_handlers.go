@@ -16,11 +16,12 @@ import (
 const SessionCookieName = "supabase_manager_session"
 
 type AuthOptions struct {
-	Service       *auth.Service
-	PublicOrigin  string
-	SecureCookies bool
-	remoteNodes   bool
-	k3sSocial     map[string]string
+	TurnstileSiteKey, TurnstileSecret, TurnstileHost string
+	Service                                          *auth.Service
+	PublicOrigin                                     string
+	SecureCookies                                    bool
+	remoteNodes                                      bool
+	k3sSocial                                        map[string]string
 }
 
 type authHandlers struct {
@@ -42,7 +43,11 @@ func (h authHandlers) setupStatus(response http.ResponseWriter, request *http.Re
 		writeError(response, http.StatusInternalServerError, "INTERNAL", "Unable to read setup status")
 		return
 	}
-	writeJSON(response, http.StatusOK, contracts.SetupStatusResponse{Required: required})
+	// A missing cookie lets the SPA skip loading the protected workspace.
+	// Presence is never authentication. The session route still verifies it.
+	_, present := sessionToken(request)
+	response.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(response, http.StatusOK, contracts.SetupStatusResponse{LoginRequired: !required && !present, Required: required, TurnstileSiteKey: h.options.TurnstileSiteKey})
 }
 
 func (h authHandlers) setup(response http.ResponseWriter, request *http.Request) {
@@ -67,6 +72,13 @@ func (h authHandlers) login(response http.ResponseWriter, request *http.Request)
 	if err := decodeJSON(response, request, &input); err != nil {
 		writeError(response, http.StatusBadRequest, "INVALID_JSON", "Request body is invalid")
 		return
+	}
+	if h.options.TurnstileSiteKey != "" || h.options.TurnstileSecret != "" {
+		response.Header().Set("Cache-Control", "no-store")
+		if !verifyLogin(request.Context(), cloudflareVerify, h.options.TurnstileSecret, h.options.TurnstileHost, input.TurnstileToken) {
+			writeError(response, http.StatusForbidden, "TURNSTILE_FAILED", "Verification failed or expired. Please verify again.")
+			return
+		}
 	}
 	session, err := h.options.Service.LoginFactor(request.Context(), input.Username, input.Password, input.Code)
 	if err != nil {
@@ -148,12 +160,10 @@ func maxAge(expiresAt time.Time) int {
 
 func sessionToken(request *http.Request) (string, bool) {
 	cookie, err := request.Cookie(SessionCookieName)
-	return func() string {
-		if err != nil {
-			return ""
-		}
-		return cookie.Value
-	}(), err == nil && cookie.Value != ""
+	if err != nil {
+		return "", false
+	}
+	return cookie.Value, cookie.Value != ""
 }
 
 func decodeJSON(response http.ResponseWriter, request *http.Request, target any) error {

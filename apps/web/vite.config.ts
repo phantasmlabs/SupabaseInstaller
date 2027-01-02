@@ -1,3 +1,4 @@
+import { startupChunks } from './build/startupChunks'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
 import tailwindcss from '@tailwindcss/vite'
@@ -6,6 +7,11 @@ import { lucideImports } from './build/lucideImports'
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), lucideImports()],
+  build: {
+    rollupOptions: {
+      output: { onlyExplicitManualChunks: true, manualChunks: startupChunks() },
+    },
+  },
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
   },

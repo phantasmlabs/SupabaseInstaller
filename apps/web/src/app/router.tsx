@@ -1,6 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
-import { Navigate, createBrowserRouter } from "react-router-dom";
-import { apiFetch } from "../api/client";
+import { RouteLoadError } from "./RouteLoadError";
+import { startWorkspaceRead } from "../api/workspace";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { LoginPage } from "../features/auth/LoginPage";
+import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
+import { sessionQueryOptions, setupStatus } from "../api/session";
 
 const loadAuthentication = () => import("../features/authentication/AuthenticationWorkspace");
 const loadProjectLayout = () => import("../features/project/ProjectLayout");
@@ -10,38 +13,49 @@ function LoadingWorkspace() {
 }
 
 function EntryGate() {
-  const setup = useQuery({
-    queryKey: ["setup-status"],
-    queryFn: () => apiFetch<{ required: boolean }>("/api/setup/status"),
-  });
+  const setup = useQuery(setupStatus);
   if (setup.isLoading)
     return <div className="splash">Starting Supabase Manager…</div>;
   if (setup.data?.required) return <Navigate to="/setup" replace />;
+  if (setup.data?.loginRequired) return <Navigate to="/login" replace />;
   return <Navigate to="/projects" replace />;
 }
 
 const comingSoon = async () => ({ Component: (await loadProjectLayout()).ComingSoonPage });
 const redirectToEmails = async () => ({ Component: (await loadAuthentication()).RetainedAuthenticationRedirect });
 
-export function createAppRouter() {
+export function createAppRouter(client?: QueryClient) {
   return createBrowserRouter([
     { path: "/", element: <EntryGate /> },
     {
       path: "/setup",
       HydrateFallback: LoadingWorkspace,
+      ErrorBoundary: RouteLoadError,
       lazy: async () => ({ Component: (await import("../features/auth/SetupPage")).SetupPage }),
     },
     {
       path: "/login",
-      HydrateFallback: LoadingWorkspace,
-      lazy: async () => ({ Component: (await import("../features/auth/LoginPage")).LoginPage }),
+      Component: LoginPage,
     },
     {
       HydrateFallback: LoadingWorkspace,
+      ErrorBoundary: RouteLoadError,
+      // Start the first session check in parallel with protected route code.
+      // Keep subsequent refreshes and CSRF synchronization in the shared query.
+      loader: async () => {
+        if (!client || client.getQueryState(["session"])) return null;
+        try {
+          await client.fetchQuery({ ...sessionQueryOptions(), retry: false });
+          return null;
+        } catch {
+          return redirect("/login");
+        }
+      },
       lazy: async () => ({ Component: (await import("./AppShell")).AuthenticatedShell }),
       children: [
         {
           path: "/projects",
+          loader: startWorkspaceRead(client, "projects"),
           lazy: async () => ({ Component: (await import("../features/projects/ProjectsPage")).ProjectsPage }),
         },
         {
@@ -70,6 +84,7 @@ export function createAppRouter() {
             { path: "sql-editor", lazy: comingSoon },
             {
               path: "configuration",
+              loader: startWorkspaceRead(client, "settings"),
               lazy: async () => ({ Component: (await import("../features/project/configuration/ConfigurationPage")).ConfigurationPage }),
             },
             {
@@ -78,6 +93,7 @@ export function createAppRouter() {
               children: [
                 {
                   index: true,
+                  loader: startWorkspaceRead(client, "functions"),
                   lazy: async () => ({ Component: (await import("../features/project/FunctionsPage")).FunctionsPage }),
                 },
                 {

@@ -23,6 +23,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { settingsQuery } from "../../../api/workspace";
 import { APIError, apiFetch } from "../../../api/client";
 import type {
   DatabaseConfig,
@@ -30,7 +31,6 @@ import type {
   GeneralConfig,
   NetworkConfig,
   PoolerConfig,
-  RedactedProjectConfiguration,
   Services,
   StorageConfig,
 } from "../../../api/types";
@@ -57,19 +57,6 @@ import {
 } from "./types";
 import { useConfigurationMutation } from "./useConfigurationMutation";
 
-type Snapshot = {
-  readOnlyValues?: Record<string, string>;
-  projectId: string;
-  revision: number;
-  lastGoodRevision: number;
-  configuration: RedactedProjectConfiguration;
-  connectionBudget?: {
-    limit: number; steady: number; overlap: number; operations: number; reconnect: number;
-    headroom: number; poolClients: number; poolCapacity: number;
-  };
-  projectUrl?: string;
-  anonKey?: string;
-};
 type SaveInput = {
   value: unknown;
   dirty: unknown;
@@ -164,12 +151,7 @@ export function ConfigurationPage() {
     ? (requested as ConfigurationSection)
     : "general";
   const configuration = useQuery({
-    queryKey: ["project-configuration", projectId],
-    queryFn: () =>
-      apiFetch<Snapshot>("/api/projects/" + encodeURIComponent(projectId) + "/configuration").then(value => {
-        if (value.readOnlyValues) throw new Error("This deployment requires its original Manager.")
-        return value
-      }),
+    ...settingsQuery(projectId),
     enabled: Boolean(projectId) && !authenticationRedirect,
     refetchInterval: query => maintenance(query.state.error) ? 5000 : false,
   });

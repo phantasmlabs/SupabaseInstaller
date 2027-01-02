@@ -341,6 +341,21 @@ func (handlers projectHandlers) list(response http.ResponseWriter, request *http
 		writeError(response, http.StatusInternalServerError, "PROJECT_LIST_FAILED", "Unable to list servers")
 		return
 	}
+	// The switcher needs no runtime state. Keep live health checks for
+	// the dashboard and details, never synthesize health from this projection.
+	if request.URL.Query().Get("view") == "names" {
+		type name struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		names := make([]name, len(projects))
+		for i, p := range projects {
+			names[i] = name{ID: p.ID, Name: p.Name}
+		}
+		response.Header().Set("Cache-Control", "private, no-store")
+		writeJSON(response, http.StatusOK, map[string]any{"projects": names})
+		return
+	}
 	for index := range projects {
 		if handlers.options.Preserved[projects[index].ID] {
 			continue

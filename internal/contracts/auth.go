@@ -1,7 +1,9 @@
 package contracts
 
 type SetupStatusResponse struct {
-	Required bool `json:"required"`
+	LoginRequired    bool   `json:"loginRequired,omitempty"`
+	TurnstileSiteKey string `json:"turnstileSiteKey,omitempty"`
+	Required         bool   `json:"required"`
 }
 
 type SetupRequest struct {
@@ -14,9 +16,10 @@ type SetupResponse struct {
 }
 
 type LoginRequest struct {
-	Code     string `json:"code,omitempty"`
-	Username string `json:"username"`
-	Password string `json:"password"`
+	TurnstileToken string `json:"turnstileToken,omitempty"`
+	Code           string `json:"code,omitempty"`
+	Username       string `json:"username"`
+	Password       string `json:"password"`
 }
 
 type SessionResponse struct {

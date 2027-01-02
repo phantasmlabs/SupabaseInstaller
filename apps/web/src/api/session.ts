@@ -42,3 +42,9 @@ export function sessionQueryOptions() {
     },
   })
 }
+
+export const setupStatus = queryOptions({
+  queryKey: ['setup-status'],
+  queryFn: () => apiFetch<{ required: boolean; loginRequired?: boolean; turnstileSiteKey?: string }>('/api/setup/status'),
+  retry: 1,
+})

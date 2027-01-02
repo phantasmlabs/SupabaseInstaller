@@ -258,4 +258,4 @@ MANAGER_DATABASE_PATH="$NEXT_DIR/manager.db" "$KIT/bin/manager" stage-rollback "
 
 ## 可选加固
 
-Compose 的 .env.example 使用 `SBI_REQUIRE_ADMIN_MFA=1`。已有环境沿用原策略。启用前请先确认恢复材料可用。
+Compose 新安装默认使用 `SBI_REQUIRE_ADMIN_MFA=0`，管理员可自愿绑定验证器。需要强制绑定时，在 `deploy/.env` 中设为 `1` 并重建 Manager 容器。升级保留已有策略，设回 `0` 不会解除已绑定的验证器。启用前请先确认恢复材料可用。

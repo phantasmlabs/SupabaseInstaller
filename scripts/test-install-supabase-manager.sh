@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-unset MANAGER_MODE DATABASE_BACKUP_ROOT DATABASE_BACKUP_KEY_FILE MANAGER_BACKUP_SCHEDULE
+unset MANAGER_MODE DATABASE_BACKUP_ROOT DATABASE_BACKUP_KEY_FILE MANAGER_BACKUP_SCHEDULE SBI_REQUIRE_ADMIN_MFA
 unset HA_APP_SERVICES HA_STORAGE_S3_ENDPOINT HA_STORAGE_S3_BUCKET HA_STORAGE_S3_REGION
 REPOSITORY_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TEMPORARY_DIRECTORY=$(mktemp -d)
@@ -115,6 +115,7 @@ grep -q 'docker-compose.social.yml .* up -d --build --wait' "$TEST_LOG"
 docker compose -f "$TEST_REPOSITORY/deploy/docker-compose.yml" -f "$TEST_REPOSITORY/deploy/docker-compose.social.yml" -f "$TEST_REPOSITORY/deploy/docker-compose.auth-admin.yml" --env-file "$ENVIRONMENT_FILE" config --format json |
  python3 -c 'import json,sys
 services=json.load(sys.stdin)["services"]
+assert services["manager"]["environment"]["SBI_REQUIRE_ADMIN_MFA"]=="0"
 assert services["manager"]["environment"]["SBI_LOCAL_AUTH_SOCKET"]=="1"
 assert services["manager"]["environment"]["SOCIAL_PROJECT_DOMAINS"]=="1"
 assert services["oauth-gateway"]["ports"][0]["host_ip"]=="127.0.0.1"'
@@ -139,6 +140,9 @@ printf 'services: {}\n' >"$project/.manager-runtime/current/docker-compose.yml"
 printf 'existing-server\n' >"$project/.manager-runtime/current/.env"
 printf '17\n' >"$project/volumes/db/data/PG_VERSION"
 cp -R "$project" "$snapshot/bee"
+sed 's/^SBI_REQUIRE_ADMIN_MFA=0$/SBI_REQUIRE_ADMIN_MFA=1/' "$ENVIRONMENT_FILE" >"$ENVIRONMENT_FILE.next"
+cat "$ENVIRONMENT_FILE.next" >"$ENVIRONMENT_FILE"
+grep -qx 'SBI_REQUIRE_ADMIN_MFA=1' "$ENVIRONMENT_FILE"
 cp "$ENVIRONMENT_FILE" "$snapshot/manager.env"
 run_test_installer
 cmp -s "$snapshot/manager.env" "$ENVIRONMENT_FILE"

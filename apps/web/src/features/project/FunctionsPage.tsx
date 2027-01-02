@@ -4,7 +4,8 @@ import { AlertTriangle, Archive, Check, ChevronDown, Code2, FileArchive, LoaderC
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { apiFetch } from '@/api/client'
-import type { FunctionSummary, Operation } from '@/api/types'
+import { functionsQuery } from '@/api/workspace'
+import type { Operation } from '@/api/types'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -44,11 +45,7 @@ export function FunctionsPage() {
   const [operationSurface, setOperationSurface] = useState<'dialog' | 'page' | null>(null)
   const handledTerminalOperation = useRef<string | null>(null)
   const archiveInputRef = useRef<HTMLInputElement>(null)
-  const functions = useQuery({
-    queryKey: ['project-functions', projectId],
-    queryFn: () => apiFetch<{ functions: FunctionSummary[]; enabled: boolean }>(`/api/projects/${projectId}/functions`),
-    enabled: Boolean(projectId),
-  })
+  const functions = useQuery(functionsQuery(projectId))
   const operation = useQuery({
     queryKey: ['operation', activeOperationId],
     queryFn: () => apiFetch<Operation>(`/api/operations/${activeOperationId}`),

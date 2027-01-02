@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,4 +120,35 @@ func newAuthHandler(t *testing.T) (http.Handler, *auth.Service) {
 	mux := http.NewServeMux()
 	RegisterAuthRoutes(mux, AuthOptions{Service: service, PublicOrigin: "https://manager.example.com", SecureCookies: true})
 	return mux, service
+}
+
+func TestSetupHintCannotAuthenticate(t *testing.T) {
+	handler, svc := newAuthHandler(t)
+	for _, initialized := range []bool{false, true} {
+		if initialized {
+			if _, err := svc.Bootstrap(context.Background(), "admin", "correct horse battery staple"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, cookie := range []string{"", "not-a-session"} {
+			for _, endpoint := range []string{"/api/setup/status", "/api/session"} {
+				req := httptest.NewRequest("GET", endpoint, nil)
+				if cookie != "" {
+					req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: cookie})
+				}
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				if endpoint == "/api/session" {
+					if rec.Code != 401 {
+						t.Fatal("cookie presence granted access")
+					}
+					continue
+				}
+				var state struct{ Required, LoginRequired bool }
+				if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &state) != nil || state.Required == initialized || state.LoginRequired != (initialized && cookie == "") || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+					t.Fatal(rec.Body.String())
+				}
+			}
+		}
+	}
 }

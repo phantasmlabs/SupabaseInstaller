@@ -96,3 +96,20 @@ func TestManagerMode(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnstileLoginConfig(t *testing.T) {
+	t.Setenv("MASTER_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	t.Setenv("PROVISIONER_TOKEN", strings.Repeat("a", 32))
+	t.Setenv("TURNSTILE_SITE_KEY", "public")
+	t.Setenv("TURNSTILE_SECRET", "")
+	t.Setenv("PUBLIC_ORIGIN", "https://example.org")
+	t.Setenv("SECURE_COOKIES", "true")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted incomplete configuration")
+	}
+	t.Setenv("TURNSTILE_SECRET", "private")
+	cfg, err := Load()
+	if err != nil || cfg.TurnstileHost != "example.org" {
+		t.Fatal("expected exact origin host", err)
+	}
+}

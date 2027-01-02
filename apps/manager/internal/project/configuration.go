@@ -2,9 +2,11 @@ package project
 
 import (
 	"fmt"
+	"maps"
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -89,23 +91,10 @@ func defaultMailerConfig() contracts.MailerConfig {
 	}
 }
 
-// ApplyConfigurationPreset builds the aggregate and applies all service
-// dependency closure rules in one deterministic operation.
+// ApplyConfigurationPreset keeps the original entry point for callers.
+// DefaultConfiguration already applies the complete service preset.
 func ApplyConfigurationPreset(preset contracts.Preset) contracts.ProjectConfiguration {
-	cfg := DefaultConfiguration(contracts.PresetLightweight)
-	cfg.Services = ApplyPreset(preset)
-	if cfg.Services.Studio {
-		cfg.Services.PostgresMeta = true
-	}
-	if cfg.Services.Imgproxy {
-		cfg.Services.Storage = true
-	}
-	if cfg.Services.Logs {
-		cfg.Services.Vector = true
-	} else {
-		cfg.Services.Vector = false
-	}
-	return cfg
+	return DefaultConfiguration(preset)
 }
 
 const defaultStorageUploadFileSizeLimit int64 = 50 * 1024 * 1024
@@ -204,6 +193,10 @@ func NormalizeStoredConfiguration(cfg contracts.ProjectConfiguration) contracts.
 	if cfg.Auth.Phone.SecretSet && cfg.Auth.Phone.Secret.Action == "" {
 		cfg.Auth.Phone.Secret.Action = "retain"
 	}
+	// Struct copies still share the caller's map and slice. Validation
+	// must not edit the snapshot later used for configuration comparisons.
+	cfg.Auth.OAuth = maps.Clone(cfg.Auth.OAuth)
+	cfg.Functions.Variables = slices.Clone(cfg.Functions.Variables)
 	for provider, value := range cfg.Auth.OAuth {
 		if value.SecretSet && value.Secret.Action == "" {
 			value.Secret.Action = "retain"

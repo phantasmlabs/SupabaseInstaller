@@ -20,12 +20,13 @@ import (
 	"supabase-manager/internal/contracts"
 )
 
-func TestConfigurationHTTPGetRedactsSecretLeaves(t *testing.T) {
+func configurationReadFixture(t testing.TB) (http.Handler, contracts.ProjectConfiguration) {
+	t.Helper()
 	database, err := store.Open(filepath.Join(t.TempDir(), "manager.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer database.Close()
+	t.Cleanup(func() { _ = database.Close() })
 	cfg := projectservice.DefaultConfiguration(contracts.PresetLightweight)
 	plain := contracts.ServiceCapacity{Replicas: 1}
 	pooled := contracts.ServiceCapacity{Replicas: 2, Pool: 2, Surge: 1}
@@ -39,6 +40,25 @@ func TestConfigurationHTTPGetRedactsSecretLeaves(t *testing.T) {
 	h := configurationHandlers{options: ConfigurationOptions{Orchestrator: configuration.NewOrchestrator(database, nil)}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/projects/{id}/configuration", h.get)
+	return mux, cfg
+}
+
+// Measures the redacted SQLite read and serialization without WAN or login.
+func BenchmarkConfigurationRead(b *testing.B) {
+	mux, _ := configurationReadFixture(b)
+	req := httptest.NewRequest(http.MethodGet, "/api/projects/bee/configuration", nil)
+	b.ReportAllocs()
+	for b.Loop() {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, req)
+		if response.Code != 200 {
+			b.Fatal(response.Code)
+		}
+	}
+}
+
+func TestConfigurationHTTPGetRedactsSecretLeaves(t *testing.T) {
+	mux, cfg := configurationReadFixture(t)
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/projects/bee/configuration", nil))
 	if response.Code != http.StatusOK {

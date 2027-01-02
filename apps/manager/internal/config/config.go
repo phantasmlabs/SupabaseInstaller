@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,22 +15,23 @@ import (
 const minimumTokenLength = 32
 
 type Config struct {
-	AlertHeartbeat         bool
-	ExpectExisting         bool
-	RequireAdminMFA        bool
-	Mode                   string
-	ListenAddr             string
-	DatabasePath           string
-	MasterEncryptionKey    []byte
-	ProvisionerURL         string
-	ProvisionerToken       string
-	WebDistPath            string
-	PublicOrigin           string
-	SecureCookies          bool
-	PortRangeStart         int
-	PortRangeEnd           int
-	FunctionUploadSpoolDir string
-	BackupSchedule         *BackupSchedule
+	TurnstileSiteKey, TurnstileSecret, TurnstileHost string
+	AlertHeartbeat                                   bool
+	ExpectExisting                                   bool
+	RequireAdminMFA                                  bool
+	Mode                                             string
+	ListenAddr                                       string
+	DatabasePath                                     string
+	MasterEncryptionKey                              []byte
+	ProvisionerURL                                   string
+	ProvisionerToken                                 string
+	WebDistPath                                      string
+	PublicOrigin                                     string
+	SecureCookies                                    bool
+	PortRangeStart                                   int
+	PortRangeEnd                                     int
+	FunctionUploadSpoolDir                           string
+	BackupSchedule                                   *BackupSchedule
 }
 
 func Load() (Config, error) {
@@ -75,6 +77,15 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("SECURE_COOKIES must be true or false")
 	}
 
+	site, secret := strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")), strings.TrimSpace(os.Getenv("TURNSTILE_SECRET"))
+	var host string
+	if site != "" || secret != "" {
+		origin, err := url.Parse(os.Getenv("PUBLIC_ORIGIN"))
+		if site == "" || secret == "" || site == secret || err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" || !secureCookies {
+			return Config{}, errors.New("Turnstile requires distinct site and secret keys, HTTPS PUBLIC_ORIGIN and secure cookies")
+		}
+		host = origin.Hostname()
+	}
 	spoolDir := envOr("FUNCTION_UPLOAD_SPOOL_DIR", "/var/lib/supabase-manager/function-uploads")
 	if !filepath.IsAbs(spoolDir) {
 		return Config{}, errors.New("FUNCTION_UPLOAD_SPOOL_DIR must be an absolute path")
@@ -84,6 +95,7 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return Config{
+		TurnstileSiteKey: site, TurnstileSecret: secret, TurnstileHost: host,
 		AlertHeartbeat:         heartbeat == "1",
 		ExpectExisting:         expectExisting == "1",
 		RequireAdminMFA:        requireMFA == "1",
