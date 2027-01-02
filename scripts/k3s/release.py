@@ -11,6 +11,28 @@ import workloads
 import topology
 
 
+def get_named(call, namespace, refs, *, timeout=6):
+    """Read fixed, fully named objects in one kubectl invocation. Order is unspecified."""
+    if len(refs) < 2 or len(set(refs)) != len(refs):
+        raise ValueError("ambiguous resource set")
+    result = json.loads(call("get", *refs, "-o", "json", timeout=timeout))
+    items = result["items"]
+    if not isinstance(items, list) or result.get("metadata", {}).get("continue"):
+        raise ValueError("incomplete resource set")
+    found = {}
+    for item in items:
+        meta = item["metadata"]
+        key = item["kind"].lower() + "/" + meta["name"]
+        expected = None if item["kind"] == "Namespace" else namespace
+        if (key not in refs or key in found or meta.get("namespace") != expected
+                or meta.get("deletionTimestamp") or not meta.get("uid")):
+            raise ValueError("unexpected resource identity")
+        found[key] = item
+    if len(found) != len(refs):
+        raise ValueError("missing resource")
+    return found
+
+
 def kubectl(config, namespace):
     if not Path(config).is_absolute():
         raise ValueError("use an absolute kubeconfig path")

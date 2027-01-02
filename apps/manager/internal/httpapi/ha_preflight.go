@@ -111,19 +111,8 @@ func registerHAReservations(public, protected *http.ServeMux, auth AuthOptions, 
 	guard := ProtectAPI(auth, protected)
 	public.Handle(path, guard)
 	public.Handle(path+"/", guard)
-	protected.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		p, ok := readHAPlan(w, r)
-		if !ok {
-			return
-		}
-		claim, err := s.Reserve(r.Context(), p)
-		if err != nil {
-			writeHAError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, claim)
-	})
+	// Existing claims remain inspectable and releasable. V3 does not
+	// issue new three-seat reservations, even on a compatibility host.
 	empty := func(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.ContentLength != 0 || r.URL.RawQuery != "" || len(r.TransferEncoding) > 0 {

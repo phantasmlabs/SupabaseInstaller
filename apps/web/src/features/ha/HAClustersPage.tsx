@@ -9,7 +9,7 @@ import { ClusterActions } from './ClusterActions'
 import { ServerProgress, WorkerActions, useProjectServers } from './AddServer'
 import { NodeTopology, SnapshotTopology } from './NodeTopology'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { Navigate, Link, useParams, useSearchParams } from 'react-router-dom'
 import { apiFetch } from '@/api/client'
 import { sessionQueryOptions, useClusterEdition, useHAPreflight } from '@/api/session'
@@ -17,12 +17,12 @@ import { NotFoundPage } from '@/app/router'
 import { AsyncState } from '@/components/app/AsyncState'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ClusterWorkspace, Facts, MetricStrip } from './ClusterWorkspace'
 import { ClusterOverview } from './ClusterOverview'
-import { ServiceTable } from '../project/ServiceTable'
+import { OverviewServices } from '../project/OverviewSummary'
 import { useRecoveryList, RecoveredClusters } from './RecoveredClusters'
 import { PersistentAllocations } from './Allocations'
 import { HANavigation } from './HANavigation'
@@ -149,6 +149,13 @@ function ClusterSummary({ allocation, servers, inventory }: { allocation: HAAllo
   </Card>
 }
 
+export function ClusterProject({ projectId }: { projectId: string }) {
+  if (projectId.startsWith('ha.recovery-')) return <RecoveryProject />
+  if (/^ha\.[a-f0-9]{32}$/.test(projectId)) return <HAClustersPage />
+  if (/^ha\.(k3s-|monitor-)/.test(projectId)) return <CapacityProject />
+  return <NotFoundPage />
+}
+
 export function CapacityProject() {
   const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
   const [params] = useSearchParams()
@@ -159,8 +166,12 @@ export function CapacityProject() {
   const serverAccess = !!(clusterEdition && session?.projectServers && !session.mustChangePassword && bound)
   const servers = useProjectServers(serverAccess ? bound?.id : undefined, bound?.cluster)
   const live = serverAccess && servers.isSuccess ? servers.data : undefined
+  // An expired sample may render while the current mount rechecks it.
+  // Never mount mutation controls with that previous observation.
+  const reviewing = !!live && servers.fetchStatus !== 'idle' && !servers.isFetchedAfterMount
+  const commands = !!bound && clusterEdition && session?.projectCommands !== false
   const components = useQuery({
-    queryKey: ['project-services', bound?.id], enabled: !!bound && clusterEdition, retry: false,
+    queryKey: ['project-services', bound?.id, bound?.cluster], enabled: commands, retry: false,
     queryFn: () => apiFetch<{ services: Record<string, boolean> }>('/api/projects/' + bound?.id + '/services'),
   })
   const monitor = projectId?.startsWith('ha.monitor-') ? projectId.slice('ha.monitor-'.length).replace('.', '/') : undefined
@@ -189,7 +200,7 @@ export function CapacityProject() {
   if (!projectId && (s || c)) return <Navigate replace to={'/projects/ha.monitor-' + encodeURIComponent(target.replace('/', '.')) + '/overview'} />
   const workload = s ?? c ?? (bound && { namespace: bound.namespace, application: bound.name })
   const refresh = () => {
-    if (bound) void components.refetch()
+    if (commands) void components.refetch()
     if (serverAccess) void servers.refetch()
     if (session.elastic) void snapshot.refetch()
     if (session.compute) void policy.refetch()
@@ -207,43 +218,45 @@ export function CapacityProject() {
   }))} />
   const settings = c && <ComputePanel target={target} />
   const stale = s && (snapshot.isError || s.stale)
-  return <ClusterWorkspace key={target} name={workload.application}
+  return <ClusterWorkspace key={target} name={workload.application} origin={bound?.api}
     detail={<span className="cc-meta">
       <span title={s?.cluster || bound?.cluster}>Cluster · {workload.namespace}</span>
       {s && <time dateTime={new Date(s.at * 1000).toISOString()}>Updated {new Date(s.at * 1000).toLocaleTimeString()}</time>}
     </span>}
     actions={<div className="cluster-refresh">
-      {bound && serverAccess
+      {bound && serverAccess && !reviewing
         ? <ClusterActions key={bound.id} projectId={bound.id} name={bound.name} cloud={session.aliyun}
             state={servers} refresh={refresh} refreshing={snapshot.isFetching || policy.isFetching || servers.isFetching} />
         : <Button className="cc-refresh" variant="outline" aria-label="Refresh" title="Refresh"
             disabled={snapshot.isFetching || policy.isFetching} onClick={refresh}><RefreshCw /></Button>}
     </div>}
     notice={<>
-      {bound && live?.nodes.map(node => <WorkerActions key={[node.uid,node.name,node.ip].join("/")} projectId={bound.id} node={node} state={servers} />)}
+      {reviewing && <p role="status">Refreshing server inventory…</p>}
+      {bound && !reviewing && live?.nodes.map(node => <WorkerActions key={[node.uid,node.name,node.ip].join("/")} projectId={bound.id} node={node} state={servers} />)}
       {serverAccess && servers.isError && <p role="alert">Live server inventory unavailable.</p>}
       {bound && <StarterStatus starter={starter} blocked={healthBlocked(live)}/>}
-      {bound && <ServerProgress state={servers}/>}
+      {bound && !reviewing && <ServerProgress state={servers}/>}
       {stale && <p role="alert" className="cluster-alert">Historical snapshot · Refresh before making changes.</p>}
       {snapshot.isError && !s && <p role="alert">Cluster metrics unavailable.</p>}
       {policy.isError && <p role="alert">Scaling controller unavailable.</p>}
     </>}
     panels={{
       overview: <>
-        {bound && live && (setupRoles(live).length > 0
+        {bound && !reviewing && live && (setupRoles(live).length > 0
           ? <ElasticHASetup key={bound.id} projectId={bound.id} state={servers} cloud={session.aliyun}/>
           : live.starter?.entry && <StandardEntry key={bound.id} projectId={bound.id} data={live} refresh={() => servers.refetch()} />)}
-        {bound && <ClusterHealth data={live}/>}
-        {bound && serverAccess && <ClusterAudit readOnly={live?.readOnly} key={'audit-'+bound.id} projectId={bound.id}/>}
+        {bound && <ClusterHealth data={live} application={commands ? undefined : bound.name}/>}
+        {commands && components.isError && <p role="alert">Service inventory unavailable.</p>}
+        {(!bound || commands) && <OverviewServices services={{ auth: bound ? true : undefined, database: s?.database ? true : undefined, ...components.data?.services,
+          ...Object.fromEntries(s?.infrastructure?.filter(i => ['studio', 'meta'].includes(i.role)).map(i => [i.role === 'meta' ? 'postgresMeta' : 'studio', i.desired > 0]) ?? []),
+          ...Object.fromEntries(s?.services.map(v => [v.role.toLowerCase(), v.desired > 0]) ?? []) }} />}
+        {bound && serverAccess && !reviewing && <ClusterAudit readOnly={live?.readOnly} key={'audit-'+bound.id} projectId={bound.id}/>}
         <Capabilities mode="K" snapshot={saved} live={live} sampled={servers.dataUpdatedAt}
           disabled={!!bound && !serverAccess} stale={!!stale} error={(serverAccess && servers.error) || (session.elastic && snapshot.error)} />
         {topology}{s ? <ClusterOverview snapshot={s} historical={!!stale} /> : c && <Facts title="Scaling policy" rows={[
         ['Automatic scaling', c.paused ? 'Paused' : 'On'], ['Node range', c.minNodes + ' – ' + c.maxNodes],
         ['Managed workers', c.workers], ['Live metrics', 'No snapshot connected'],
       ]} />}
-        <ServiceTable services={{ auth: bound ? true : undefined, database: s?.database ? true : undefined, ...components.data?.services,
-          ...Object.fromEntries(s?.infrastructure?.filter(i => ['studio', 'meta'].includes(i.role)).map(i => [i.role === 'meta' ? 'postgresMeta' : 'studio', i.desired > 0]) ?? []),
-          ...Object.fromEntries(s?.services.map(v => [v.role.toLowerCase(), v.desired > 0]) ?? []) }} />
       </>,
       infrastructure: s ? <><SnapshotTopology snapshot={s} historical={!!stale} /><ElasticPanel /></> : <>{topology}{settings}</>,
       settings: <><Facts title="Project details" rows={[
@@ -324,7 +337,7 @@ export function HAClustersPage() {
             ['Replication', plan.replication === 'strict_sync' ? 'Sync' : 'Async', 'PostgreSQL'],
           ]} />
           <NodeTopology name={server?.slug ?? selected.scope} nodes={nodes} database={reported?.database} heartbeat />
-          <ServiceTable services={{ database: true, ...Object.fromEntries(plan.services.map(v => [v.name === 'postgrest' ? 'rest' : v.name, v.replicas.some(n => n > 0)])) }} />
+          <OverviewServices services={{ database: true, ...Object.fromEntries(plan.services.map(v => [v.name === 'postgrest' ? 'rest' : v.name, v.replicas.some(n => n > 0)])) }} />
           <details className="cluster-block">
             <summary>Planned replicas by service</summary>
             <div className="cluster-plan">{plan.services.map(service => <div key={service.name}>
@@ -353,7 +366,6 @@ export function HAClustersPage() {
         <Button variant="outline" disabled={busy || inventory.isFetching || list.isFetching || servers.list.isFetching} onClick={refresh}>
           <RefreshCw />Refresh clusters
         </Button>
-        <Link className={buttonVariants()} to="/ha/preflight"><Plus />Plan a cluster</Link>
       </>} />
     <ElasticPanel /><RecoveredClusters />
     {inventory.isPending ? <AsyncState variant="loading" /> : inventory.isError ?

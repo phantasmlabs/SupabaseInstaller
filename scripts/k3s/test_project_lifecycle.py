@@ -115,3 +115,45 @@ class Lifecycle(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lifecycle.request(console,req)
             self.assertEqual(guard.call_count,2)
+
+
+class IdleDenial(unittest.TestCase):
+    def test_only_verified_guard_reports_capacity_and_no_token_survives(self):
+        import project_runtime
+        ctrl=project_control.local()
+        args=SimpleNamespace()
+        console=SimpleNamespace(args=args,control=ctrl)
+        op="realtimeRepair"
+        def local(args,action,**kw):
+            return project_node_guard.handle(args,dict(kw,action=action))
+        with patch.object(lifecycle.cluster_join,"_cluster",return_value=(None,[],("ns","dep","id"))), \
+             patch.object(lifecycle.cluster_join,"_guard",side_effect=local), \
+             patch.object(project_runtime,"handle") as backend:
+            for code in ("cpu","memory","sample"):
+                backend.side_effect=project_runtime.realtime_pair.IdleCapacityError(code)
+                for preview in (True,False):
+                    console.lifecycle_plan=(op,"old",float("inf"),"oldpin",{})
+                    req=dict(action="lifecyclePlan",operation=op) if preview else dict(action="lifecycleApply",operation=op,approval="old")
+                    result=lifecycle.request(console,req)
+                    self.assertEqual(result,dict(operation=op,idleCDCBlocked=code))
+                    self.assertIsNone(console.lifecycle_plan)
+                    with self.assertRaises(ValueError):
+                        lifecycle.request(console,dict(action="lifecycleApply",operation=op,approval="old"))
+            with self.assertRaises(ValueError):
+                local(args,"lifecycleCheck",control=dict(ctrl,release="unknown"),operation=op)
+            with self.assertRaises(ValueError):
+                local(args,"lifecycleCheck",control=ctrl,operation="realtimeRenew")
+            for reason in ("cpu","memory","sample"):
+                backend.side_effect=project_runtime.realtime_pair.MemberCapacityError(reason)
+                for action in ("lifecyclePlan","lifecycleApply"):
+                    console.lifecycle_plan=("realtimePair","old",float("inf"),"pin",{})
+                    request=dict(action=action,operation="realtimePair")
+                    if action=="lifecycleApply":
+                        request["approval"]="old"
+                    self.assertEqual(lifecycle.request(console,request),dict(operation="realtimePair",pairBlocked=reason))
+                    self.assertIsNone(console.lifecycle_plan)
+                with self.assertRaises(ValueError):
+                    local(args,"lifecycleCheck",control=ctrl,operation=op)
+            backend.side_effect=ValueError("identity mismatch")
+            with self.assertRaises(ValueError):
+                local(args,"lifecycleCheck",control=ctrl,operation=op)

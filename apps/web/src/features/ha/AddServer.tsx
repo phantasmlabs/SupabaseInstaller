@@ -1,47 +1,20 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { Badge } from '@/components/ui/badge'
 import { Check, ChevronRight, Cloud, RefreshCw, Search, Terminal, Info, LoaderCircle, Plus, Server, Unlink } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { APIError, apiFetch } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Credentials, readKey } from './SSHDeploy'
 
 import { serverCandidates, useCloudInventory } from './serverCandidates'
 import './AddServer.css'
-import { RolePicker, RoleSummary, roleEnabled, type Starter, type Member, type Role } from './StarterRoles'
-import type { Snapshot } from './ElasticPanel'
-type Plan = {
-  provider: 'ssh'; role?: Role; approval: string; expires: number
-  host?: string; port?: number; user?: string; fingerprint?: string
-}
-export type ProjectServersState = {
-  control?: {protocol:number; release:string; features:string[]}
-  readOnly?: boolean
-  health?: import('./ClusterHealth').HealthSample
-  runtimeState?: 'running' | 'stopped' | 'deleted'
-  busy: boolean; ssh: boolean; cluster: string
-  starter?: Starter
-  nodes: (Member & { uid?:string; drainable?:boolean; removable?:boolean; ip: string; ready: boolean; schedulable?: boolean; workloads?: Snapshot['nodes'][number]['workloads'] })[]
-  plan?: Plan; phase?: 'idle' | 'planned' | 'joining' | 'joined' | 'failed' | 'draining' | 'drained'
-  haStage?: 'mixed' | 'witness' | 'entry' | 'complete'
-  progress?: string; resumeUID?:string
-  error?: string; fingerprint?: string
-}
-type State = ProjectServersState
-export const projectServersEndpoint = (id:string) => '/api/projects/' + encodeURIComponent(id) + '/servers'
-export function useProjectServers(projectId?: string, cluster?: string) {
-  return useQuery({
-    queryKey: ['project-servers',projectId], retry: false, gcTime: 0, enabled: !!projectId,
-    queryFn: async ({ signal }) => {
-      const data = await apiFetch<State>(projectServersEndpoint(projectId!), { signal })
-      if (!data.cluster || (cluster && data.cluster !== cluster) || !Array.isArray(data.nodes)) throw new Error('Cluster identity changed.')
-      return data
-    },
-    refetchInterval: q => q.state.data?.busy || q.state.data?.phase === 'joining' || q.state.data?.starter?.entry?.phase === 'deploying' ? 2500 : 15000,
-  })
-}
+import { RolePicker, RoleSummary, roleEnabled, type Role } from './StarterRoles'
+import { projectServersEndpoint, useProjectServers, type ProjectServersState as State } from './projectServers'
+export { projectServersEndpoint, useProjectServers, type ProjectServersState } from './projectServers'
+
+type Plan = NonNullable<State['plan']>
 type Candidate = {id:string; name:string; ip:string}
 type Props = { candidate?:Candidate; projectId: string; name: string; state: ReturnType<typeof useProjectServers> }
 
@@ -51,9 +24,8 @@ export function AddServer({ projectId, name, state, candidate, cloud, onClose }:
     {!onClose && <Button variant={candidate?'outline':'default'} size={candidate?'sm':'default'} disabled={state.data?.readOnly || state.data?.busy || !!state.data?.resumeUID} onClick={() => setOpen(true)}>
       <Plus />{candidate?'Join project':'Add Server'}
     </Button>}
-    <DialogContent className="cc-modal">
-      <DialogHeader>
-        <span className="cc-icon"><Server /></span>
+    <DialogContent className="cc-modal sm:max-w-lg">
+      <DialogHeader className="pr-6">
         <DialogTitle>{candidate?'Join '+name:'Add Server'}</DialogTitle>
         <DialogDescription>Connect an existing server to <strong>{name}</strong> via SSH.</DialogDescription>
       </DialogHeader>
@@ -78,7 +50,7 @@ function ServerPicker({projectId,state,close}:JoinProps) {
   if (selected && !state.data?.busy) {
     if (inventory.isError || !current || current.reason) return <>
       <p className="cc-message" role="alert">This server is no longer available. Check the latest inventory.</p>
-      <div className="cc-foot"><Button variant="outline" onClick={chooseAgain}>Back to servers</Button></div>
+      <DialogFooter><Button variant="outline" onClick={chooseAgain}>Back to servers</Button></DialogFooter>
     </>
     return <JoinForm projectId={projectId} state={state} candidate={current.host} close={close} chooseAgain={chooseAgain}/>
   }
@@ -115,7 +87,7 @@ function ServerPicker({projectId,state,close}:JoinProps) {
           </div>
         </>}
       </div>
-      <div className="cc-foot"><Button variant="outline" onClick={close}>Cancel</Button></div>
+      <DialogFooter><Button variant="outline" onClick={close}>Cancel</Button></DialogFooter>
     </>}
   </>
 }
@@ -195,7 +167,7 @@ function JoinForm({ projectId, state, candidate, close, chooseAgain }: JoinProps
     {(error || data.error) && <p className="cc-alert" role="alert">{error || data.error}</p>}
     {busy ? <p className="cc-message" role="status">{data.phase==='draining'?'Draining worker…':'Adding server…'} You can close this window and check back later.</p> :
       !data.ssh ? <p className="cc-message">SSH is unavailable for this project.</p> :
-      <form key={review?.approval || 'connect'} autoComplete="off" onSubmit={submit}>
+      <form className="grid min-w-0 gap-5" key={review?.approval || 'connect'} autoComplete="off" onSubmit={submit}>
         <fieldset disabled={pending} className="cc-body">
           {candidate && <div className="cc-summary"><strong>{candidate.name}</strong><code>{candidate.id} · {candidate.ip}</code></div>}
           {review ? <>
@@ -238,14 +210,14 @@ function JoinForm({ projectId, state, candidate, close, chooseAgain }: JoinProps
             </div></div>}
           </>}
         </fieldset>
-        <div className="cc-foot">
+        <DialogFooter>
           <Button type="button" variant="outline" disabled={pending} onClick={review || fingerprint ? back : chooseAgain ?? close}>
             {review ? candidate?'Start over':'Change server' : fingerprint || chooseAgain?'Back':'Cancel'}
           </Button>
           {(!review || valid(review)) && <Button type="submit" disabled={pending || (!review && !roleEnabled(role, data.starter))}>
             {pending?'Checking…':review?'Join cluster':fingerprint?'Preview plan':'Check fingerprint'}
           </Button>}
-        </div>
+        </DialogFooter>
       </form>}
   </>
 }
@@ -290,7 +262,7 @@ export function WorkerActions({ projectId, state, node }: Omit<Props,'name'> & {
     </Button>
     <Dialog open={open} onOpenChange={value=>{if(!pending)setOpen(value)}}>
       <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+        <DialogHeader className="pr-6">
           <DialogTitle>{resume?'Finish removing this worker?':'Remove offline node?'}</DialogTitle>
           <DialogDescription>{resume?'The agent has stopped. Retry the final cluster checks and remove its record.':'Only remove this record if the server has already been released.'} This action does not delete a cloud instance or stop billing.</DialogDescription>
         </DialogHeader>
@@ -299,10 +271,10 @@ export function WorkerActions({ projectId, state, node }: Omit<Props,'name'> & {
           <p className="mt-1 font-mono text-xs text-muted-foreground">{node.ip}</p>
         </div>
         {failed && <p role="alert" className="text-sm text-destructive">Could not confirm removal. Check node identity, workloads and attached storage before retrying.</p>}
-        <div className="flex justify-end gap-2">
+        <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={()=>setOpen(false)}>Cancel</Button>
           <Button variant="destructive" disabled={pending} onClick={forget}>{pending ? 'Checking dependencies…' : 'Confirm removal'}</Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </div>
@@ -381,15 +353,15 @@ function DrainWorker({node,state,projectId}:Omit<Props,'name'> & {node:State['no
     <Badge variant="secondary">{node.schedulable===false?'Scheduling paused':'Ready'}</Badge>
     <Button variant="outline" size="sm" disabled={blocked} onClick={()=>toggle(true)}><Unlink/>Drain &amp; remove</Button>
     <Dialog open={open} onOpenChange={toggle}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto break-words sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader className="pr-6">
           <DialogTitle>Drain and remove worker?</DialogTitle>
           <DialogDescription>Move REST and Edge Functions to the remaining nodes, verify readiness, then stop the worker agent. The server stays in your account and billing continues.</DialogDescription>
         </DialogHeader>
         <div className="rounded-lg border bg-muted/40 p-3 text-sm"><strong>{node.name}</strong>
           <p className="mt-1 font-mono text-xs text-muted-foreground">{node.ip}</p>
         </div>
-        <form onSubmit={submit} autoComplete="off">
+        <form className="grid min-w-0 gap-5" onSubmit={submit} autoComplete="off">
           <fieldset className="grid gap-3 text-sm" disabled={blocked}>
             <div className="grid grid-cols-2 gap-3" onChange={()=>verify(undefined)}>
               <label>SSH user<Input required name="user" defaultValue="root"/></label>
@@ -401,10 +373,10 @@ function DrainWorker({node,state,projectId}:Omit<Props,'name'> & {node:State['no
               <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" required/>I verified the host fingerprint independently and want to remove this worker from the project.</label>
             </>}
             {error && <p role="alert" className="text-destructive">{error}</p>}
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button type="button" variant="outline" onClick={()=>toggle(false)}>Cancel</Button>
               <Button type="submit" variant={verification?'destructive':'default'}>{pending?'Checking…':verification?'Confirm drain':'Check fingerprint'}</Button>
-            </div>
+            </DialogFooter>
           </fieldset>
         </form>
       </DialogContent>

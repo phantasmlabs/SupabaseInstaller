@@ -14,7 +14,6 @@ services:
       - /tmp:size=64m,mode=1777
     environment:
       MANAGER_LISTEN_ADDR: 0.0.0.0:8080
-      SBI_NATIVE_HA: ${SBI_NATIVE_HA:-0}
       HA_AUTO_PREPARE_TRUST: ${HA_AUTO_PREPARE_TRUST:-0}
       HA_APP_SERVICES: ${HA_APP_SERVICES:-}
       HA_STORAGE_S3_ENDPOINT: ${HA_STORAGE_S3_ENDPOINT:-}

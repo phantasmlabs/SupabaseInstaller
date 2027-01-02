@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -58,6 +59,7 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
         gateway=lab.docker("network","inspect","-f","{{(index .IPAM.Config 0).Gateway}}",network)
         stack.enter_context(checks.minio(certs,prefix))
         guard=secrets.token_hex(16)
+        server_ready=threading.Event()
         def launch(node,images):
             voter = starter and node not in extra
             opts=["server","--disable=traefik,servicelb,metrics-server,local-storage,coredns","--disable-network-policy"]
@@ -109,6 +111,8 @@ def run(ha_verify=None,*,readers=0,evolving=False,recovery=False,starter=False,w
                 token=lab.docker("exec",server,"cat","/var/lib/rancher/k3s/server/"+("token" if voter else "agent-token"))
                 p8_upgrade.docker("exec","-i",node,"sh","-ec","umask 077; cat >/run/key; mv /run/key /run/token",data=token.encode())
             lab.wait(lambda:lab.runtime_ready(cid))
+            if node==server:
+                server_ready.set()
             if mixed_mib and node==peers[0]:
                 lab.docker("exec","-d",cid,"sh","-ec", """
 cd /sys/fs/cgroup
@@ -175,7 +179,9 @@ http.get({host,port,path,agent:false,headers:{Connection:'close'}},res=>{
             # Surface image and startup errors before the registration timeout.
             if tasks[0].done() and tasks[0].exception():
                 raise RuntimeError("K3s bootstrap failed before registration") from tasks[0].exception()
-            return lab.docker("exec",server,"test","-s","/var/lib/rancher/k3s/server/agent-token")==""
+            # Even a token probe via docker exec can interrupt cgroup setup.
+            return server_ready.is_set() and lab.docker(
+                "exec",server,"test","-s","/var/lib/rancher/k3s/server/agent-token")==""
         def save_images(role,*images):
             if cpu_metrics:
                 images=(*images,cpu_metrics)

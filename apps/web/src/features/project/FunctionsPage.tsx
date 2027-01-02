@@ -1,15 +1,17 @@
+import { AsyncState } from '@/components/app/AsyncState'
 import { WorkerSession } from './WorkerSession'
-import { FunctionVersions } from '../ha/FunctionVersions'
+import { loadLogs, warmOnIntent } from '@/app/projectTabs'
 import { WorkerAccessPanel, type WorkerAccess } from './WorkerAccess'
 import { WorkerEdge, WorkerLogs } from './WorkerEdge'
 import { WorkerChange } from './WorkerChange'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Archive, Check, ChevronDown, Code2, FileArchive, LoaderCircle, RotateCcw, ScrollText, ShieldAlert, Trash2, Upload, X } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { apiFetch } from '@/api/client'
 import type { FunctionSummary, Operation } from '@/api/types'
+import { sessionQueryOptions } from '@/api/session'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -24,6 +26,8 @@ import { Progress } from '@/components/ui/progress'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useOperationEvents } from '../operations/useOperationEvents'
 
+const FunctionVersions = lazy(async () => ({default: (await import('../ha/FunctionVersions')).FunctionVersions}))
+
 const functionStepLabels: Record<string, string> = {
   VALIDATING_ARCHIVE: 'Validating ZIP archive',
   STAGING_RELEASE: 'Staging function release',
@@ -37,6 +41,8 @@ type FunctionResult = {operationId: string} | {applied: true; restartRequired: b
 export function FunctionsPage() {
   const { projectId = '' } = useParams()
   const cluster = projectId.startsWith('ha.')
+  const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
+  const inventoryOnly = projectId.startsWith('ha.k3s-') && session?.k3sSocial?.id === projectId && session.projectCommands === false
   const maxArchiveMiB = cluster ? 1 : 25
   const maxArchiveBytes = maxArchiveMiB * 1024 * 1024
   const navigate = useNavigate()
@@ -54,7 +60,7 @@ export function FunctionsPage() {
     queryKey: ['project-functions', projectId],
     queryFn: () => apiFetch<{ functions: FunctionSummary[]; enabled: boolean; access?: WorkerAccess }>(`/api/projects/${projectId}/functions`),
     enabled: Boolean(projectId),
-    ...(projectId.startsWith('ha.k3s-') ? { retry: false, gcTime: 0 } : {}),
+    ...(projectId.startsWith('ha.k3s-') ? { retry: false, gcTime: 0, staleTime: 0 } : {}),
   })
   const operation = useQuery({
     queryKey: ['operation', activeOperationId],
@@ -125,7 +131,13 @@ export function FunctionsPage() {
     setArchive(selected)
     if (selected && !name) setName(selected.name.replace(/\.zip$/i, ''))
   }
-  if (functions.isLoading) return <main className="page">Loading functions…</main>
+  if (inventoryOnly && functions.isPending) return <main className="page functions-page" data-density="dashboard">
+    <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="User functions mounted in this cluster." />
+    <p role="status">Checking project Worker access…</p>
+  </main>
+  if (functions.isPending) return <main className="page functions-page" data-density="dashboard">
+    <AsyncState variant="loading" />
+  </main>
   if (functions.error) return <main className="page"><Alert variant="destructive">{functions.error.message}
     <Button variant="outline" size="sm" onClick={() => void functions.refetch()}>Retry</Button></Alert></main>
   const items = functions.data?.functions ?? []
@@ -133,15 +145,13 @@ export function FunctionsPage() {
   const workerActions = access && (access.rollback || access.delete || (access.logs && access.change?.managed))
   const checking = functions.fetchStatus !== 'idle'
   if (access) return <WorkerSession projectId={projectId} access={access} checking={checking}>
-    <main className="page functions-page" data-density="dashboard">
+    <main className="page functions-page" data-testid="functions-page" data-density="dashboard">
       <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="User functions mounted in this cluster."
         actions={<WorkerChange projectId={projectId} access={access} kind="deploy" />} />
-      <WorkerAccessPanel access={access} checking={checking} refresh={() => void functions.refetch()} />
       <div hidden={checking}>
-        <WorkerEdge projectId={projectId} access={access} />
         {access.list && <Card className="functions-list-card">
-          <CardHeader><CardTitle>Managed functions</CardTitle><CardDescription>Only user functions are listed. System functions are managed separately.</CardDescription></CardHeader>
-          <CardContent>{items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No user functions deployed yet.</p></div> :
+          <CardHeader className="functions-card-header"><CardTitle>Managed functions</CardTitle><CardDescription>Only user functions are listed. System functions are managed separately.</CardDescription></CardHeader>
+          <CardContent className="functions-list-content">{items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No user functions deployed yet.</p></div> :
             <Table><TableHeader><TableRow><TableHead>Function</TableHead>
               {access.versions && <><TableHead>Current release</TableHead><TableHead>Previous release</TableHead></>}
               {workerActions && <TableHead className="text-right">Actions</TableHead>}
@@ -158,6 +168,8 @@ export function FunctionsPage() {
           </CardContent>
         </Card>}
       </div>
+      <WorkerAccessPanel access={access} checking={checking} refresh={() => void functions.refetch()} />
+      <div hidden={checking}><WorkerEdge projectId={projectId} access={access} /></div>
     </main>
   </WorkerSession>
   const enabled = functions.data?.enabled ?? false
@@ -165,14 +177,14 @@ export function FunctionsPage() {
   const deploymentStatusVisible = upload.isPending || (activeOperationId !== null && operationSurface === 'dialog')
   return <main className="page functions-page" data-testid="functions-page" data-density="dashboard">
     <PageHeader eyebrow="Edge Functions" title="Edge Functions" description="Run server-side logic close to your users." actions={<Button onClick={() => openDeploymentDialog()} disabled={!enabled || operationInProgress}><Upload />Deploy a new function</Button>} />
-    {/^ha\.[a-f0-9]{32}$/.test(projectId) && <FunctionVersions serverId={projectId.slice(3)} disabled={operationInProgress || upload.isPending || rollback.isPending || remove.isPending} />}
+    {/^ha\.[a-f0-9]{32}$/.test(projectId) && <Suspense fallback={<AsyncState variant="loading" />}><FunctionVersions serverId={projectId.slice(3)} disabled={operationInProgress || upload.isPending || rollback.isPending || remove.isPending} /></Suspense>}
     {projectId.startsWith('ha.') && <p>ZIP with index.ts and up to 15 TypeScript modules · 16 KiB total</p>}
     {!enabled && <Alert>Enable the Functions service in Project Settings before deploying code.</Alert>}
     {activeOperationId && operationSurface === 'page' && <FunctionOperationStatus operationId={activeOperationId} operation={operation.data} isLoading={operation.isLoading} />}
     <Card className="functions-list-card">
       <CardHeader className="functions-card-header"><CardTitle>Managed functions</CardTitle><CardDescription>Only Manager-owned releases appear here.</CardDescription></CardHeader>
       <CardContent className="functions-list-content">
-        {items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No functions deployed yet.</p></div> : <Table><TableHeader><TableRow><TableHead>Function</TableHead><TableHead>Current release</TableHead><TableHead>Previous release</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.name}><TableCell className="font-medium">{item.name}</TableCell><TableCell>{item.current ? <ReleaseBadge release={item.current} /> : <Badge variant="outline">None</Badge>}</TableCell><TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : <Badge variant="outline">Unavailable</Badge>}</TableCell><TableCell className="text-right"><DropdownMenu><DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={`Actions for ${item.name}`} />}>Actions <ChevronDown /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={() => navigate('/projects/' + encodeURIComponent(projectId) + '/functions/' + encodeURIComponent(item.name) + '/logs')}><ScrollText /> View logs</DropdownMenuItem><DropdownMenuItem disabled={!enabled} onClick={() => openDeploymentDialog(item.name)}><Upload /> Deploy new version</DropdownMenuItem><DropdownMenuItem disabled={!enabled || !item.previous || rollback.isPending} onClick={() => rollback.mutate(item.name)}><RotateCcw /> Roll back</DropdownMenuItem><DropdownMenuItem variant="destructive" disabled={!enabled} onClick={() => setDeleteName(item.name)}><Trash2 /> Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell></TableRow>)}</TableBody></Table>}
+        {items.length === 0 ? <div className="functions-empty-state"><Code2 /><p>No functions deployed yet.</p></div> : <Table><TableHeader><TableRow><TableHead>Function</TableHead><TableHead>Current release</TableHead><TableHead>Previous release</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{items.map((item) => <TableRow key={item.name}><TableCell className="font-medium">{item.name}</TableCell><TableCell>{item.current ? <ReleaseBadge release={item.current} /> : <Badge variant="outline">None</Badge>}</TableCell><TableCell>{item.previous ? <ReleaseBadge release={item.previous} /> : <Badge variant="outline">Unavailable</Badge>}</TableCell><TableCell className="text-right"><DropdownMenu><DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={`Actions for ${item.name}`} />}>Actions <ChevronDown /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem {...warmOnIntent(loadLogs)} onClick={() => navigate('/projects/' + encodeURIComponent(projectId) + '/functions/' + encodeURIComponent(item.name) + '/logs')}><ScrollText /> View logs</DropdownMenuItem><DropdownMenuItem disabled={!enabled} onClick={() => openDeploymentDialog(item.name)}><Upload /> Deploy new version</DropdownMenuItem><DropdownMenuItem disabled={!enabled || !item.previous || rollback.isPending} onClick={() => rollback.mutate(item.name)}><RotateCcw /> Roll back</DropdownMenuItem><DropdownMenuItem variant="destructive" disabled={!enabled} onClick={() => setDeleteName(item.name)}><Trash2 /> Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></TableCell></TableRow>)}</TableBody></Table>}
       </CardContent>
     </Card>
     <Dialog open={deployDialogOpen} onOpenChange={setDeployDialogOpen}>

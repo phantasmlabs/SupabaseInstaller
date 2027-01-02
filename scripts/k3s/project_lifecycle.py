@@ -28,6 +28,14 @@ def request(console, req):
         options={k:req[k] for k in fields}
         console.lifecycle_plan = None
         result = cluster_join._guard(args, "lifecycleCheck", operation=op,control=console.control,**options)
+        if "pairBlocked" in result:
+            require(op=="realtimePair" and set(result)=={"operation","pairBlocked"}
+                    and result["operation"]==op and result["pairBlocked"] in ("cpu","memory","sample"))
+            return result
+        if "idleCDCBlocked" in result:
+            require(op=="realtimeRepair" and set(result)=={"operation","idleCDCBlocked"}
+                    and result["operation"]==op and result["idleCDCBlocked"] in ("cpu","memory","sample"))
+            return result
         token = secrets.token_hex(32)
         console.lifecycle_plan = (op, token, time.monotonic()+120, result.pop("proof"),options)
         return dict(result, approval=token)

@@ -1,6 +1,7 @@
 """Local V3 synchronous takeover drill. Never accesses the host kubeconfig."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import sys
@@ -20,7 +21,6 @@ import v3_smoke
 
 def management_loss(call,args,journal):
     """Disconnect a private management probe, then isolate the writer's data NIC."""
-    from contextlib import ExitStack
     from subprocess import CalledProcessError
     old=args.database_node
     net=old+"-management"
@@ -97,10 +97,35 @@ def management_loss(call,args,journal):
         addr=json.loads(lab.docker("inspect",cid))[0]["NetworkSettings"]["Networks"][net]["IPAddress"]
         url="http://"+addr+":8080/"
         lab.wait(reachable,seconds=15)
-        lab.wait(lambda:sql("SELECT count(*) FROM pg_stat_replication WHERE sync_state='quorum' AND state='streaming'")=="2",seconds=90)
-        require(sql("SELECT id FROM management_probe WHERE NOT pg_is_in_recovery()")=="1","original write lost")
+        # The independent probe can return before the kubelet tunnel over
+        # the data NIC. Only retry a read-only transport probe here.
+        def writer_reachable():
+            try:
+                return sql("SELECT 1")=="1"
+            except RuntimeError as exc:
+                if str(exc)!="kubectl failed: exec -i deployment/shop-pg":
+                    raise
+                return False
+        lab.wait(writer_reachable,seconds=90)
+        system=journal.read()["database"]["replication"]["identity"]["system"]
+        peers=initial["receiverNames"]
+        require(len(peers)==2 and initial["primary"] not in peers,"missing registered standbys")
+        core_pg.wait_replay(call,sql,initial["primary"],initial["followers"],peers,system,True)
+        require(sql("""SELECT id FROM management_probe WHERE NOT pg_is_in_recovery()
+            AND current_setting('transaction_read_only')='off'
+            AND current_setting('synchronous_commit') IN ('on','remote_apply')""")=="1"
+            and sql("SHOW synchronous_standby_names")==core_pg.SYNC,"original synchronous writer lost")
+        for peer in peers:
+            require(sql("""SELECT id FROM management_probe WHERE pg_is_in_recovery()
+                AND current_setting('transaction_read_only')='on'""",peer)=="1",
+                "standby not read-only or missing the original transaction")
+        current=state()
+        require(current==s and service()==identity and
+                json.loads(call("get","deployment/shop-pg","-o","json"))["metadata"]["uid"]==initial["uid"],
+                "writer binding or unresolved retirement changed after reconnection")
         print("management loss passed",json.dumps(dict(attempts=attempts,phase=s["phase"],
-              generation=s["generation"],readOnlyPeers=len(initial["receiverNames"]),restoredQuorum=2)),flush=True)
+              generation=s["generation"],readOnlyPeers=len(peers),restoredQuorum=2,
+              originalTransactionCopies=3,writerUnchanged=True)),flush=True)
 
 
 def require_readbacks(durations,rounds):
@@ -123,6 +148,18 @@ def verify(call,args,journal,partition,rounds=1,delay_rejoin=False,traffic=None)
         node=node or old
         for chain,direction in (("PREROUTING","-i"),("OUTPUT","-o")):
             lab.docker("exec",node,"iptables","-t","raw",action,chain,direction,"eth0","-j","DROP")
+    @contextmanager
+    def disconnected_peers():
+        require(len(set(args.replica_node))==len(args.replica_node)==2 and old not in args.replica_node,
+                "two distinct standby hosts required")
+        with ExitStack() as rules:
+            for peer in args.replica_node:
+                for chain,direction in (("PREROUTING","-i"),("OUTPUT","-o")):
+                    rule=("exec",peer,"iptables","-t","raw")
+                    match=(chain,direction,"eth0","-j","DROP")
+                    lab.docker(*rule,"-I",*match)
+                    rules.callback(lab.docker,*rule,"-D",*match)
+            yield
     def check_sync(writer,count):
         require(sql("SHOW synchronous_standby_names",writer)==core_pg.SYNC,"quorum changed")
         require(sql("SHOW synchronous_commit",writer) in ("on","remote_apply"),"commit weakened")
@@ -134,15 +171,10 @@ def verify(call,args,journal,partition,rounds=1,delay_rejoin=False,traffic=None)
         # A successful SQL acknowledgement must wait until at least one peer
         # can flush WAL. Observe the actual wait, never infer it from elapsed time.
         with ThreadPoolExecutor(1) as pool:
-            try:
-                for peer in args.replica_node:
-                    isolate("-I",peer)
+            with disconnected_peers():
                 commit=pool.submit(sql,"SET application_name='v3_probe'; INSERT INTO orders VALUES (1)")
                 lab.wait(lambda:sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='v3_probe' AND wait_event='SyncRep'")=="1",seconds=12)
                 require(not commit.done(),"commit returned without a peer")
-            finally:
-                for peer in args.replica_node:
-                    isolate("-D",peer)
             commit.result(timeout=45)
             lab.wait(lambda:sql("SELECT count(*) FROM pg_stat_replication WHERE sync_state='quorum' AND state='streaming'")=="2",seconds=45)
             print("commit blocked at SyncRep until network recovery",flush=True)
@@ -164,6 +196,9 @@ def verify(call,args,journal,partition,rounds=1,delay_rejoin=False,traffic=None)
             time.sleep(.15)
         raise RuntimeError("REST readback timeout")
     read_orders(1)
+    if traffic and not partition:
+        traffic.standby_loss(journal.read()["database"]["failover"], disconnected_peers)
+        check_sync("shop-pg",2)
     def tenant_ready():
         ip=get("service/shop-realtime")["spec"]["clusterIP"]
         # A listening TCP socket can precede the CDC connection. Poll only

@@ -130,6 +130,14 @@ class V3Takeover(unittest.TestCase):
                                                    metadata=dict(uid=ref[-1])))
         c.sample=self.c.sample
         c.sql=Mock()
+        c.call.side_effect=RuntimeError("new service unreachable from standby")
+        with self.assertRaisesRegex(RuntimeError,"unreachable"):
+            c.replicate()
+        self.assertEqual(state["phase"],"replicate")
+        c.sql.assert_not_called()
+        c.call.assert_called_once_with("exec","deployment/shop-pg-b","-c","postgres","--",
+                                       "pg_isready","-q","-h","10.43.0.1","-p","5432","-t","2",timeout=6)
+        c.call.side_effect=None
         with patch.object(f.ha,"standby") as standby:
             c.replicate()
             standby.assert_not_called()

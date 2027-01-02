@@ -89,7 +89,7 @@ def steady(args,call,root,r):
          svc["spec"]["selector"]==state["selector"],"database writer route changed")
 
 
-def check_grant(scope,current,budget,allow=None,*,sources=None):
+def check_grant(scope,current,budget,allow=None,*,sources=None,retained=False):
     if "journal" in current:
         scope=dict(scope,journal=current["journal"])
     with guard.project(scope,exclusive=True) as (args,call,root,r):
@@ -110,7 +110,12 @@ def check_grant(scope,current,budget,allow=None,*,sources=None):
         import worker_services
         fields = worker_services.describe(call,r,allow or [])
         mutations = set(allow or [])-set(change.view.SERVICES)-{"logs","serviceRollback","realtimeRecover"}
-        seat = change.capacity_check(call,r,dep,dep) if mutations or allow is None else None
+        seat = None
+        if mutations or allow is None:
+            if retained and allow is not None and r["identity"].get("compactMixed") is True and dep["spec"]["replicas"]==2:
+                seat = change.handoff_capacity(call,r,dep)
+            else:
+                seat = change.capacity_check(call,r,dep,dep)
         route = change.route(call,r,dep)
         change.probes(call,r,scope["target"])
         return digest([current["head"],route,seat,fields,capture["upstreams"],dep["metadata"]["resourceVersion"]])

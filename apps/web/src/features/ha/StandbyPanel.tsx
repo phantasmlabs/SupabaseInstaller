@@ -95,7 +95,7 @@ function StandbySeat({ seat, record, primary, run, expiresAt, now, disabled, pin
         'Refresh standby status and check the original Agent. Preserve both volumes.'}</AlertDescription>
     </Alert>}
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{record ? 'Stop' : 'Start'} standby {seat}?</AlertDialogTitle>
           <AlertDialogDescription>

@@ -1,5 +1,9 @@
 # Supabase Manager Installer
 
+[Supabase V3 最终方案与真机验收基线](docs/supabase-v3.md) · [K3s V3 操作手册](docs/operations/k3s-v3.md) · [单机演进至标准三节点 Elastic HA](docs/operations/deployment-simplification.md)
+
+[阿里云 Installer 控制台、新建与接入 ECS、日常巡检（待真机验证）](docs/operations/aliyun-automatic.md)
+
 Supabase Manager is a two-container control plane for isolated, pinned
 Self-hosted Supabase servers. Manager is the only public HTTP endpoint;
 Provisioner is private and is the only process with Docker Socket access.
@@ -24,16 +28,18 @@ Rerun the same command after pulling an upgrade; it keeps valid secrets and
 server data while rebuilding the control plane and explicitly restarting the
 Nginx Agent.
 
-See the [installation, upgrade and recovery guide](docs/operations/install.md) for the current release limits.
+See the [installation guide](docs/operations/install.md) and [V3 deployment options](docs/supabase-v3.md).
 
-Each project runs on one Docker host. Use the default `standalone` mode for
-local projects or the legacy `--mode cluster` flag for [enrolled remote
-Docker hosts](docs/operations/managed-nodes.md). The latter only enables
-node management. It does not create a Kubernetes or HA deployment.
+The default installation mode is `standalone`. The optional `--mode cluster`
+preview adds [managed nodes](docs/operations/managed-nodes.md). New nodes
+start read-only. An administrator can opt a node into `--runtime` and use
+the node CLI to create a standalone Server there. A runtime Agent can also use
+[its own backup repository](docs/operations/database-backups.md#远端节点仓库). Existing Servers and
+the standard creation wizard stay local.
 
-Keep existing K3s and native HA installations on their original release.
-This installer does not migrate or dismantle them. Do not replace their
-Manager, Provisioner, agents or service definitions with this build.
+For K3s, follow the [V3 installation and evolution guide](docs/operations/k3s-v3.md).
+The [two-data-node starter](docs/operations/manager-starter-ha.md) uses the same K3s management path.
+Existing [native three-seat HA projects](docs/operations/native-ha-compat.md) retain their management tools automatically.
 
 For local PostgreSQL 17 Servers, [optional encrypted database backups](docs/operations/database-backups.md)
 add manual jobs, [opt-in scheduling and alerts](docs/operations/backup-schedule.md),
@@ -129,13 +135,11 @@ for section semantics, restart impact, and recovery behavior.
 
 ## Edge Functions deployments
 
-When the Functions service is enabled, open a server's **Functions** workspace
-and upload one ZIP per function. The archive must be named
-`function-name.zip` (the page also asks for the function name) and contain a
-root-level `index.ts`. Archives are capped at 20 MiB, validated and extracted
-by the private Provisioner, and only the current and previous releases are
-retained. Each deployment restarts only the Functions container; the Actions
-menu provides **View logs**, rollback, and exact-name-confirmed deletion.
+With Functions enabled, open a server's **Functions** workspace and upload
+one ZIP per function. The archive must be named `function-name.zip` and
+contain `index.ts` at the root or in the matching function directory.
+Use the Actions menu to view logs, roll back or delete a function.
+Managed K3s projects use their separate approval workflow for releases.
 
 Managed function logs are collected independently of the optional
 Logflare/Vector Logs service. **View logs** shows recent records for that exact

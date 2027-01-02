@@ -53,6 +53,12 @@ func NewRouter(options RouterOptions) http.Handler {
 	}
 	b := options.Auth.k3sSocial
 	options.Auth.projectServers = options.ProjectServersSocket != "" && clusterID.MatchString(b["id"]) && b["namespace"] != "docker" && b["cluster"] != ""
+	// The bound project can have a control socket without the original
+	// command Worker. Never probe that Worker to discover capabilities.
+	if clusterID.MatchString(b["id"]) {
+		commands := options.ClusterSocketDir != ""
+		options.Auth.projectCommands = &commands
+	}
 	RegisterAuthRoutes(public, options.Auth)
 	registerAccess(public, options)
 	registerAlerts(public, options)

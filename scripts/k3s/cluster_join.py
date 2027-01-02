@@ -243,7 +243,7 @@ def _guard(args, action, **params):
             return json.loads(stream.readline(256*1024))
 
 
-def _cluster(args):
+def _cluster(args, *, batch_metadata=False):
     if getattr(args,"guard_socket",None):
         nodes, identity = _guard(args, "inventory")
         require(identity[0]==args.namespace_uid and identity[2]==args.operation)
@@ -252,8 +252,13 @@ def _cluster(args):
     require(re.fullmatch(ssh.NAME, args.project) and
             re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', args.namespace))
     call = release.kubectl(str(args.kubeconfig), args.namespace)
+    objects = None
+    if batch_metadata:
+        objects = release.get_named(call, args.namespace, (
+            'namespace/kube-system', 'namespace/'+args.namespace, 'deployment/'+args.project+'-pg'))
     def meta(resource):
-        data = json.loads(call('get', resource, '-o', 'json'))['metadata']
+        obj = objects[resource] if objects is not None else json.loads(call('get', resource, '-o', 'json'))
+        data = obj['metadata']
         require(data['uid'] and not data.get('deletionTimestamp'), 'Cluster object unavailable')
         return data
     require(meta('namespace/kube-system')['uid'] == args.cluster, 'Cluster identity changed')

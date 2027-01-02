@@ -23,6 +23,22 @@ class RealtimeTransitions(unittest.TestCase):
         self.pins={n:dict(name="pod-"+n,uid=n,container="container-"+n,ip=f"10.42.{i}.4")
                    for i,n in enumerate(("worker","peer"),1)}
 
+    def test_registered_compact_template_needs_exact_existing_distribution(self):
+        self.r["identity"].update(compactMixed=True,witness={"name":"w"})
+        single=pair.version_of(self.single,"supabase/realtime:v2.102.3")
+        compact=pair.compact_template(self.r,single)
+        state=dict(single=single,dual=compact)
+        self.assertEqual(pair.registered_template(self.r,state),compact)
+        self.assertNotEqual(pair.paired_template(self.r,single),compact)
+        for field,value in (("witness",None),("compactMixed",False),("starterRole","standby")):
+            with patch.dict(self.r["identity"],{field:value}),self.assertRaises(ValueError):
+                pair.registered_template(self.r,state)
+        container=compact["template"]["spec"]["containers"][0]
+        for item in container["env"]:
+            if item["name"] in ("ERL_AFLAGS","RELEASE_MODE","DB_POOL_SIZE"):
+                with patch.dict(item,value="other"),self.assertRaises(ValueError):
+                    pair.registered_template(self.r,state)
+
     def test_member_lease_can_only_commit_peer_state(self):
         import project_runtime
         lease=Mock(intent={"nonce":"owner"},pair=True)
@@ -141,6 +157,104 @@ class RealtimeTransitions(unittest.TestCase):
             pair.start_cdc(call,self.r,self.pins)
         call.assert_called_once()
 
+    def test_only_in_place_idle_repair_on_compact_mixed_uses_existing_headroom(self):
+        layout=self.r["identity"]
+        layout["compactMixed"]=True
+        entries=[]
+        for node in [layout["db"],*layout["replicas"]]:
+            node["uid"]=node["name"]+"-uid"
+            entries.append((dict(node,schedulable=True),{}))
+        with patch.object(pair.compute_nodes,"_inventory",return_value=entries), \
+             patch.object(pair.mixed_capacity,"read",return_value=(2,.5,632)) as read:
+            pair.check_capacity(None,self.r,idle=True)
+            self.assertEqual(read.call_count,2)
+            with self.assertRaisesRegex(ValueError,"headroom"):
+                pair.check_capacity(None,self.r)
+            with patch.dict(layout,compactMixed=False),self.assertRaisesRegex(ValueError,"headroom"):
+                pair.check_capacity(None,self.r,idle=True)
+            read.return_value=(2,1.5,384)
+            pair.check_capacity(None,self.r,idle=True)
+            for reading in ((2,.5,383),(2,1.51,640)):
+                read.side_effect=[(2,.3,900),reading]
+                with self.assertRaisesRegex(ValueError,"headroom"):
+                    pair.check_capacity(None,self.r,idle=True)
+
+    def test_idle_repair_only_accepts_missing_cdc_on_verified_quiet_members(self):
+        self.r["realtimePair"]=dict(fingerprints={})
+        sample=dict(slots=0,owner=None,owners=[],lag=0,retained=0)
+        with patch.object(pair,"verified_members",return_value=({},self.pins)) as members, \
+             patch.object(pair,"verify_pools"),patch.object(pair,"clients",return_value=0) as clients, \
+             patch.object(pair,"idle_tenant",return_value="row"),patch.object(pair,"slot_sample") as slots:
+            slots.return_value=sample
+            def review():
+                return pair.idle_review(None,self.r,self.pins)
+            self.assertEqual(review(),dict(tenant="row",slots=0))
+            ip=self.pins["peer"]["ip"]
+            slots.return_value=dict(sample,slots=1,owners=[ip])
+            with self.assertRaisesRegex(ValueError,"both temporary CDC slots"):
+                review()
+            call=Mock()
+            with self.assertRaisesRegex(ValueError,"ownership changed"):
+                pair.start_cdc(call,self.r,self.pins,idle=True)
+            call.assert_not_called()
+            for invalid in (dict(owner=ip,slots=1),dict(owner=ip,slots=2),dict(retained=64<<20),
+                            dict(lag=1<<20)):
+                slots.return_value=dict(sample,**invalid)
+                with self.assertRaises(ValueError):
+                    review()
+            slots.return_value=sample
+            clients.return_value=1
+            with self.assertRaisesRegex(ValueError,"active Realtime clients"):
+                review()
+            clients.return_value=0
+            members.return_value=({},dict(self.pins,peer={}))
+            with self.assertRaisesRegex(ValueError,"unchanged supervised"):
+                review()
+
+    def test_idle_repair_pins_both_tenant_caches_and_extension(self):
+        row=json.dumps(["id","extension",32,"b"*64])
+        good=b"id:extension:32"
+        with patch.object(pair,"sql",return_value=row):
+            self.assertEqual(pair.idle_tenant(Mock(return_value=good),self.r,self.pins),"b"*64)
+            for bad in (b"other:extension:32",b"id:other:32",b"id:extension:33"):
+                with self.assertRaisesRegex(ValueError,"cache changed"):
+                    pair.idle_tenant(Mock(side_effect=[good,bad]),self.r,self.pins)
+
+    def test_idle_repair_cannot_restart_members_or_accept_stale_approval(self):
+        plan=dict(action="repair",phase="paired",members=self.pins,idleCDC=dict(tenant="row",slots=0))
+        journal=Mock()
+        journal.read.return_value={}
+        with patch.object(pair,"prepare",return_value=(plan,{}, {}, {}, b"rules")), \
+             patch.object(pair,"operation",return_value=self.r),patch.object(pair,"pods",return_value=self.pins), \
+             patch.object(pair,"clients",return_value=0),patch.object(pair,"start_cdc") as start, \
+             patch.object(pair,"idle_tenant",return_value="row") as tenant, \
+             patch.object(pair,"endpoints",return_value=True),patch.object(pair,"verify_active") as verify, \
+             patch.object(pair,"change") as change,patch.object(pair,"stopped") as stop:
+            def run(token=None):
+                return pair.execute(None,journal,"cluster","repair",token)
+            token=run()["sha256"]
+            start.assert_not_called()
+            idle=plan.pop("idleCDC")
+            with self.assertRaisesRegex(ValueError,"plan changed"):
+                run(token)
+            plan["idleCDC"]=dict(idle,tenant="other")
+            with self.assertRaisesRegex(ValueError,"plan changed"):
+                run(token)
+            start.assert_not_called()
+            plan["idleCDC"]=idle
+            self.assertEqual(run(token),dict(phase="paired"))
+            start.assert_called_once_with(None,self.r,self.pins,idle=True)
+            verify.assert_called_once()
+            verify.side_effect=ValueError("missing slots")
+            with self.assertRaisesRegex(ValueError,"missing slots"):
+                run(token)
+            tenant.return_value="other"
+            with self.assertRaisesRegex(ValueError,"changed CDC binding"):
+                run(token)
+            journal.write.assert_not_called()
+            change.assert_not_called()
+            stop.assert_not_called()
+
     def test_recover_only_the_same_pod_at_the_closed_gate(self):
         state=dict(dual=dict(replicas=2),members=self.pins)
         current=deepcopy(self.pins)
@@ -253,3 +367,70 @@ class RealtimeTransitions(unittest.TestCase):
         for change in (dict(witness={"name":"w"}),dict(replicas=[]),dict(readers=[{}])):
             with self.assertRaises(ValueError):
                 pair.supported(dict(self.r,identity=dict(self.r["identity"],**change)))
+
+
+class IdleCapacityWindow(unittest.TestCase):
+    def setUp(self):
+        self.a=dict(name="A",uid="a",ip="10.0.0.1")
+        self.b=dict(name="B",uid="b",ip="10.0.0.2")
+        self.record=dict(identity=dict(compactMixed=True,db=self.a,replicas=[self.b]))
+        self.nodes=[(dict(n,schedulable=True),n) for n in (self.a,self.b)]
+
+    def run_window(self,measurements,reason=None):
+        with patch.object(pair.compute_nodes,"_inventory",return_value=self.nodes), \
+             patch.object(pair.time,"time",return_value=1000), \
+             patch.object(pair.time,"sleep") as pause, \
+             patch.object(pair.mixed_capacity,"sample",side_effect=measurements) as sample:
+            if reason:
+                with self.assertRaises(pair.IdleCapacityError) as exc:
+                    pair.check_capacity(None,self.record,idle=True,quiet=True)
+                self.assertEqual(exc.exception.reason,reason)
+            else:
+                pair.check_capacity(None,self.record,idle=True,quiet=True)
+            pause.assert_called_once_with(22)
+            self.assertEqual(sample.call_count,len(measurements))
+
+    def test_same_gate_once_per_host_after_probe_burst(self):
+        read=pair.mixed_capacity.Reading
+        a=read(2,.888810989,1086,1017,1017)
+        b=read(2,.276339437,672,1013,1013)
+        self.run_window([a,b])
+        self.run_window([a,b._replace(used=1.5,free=384)])
+        self.run_window([a._replace(used=1.804619464,free=1060)],"cpu")
+        self.run_window([a,b._replace(used=1.50001)],"cpu")
+        self.run_window([a,b._replace(free=383)],"memory")
+        self.run_window([a._replace(free=0)],"memory")
+        self.run_window([a,b._replace(cpu_time=1009)],"sample")
+        self.run_window([a._replace(memory_time=1009)],"sample")
+
+    def test_pair_uses_fresh_window_and_full_member_budget(self):
+        good=pair.mixed_capacity.Reading(2,1.5,640,1010,1010)
+        for reason,reading in [(None,good),("sample",good._replace(memory_time=1009)),
+                               ("sample",good._replace(cpu_time=1009)),("memory",good._replace(free=639)),
+                               ("cpu",good._replace(used=1.501))]:
+            with self.subTest(reason=reason), patch.object(pair.compute_nodes,"_inventory",return_value=self.nodes), \
+                 patch.object(pair.time,"time",return_value=1000),patch.object(pair.time,"sleep") as pause, \
+                 patch.object(pair.mixed_capacity,"sample",side_effect=[good,reading]) as sample:
+                if reason:
+                    with self.assertRaises(pair.MemberCapacityError) as exc:
+                        pair.check_capacity(None,self.record,quiet=True)
+                    self.assertIs(type(exc.exception),pair.MemberCapacityError)
+                    self.assertEqual(exc.exception.reason,reason)
+                else:
+                    pair.check_capacity(None,self.record,quiet=True)
+                pause.assert_called_once_with(22)
+                self.assertEqual(sample.call_count,2)
+
+    def test_no_wait_during_reservation_and_no_relaxation_for_rebuild(self):
+        with patch.object(pair.compute_nodes,"_inventory",return_value=self.nodes), \
+             patch.object(pair.time,"sleep") as pause, \
+             patch.object(pair.mixed_capacity,"read",return_value=(2,1.5,384)):
+            pair.check_capacity(None,self.record,idle=True)
+            with self.assertRaises(ValueError):
+                pair.check_capacity(None,self.record)
+            with patch.dict(self.record["identity"],compactMixed=False),self.assertRaises(ValueError):
+                pair.check_capacity(None,self.record,idle=True,quiet=True)
+            self.nodes[0][0]["uid"]="replaced"
+            with self.assertRaisesRegex(ValueError,"host changed"):
+                pair.check_capacity(None,self.record,idle=True)
+            pause.assert_not_called()

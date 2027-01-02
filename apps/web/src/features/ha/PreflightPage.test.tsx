@@ -131,16 +131,12 @@ it('dismisses late results after the plan changes while the check is running', a
   expect(screen.queryByRole('region', { name: 'Capacity results' })).not.toBeInTheDocument()
 })
 
-it('reserves a fresh plan only after explicit review, verifies all three seats and releases with CSRF', async () => {
+it('allows only inspection, verification and release of an existing reservation with CSRF', async () => {
   const item = reservation()
   const user = userEvent.setup()
-  let held = false
+  let held = true
   const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     if (url === path) return json(init?.method === 'POST' ? item.report : { ...inventory, example: item.plan })
-    if (url === reservationsPath && init?.method === 'POST') {
-      held = true
-      return json(item, 201)
-    }
     if (url === stagesPath) return json({ stages: [] })
     if (url === allocationsPath) return json({ allocations: [] })
     if (url === serversPath) return json({ servers: [] })
@@ -156,11 +152,12 @@ it('reserves a fresh plan only after explicit review, verifies all three seats a
   await screen.findByText('One primary, two standbys')
   expect(screen.queryByRole('button', { name: 'Reserve for 15 min' })).toBeNull()
   await user.click(run())
-  const reserve = await screen.findByRole('button', { name: 'Reserve for 15 min' })
+  await screen.findByRole('region', { name: 'Capacity results' })
+  expect(screen.queryByRole('button', { name: 'Reserve for 15 min' })).toBeNull()
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([path, path])
-  expect(screen.getByText(/A new project can reserve/)).toBeVisible()
-  await user.click(reserve)
+  await user.click(screen.getByRole('button', { name: 'View reservations' }))
   const panel = within(await screen.findByRole('region', { name: 'Reservations' }))
+  await user.click(await panel.findByRole('button', { name: /api.example.com/ }))
   expect(await panel.findByText(/Production|production deployment/)).toBeVisible()
   expect(panel.getByText(/2 idle cores · 4 GiB free memory · 50 GiB free disk/)).toBeVisible()
   expect(panel.getByText(/250 PostgreSQL slots · 135 spare/)).toBeVisible()
@@ -192,21 +189,17 @@ it('reserves a fresh plan only after explicit review, verifies all three seats a
   expect(panel.queryByText('Reservation verified')).toBeNull()
   const mutations = fetcher.mock.calls.filter(([url, init]) => url !== path && init?.method)
   expect(mutations.map(([url, init]) => [url, init?.method])).toEqual([
-    [reservationsPath, 'POST'], [verifyPath, 'POST'], [reservationsPath + '/' + reservationId, 'DELETE'],
+    [verifyPath, 'POST'], [reservationsPath + '/' + reservationId, 'DELETE'],
   ])
-  expect(JSON.parse(String(mutations[0][1]?.body))).toEqual(item.plan)
-  expect(mutations[1][1]?.body).toBeUndefined()
+  for (const [, init] of mutations) expect(init?.body).toBeUndefined()
   for (const [, init] of mutations) expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('csrf')
 })
 
-it('loads an existing plan without changing its generation and requires a new preflight before another reservation', async () => {
+it('loads an existing plan without changing its generation and permits only a read-only preflight', async () => {
   const item = reservation(true)
   const user = userEvent.setup()
   const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     if (url === path) return json(init?.method === 'POST' ? item.report : inventory)
-    if (url === reservationsPath && init?.method === 'POST') {
-      return json({ error: { code: 'HA_RESERVATION_CONFLICT', message: 'Ports are already reserved.' } }, 409)
-    }
     if (url === stagesPath) return json({ stages: [] })
     if (url === allocationsPath) return json({ allocations: [] })
     if (url === serversPath) return json({ servers: [] })
@@ -223,14 +216,13 @@ it('loads an existing plan without changing its generation and requires a new pr
   expect(screen.getByRole('checkbox', { name: 'Seat B Writer' })).not.toBeChecked()
   expect(screen.queryByRole('button', { name: 'Reserve for 15 min' })).toBeNull()
   await user.click(run())
-  await user.click(await screen.findByRole('button', { name: 'Reserve for 15 min' }))
-  expect(await screen.findByText('Ports are already reserved.')).toBeVisible()
+  await screen.findByRole('region', { name: 'Capacity results' })
+  expect(screen.queryByRole('button', { name: 'Reserve for 15 min' })).toBeNull()
   const posts = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')
-  expect(posts).toHaveLength(2)
+  expect(posts.map(([url]) => url)).toEqual([path])
   expect(JSON.parse(String(posts[0][1]?.body))).toEqual(item.plan)
   await user.click(screen.getByRole('checkbox', { name: 'Seat A HTTP' }))
   expect(screen.queryByRole('button', { name: 'Reserve for 15 min' })).toBeNull()
-  expect(screen.queryByText('Ports are already reserved.')).toBeNull()
 })
 
 it('keeps per-member failures visible and clears verification on a failed retry', async () => {

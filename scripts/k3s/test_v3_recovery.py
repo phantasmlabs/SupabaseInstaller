@@ -44,6 +44,42 @@ class Recovery(TestCase):
             recovery.cycle(None,dict(r,runtimePostgres=old),self.root,86400)
             seal.assert_called_once_with(None,dict(r,runtimePostgres=old),self.root,self.ref)
 
+    def test_manager_backup_requires_installation_handoff(self):
+        import checkpoint
+        import v3_manager_backup as manager
+
+        state = self.root.resolve() / "installed"
+        repo = self.root.resolve() / "independent"
+        repo.mkdir(mode=0o700)
+        record = dict(self.record, installed=True)
+        binding = dict(record, cluster=record["identity"]["cluster"])
+        item = dict(self.item, archive=dict(segments=1))
+
+        def submit():
+            service.handle(dict(service.binding, action="backup"))
+            service.thread.join(timeout=5)
+            self.assertFalse(service.thread.is_alive())
+            return service.jobs[0]
+
+        with checkpoint.locked(state) as writer:
+            writer.write(record)
+            service = manager.Backups(binding, state, repo, "/lab")
+            with patch.object(recovery, "create") as create:
+                failed = submit()
+                create.assert_not_called()
+                self.assertEqual(failed["status"], "FAILED")
+                self.assertFalse(failed["verified"])
+        with patch.object(recovery.release, "kubectl", return_value=None), \
+                patch.object(recovery, "create", return_value=item) as create, \
+                patch.object(recovery, "catalog", return_value=item), \
+                patch("v3_archive.verify", return_value=item["archive"]):
+            done = submit()
+            create.assert_called_once_with(None, record, repo)
+            self.assertTrue(done["verified"])
+            self.assertEqual(done["status"], "SUCCEEDED")
+            self.assertEqual(service.jobs[1], failed)
+            self.assertEqual(checkpoint.snapshot(state), record)
+
     def test_private_independent_lock(self):
         with recovery.lock(self.root),self.assertRaises(BlockingIOError):
             with recovery.lock(self.root):

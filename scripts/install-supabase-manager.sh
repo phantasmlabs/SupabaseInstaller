@@ -40,7 +40,7 @@ Options:
   --backup-root ABSOLUTE_PATH     Opt into local PostgreSQL backups in an existing private directory.
   --backup-key-file ABSOLUTE_PATH Dedicated private key file containing 64 hex digits.
   --force                         Replace conflicting explicit non-secret settings.
-  --help-native-ha     Show optional three-seat Patroni commands and flags.
+  --help-native-ha     Show options for existing three-seat deployments.
   --help                          Show this help text.
 EOF
 }
@@ -48,9 +48,8 @@ EOF
 native_ha_usage() {
   cat <<'HELP'
 Native three-seat HA compatibility (separate from K3s V3)
-For a new native HA deployment, set SBI_NATIVE_HA=1 in deploy/.env and use
---mode cluster. Existing native HA records are recognized automatically.
-K3s V3 and remote Docker nodes do not require this option.
+Only Managers with existing native HA records load these controls.
+Use K3s V3 for new clusters.
 
   --ha-app-services LIST          Cluster only. Choose auth,storage,supavisor (comma-separated)
                                   or off. Applies to new private app replicas.

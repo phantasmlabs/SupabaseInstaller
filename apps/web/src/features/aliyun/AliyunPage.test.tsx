@@ -107,3 +107,15 @@ it('keeps purchase-only connections read-only', async () => {
   expect(await screen.findByText('View servers')).toBeVisible()
   expect(screen.queryByText('Preview plan')).toBeNull()
 })
+
+it('dismisses a disconnect without sending anything and requires explicit re-confirmation', async () => {
+  const {commands} = mount(connected)
+  await screen.findByText('Disconnect')
+  click('Disconnect')
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/continue running and billing/)
+  click('Cancel')
+  expect(commands).toEqual([])
+  click('Disconnect')
+  click('Disconnect account')
+  await waitFor(() => expect(commands).toEqual([{action:'disconnect'}]))
+})

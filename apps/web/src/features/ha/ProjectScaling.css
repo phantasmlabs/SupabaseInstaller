@@ -1,6 +1,5 @@
-.cc-modal .scaling-tabs {gap:0}
+.scaling-tabs {gap:16px}
 .scaling-tabs [data-slot=tabs-list] {
-  margin:18px var(--pad) 0;
   width:auto;
   height:38px;
   background:var(--background);

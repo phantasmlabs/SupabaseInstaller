@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"supabase-manager/internal/contracts"
 )
 
@@ -166,7 +168,28 @@ func InventoryEnrollment(ctx context.Context, project map[string]string, operati
 	return err == nil && reply.Access == "install" && reply.Revision == 1
 }
 
-func serveInventory(w http.ResponseWriter, r *http.Request, path string, cmd clusterCommand, operation string) bool {
+type inventoryRead func(context.Context, clusterCommand, string) (inventoryReply, error)
+
+// Both GETs require the same live proof. Share only overlapping reads for
+// the exact binding. No completed proof, session decision or write is cached.
+func sharedInventory(read inventoryRead) inventoryRead {
+	var pending singleflight.Group
+	return func(ctx context.Context, cmd clusterCommand, operation string) (inventoryReply, error) {
+		key, err := json.Marshal([5]string{operation, cmd.Project, cmd.Cluster, cmd.Namespace, cmd.Application})
+		if err != nil {
+			return inventoryReply{}, invalidInventory
+		}
+		value, err, _ := pending.Do(string(key), func() (any, error) {
+			return read(ctx, cmd, operation)
+		})
+		if err != nil || ctx.Err() != nil {
+			return inventoryReply{}, invalidInventory
+		}
+		return value.(inventoryReply), nil
+	}
+}
+
+func serveInventory(w http.ResponseWriter, r *http.Request, path string, cmd clusterCommand, operation string, read inventoryRead) bool {
 	if path != "worker-access" && path != "functions" && !strings.HasPrefix(path, "functions/") {
 		return false
 	}
@@ -177,7 +200,7 @@ func serveInventory(w http.ResponseWriter, r *http.Request, path string, cmd clu
 	access := inventoryAccess{State: "not-installed", Runtime: "unknown", WritableFields: []string{}}
 	rows := []clusterFunction{}
 	if operation != "" {
-		reply, err := fetchInventory(r.Context(), cmd, operation)
+		reply, err := read(r.Context(), cmd, operation)
 		if err != nil {
 			writeError(w, 503, "WORKER_UNVERIFIED", "Project Worker access could not be verified. No changes are allowed.")
 			return true

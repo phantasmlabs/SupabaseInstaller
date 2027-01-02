@@ -60,7 +60,7 @@ class Changes(unittest.TestCase):
         self.bind(guard,"project",side_effect=lambda *a,**kw:nullcontext((self.args,self.call,self.root_record,self.r)))
         self.validate = self.bind(guard,"validate",return_value=(self.call,self.root_record,self.r))
         self.bind(checkpoint,"snapshot",return_value=self.root_record)
-        self.bind(writer.standard_config,"read",side_effect=lambda *a:dict(
+        self.config_read=self.bind(writer.standard_config,"read",side_effect=lambda *a:dict(
             revision=max(int(d["metadata"]["annotations"].get(change.settings.REV,1)) for d in [self.dep,*self.services.values()])))
         self.bind(v3_joint_assets,"collect",side_effect=self.assets)
         self.bind(writer.standard_gateway,"upstreams",return_value=dict(auth="10.1.0.1:9999",storage="10.1.0.2:5000"))
@@ -98,6 +98,47 @@ class Changes(unittest.TestCase):
         self.sources = {}
         self.save(cm)
         self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
+
+    def test_functions_placement_checks_both_images_before_preparing(self):
+        import runtime_image
+        import worker_placement as placement
+        layout=self.r["identity"]
+        seats=[layout["db"],*layout["replicas"]]
+        self.args.namespace=self.r["namespace"]
+        self.bind(placement.balance,"_nodes")
+        self.bind(placement.balance,"_endpoints",return_value=True)
+        self.bind(change,"capacity_check")
+        local=self.bind(runtime_image,"verify_singleton")
+        tag=runtime_catalog.canonical(workloads.FUNCTIONS_IMAGE)
+        native=self.image
+        converted="docker.io/supabase/edge-runtime@sha256:"+"b"*64
+        cached=[native,native]
+        def call(verb,ref,*args,**kwargs):
+            data=self.call(verb,ref,*args,**kwargs)
+            if ref!="nodes":
+                return data
+            first,=host.decode(data)["items"]
+            nodes=[first,copy.deepcopy(first)]
+            for node,seat,image in zip(nodes,seats,cached):
+                node["metadata"].update(name=seat["name"],uid=seat["uid"])
+                node["status"]["images"]=[dict(names=[tag,image])] if image else []
+            return host.encode(dict(items=nodes))
+        def inspect():
+            return placement.inspect(call,self.args,self.r,"functions",seats,self.dep)
+        self.image=converted
+        with self.assertRaisesRegex(host.Stop,"singleton-only"):
+            inspect()
+        local.assert_not_called()
+        change.route(call,self.r,self.dep)
+        local.assert_called_once()
+        self.image=native
+        for peer_image in (converted,None):
+            cached[1]=peer_image
+            with self.assertRaisesRegex(host.Stop,"node2"):
+                inspect()
+        cached[1]=native
+        self.assertEqual(inspect()["image"],host.digest(native))
+        self.assertEqual(self.writes,[])
 
     def test_placement_approval_and_lost_response_require_same_grant(self):
         import project_balance
@@ -150,6 +191,13 @@ class Changes(unittest.TestCase):
         env=dep["spec"]["template"]["spec"]["containers"][0]["env"]
         next(e for e in env if e["name"]=="DB_HOST")["value"]="shop-pg.sbi-shop.svc.cluster.local"
         self.services["realtime"]=dep
+        # Read the actual template default and override, like v3_manager_settings.snapshot.
+        values={"other":"unchanged"}
+        def settings(*args):
+            entries=dep["spec"]["template"]["spec"]["containers"][0]["env"]
+            pool=next((e["value"] for e in entries if e["name"]=="DB_POOL_SIZE"),"5")
+            return dict(revision=1,values={**values,"realtime.databasePoolSize":pool})
+        self.config_read.side_effect=settings
         self.scope.update(writer.read_state(self.scope,self.call,self.r)[0])
         self.event["permissions"]=view.grants("grant",self.event["allow"],self.event["budget"])
         self.assertEqual(len(self.event["permissions"]),22)
@@ -161,13 +209,20 @@ class Changes(unittest.TestCase):
         self.bind(guard,"before_write")
         self.bind(bridge.services,"tenant",return_value=dict(id="tenant"))
         self.bind(self.files,"read_scope",return_value=self.scope)
-        def run(confirm,token=None):
-            return bridge.transition(self.files,self.scope,self.event,"pair",lambda:None,token,confirm)
+        def run(confirm,token=None,action="pair"):
+            return bridge.transition(self.files,self.scope,self.event,action,lambda:None,token,confirm)
+        single=copy.deepcopy(dep["spec"])
         run(False,run(False)["approval"])
         dep["spec"]=bridge.target_spec(self.r,dep,"realtime","pair")
         dep["metadata"]["generation"]+=2
         dep["metadata"]["annotations"][change.REVISION]="2"
-        self.r["realtimePair"]=dict(phase="paired")
+        self.r["realtimePair"]=dict(phase="paired",single=single,dual=copy.deepcopy(dep["spec"]))
+        with patch.dict(values,other="drift"),self.assertRaises(host.Stop):
+            run(True)
+        pool=next(e for e in dep["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"]=="DB_POOL_SIZE")
+        for invalid in ("5","4"):
+            with patch.dict(pool,value=invalid),self.assertRaises(host.Stop):
+                run(True)
         token=run(True)["approval"]
         self.event["revision"]+=1
         with self.assertRaises(host.Stop):
@@ -183,6 +238,19 @@ class Changes(unittest.TestCase):
         self.assertEqual(self.scope["journal"],"a"*64)
         with self.assertRaises(FileNotFoundError):
             run(True,token)
+        self.assertNotEqual(ledger.Ledger(self.files,self.scope).current["projection"],self.scope["projection"])
+        self.bind(bridge,"observe_target",return_value="c"*64)
+        def revert(confirm,token=None):
+            return run(confirm,token,"single")
+        revert(False,revert(False)["approval"])
+        dep["spec"]=bridge.target_spec(self.r,dep,"realtime","single")
+        dep["metadata"]["generation"]+=2
+        dep["metadata"]["annotations"][change.REVISION]="3"
+        del self.r["realtimePair"]
+        revert(True,revert(True)["approval"])
+        log=ledger.Ledger(self.files,self.scope)
+        self.assertEqual((log.sequence,log.current["projection"]),(2,self.scope["projection"]))
+        self.assertEqual(self.event,original)
 
     def test_signed_placement_preserves_authorization_and_revision(self):
         import project_balance
@@ -502,6 +570,69 @@ class Changes(unittest.TestCase):
         self.assertNotIn("private",str(rows))
         with self.assertRaises(host.Stop):
             self.plan("delete","billing")
+
+    def test_compact_handoff_counts_active_reservations_but_cannot_approve_rollout(self):
+        import project_balance
+        import worker_services
+        layout=self.r["identity"]
+        layout.update(starterRole="mixed",app=layout["db"],compactMixed=True)
+        seats=[layout["db"],*layout["replicas"]]
+        self.dep["metadata"]["annotations"][project_balance.MARK]=host.encode(seats).decode()
+        spec=self.dep["spec"]
+        spec["replicas"]=2
+        pod=spec["template"]["spec"]
+        del pod["nodeName"]
+        pod.update(project_balance._layout(self.dep,seats))
+        self.dep["status"].update(replicas=2,readyReplicas=2,updatedReplicas=2,availableReplicas=2)
+        free=632
+        allocated="784Mi"
+        def call(verb,ref,*args,**kw):
+            raw=self.call(verb,ref,*args,**kw)
+            if ref=="nodes":
+                first,=host.decode(raw)["items"]
+                second=copy.deepcopy(first)
+                second["metadata"].update(name="node2",uid="node2-uid")
+                second["metadata"]["labels"]["kubernetes.io/hostname"]="node2"
+                second["status"]["addresses"][0]["address"]="10.1.0.2"
+                second["status"]["allocatable"]["memory"]="1141348Ki"
+                return host.encode(dict(items=[first,second]))
+            if ref=="pods" and "--all-namespaces" in args:
+                items=host.decode(raw)["items"]
+                items.append(dict(status=dict(phase="Running"),
+                                  spec=dict(containers=[dict(resources=dict(requests=dict(memory=allocated)))])))
+                return host.encode(dict(items=items))
+            return raw
+        # Use the real two-host admission logic with independent, deterministic clocks.
+        import threading
+        clock=threading.local()
+        def now():
+            return getattr(clock,"t",1000)
+        change.time.time=change.time.monotonic=now
+        change.time.sleep=lambda dt:setattr(clock,"t",now()+dt)
+        self.sample.side_effect=lambda *_:mixed_capacity.Reading(2,.3,free,now(),now())
+        self.bind(guard,"project",side_effect=lambda *a,**kw:nullcontext((self.args,call,self.root_record,self.r)))
+        self.bind(change,"route",return_value="route")
+        self.bind(worker_services,"describe",return_value={})
+        current=dict(writer.read_state(self.scope,call,self.r)[0],head="verified")
+        def check(**kwargs):
+            return writer.check_grant(self.scope,current,None,["deploy"],**kwargs)
+        self.assertTrue(check(retained=True))
+        with self.assertRaisesRegex(host.Stop,"640 MiB"):
+            check()
+        free=384
+        self.assertTrue(check(retained=True))
+        free=383
+        with self.assertRaisesRegex(host.Stop,"384 MiB"):
+            check(retained=True)
+        free=900
+        with self.assertRaisesRegex(host.Stop,"schedulable memory"):
+            change.capacity_check(call,self.r,self.dep,self.dep)
+        with patch.dict(layout,compactMixed=False),self.assertRaisesRegex(host.Stop,"schedulable memory"):
+            check(retained=True)
+        allocated="900Mi"
+        with self.assertRaisesRegex(host.Stop,"schedulable memory"):
+            check(retained=True)
+        self.assertEqual(self.writes,[])
 
     def test_surge_both_distinct_samples_must_pass_without_retry(self):
         first = mixed_capacity.Reading(2,1.5,640,1020,1020)

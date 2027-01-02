@@ -22,6 +22,7 @@ import project_balance
 import realtime_pair
 import starter_controller
 import starter_evolve
+import standard_config
 import v3
 import v3_dual
 import v3_dual_smoke
@@ -83,6 +84,7 @@ class LabWorker(guard.Files):
     """Same grant reader and receipt ledger, isolated user-owned host instead of /var/lib."""
     def __init__(self,t,snapshot):
         r=t.live()
+        self.t=t
         super().__init__(r["operation"])
         self.home=t.work/"lab-worker"
         self.home.mkdir(mode=0o700)
@@ -112,9 +114,16 @@ class LabWorker(guard.Files):
     def journal(root):
         return digest(realtime_pair.reviewed_root(root))
 
-    @staticmethod
-    def pins(snapshot):
-        return dict(revision=2,assets=digest(snapshot),projection=snapshot["inventory"],functions=snapshot["source"])
+    def pins(self,snapshot,capture=None):
+        r=self.t.live()
+        permission=standard_config.policy(v3_recovery.bind(r),"https://shop.example",
+            snapshot["versions"]["functions"]["uid"],r["database"]["replication"]["identity"]["system"])
+        settings=standard_config.read(self.t.call,r,permission)
+        inputs=(settings,snapshot["inventory"])
+        if capture is not None:
+            capture["projectionInputs"]=inputs
+        return dict(revision=settings["revision"],assets=digest(snapshot),projection=digest(inputs),
+                    functions=snapshot["source"])
 
     def put(self,name,data):
         publish(self.home/name,encode(data))
@@ -143,9 +152,9 @@ def approved_transition(t,action,worker):
     s=r["database"]["failover"]
     live=assets(t,r)
     log=worker.check()
-    assert log.current==worker.pins(live) and log.journal==worker.journal(root)
-    expected,targets=bridge.expected(t.call,r,live,action)
     capture={}
+    assert log.current==worker.pins(live,capture) and log.journal==worker.journal(root)
+    expected,targets=bridge.expected(t.call,r,live,action)
     inventory.inventory(t.call,dict(identity=v3_recovery.bind(r),functionsUID=live["versions"]["functions"]["uid"]),
                         True,capture=capture)
     source=capture["maps"][capture["source"]][0]
@@ -154,6 +163,8 @@ def approved_transition(t,action,worker):
               revision=log.current["revision"],name=action,assets=expected,targets=targets,
               invariant=bridge.invariant(root,action),floor=s["armed"]["floor"],writer=s["uid"],
               generation=s["generation"],candidate=s["armed"]["uids"][s["receiverNames"][0]],timeline=s["armed"]["timeline"])
+    if action in ledger.POOL_TRANSITIONS:
+        plan["poolTransition"]=bridge.pool_transition(action,capture,False)
     token,_=ledger.approval(log.secret,plan)
     def confirm():
         root=t.read()
@@ -163,7 +174,9 @@ def approved_transition(t,action,worker):
         bridge.verify_term(plan,t.call,root,r)
         actual=assets(t,r)
         bridge.matching(t.call,r,actual,plan)
-        after=worker.pins(actual)
+        after=worker.pins(actual,capture)
+        if "poolTransition" in plan:
+            assert bridge.pool_transition(action,capture,True)==plan["poolTransition"]
         evidence=dict(grant=worker.grant,source=digest(source),configUID=source["metadata"]["uid"],
                       target=digest(after),journal=worker.journal(root),writer=r["database"]["failover"]["anchor"]["name"])
         with patch.object(ledger,"trusted",worker.local):
@@ -190,7 +203,54 @@ def peer_diagnostics(t):
               flush=True)
 
 
-def exercise(call,args,path,installed,*,election_only=False):
+def idle_recovery(t,worker):
+    r=t.live()
+    pins=r["realtimePair"]["members"]
+    head=worker.check().head
+    start=time.monotonic()
+    realtime_pair.idle_tenant(t.call,r,pins)
+    print("Waiting for natural CDC idle exit",flush=True)
+    while True:
+        sample=realtime_pair.slot_sample(t.call,r,pins,False)
+        realtime_pair.check_wal(sample)
+        if sample["slots"]<2:
+            break
+        assert time.monotonic()-start<900
+        time.sleep(8)
+    print("Idle CDC after",round(time.monotonic()-start),"seconds, remaining slots",sample["slots"],flush=True)
+    try:
+        realtime_pair.verify_active(t.call,r)
+    except ValueError as exc:
+        if str(exc)!="incomplete CDC ownership":
+            raise
+    else:
+        raise AssertionError("read-only verification accepted a missing slot")
+    while sample["slots"]:
+        assert time.monotonic()-start<900
+        time.sleep(5)
+        sample=realtime_pair.slot_sample(t.call,r,pins,False)
+        realtime_pair.check_wal(sample)
+    print("Both temporary slots closed naturally after",round(time.monotonic()-start),"seconds",flush=True)
+    op="realtimeRepair"
+    plan=t.request(dict(action="lifecyclePlan",operation=op))
+    assert plan["operation"]==op and plan["count"]==1 and plan["review"]["idleCDC"] is True
+    assert plan["review"]["members"]==sorted(pins) and plan["review"]["registered"] is True
+    print("Verified strict read-only rejection and idle-only preview",flush=True)
+    result=t.request(dict(action="lifecycleApply",operation=op,approval=plan["approval"]))
+    assert result["operation"]==op and result["count"]==1 and result["review"]==dict(phase="paired")
+    assert t.live()["realtimePair"]==r["realtimePair"] and worker.check().head==head
+    assert realtime_pair.verify_active(t.call,t.live())["slots"]==2
+    print("Verified CDC recovery without member or receipt changes, observing for 120s",flush=True)
+    deadline=time.monotonic()+120
+    while time.monotonic()<deadline:
+        time.sleep(5)
+        realtime_pair.check_wal(realtime_pair.slot_sample(t.call,r,pins,True))
+    assert realtime_pair.verify_active(t.call,t.live())["slots"]==2
+    assert t.live()["realtimePair"]==r["realtimePair"] and worker.check().head==head
+    print("Verified stable CDC across the previous idle shutdown window",flush=True)
+
+
+def exercise(call,args,path,installed,*,election_only=False,idle=False):
     t=lab.ReleaseLab(call,args,path,installed)
     with checkpoint.controller(path) as owner,ThreadPoolExecutor(1) as pool:
         active=v3_evolve.active(owner)
@@ -230,6 +290,8 @@ def exercise(call,args,path,installed,*,election_only=False):
             paired()
             assert realtime_pair.verify_active(call,t.live())
             t.action("realtimeInspect")
+            if idle:
+                idle_recovery(t,worker)
 
             assert not future.done()
         finally:
@@ -299,4 +361,6 @@ if __name__=="__main__":
     from functools import partial
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--election-only",action="store_true")
-    lab.launch(prepare,application_check=partial(exercise,election_only=parser.parse_args().election_only))
+    parser.add_argument("--idle",action="store_true",help="wait for natural CDC exit before election")
+    options=parser.parse_args()
+    lab.launch(prepare,application_check=partial(exercise,election_only=options.election_only,idle=options.idle))

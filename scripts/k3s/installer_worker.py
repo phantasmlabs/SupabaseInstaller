@@ -558,8 +558,13 @@ def reconcile(files,manifest,approval):
             need(files.read_scope(pin)==scope and files.confirmed(pin)==activation and
                  files.access(pin)==event and manager_peer(scope)==caller,"changed recovery context")
         check()
+        # A topology intent has its own signed plan. Comparing it with the
+        # pre-change deployment journal first obscures the actual blocker.
+        if review["kind"]=="topology":
+            need(review["name"] in worker_ledger.TOPOLOGY_ACTIONS,
+                 "historical topology intent is read-only; preserve the original receipts")
+            raise Stop("verify topology receipt independently with the original confirm-topology plan")
         with project(log.effective(scope),exclusive=True) as (args,_,root,_):
-            need(review["kind"]!="topology","verify topology receipt independently")
             if review["kind"]=="placement":
                 import worker_placement
                 state,evidence=worker_placement.verify(log.effective(scope),args,root,event,log,review,check)

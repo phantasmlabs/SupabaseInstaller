@@ -252,7 +252,16 @@ it.each([[true, true], [true, false], [false, true], [false, false]])(
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ projects: [] })))
     render(<QueryClientProvider client={client}><MemoryRouter><ProjectsPage /></MemoryRouter></QueryClientProvider>)
     const trigger = screen.queryByRole('button', { name: 'Deploy project' })
-    if (!sshDeploy && !aliyun) return expect(trigger).toBeNull()
+    if (!sshDeploy || !aliyun) {
+      expect(trigger).toBeNull()
+      const ssh = screen.queryByRole('link', {name:/SSH/})
+      const cloud = screen.queryByRole('link', {name:'Alibaba Cloud'})
+      if (sshDeploy) expect(ssh).toHaveAttribute('href', '/ha/nodes?add=ssh')
+      else expect(ssh).toBeNull()
+      if (aliyun) expect(cloud).toHaveAttribute('href', '/aliyun')
+      else expect(cloud).toBeNull()
+      return
+    }
     await userEvent.setup().click(trigger!)
     await screen.findByRole("menu")
     const ssh = screen.queryByRole('menuitem', { name: /SSH/ })

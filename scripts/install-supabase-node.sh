@@ -28,7 +28,7 @@ Options for join and start:
   --nginx-token-file PATH
                        Enable managed TLS with a dedicated Nginx Agent token file.
                        Use an absolute path to one private token, never a Manager .env.
-  --help-native-ha     Show optional three-seat Patroni commands and flags.
+  --help-native-ha     Show options for existing three-seat deployments.
   --help               Show this message.
 
 Use a dedicated Linux host with Docker Engine and a private IP assigned to the host.

@@ -71,7 +71,7 @@ supabase_sql.read()
     for module in ("host", "upgrade", "units", "layout", "compose", "source", "recovery", "history", "standard", "preserve","worker","control","trust","fleet","fleet_peer"):
         name = "scripts/k3s/installer_"+module+".py"
         files[name] = source/name
-    for module in ("worker_guard","worker_inventory","worker_ledger","worker_change","worker_services","worker_realtime","worker_executor","worker_gateway","worker_release","worker_placement","worker_topology"):
+    for module in ("worker_guard","worker_inventory","worker_ledger","worker_legacy_receipts","worker_change","worker_services","worker_realtime","worker_executor","worker_gateway","worker_release","worker_placement","worker_topology"):
         name = "scripts/k3s/"+module+".py"
         files[name] = source/name
     lock = "scripts/k3s/standard_airgap/sources.lock"
@@ -146,7 +146,7 @@ sys.path.insert(0, "scripts/k3s")
 import project_worker, project_servers, project_services, project_health, project_node_guard, project_control, installer_control, installer_trust, installer_fleet, installer_fleet_peer
 import installer_upgrade, installer_standard, installer_compose, installer_units, standard_config
 import installer_source, installer_recovery, installer_history, installer_worker, worker_guard, worker_inventory
-import worker_topology, worker_placement, worker_ledger, worker_change, worker_services, worker_realtime, worker_executor, worker_gateway, worker_release
+import worker_topology, worker_placement, worker_ledger, worker_legacy_receipts, worker_change, worker_services, worker_realtime, worker_executor, worker_gateway, worker_release
 import v3_manager_backup, v3_manager_joint, v3_control, v3_joint_drill, demand_adapter, demand_upgrade, realtime_pair
 import v3_manager_settings
 if v3_manager_settings.source.name != "v3_fields.py":

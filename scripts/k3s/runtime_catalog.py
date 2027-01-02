@@ -10,7 +10,15 @@ if __name__ == "__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 from bundle import require, small
 
-PATH = Path(__file__).resolve().parents[2] / "apps/provisioner/internal/officialtemplate/releases.json"
+def manifest_path(module):
+    # A standalone project control bundle keeps the release tree beside
+    # its modules. Never search ancestor directories for a missing manifest.
+    directory = Path(module).resolve().parent
+    root = directory.parent.parent if directory.parts[-2:] == ("scripts", "k3s") else directory
+    return root / "apps/provisioner/internal/officialtemplate/releases.json"
+
+
+PATH = manifest_path(__file__)
 
 
 # Compatibility matrix, not arbitrary semver ranges. Both Postgres builds run 17.6.

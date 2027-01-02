@@ -1,19 +1,26 @@
 import type { ReactNode } from 'react'
+import { CopyButton } from '@/components/app/CopyButton'
 import { useLocation } from 'react-router-dom'
 type Section = 'overview' | 'infrastructure' | 'settings'
 
-export function ClusterWorkspace({ name, detail, panels, notice, actions }: {
+export function ClusterWorkspace({ name, detail, panels, notice, actions, origin }: {
+  origin?: string
   name: string
   detail: ReactNode
   panels: Partial<Record<Section, ReactNode>>
   notice?: ReactNode
   actions?: ReactNode
 }) {
-  const { pathname } = useLocation()
+  const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '')
   const active = pathname.endsWith('/configuration') ? 'settings' : pathname.endsWith('/infrastructure') ? 'infrastructure' : 'overview'
-  return <main className="page cluster-workspace">
-    <header>
-      <div><h1>{name}</h1><p>{detail}</p></div>
+  return <main className="page project-overview-page cluster-workspace" data-density="dashboard">
+    <header className="project-overview-header">
+      <div><h1>{name}</h1>
+        <div className="project-overview-origin">
+          {origin ? <><span>{origin}</span><CopyButton value={origin} label="Project URL" /></> : detail}
+        </div>
+        {origin && detail}
+      </div>
       {actions}
     </header>
     {notice}

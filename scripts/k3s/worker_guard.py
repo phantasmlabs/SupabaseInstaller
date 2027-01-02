@@ -258,7 +258,7 @@ def arguments(scope):
 
 
 @contextmanager
-def project(scope,*,exclusive=False):
+def project(scope,*,exclusive=False,inventory_only=False):
     target=scope["target"]
     args=arguments(scope)
     check_inputs(scope)
@@ -268,7 +268,7 @@ def project(scope,*,exclusive=False):
     protected = scope.get("witness") or scope.get("baseRuntime",{}).get("automatic")
     with (worker_ledger.project_lock(path,protected=bool(protected)) if exclusive else checkpoint.runtime_reader(path)), \
          (worker_ledger.project_lock(target["repository"]) if exclusive else nullcontext()):
-        call,root,r = validate(scope,args)
+        call,root,r = validate(scope,args,inventory_only=inventory_only)
         yield args,call,root,r
         unchanged(args,root)
         if protected:
@@ -301,13 +301,18 @@ def confirm_controller(call,root,pin,path,*,write_args=None):
         need(standard.stable_snapshot(current,lease.read()),"project changed during controller check")
 
 
-def validate(scope,args):
+def validate(scope,args,*,inventory_only=False):
     target = scope["target"]
     ident = target["identity"]
     path = project_starter._state(args)
     root = checkpoint.snapshot(path)
     r = root["evolution"]["ha"]
-    call,nodes,_ = cluster_join._cluster(args)
+    if inventory_only:
+        import compute_reads
+        call,nodes,_ = cluster_join._cluster(args,batch_metadata=True)
+        call = compute_reads.inventory_client(call,args.namespace,args.project)
+    else:
+        call,nodes,_ = cluster_join._cluster(args)
     standard.member_check(root,r,target,nodes)
     if r["database"]["failover"].get("generation"):
         import mixed_topology
@@ -334,14 +339,17 @@ def validate(scope,args):
 def snapshot(scope,call,r,versions,capture=None):
     settings = standard_config.read(call,r,scope["view"])
     rows,source,functions = inventory(call,scope["target"],versions,capture=capture)
+    if capture is not None:
+        # Keep the exact inputs to the projection local to this observation.
+        capture["projectionInputs"]=(settings,functions)
     if capture is not None and capture.get("allow"):
         import worker_services
         capture["fields"] = worker_services.describe(call,r,capture["allow"])
     return rows,dict(functions=source,revision=settings["revision"],projection=digest([settings,functions]))
 
 
-def projection(scope,versions,capture=None):
-    with project(scope) as (_,call,_,r):
+def projection(scope,versions,capture=None,*,inventory_only=False):
+    with project(scope,inventory_only=inventory_only) as (_,call,_,r):
         rows,state = snapshot(scope,call,r,versions,capture)
         if scope.get("tenant"):
             import worker_services
@@ -351,8 +359,8 @@ def projection(scope,versions,capture=None):
         return rows,state["projection"]
 
 
-def observe(scope,versions,capture=None):
-    rows,proof = projection(scope,versions,capture)
+def observe(scope,versions,capture=None,*,inventory_only=False):
+    rows,proof = projection(scope,versions,capture,inventory_only=inventory_only)
     need(proof==scope["projection"],"registered configuration or Functions release changed")
     return rows
 
@@ -372,7 +380,7 @@ def handle(files,pin,conn):
         files.verify_files(scope)
         current = worker_ledger.active(files,scope) if event["permissions"] else scope
         capture = dict(allow=event.get("allow"))
-        rows = observe(current,event["action"] in ("versions","grant"),capture) if event["permissions"] else []
+        rows = observe(current,event["action"] in ("versions","grant"),capture,inventory_only=True) if event["permissions"] else []
         need(files.access(pin)==event and files.read_scope(pin)==scope and
              manager_peer(scope,(pid,uid))==caller,"Worker or peer changed during read")
         account = pwd.getpwnam(files.user)

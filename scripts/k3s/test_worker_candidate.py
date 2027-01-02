@@ -35,22 +35,50 @@ class Candidate(unittest.TestCase):
                         floor="2/00",started=2000000,target=self.plan["state"],grant="4"*64,
                         recovery="7"*64,source=host.digest(self.source),configUID="fn",realtime={})
 
-    def test_restart_after_intent_then_after_prepare(self):
+    def historical_intent(self):
         with patch.object(ledger.time,"time",return_value=self.plan["issued"]):
             token,_=ledger.approval(self.log.secret,self.plan)
+        with self.assertRaisesRegex(host.Stop,"cannot be reissued"):
             self.log.begin(self.plan,token)
+        entry=dict(scope=self.log.pin,previous=self.log.head,before=self.log.current,review=self.plan,
+                   approved=host.digest(token),at=self.plan["issued"])
+        ledger.check_candidate(self.log.secret,entry,self.log.pin,self.log.head,None,self.log.journal,
+                               None,self.log.predecessor)
+        self.log.append("intent",entry)
+        self.log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
+        with self.assertRaisesRegex(host.Stop,"cannot be reissued"):
+            self.log.prepare(self.source)
+        self.assertFalse((self.log.path/"1.prepared").exists())
+
+    def historical_prepared(self):
+        self.historical_intent()
+        self.log.append("prepared",dict(intent=host.digest(self.log.pending),
+                        source=host.digest(self.source),uid="fn"))
+        self.log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
+        with self.assertRaises(host.Stop):
+            self.log.finish(self.log.current,self.proof)
+        self.assertFalse((self.log.path/"1.verified").exists())
+
+    def replay(self,evidence):
+        # Model the old on-disk record, including invalid but signed evidence.
+        self.log.append("verified",dict(prepared=host.digest(self.log.saved),after=self.log.current,
+                        evidence=evidence,at=self.plan["issued"]+30))
+        path=self.log.path/"1.verified"
+        try:
+            return ledger.Ledger(self.files,self.scope)
+        except host.Stop:
+            path.unlink()
+            raise
+
+    def test_restart_after_intent_then_after_prepare(self):
+        self.historical_prepared()
         with self.assertRaises(host.Stop):
             ledger.Ledger(self.files,self.scope)
-        ledger.Ledger(self.files,self.scope,inspect_pending=True).prepare(self.source)
-        log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
-        log.finish(log.current,self.proof)
-        confirmed=ledger.Ledger(self.files,self.scope)
+        confirmed=self.replay(self.proof)
         self.assertEqual(confirmed.current,self.log.current)
         self.assertEqual(confirmed.journal,self.proof["journal"])
         self.assertEqual(confirmed.sequence,1)
         self.assertNotEqual(confirmed.head,self.log.head)
-        with self.assertRaises(host.Stop):
-            confirmed.begin(self.plan,token)
 
     def return_fixture(self):
         self.scope["protocol"]=2
@@ -63,16 +91,10 @@ class Candidate(unittest.TestCase):
         self.proof.update(rollback=copy.deepcopy(original),candidate=self.plan["legacy"])
         fields={k:v for k,v in self.plan.items() if k not in ("issued","scope","head","kind","name","revision","floor")}
         with self.assertRaises(host.Stop):
-            self.return_begin()
-        seal=patch.object(ledger,"_BGS_RETURN",host.digest(fields))
+            self.historical_prepared()
+        seal=patch.object(ledger.legacy,"_BGS_RETURN",host.digest(fields))
         seal.start()
         self.addCleanup(seal.stop)
-
-    def return_begin(self):
-        with patch.object(ledger.time,"time",return_value=self.plan["issued"]):
-            token,_=ledger.approval(self.log.secret,self.plan)
-            self.log.begin(self.plan,token)
-        self.log.prepare(self.source)
 
     def test_return_only_to_reviewed_program_and_storage(self):
         self.return_fixture()
@@ -80,50 +102,50 @@ class Candidate(unittest.TestCase):
             prior=self.plan["rollback"][k]
             self.plan["rollback"][k]="other"
             with self.assertRaises(host.Stop):
-                self.return_begin()
+                self.historical_prepared()
             self.plan["rollback"][k]=prior
-        self.return_begin()
+        self.historical_prepared()
         for k in self.proof["rollback"]:
             other=copy.deepcopy(self.proof)
             other["rollback"][k]="different"
             with self.assertRaises(host.Stop):
-                self.log.finish(self.log.current,other)
-        self.log.finish(self.log.current,self.proof)
+                self.replay(other)
+        self.replay(self.proof)
         self.assertEqual(ledger.active(self.files,self.scope)["journal"],self.proof["journal"])
 
     def test_return_without_primary_restart_requires_same_journal_and_start(self):
         self.return_fixture()
-        self.return_begin()
+        self.historical_prepared()
         self.proof["controller"]=self.plan["controller"]
         with self.assertRaises(host.Stop):
-            self.log.finish(self.log.current,self.proof)
+            self.replay(self.proof)
         self.proof["journal"]=self.plan["origin"]
         with self.assertRaises(host.Stop):
-            self.log.finish(self.log.current,self.proof)
+            self.replay(self.proof)
         self.proof["started"]=self.plan["previousStart"]
-        self.log.finish(self.log.current,self.proof)
+        self.replay(self.proof)
         self.assertEqual(ledger.Ledger(self.files,self.scope).sequence,1)
 
     def test_return_second_term_needs_independent_signed_step(self):
         self.return_fixture()
-        self.return_begin()
+        self.historical_prepared()
         log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
         mid={k:self.proof[k] for k in ("controller","invariant","writer","floor","candidate")}
         self.proof["controller"]=dict(mid["controller"],term=3,holder="a/"+"c"*32,epoch="7"*64)
         with self.assertRaises(host.Stop):
-            log.finish(log.current,self.proof)
+            self.replay(self.proof)
         def sign(step):
             return dict(record=step,mac=ledger.signature(log.secret,b"worker-bgs-return-v1",
                        [host.digest(log.pending),host.digest(log.saved),step]))
         for step in (dict(mid,writer="b"),dict(mid,floor="0/1"),dict(mid,candidate="other"),
                      dict(mid,controller=dict(mid["controller"],term=3))):
             with self.assertRaises(host.Stop):
-                log.finish(log.current,dict(self.proof,intermediate=sign(step)))
+                self.replay(dict(self.proof,intermediate=sign(step)))
         with self.assertRaises(host.Stop):
-            log.finish(log.current,dict(self.proof,intermediate=dict(sign(mid),mac="0"*64)))
+            self.replay(dict(self.proof,intermediate=dict(sign(mid),mac="0"*64)))
         with self.assertRaises(host.Stop):
             ledger.active(self.files,self.scope)
-        log.finish(log.current,dict(self.proof,intermediate=sign(mid)))
+        self.replay(dict(self.proof,intermediate=sign(mid)))
         self.assertEqual(ledger.active(self.files,self.scope)["journal"],self.proof["journal"])
 
     def test_reject_drift(self):
@@ -132,22 +154,29 @@ class Candidate(unittest.TestCase):
                               floor="1/FE",started=1000000,target="9"*64,grant="0"*64,recovery="1"*64,
                               source="unexpected",realtime={"seed":1}).items():
             with self.subTest(key=key):
-                self.assertFalse(ledger.revision_matches(current,current,self.plan,dict(self.proof,**{key:value})))
+                self.assertFalse(ledger.revision_matches(current,current,self.plan,dict(self.proof,**{key:value}),replay=True))
         for key,value in dict(uid="new",term=3,holder="b/"+"a"*32,epoch="5"*64).items():
             proof=copy.deepcopy(self.proof)
             proof["controller"][key]=value
             with self.subTest(key=key):
-                self.assertFalse(ledger.revision_matches(current,current,self.plan,proof))
+                self.assertFalse(ledger.revision_matches(current,current,self.plan,proof,replay=True))
         for key in ledger.PINS:
-            self.assertFalse(ledger.revision_matches(current,dict(current,**{key:None}),self.plan,self.proof))
+            self.assertFalse(ledger.revision_matches(current,dict(current,**{key:None}),self.plan,self.proof,replay=True))
+
+    def check_historical_intent(self,plan,token,at):
+        entry=dict(scope=self.log.pin,previous=self.log.head,before=self.log.current,
+                   review=plan,approved=host.digest(token),at=at)
+        ledger.check_candidate(self.log.secret,entry,self.log.pin,self.log.head,
+                               self.log.topology,self.log.journal,self.log.realtime)
 
     def test_reject_unapproved_or_expired_intent(self):
         issued=self.plan["issued"]
         with patch.object(ledger.time,"time",return_value=issued):
             token,_=ledger.approval(self.log.secret,self.plan)
+        self.check_historical_intent(self.plan,token,issued+300)
         for at,proof in ((issued+301,token),(issued-1,token),(issued,"wrong")):
-            with patch.object(ledger.time,"time",return_value=at),self.assertRaises(host.Stop):
-                ledger.Ledger(self.files,self.scope).begin(self.plan,proof)
+            with self.assertRaises(host.Stop):
+                self.check_historical_intent(self.plan,proof,at)
         self.assertFalse(list(self.log.path.iterdir()))
 
     def test_signed_but_unrelated_intent_must_not_block_worker(self):
@@ -156,26 +185,24 @@ class Candidate(unittest.TestCase):
                 plan=dict(self.plan,**change)
                 token,_=ledger.approval(self.log.secret,plan)
                 with self.subTest(change=change),self.assertRaises(host.Stop):
-                    self.log.begin(plan,token)
-                self.assertIsNone(self.log.pending)
+                    self.check_historical_intent(plan,token,plan["issued"])
             token,_=ledger.approval(self.log.secret,self.plan)
             self.log.realtime={"seed":"existing"}
             with self.assertRaises(host.Stop):
-                self.log.begin(self.plan,token)
+                self.check_historical_intent(self.plan,token,self.plan["issued"])
         self.assertFalse(list(self.log.path.iterdir()))
 
     def test_bind_prepared_source_and_replayed_uid(self):
-        with patch.object(ledger.time,"time",return_value=self.plan["issued"]):
-            token,_=ledger.approval(self.log.secret,self.plan)
-            self.log.begin(self.plan,token)
+        self.historical_intent()
+        for change in (dict(source="wrong"),dict(tenant={"seed":"unexpected"})):
+            saved=dict(intent=host.digest(self.log.pending),source=host.digest(self.source),uid="fn")
+            saved.update(change)
+            self.log.append("prepared",saved)
+            with self.assertRaises(host.Stop):
+                ledger.Ledger(self.files,self.scope,inspect_pending=True)
+            (self.log.path/"1.prepared").unlink()
+        self.log.append("prepared",dict(intent=host.digest(self.log.pending),
+                        source=host.digest(self.source),uid="fn"))
+        self.log=ledger.Ledger(self.files,self.scope,inspect_pending=True)
         with self.assertRaises(host.Stop):
-            self.log.prepare(dict(metadata=dict(uid="different")))
-        with self.assertRaises(host.Stop):
-            self.log.prepare(self.source,tenant=dict(seed="unexpected"))
-        self.assertIsNone(self.log.saved)
-        self.log.prepare(self.source)
-        record=dict(prepared=host.digest(self.log.saved),after=self.log.current,
-                    evidence=dict(self.proof,configUID="other"),at=self.plan["issued"]+30)
-        self.log.append("verified",record)
-        with self.assertRaises(host.Stop):
-            ledger.Ledger(self.files,self.scope)
+            self.replay(dict(self.proof,configUID="other"))

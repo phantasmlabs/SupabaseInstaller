@@ -1,8 +1,9 @@
-import { readConfiguration } from '../ha/runtimeConfiguration'
+import { AsyncState } from '@/components/app/AsyncState'
+import { configurationOptions } from '../ha/runtimeConfiguration'
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SocialProviders } from "./SocialProviders";
 import { useLocation } from "react-router-dom";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Navigate,
   Outlet,
@@ -29,11 +30,11 @@ import { Input } from "@/components/ui/input";
 import type {
   AuthConfig,
   GeneralConfig,
-  RedactedProjectConfiguration,
   Services,
 } from "../../api/types";
 import {
   affectedServices,
+  dirtyLabels,
   normalizeRedactedConfiguration,
   sectionImpact,
   sectionLabel,
@@ -48,11 +49,6 @@ import { EmailTemplateEditorPage } from "./EmailTemplateEditorPage";
 import { MultiFactorPage } from "./MultiFactorPage";
 import { RateLimitsPage } from "./RateLimitsPage";
 
-type Snapshot = {
-  projectId: string;
-  revision: number;
-  configuration: RedactedProjectConfiguration;
-};
 type SaveRequest = Omit<
   PendingConfigurationSave,
   "labels" | "services" | "impact"
@@ -72,33 +68,27 @@ export function useAuthenticationWorkspace() {
 
 export function AuthenticationWorkspace() {
   const { projectId = "" } = useParams();
-  const path = useLocation().pathname.replace(/\/$/, "");
-  if (!projectId.startsWith("ha.")) return <StandaloneAuthenticationWorkspace />;
-  if (path.endsWith("/authentication")) return <Navigate replace to="sign-in-providers" />;
-  const k3s = projectId.startsWith("ha.k3s-");
-  if (k3s && !path.endsWith("/users")) return <StandaloneAuthenticationWorkspace />;
-  const unsupported = path.endsWith("/sign-in-providers")
-    ? <SocialProviders k3s={k3s} ha={!k3s} projectId={k3s ? projectId : projectId.slice(3)} />
-    : <p>This cluster does not expose this Auth setting.</p>
+  const path = useLocation().pathname.toLowerCase().replace(/\/+$/, "");
+  const cluster = projectId.startsWith("ha.");
+  if (cluster && path.endsWith("/authentication")) return <Navigate replace to="sign-in-providers" />;
+  const configured = !cluster || projectId.startsWith("ha.k3s-");
   return <section className="authentication-workspace" data-density="dashboard">
     <AuthenticationNavigation />
     <div className="authentication-content">
-      {path.endsWith("/users") ? <Outlet /> : <main className="page auth-page">
-        {unsupported}
-      </main>}
+      {cluster && path.endsWith("/users") ? <Outlet /> : configured ?
+        <AuthenticationContent projectId={projectId} /> :
+        <main className="page auth-page">
+          {path.endsWith("/sign-in-providers") ?
+            <SocialProviders k3s={false} ha projectId={projectId.slice(3)} /> :
+            <p>This cluster does not expose this Auth setting.</p>}
+        </main>}
     </div>
   </section>;
 }
 
-function StandaloneAuthenticationWorkspace() {
-  const { projectId = "" } = useParams();
+function AuthenticationContent({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
-  const configuration = useQuery({
-    queryKey: ["project-configuration", projectId],
-    queryFn: () =>
-      readConfiguration(projectId),
-    enabled: Boolean(projectId),
-  });
+  const configuration = useQuery(configurationOptions(projectId))
   const [pending, setPending] = useState<
     PendingConfigurationSave & { onQueued?: () => void }
   >();
@@ -106,9 +96,8 @@ function StandaloneAuthenticationWorkspace() {
     projectId: string;
     operationId: string;
   }>();
-  const normalized = configuration.data
-    ? normalizeRedactedConfiguration(configuration.data.configuration)
-    : undefined;
+  const snapshot = configuration.data?.configuration
+  const normalized = useMemo(() => snapshot && normalizeRedactedConfiguration(snapshot), [snapshot]);
   const update = useConfigurationMutation(
     projectId,
     configuration.data?.revision ?? 0,
@@ -147,20 +136,11 @@ function StandaloneAuthenticationWorkspace() {
       ),
     });
   };
-  if (configuration.isLoading)
-    return (
-      <main className="page">
-        <div className="empty-state">Loading configuration…</div>
-      </main>
-    );
   if (configuration.error || !configuration.data || !normalized)
-    return (
-      <main className="page">
-        <Alert variant="destructive">
-          Unable to load server configuration.
-        </Alert>
-      </main>
-    );
+    return <main className="page auth-page">
+      {configuration.isPending ? <AsyncState variant="loading" /> :
+        <AsyncState variant="error" title="Unable to load server configuration." onRetry={() => void configuration.refetch()} />}
+    </main>;
   const context: AuthenticationWorkspaceContext = {
     projectId,
     revision: configuration.data.revision,
@@ -177,32 +157,29 @@ function StandaloneAuthenticationWorkspace() {
     setOperation(undefined);
   };
   return (
-    <section className="authentication-workspace" data-density="dashboard">
-      <AuthenticationNavigation />
-      <div className="authentication-content">
-        {configuration.data.readOnlyValues && <Alert>Runtime settings are read-only for this installation.</Alert>}
-        {operation ? (
-          <main className="page auth-page">
-            <div className="page-heading">
-              <div>
-                <p className="eyebrow">Configuration operation</p>
-                <h1>Applying authentication configuration</h1>
-                <p className="muted">
-                  The runtime status and any failure details are shown here.
-                </p>
-              </div>
+    <>
+      {configuration.data.readOnlyValues && <Alert>Runtime settings are read-only for this installation.</Alert>}
+      {operation ? (
+        <main className="page auth-page">
+          <div className="page-heading">
+            <div>
+              <p className="eyebrow">Configuration operation</p>
+              <h1>Applying authentication configuration</h1>
+              <p className="muted">
+                The runtime status and any failure details are shown here.
+              </p>
             </div>
-            <OperationPanel
-              operationId={operation.operationId}
-              projectId={operation.projectId}
-              projectName="Authentication configuration"
-              onSucceeded={completed}
-            />
-          </main>
-        ) : (
-          <Outlet context={context} />
-        )}
-      </div>
+          </div>
+          <OperationPanel
+            operationId={operation.operationId}
+            projectId={operation.projectId}
+            projectName="Authentication configuration"
+            onSucceeded={completed}
+          />
+        </main>
+      ) : (
+        <Outlet context={context} />
+      )}
       <AlertDialog
         open={Boolean(pending)}
         onOpenChange={(open) => !open && setPending(undefined)}
@@ -251,15 +228,7 @@ function StandaloneAuthenticationWorkspace() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
-  );
-}
-
-function dirtyLabels(value: unknown, path: string[] = []): string[] {
-  if (value === true) return path.length ? [path.join(".")] : [];
-  if (!value || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([key, child]) =>
-    dirtyLabels(child, [...path, key]),
+    </>
   );
 }
 

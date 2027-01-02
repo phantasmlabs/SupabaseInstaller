@@ -333,6 +333,25 @@ def stable_writer(args,call,root,*,meter_change=False):
     return v3_recovery.source(call,live)["database"]["failover"]["primary"]
 
 
+def _exclude_keda(args, call):
+    # A ScaledObject may already own a target before KEDA creates its HPA.
+    # Discover the optional API without requiring cluster-wide CRD access.
+    discovery=json.loads(call("get","--raw=/apis"))
+    groups=discovery.get("groups")
+    require(discovery.get("kind")=="APIGroupList" and isinstance(groups,list)
+            and all(isinstance(g,dict) and g.get("name") for g in groups)
+            and any(g["name"]=="apps" for g in groups),"Incomplete API discovery for KEDA")
+    if not any(g["name"]=="keda.sh" for g in groups):
+        return
+    targets={args.project+"-"+role for role in ROLES}
+    for obj in topology._items(call,"scaledobjects.keda.sh"):
+        ref=obj["spec"]["scaleTargetRef"]
+        require(obj["metadata"]["namespace"]==args.namespace and isinstance(ref["name"],str)
+                and ref["name"],"Incomplete KEDA target")
+        require(ref["name"] not in targets or (ref.get("kind") or "Deployment").lower()!="deployment",
+                "KEDA already targets this application")
+
+
 def guard(args, call, nodes, identity, req, *, writer=None):
     """Only project_node_guard invokes this with the verified local K3s binding."""
     deploy = req["action"] == "scalingDeploy"
@@ -341,6 +360,7 @@ def guard(args, call, nodes, identity, req, *, writer=None):
             and identity[0] == args.namespace_uid and identity[2] == args.operation, "Wrong scaling target")
     policy = req["policy"]
     validate(policy)
+    _exclude_keda(args,call)
     changes = []
     apps = {}
     objects = _bound(args, call, nodes, policy, changes, apps)
@@ -360,6 +380,7 @@ def guard(args, call, nodes, identity, req, *, writer=None):
     changed = []
     try:
         for name, (desired, current, _) in objects.items():
+            _exclude_keda(args,call)
             uid = _write(call, desired, current, policy["enabled"], False)
             changed.append((name, uid))
         for change in changes:

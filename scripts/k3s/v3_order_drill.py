@@ -117,6 +117,21 @@ def fault_resources(before,after,peaks,window):
         costPer1000AtHourlyRateOne=window["seconds"]/3.6/window["success"] if window["success"] else None)
 
 
+def standby_result(orders,actual,blocked,reconnecting,restored):
+    """Only classify requests started after both paths were disconnected."""
+    during=[r for r in orders if blocked<=r["start"]<reconnecting]
+    require(any(r["end"]<blocked and r["readback"] for r in orders) and
+            any(r["start"]>=restored and r["readback"] for r in orders),
+            "missing commerce readback before or after standby loss")
+    require(all(not r.get("ack") or r["ackAt"]>=reconnecting for r in during),
+            "order acknowledged while both standby paths were down")
+    timed=[r for r in during if r["status"]=="timeout" and r["end"]<reconnecting]
+    require(timed,"missing order timeout during standby loss")
+    committed=sum(r["oid"] in actual for r in timed)
+    return dict(submittedWhileDisconnected=len(during),timeoutsWhileDisconnected=len(timed),
+                timeoutCommitted=committed,timeoutAbsent=len(timed)-committed)
+
+
 class Traffic:
     def __init__(self,call,args,output):
         self.call,self.args,self.output=call,args,output
@@ -124,6 +139,7 @@ class Traffic:
         self.proc=None
         self.injected=None
         self.rounds=[]
+        self.standby=None
         self.current=None
 
     def phase(self,value):
@@ -134,6 +150,8 @@ class Traffic:
         self.times={}
         self.before=writer
         self.kind="business-network" if partition else "database-stop"
+        if index is None:
+            self.kind="both-standbys"
         self.current=dict(fault=self.kind,reconciled=False)
         self.rows={}
         self.ready=threading.Event()
@@ -141,7 +159,8 @@ class Traffic:
         require(ip.is_private and self.args.meter_node.startswith("sbi-v3-"),"private lab only")
         key=self.call("get","secret/shop-api","-o","jsonpath={.data.PGRST_JWT_SECRET}")
         require(key and b"\n" not in key,"missing signing key")
-        self.log=self.output.with_suffix(f".round-{index+1}.jsonl").open("x")
+        suffix=".standbys.jsonl" if index is None else f".round-{index+1}.jsonl"
+        self.log=self.output.with_suffix(suffix).open("x")
         self.thread=None
         self.error=None
         self.proc=subprocess.Popen(["docker","run","--rm","--pull=never","-i","--read-only",
@@ -161,6 +180,8 @@ class Traffic:
                     else:
                         row=self.rows[j]
                         row.update(event)
+                        if event.get("ack"):
+                            row["ackAt"]=now
                         if "status" in event:
                             row["end"]=now
                             if row["readback"] and j>=10:
@@ -204,24 +225,13 @@ class Traffic:
             raise self.error
         require(proc.returncode==0,"load client failed")
 
-    def finish(self,state,restored):
-        start=self.injected
-        self.injected=None
-        self.close()
+    def settle(self,state,start,restored):
         rows=list(self.rows.values())
-        # Bucket completions by their observed end time, excluding warm-up and drain.
-        window=metrics([r for r in rows if start<=r["end"]<restored],restored-start)
-        resources=fault_resources(self.initial,self.final,self.peaks,window)
-        resources.update(sampleLeadSeconds=round(start-self.sample_start,3),
-                         sampleTailSeconds=round(self.overhang,3))
-        self.current.update(window=metrics(rows),faultWindow=window,resources=resources,requests=len(rows))
         require(rows and list(self.rows)==list(range(len(rows))) and len(rows)%10==0 and all(r.get("status") and r["status"]!="invalid" for r in rows),
                 "incomplete request ledger or invalid response")
         orders=[r for r in rows if r["oid"]]
         self.all_orders.extend(orders)
         writer=state["primary"]
-        require(writer!=self.before and state.get("fenceUID") and self.times["elect"]<=self.times["promote"],
-                "missing fence or writer change")
         def sql(query,target=writer):
             return core_pg.sql(self.call,target,"supabase_admin",query)
         audit=json.loads(sql(v3_capacity.AUDIT))
@@ -234,6 +244,65 @@ class Traffic:
             ledger.write(json.dumps(dict(injected=start,phases=self.times,restored=restored))+"\n")
             for r in orders:
                 ledger.write(json.dumps(dict(j=r["j"],oid=r["oid"],committed=r["oid"] in actual))+"\n")
+        return orders,actual
+
+    def standby_loss(self,state,disconnected_peers):
+        writer=state["primary"]
+        require(not self.all_orders and state["phase"]=="watch" and state["generation"]==0,
+                "initial synchronous cluster required")
+        def sql(query):
+            return core_pg.sql(self.call,writer,"supabase_admin",query)
+        def waiting():
+            return int(sql("""SELECT count(*) FROM pg_stat_activity
+                WHERE wait_event='SyncRep' AND usename='authenticator'"""))
+        try:
+            self.start(None,False,writer)
+            start=time.monotonic()
+            with disconnected_peers():
+                blocked=time.monotonic()
+                self.times["bothDisconnected"]=blocked
+                lab.wait(lambda:waiting()>0,seconds=12)
+                self.times["syncRep"]=time.monotonic()
+                # Keep the two paths down beyond the unmodified client deadline.
+                time.sleep(4.5)
+                waiters=waiting()
+                require(waiters>0,"REST transactions did not wait for synchronous flush")
+                reconnecting=time.monotonic()
+                self.times["reconnecting"]=reconnecting
+            lab.wait(lambda:waiting()==0 and sql("""SELECT count(*) FROM pg_stat_replication
+                JOIN pg_stat_ssl USING(pid) WHERE state='streaming' AND sync_state='quorum' AND ssl""")=="2",
+                seconds=45)
+            restored=time.monotonic()
+            self.times["syncRestored"]=restored
+            # Wait for a fresh response, not one from a request queued before restoration.
+            lab.wait(lambda:any(r["start"]>=restored and r.get("readback") for r in list(self.rows.values())),
+                     seconds=20)
+        finally:
+            self.close()
+        orders,actual=self.settle(state,start,restored)
+        result=standby_result(orders,actual,blocked,reconnecting,restored)
+        self.standby=dict(self.current,**result,syncRepWaiters=waiters,
+            disconnectedSeconds=reconnecting-blocked,attempted=len(orders),
+            acknowledged=sum(bool(r.get("ack")) for r in orders),committed=len(actual),
+            inventory=True,replicaDigests=2,reconciled=True)
+        self.current=None
+        print("standby loss reconciled",json.dumps(self.standby),flush=True)
+
+    def finish(self,state,restored):
+        start=self.injected
+        self.injected=None
+        self.close()
+        rows=list(self.rows.values())
+        # Bucket completions by their observed end time, excluding warm-up and drain.
+        window=metrics([r for r in rows if start<=r["end"]<restored],restored-start)
+        resources=fault_resources(self.initial,self.final,self.peaks,window)
+        resources.update(sampleLeadSeconds=round(start-self.sample_start,3),
+                         sampleTailSeconds=round(self.overhang,3))
+        self.current.update(window=metrics(rows),faultWindow=window,resources=resources,requests=len(rows))
+        writer=state["primary"]
+        require(writer!=self.before and state.get("fenceUID") and self.times["elect"]<=self.times["promote"],
+                "missing fence or writer change")
+        orders,actual=self.settle(state,start,restored)
         resumed=min(r["end"] for r in orders if r["start"]>=self.times["promote"] and r["readback"])
         require(any(start<r["start"]<self.times["promote"] for r in orders) and
                 any(r["start"]>resumed and r["readback"] for r in orders),"no continuous orders across takeover")
@@ -265,15 +334,16 @@ def main():
             try:
                 core_pg.sql(call,"shop-pg","supabase_admin",v3_capacity.SEED)
                 v3_ha_smoke.verify(call,args,journal,False,rounds=opts.rounds,traffic=traffic)
-                require(len(traffic.rounds)==opts.rounds,"missing fault")
+                require(traffic.standby and len(traffic.rounds)==opts.rounds,"missing fault")
             except Exception as exc:
-                json.dump(dict(scope="local-k3s",status="failed",rounds=traffic.rounds,
+                json.dump(dict(scope="local-k3s",status="failed",standbyLoss=traffic.standby,rounds=traffic.rounds,
                                current=traffic.current,error=type(exc).__name__),out,indent=2)
                 out.flush()
                 raise
             passed=all(r["under20s"] for r in traffic.rounds)
             json.dump(dict(scope="local-k3s",status="passed" if passed else "failed",
-                           rounds=traffic.rounds),out,indent=2)
+                           standbyLoss=traffic.standby,transactionChecks="passed",
+                           takeoverTimeTarget="passed" if passed else "missed",rounds=traffic.rounds),out,indent=2)
             out.write("\n")
             out.flush()
             require(passed,"business takeover missed the 20-second target")

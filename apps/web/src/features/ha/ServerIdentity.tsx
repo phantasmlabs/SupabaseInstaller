@@ -130,7 +130,7 @@ export function ServerIdentity({ item, server, servers, disabled: locked, now }:
         {current && provision.isPending && <Spinner />}Create or resume private cluster
       </Button>
       <AlertDialog open={confirmation !== undefined} onOpenChange={visible => !visible && setConfirmation(undefined)}>
-        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Create private cluster {slug}?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -157,7 +157,7 @@ export function ServerIdentity({ item, server, servers, disabled: locked, now }:
         <p role="status">Private startup confirmed for {slug}. Verify live health before routing traffic.</p>}
     </>}
     {server?.state !== 'retired' && <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{server ? 'Retire this server identity?' : 'Prepare this server identity?'}</AlertDialogTitle>
           <AlertDialogDescription>

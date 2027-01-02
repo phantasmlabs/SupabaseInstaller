@@ -323,6 +323,18 @@ def no_autoscaler(call,dep):
 
 
 def capacity_check(call,r,dep,desired):
+    return _functions_capacity(call,r,dep,desired,handoff=False)
+
+
+def handoff_capacity(call,r,dep):
+    """Existing signed dual placement only. No desired workload or rollout approval."""
+    need(r["identity"].get("compactMixed") is True and dep["spec"]["replicas"]==2,
+         "expected compact mixed Functions pair")
+    seats = _functions_capacity(call,r,dep,dep,handoff=True)
+    return dict(mode="management-only",seats=seats)
+
+
+def _functions_capacity(call,r,dep,desired,*,handoff):
     spec = dep["spec"]
     pod = spec["template"]["spec"]
     c, = pod["containers"]
@@ -343,7 +355,10 @@ def capacity_check(call,r,dep,desired):
         duration = limits.limits(view.dispatcher(obj)["values"])["workerTimeoutMs"]
         need(pod["terminationGracePeriodSeconds"]*1000>=duration+5000,"insufficient drain time")
     no_autoscaler(call,dep)
-    seat = surge(call,r,dep)
+    if handoff:
+        seat = budgets(call,placement(call,r,dep),dep,handoff=True)
+    else:
+        seat = surge(call,r,dep)
     no_autoscaler(call,dep)
     need(decode(call("get","deployment/"+dep["metadata"]["name"],"-o","json",timeout=6))==dep,
          "Functions deployment changed while sampling")
@@ -437,7 +452,7 @@ def placement(call,r,dep):
         import realtime_pair
         state=r["realtimePair"]
         need(state["phase"]=="paired" and dep["metadata"]["uid"]==state["proof"]["uid"] and
-             spec==state["dual"]==realtime_pair.paired_template(r,state["single"]),"unknown Realtime placement")
+             spec==state["dual"]==realtime_pair.registered_template(r,state),"unknown Realtime placement")
     elif role=="functions":
         need(decode(dep["metadata"]["annotations"][project_balance.MARK])==seats and
              all(pod.get(k)==v for k,v in project_balance._layout(dep,seats).items()),
@@ -458,15 +473,15 @@ def surge(call,r,dep):
     return budgets(call,seats,dep)
 
 
-def budgets(call,seats,dep):
+def budgets(call,seats,dep,*,handoff=False):
     # Observe the two registered hosts over the same fixed sampling window.
     from concurrent.futures import ThreadPoolExecutor
     need(len(seats)==2,"expected two surge hosts")
     with ThreadPoolExecutor(2) as workers:
-        return list(workers.map(lambda seat:seat_budget(call,seat,dep),seats))
+        return list(workers.map(lambda seat:seat_budget(call,seat,dep,handoff=handoff),seats))
 
 
-def seat_budget(call,seat,dep):
+def seat_budget(call,seat,dep,*,handoff=False):
     import capacity
     import mixed_capacity
     import topology
@@ -477,10 +492,12 @@ def seat_budget(call,seat,dep):
     requests = c["resources"]["requests"]
     memory = limits.mib(c["resources"].get("limits",{}).get("memory",requests["memory"]))
     requested = capacity._quantity(requests["cpu"],"cpu")
+    required = mixed_capacity.RESERVE_MIB + (0 if handoff else memory)
     if c["name"]=="functions":
-        obj = _observe(call,seat,obj,requested,384+memory)
+        obj = _observe(call,seat,obj,requested,required)
     else:
-        _headroom(mixed_capacity.read(call,obj),requested,384+memory)
+        need(not handoff,"unexpected management handoff workload")
+        _headroom(mixed_capacity.read(call,obj),requested,required)
     # Check all bound Pod reservations, not just instantaneous utilization.
     pods = topology._items(call,"pods","--all-namespaces","--field-selector=spec.nodeName="+node)
     active = [p["spec"] for p in pods if p["status"]["phase"] not in ("Failed","Succeeded")]
@@ -494,30 +511,56 @@ def seat_budget(call,seat,dep):
             # Conservatively count all init and sidecar requests.
             return quantity(p.get("overhead",{}))+sum(quantity(item.get("resources",{}).get("requests",{}))
                      for item in p["containers"]+p.get("initContainers",[]))
-        reserved = sum(reservation(p) for p in active)+reservation(pod)
+        # Keep the original CPU and slot checks. Only the memory of the
+        # non-existent surge replica is excluded from a management handoff.
+        reserved = sum(reservation(p) for p in active)
+        if not handoff or key!="memory":
+            reserved += reservation(pod)
         _admit(reserved<=quantity(available),
              f"insufficient schedulable {key} required {reserved} allocatable {quantity(available)}")
     return [node,seat["uid"],requests]
 
 
-def functions_image(call,r,dep,pod,tag,status):
+def functions_image(call,r,dep,pod,tag,status,*,dual_seats=None):
     import runtime_catalog
     import runtime_image
     import topology
-    node, = [obj for obj in topology._items(call,"nodes") if obj["metadata"]["name"]==pod["spec"]["nodeName"]]
+    nodes = topology._items(call,"nodes")
+    node, = [obj for obj in nodes if obj["metadata"]["name"]==pod["spec"]["nodeName"]]
     info = node["status"]["nodeInfo"]
-    lock = runtime_catalog.pin(runtime_catalog.catalog()[0],info["operatingSystem"]+"/"+info["architecture"],tag)
+    catalog,checksum = runtime_catalog.catalog()
+    lock = runtime_catalog.pin(catalog,info["operatingSystem"]+"/"+info["architecture"],tag)
     receipt=r.get("runtimeApps")
     expected=receipt["to"]["functions"] if receipt else workloads.FUNCTIONS_IMAGE
     need(tag==expected and tag in workloads.APP_PAIRS["functions"] and
          (not receipt or receipt["phase"] in ("complete","reverted") and
-          receipt["catalog"]==runtime_catalog.catalog()[1]) and status["name"]=="functions" and
+          receipt["catalog"]==checksum) and status["name"]=="functions" and
          status["imageID"].removeprefix("docker-pullable://")!=lock["config"],"unverified Edge runtime")
     if not runtime_catalog.matches_image(lock,tag,status):
+        need(dual_seats is None and dep["spec"]["replicas"]==1,
+             "dual Functions requires an official manifest or index; local conversion is singleton-only")
         runtime_image.verify_singleton(r,dep,node,pod,tag,lock,status,"functions")
+    if dual_seats is not None:
+        # The signed placement pins the current image ID. Both offline targets
+        # must be able to reproduce it before we prepare a rollout.
+        expected_nodes = {seat["name"]:seat["uid"] for seat in dual_seats}
+        full = runtime_catalog.canonical(tag)
+        prefix = full.rsplit(":",1)[0]+"@"
+        image = prefix + status["imageID"].split("@")[-1]
+        selected = [n for n in nodes if n["metadata"]["name"] in expected_nodes]
+        need(len(expected_nodes)==len(selected)==2 and
+             {n["metadata"]["name"]:n["metadata"]["uid"] for n in selected}==expected_nodes,
+             "Functions placement nodes changed")
+        for target in selected:
+            info = target["status"]["nodeInfo"]
+            pin = runtime_catalog.pin(catalog,info["operatingSystem"]+"/"+info["architecture"],tag)
+            refs = [row["names"] for row in target["status"].get("images",[]) if full in row["names"]]
+            need(runtime_catalog.matches_image(pin,tag,status) and len(refs)==1 and
+                 {ref for ref in refs[0] if ref.startswith(prefix)}=={image},
+                 "missing or conflicting official Functions digest on "+target["metadata"]["name"])
 
 
-def route(call,r,dep,port=9000):
+def route(call,r,dep,port=9000,*,dual_seats=None):
     import standard_gateway
     import topology
     name = dep["metadata"]["name"]
@@ -553,7 +596,7 @@ def route(call,r,dep,port=9000):
              and p.get("volumes",[])==want.get("volumes",[]),"unverified function replica")
         if port==9000:
             need(actual["name"]=="functions","foreign Functions container")
-            functions_image(call,r,dep,obj,actual["image"],status)
+            functions_image(call,r,dep,obj,actual["image"],status,dual_seats=dual_seats)
         seat=remaining.pop(p["nodeName"])
         pods[m["uid"]] = [obj["status"]["podIP"],status["imageID"]]
         if len(seats)==2:

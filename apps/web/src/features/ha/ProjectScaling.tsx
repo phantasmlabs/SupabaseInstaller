@@ -3,7 +3,7 @@ import { Layers, Minus, Plus, Server, SlidersHorizontal } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { apiFetch } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -23,9 +23,8 @@ export function ProjectScaling({ projectId, name, refresh, onClose }: Props & {o
   const [open,setOpen] = useState(!!onClose)
   return <Dialog open={open} onOpenChange={onClose ?? setOpen}>
     {!onClose && <Button variant="outline" onClick={() => setOpen(true)}><SlidersHorizontal />Autoscaling</Button>}
-    <DialogContent className="cc-modal">
-      <DialogHeader>
-        <span className="cc-icon"><SlidersHorizontal/></span>
+    <DialogContent className="cc-modal sm:max-w-lg">
+      <DialogHeader className="pr-6">
         <DialogTitle>Autoscaling</DialogTitle>
         <DialogDescription><strong>{name}</strong> · Capacity settings</DialogDescription>
       </DialogHeader>
@@ -87,7 +86,7 @@ function ScalingForm({ projectId, refresh, close }: Omit<Props,'name'> & {close:
     } finally { setBusy(false) }
   }
   const changed = () => { setDirty(true); setPreview(undefined); setError('') }
-  return <form key={JSON.stringify(current)} onSubmit={submit} onChange={changed}>
+  return <form className="grid min-w-0 gap-5" key={JSON.stringify(current)} onSubmit={submit} onChange={changed}>
     <fieldset className="cc-body" disabled={busy}>
       <div className="cc-toggle">
         <div><label htmlFor="cc-enabled">Enable autoscaling</label>
@@ -114,10 +113,10 @@ function ScalingForm({ projectId, refresh, close }: Omit<Props,'name'> & {close:
         {error && <p role="alert">{error}</p>}
       </div>
     </fieldset>
-    <div className="cc-foot">
+    <DialogFooter>
       <Button type="button" variant="outline" disabled={busy} onClick={close}>{saved && !dirty?'Done':'Cancel'}</Button>
       <Button type="submit" disabled={busy || (!!saved && !dirty)}>{busy ? 'Checking…' : preview ? 'Save and redeploy' : 'Preview changes'}</Button>
-    </div>
+    </DialogFooter>
   </form>
 }
 

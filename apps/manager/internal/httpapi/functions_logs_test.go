@@ -155,7 +155,7 @@ func TestClearFunctionLogsUsesSelectedProject(t *testing.T) {
 }
 
 func TestWorkspaceCleanupConflictMessages(t *testing.T) {
-	for code, want := range map[string]string{"WORKSPACE_BUSY": "WORKSPACE_BUSY", "WORKSPACE_ROTATION": "WORKSPACE_ROTATION", "TARGET_MISMATCH": "WORKSPACE_CONFLICT"} {
+	for code, want := range map[string]string{"WORKSPACE_BUSY": "WORKSPACE_BUSY", "WORKSPACE_ROTATION": "WORKSPACE_ROTATION", "TARGET_MISMATCH": "TARGET_MISMATCH", "WORKSPACE_ROTATION_PENDING": "WORKSPACE_ROTATION_PENDING", "PROVISIONER_ERROR": "WORKSPACE_CONFLICT"} {
 		handler := logsHandler(t, &logsProvisionerFake{err: &provisioner.ClientError{Status: 409, Code: code, Message: "unsafe-private-detail"}})
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("POST", "/api/projects/p-1/workspace/cleanup", strings.NewReader("{}")))

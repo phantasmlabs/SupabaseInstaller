@@ -8,9 +8,12 @@ import re
 import secrets
 import time
 
+import worker_legacy_receipts as legacy
 from installer_host import decode, digest, encode, need, publish, sync_dir, trusted
 
 PINS = ("projection","assets","revision","functions")
+TOPOLOGY_ACTIONS = ("pair","single","election")
+POOL_TRANSITIONS = {"pair":("5","3"),"single":("3","5")}
 
 
 def initialize(files):
@@ -65,26 +68,31 @@ def candidate_upgrade(review):
     return review["kind"]=="topology" and review.get("name")=="candidate-upgrade"
 
 
-# BGS's approved 5 -> 3 pool transition, witnessed before the maintenance
-# handoff. Bind the signed intent, both complete states and all evidence.
-# This is a receipt reader only. It cannot authorize a new topology plan.
-_BGS_PAIR_SEAL = "a42af57885e12fafa42c736cde90ebeaf5c616fd4346082cfad825924f8075ad"
-
-
-def _paired_projection(before,after,review,evidence):
-    return (review["name"]=="pair" and digest([review,before,after,evidence])==_BGS_PAIR_SEAL
+def projection_matches(before,after,review,evidence,*,replay):
+    if "poolTransition" not in review:
+        return before["projection"]==after["projection"] or (
+            replay and legacy.paired_projection(before,after,review,evidence))
+    action=review["name"]
+    if action not in POOL_TRANSITIONS:
+        return False
+    old,new=POOL_TRANSITIONS[action]
+    return (before["projection"]!=after["projection"] and
+            review["poolTransition"]==dict(before=old,after=new,origin=before["projection"],target=after["projection"])
             and review["references"][review["source"]]==evidence["source"])
 
 
-def revision_matches(before,after,review,evidence):
+def revision_matches(before,after,review,evidence,*,replay=False):
     if review["kind"]=="topology":
+        if legacy.paired_restart(review):
+            return replay and legacy.restart_matches(before,after,review,evidence)
+        if review["name"] in ("renew-compact","renew-original"):
+            return replay and legacy.renewal_matches(before,after,review,evidence)
         if candidate_upgrade(review):
-            return candidate_matches(before,after,review,evidence)
-        return (review["name"] in ("pair","single","election") and
+            return replay and candidate_matches(before,after,review,evidence)
+        return (review["name"] in TOPOLOGY_ACTIONS and
                 before["revision"]==after["revision"]==review["revision"]
                 and before["functions"]==after["functions"]
-                and (before["projection"]==after["projection"] or
-                     _paired_projection(before,after,review,evidence))
+                and projection_matches(before,after,review,evidence,replay=replay)
                 and before["assets"]!=after["assets"] and review["grant"]==evidence["grant"]
                 and review["origin"]!=evidence["journal"] and evidence["target"]==digest(after))
     if review["kind"]!="placement":
@@ -97,56 +105,6 @@ def revision_matches(before,after,review,evidence):
             and review["original"]!=review["target"]==evidence["target"]
             and review["grant"]==evidence["grant"] and len(review["seats"])==2
             and all(len({s[k] for s in review["seats"]})==2 for k in ("name","uid","ip")))
-
-
-# Only the independently reviewed BGS predecessor and its original assets.
-# The seal covers the pre-upgrade writer, volume, units, grant, recovery
-# point, controller, source references and both reviewed candidate specs.
-_BGS_RETURN = "154272abf6faa197017a14db8f043b0f31ca6ef36f9cf0685ef90672db7b9afa"
-
-
-def _return_bound(review):
-    fields = ("predecessor","origin","state","grant","recovery","controller","writer",
-              "invariant","candidate","legacy","previousStart","source","references","rollback")
-    return digest({k:review.get(k) for k in fields})==_BGS_RETURN
-
-
-def _original_candidate(review,evidence):
-    from db_promote import _lsn
-    old,new=review["controller"],evidence["controller"]
-    if not (_return_bound(review) and evidence["rollback"]==review["rollback"]
-            and evidence["configUID"]==review["rollback"]["sourceUID"]
-            and evidence["candidate"]==review["legacy"]
-            and evidence["started"]>=review["previousStart"]):
-        return False
-    if new==old:
-        return ("intermediate" not in evidence and evidence["journal"]==review["origin"]
-                and evidence["started"]==review["previousStart"])
-    if evidence["journal"]==review["origin"]:
-        return False
-    chain=[old,new]
-    if "intermediate" in evidence:
-        # A second term requires an independently signed observation before
-        # returning to the original unit. Never infer it from the final term.
-        mid=evidence["intermediate"]["record"]
-        if not (mid["invariant"]==review["invariant"] and mid["writer"]==review["writer"]
-                and mid["candidate"] in (review["legacy"],review["candidate"])
-                and _lsn(review["floor"])<=_lsn(mid["floor"])<=_lsn(evidence["floor"])):
-            return False
-        chain.insert(1,mid["controller"])
-    return (len({c["epoch"] for c in chain})==len({c["holder"] for c in chain})==len(chain)
-            and all(c["uid"]==old["uid"] and type(c["term"]) is int and c["term"]==old["term"]+i
-                    and re.fullmatch("[a-f0-9]{64}",c["epoch"])
-                    and re.fullmatch(re.escape(review["writer"])+"/[a-f0-9]{32}",c["holder"])
-                    for i,c in enumerate(chain)))
-
-
-def _return_proof(secret,entry,saved,evidence):
-    if "intermediate" in evidence:
-        step=evidence["intermediate"]
-        expected=signature(secret,b"worker-bgs-return-v1",[digest(entry),digest(saved),step["record"]])
-        need("rollback" in evidence and hmac.compare_digest(expected,step["mac"]),
-             "unverified intermediate controller")
 
 
 def candidate_matches(before,after,review,evidence):
@@ -169,7 +127,7 @@ def candidate_matches(before,after,review,evidence):
             and all(re.fullmatch(re.escape(review["writer"])+"/[a-f0-9]{32}",c["holder"]) for c in (old,new))
             and evidence["source"]==review["references"][review["source"]]
             and evidence["realtime"]=={}
-            and (_original_candidate(review,evidence) if "rollback" in evidence else
+            and ("rollback" in review and legacy.original_candidate(review,evidence) if "rollback" in evidence else
                  ("intermediate" not in evidence and review["origin"]!=evidence["journal"]
                   and review["candidate"]==evidence["candidate"]
                   and review["previousStart"]<evidence["started"] and new["term"]==old["term"]+1
@@ -179,7 +137,7 @@ def candidate_matches(before,after,review,evidence):
 def check_candidate(secret,entry,owner,head,prior,journal,realtime,predecessor=None):
     review=entry["review"]
     if "rollback" in review:
-        need(_return_bound(review) and review["predecessor"]==predecessor and owner==head
+        need(legacy.return_bound(review) and review["predecessor"]==predecessor and owner==head
              and review["revision"]==2,"unapproved candidate return path")
     # Both the original approval and the pre-change intent survive a restart.
     issued=review["issued"]
@@ -235,6 +193,8 @@ class Ledger:
             names.remove(start)
             need(entry["previous"]==self.head and entry["before"]==self.current and
                  entry["scope"]==owner,"mismatched change receipt")
+            if legacy.paired_restart(entry["review"]):
+                legacy.check_restart(signature,self.secret,entry,owner,self.head,self.journal)
             candidate=candidate_upgrade(entry["review"])
             if candidate:
                 check_candidate(self.secret,entry,owner,self.head,self.topology,self.journal,self.realtime,self.predecessor)
@@ -257,13 +217,16 @@ class Ledger:
             record = self.read(end)
             names.remove(end)
             need(saved and record["prepared"]==digest(saved) and set(record["after"])==set(PINS) and
-                 revision_matches(self.current,record["after"],entry["review"],record["evidence"]),
+                 revision_matches(self.current,record["after"],entry["review"],record["evidence"],replay=True),
                  "invalid runtime revision")
             review = entry["review"]
             if review["kind"]=="topology":
                 evidence=record["evidence"]
+                if legacy.paired_restart(review):
+                    need(set(saved)=={"intent","source","uid"} and saved["source"]==evidence["source"]
+                         and saved["uid"]==evidence["configUID"],"controller source changed")
                 if candidate:
-                    _return_proof(self.secret,entry,saved,evidence)
+                    legacy.verify_step(signature,self.secret,entry,saved,evidence)
                     need(evidence["configUID"]==saved["uid"],"changed migration source UID")
                 need(review["origin"]==self.journal,"forked topology receipt")
                 self.journal=evidence["journal"]
@@ -294,21 +257,22 @@ class Ledger:
         publish(self.path/name,encode(dict(record=value,mac=signature(self.secret,name.encode(),value))))
         need(self.read(name)==value,"change receipt not durable")
 
+    @staticmethod
+    def _writable(review):
+        need(review["kind"]!="topology" or review["name"] in TOPOLOGY_ACTIONS,
+             "historical topology action cannot be reissued")
+
     def begin(self,review,proof):
         need(self.pending is None and review["head"]==self.head,"concurrent Worker change")
+        self._writable(review)
         pending = dict(scope=self.pin,previous=self.head,before=self.current,review=review,
                        approved=digest(proof),at=int(time.time()))
-        if candidate_upgrade(review):
-            check_candidate(self.secret,pending,self.pin,self.head,self.topology,self.journal,self.realtime,self.predecessor)
         self.append("intent",pending)
         self.pending = pending
 
     def prepare(self,source,variables=None,*,tenant=None):
         need(self.pending is not None and self.saved is None,"unexpected source receipt")
-        review=self.pending["review"]
-        if candidate_upgrade(review):
-            need(variables is None and tenant is None and source["metadata"]["uid"] and
-                 digest(source)==review["references"][review["source"]],"unexpected migration source")
+        self._writable(self.pending["review"])
         self.saved = dict(intent=digest(self.pending),source=digest(source),uid=source["metadata"]["uid"])
         if tenant:
             self.saved["tenant"] = tenant
@@ -320,8 +284,6 @@ class Ledger:
         need(self.pending and self.saved and revision_matches(self.current,after,self.pending["review"],evidence) and
              evidence["configUID"]==self.saved["uid"] and evidence["source"]==self.saved["source"],
              "unexpected Worker commit")
-        if candidate_upgrade(self.pending["review"]):
-            _return_proof(self.secret,self.pending,self.saved,evidence)
         self.append("verified",dict(prepared=digest(self.saved),after=after,evidence=evidence,
                                     at=int(time.time())))
 

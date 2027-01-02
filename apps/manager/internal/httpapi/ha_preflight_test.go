@@ -124,7 +124,7 @@ func TestHAReservationBoundary(t *testing.T) {
 		admin.request(t, method, endpoint+"?start=true", nil, 400, "INVALID_HA_REQUEST")
 		admin.request(t, method, endpoint, nil, 404, "HA_RESERVATION_NOT_FOUND")
 	}
-	admin.request(t, "POST", path, "{}", 400, "INVALID_HA_REQUEST")
+	admin.request(t, "POST", path, "{}", 405, "")
 	admin.request(t, "POST", path+"/unknown/verify", nil, 400, "INVALID_HA_REQUEST")
 	endpoint := admin.request(t, "GET", path, nil, 200, "")
 	if strings.TrimSpace(endpoint.Body.String()) != `{"reservations":[]}` || endpoint.Header().Get("Cache-Control") != "no-store" {

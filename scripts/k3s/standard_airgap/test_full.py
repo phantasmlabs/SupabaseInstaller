@@ -24,7 +24,11 @@ class Distribution(unittest.TestCase):
         self.assertIn("scripts/migrate-ha-postgres.py", files)
         self.assertNotIn("scripts/k3s/migration.py", files)
         for path in files:
-            self.assertFalse(path.startswith(("deploy/local-workers/", "experiments/", "scripts/ha-lab/")), path)
+            self.assertFalse(path.startswith(("deploy/local-workers/", "experiments/", "scripts/ha-lab/",
+                                              "apps/haedge/", "deploy/systemd/supabase-ha-backup@",
+                                              ".v3-acceptance/")), path)
+            self.assertNotIn(Path(path).name, {"build-ha-primary.py", "install-ha-backup.py",
+                                              "upgrade-ha-app-services.py"})
             self.assertNotIn("ha-region", path)
             self.assertNotIn("ha-read-cache", path)
 

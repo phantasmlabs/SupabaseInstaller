@@ -90,7 +90,7 @@ def proof(call,r,dep,seat,route,row,*,recovering):
     paired=bool(r.get("realtimePair"))
     if paired:
         need(not recovering and dep["spec"]==r["realtimePair"]["dual"]==
-             realtime_pair.paired_template(r,r["realtimePair"]["single"]),
+             realtime_pair.registered_template(r,r["realtimePair"]),
              "paired members never seed a replacement tenant")
         if "members" in seat:
             members=seat["members"]

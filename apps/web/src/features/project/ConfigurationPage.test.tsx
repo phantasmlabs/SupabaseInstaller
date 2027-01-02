@@ -645,6 +645,8 @@ it.each([
   const current = within(navigation).getByRole("link", { name: label });
   expect(current).toHaveAttribute("aria-current", "page");
   expect(current).toHaveAttribute("href", `/projects/bee/configuration${section === "general" ? "" : `?section=${section}`}`);
+  // Navigation is available while the selected section is still fetching.
+  await waitFor(() => expect(screen.queryByText("Loading")).not.toBeInTheDocument());
   const forms = document.querySelectorAll('form[id^="configuration-"]');
   expect([...forms].map((form) => form.id)).toEqual(section === "secrets" ? [] : [`configuration-${section}-form`]);
 });

@@ -1,3 +1,4 @@
+import { loadCaptcha, loadClusterProject, loadFunctions, loadLogs, loadSecrets } from './projectTabs'
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, createBrowserRouter } from "react-router-dom";
 import { apiFetch } from "../api/client";
@@ -54,19 +55,19 @@ export function createAppRouter() {
         },
         {
           path: "/ha/clusters/:allocationId",
-          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).HAClustersPage }),
+          lazy: async () => ({ Component: (await loadClusterProject()).HAClustersPage }),
         },
         {
           path: "/ha/capacity",
-          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).CapacityProject }),
+          lazy: async () => ({ Component: (await loadClusterProject()).CapacityProject }),
         },
         {
           path: "/ha/recovery/:recoveryId",
-          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).RecoveryProject }),
+          lazy: async () => ({ Component: (await loadClusterProject()).RecoveryProject }),
         },
         {
           path: "/ha/clusters",
-          lazy: async () => ({ Component: (await import("../features/ha/HAClustersPage")).HAClustersPage }),
+          lazy: async () => ({ Component: (await loadClusterProject()).HAClustersPage }),
         },
         {
           path: "/ha/backups",
@@ -107,15 +108,15 @@ export function createAppRouter() {
               children: [
                 {
                   index: true,
-                  lazy: async () => ({ Component: (await import("../features/project/FunctionsPage")).FunctionsPage }),
+                  lazy: async () => ({ Component: (await loadFunctions()).FunctionsPage }),
                 },
                 {
                   path: "secrets",
-                  lazy: async () => ({ Component: (await import("../features/project/FunctionSecretsPage")).FunctionSecretsPage }),
+                  lazy: async () => ({ Component: (await loadSecrets()).FunctionSecretsPage }),
                 },
                 {
                   path: ":functionName/logs",
-                  lazy: async () => ({ Component: (await import("../features/project/FunctionLogsPage")).FunctionLogsPage }),
+                  lazy: async () => ({ Component: (await loadLogs()).FunctionLogsPage }),
                 },
               ],
             },
@@ -143,7 +144,7 @@ export function createAppRouter() {
                 },
                 {
                   path: "captcha",
-                  lazy: async () => ({ Component: (await import("../features/authentication/CaptchaPage")).CaptchaPage }),
+                  lazy: async () => ({ Component: (await loadCaptcha()).CaptchaPage }),
                 },
                 {
                   path: "rate-limits",

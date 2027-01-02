@@ -1,3 +1,4 @@
+import { DialogFooter } from '@/components/ui/dialog'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Cloud, Info } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
@@ -96,7 +97,7 @@ export function ServerScaling({projectId,close,refresh}:Props) {
       setError(e instanceof Error ? e.message : 'Check the live policy before retrying.')
     } finally { setBusy(false) }
   }
-  return <form key={JSON.stringify([policy,current.configured])} onSubmit={submit} className="ess-form">
+  return <form key={JSON.stringify([policy,current.configured])} onSubmit={submit} className="ess-form grid min-w-0 gap-5">
     <fieldset disabled={busy || !!current.pending} className="cc-body">
       <div className="ess-group">
         <Cloud/><strong>Alibaba Cloud ESS</strong>
@@ -119,12 +120,12 @@ export function ServerScaling({projectId,close,refresh}:Props) {
         saved && !dirty && <p className="text-primary" role="status">Server scaling policy deployed.</p>}
       {error && <p className="text-destructive" role="alert">{error}</p>}
     </fieldset>
-    <div className="cc-foot">
+    <DialogFooter>
       <Button type="button" disabled={busy} variant="outline" onClick={draft?edit:close}>{draft?'Back':saved && !dirty?'Done':'Cancel'}</Button>
       <Button type="submit" disabled={busy || !!current.pending || (!!saved && !dirty)}>
         {busy ? draft?'Deploying…':'Checking…' : !draft?'Preview changes': creating?'Create group':replacing?'Redeploy group':draft.enabled ? policy.enabled?'Redeploy policy':'Deploy policy' : 'Deploy paused'}
       </Button>
-    </div>
+    </DialogFooter>
   </form>
 }
 

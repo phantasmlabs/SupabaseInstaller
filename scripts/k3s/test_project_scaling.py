@@ -37,6 +37,7 @@ class ScalingTest(unittest.TestCase):
             self.deployments[name] = dict(metadata=meta,spec=dict(replicas=1,strategy=dict(rollingUpdate=dict(maxSurge=1)),template=dict(spec=pod)))
             self.metrics.append(dict(metadata=dict(name=name+"-123"),containers=[dict(name=role,usage={"cpu":"2m"})]))
         self.hpas = {}
+        self.scaled_objects = None
         from datetime import datetime,timezone
         for row in self.metrics:
             row["timestamp"]=datetime.now(timezone.utc).isoformat()
@@ -50,6 +51,14 @@ class ScalingTest(unittest.TestCase):
 
     def call(self, action, ref, *args, body=None):
         if action=="get":
+            if ref=="--raw=/apis":
+                groups=[dict(name="apps")]
+                if self.scaled_objects is not None:
+                    groups.append(dict(name="keda.sh"))
+                return json.dumps(dict(kind="APIGroupList",groups=groups))
+            if ref=="scaledobjects.keda.sh":
+                self.assertIsNotNone(self.scaled_objects)
+                return json.dumps(dict(items=self.scaled_objects))
             if ref=="horizontalpodautoscalers.autoscaling":
                 return json.dumps(dict(items=list(self.hpas.values())))
             if ref in ("pods","replicasets"):
@@ -109,6 +118,64 @@ class ScalingTest(unittest.TestCase):
 
     def apply(self,plan):
         return self.controller.request(dict(action="scalingApply",approval=plan["approval"]))
+
+    def test_keda_target_protected_before_hpa_exists(self):
+        for role in scaling.ROLES:
+            self.scaled_objects=[]
+            preview=self.plan()
+            self.scaled_objects.append(dict(metadata=dict(name="other",namespace="shop-ns"),
+                spec=dict(scaleTargetRef=dict(name="shop-"+role))))
+            with self.assertRaisesRegex(ValueError,"KEDA"):
+                self.apply(preview)
+            with self.assertRaisesRegex(ValueError,"KEDA"):
+                self.plan()
+            self.assertFalse(self.operations)
+
+    def test_keda_unrelated_ignored_but_conflict_after_dry_run_aborts(self):
+        self.scaled_objects=[dict(metadata=dict(namespace="shop-ns",name="sibling"),
+            spec=dict(scaleTargetRef=dict(name="other-rest")))]
+        preview=self.plan()
+        original=self.call
+        def changed(*args,**kw):
+            result=original(*args,**kw)
+            if "--dry-run=server" in args:
+                self.scaled_objects[0]["spec"]["scaleTargetRef"]["name"]="shop-functions"
+            return result
+        self.call=changed
+        with self.assertRaisesRegex(ValueError,"KEDA"):
+            self.apply(preview)
+        self.assertFalse(self.operations)
+
+    def test_keda_between_writes_rolls_back_only_our_first_hpa(self):
+        self.scaled_objects=[]
+        preview=self.plan()
+        original=self.call
+        def changed(*args,**kw):
+            result=original(*args,**kw)
+            if self.operations and not self.scaled_objects:
+                self.scaled_objects.append(dict(metadata=dict(name="pending",namespace="shop-ns"),
+                    spec=dict(scaleTargetRef=dict(name="shop-functions",kind=""))))
+            return result
+        self.call=changed
+        with self.assertRaisesRegex(ValueError,"KEDA"):
+            self.apply(preview)
+        self.assertFalse(self.hpas)
+        self.assertEqual(len(self.scaled_objects),1)
+        self.assertEqual(self.operations,[("create",self.operations[0][1]),("delete",self.operations[0][1])])
+
+    def test_unavailable_keda_inventory_does_not_mean_empty(self):
+        self.scaled_objects=[]
+        self.apply(self.plan())
+        old=deepcopy(self.hpas)
+        original=self.call
+        def truncated(action,ref,*args,**kw):
+            if ref=="scaledobjects.keda.sh":
+                return json.dumps({"items":[],"metadata":{"continue":"more"}})
+            return original(action,ref,*args,**kw)
+        self.call=truncated
+        with self.assertRaisesRegex(ValueError,"incomplete"):
+            self.plan(enabled=False)
+        self.assertEqual(old,self.hpas)
 
     def test_canonical_hpa_target(self):
         metric = scaling.capacity.business_metric("rest","1k")

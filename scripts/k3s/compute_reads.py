@@ -176,16 +176,54 @@ def reader_routes(ns, project, args, kwargs):
     return paths
 
 
-def wrap(config, namespace, cli, *, controller=None, reader=None):
+def inventory_client(call, namespace, project):
+    """Only for a single read-only observation on the registered local cluster."""
+    target = getattr(call, "kube_target", None)
+    if target != (LOCAL, namespace):
+        return call
+    return wrap(LOCAL, namespace, call, inventory=project)
+
+
+def inventory_routes(ns, project, args, kwargs):
+    if not NAME.fullmatch(ns) or not NAME.fullmatch(project) or not args or args[0] != "get":
+        return
+    if not kwargs:
+        paths = controller_routes(ns, project, args)
+        if paths:
+            return paths
+        if args == ("get", "--raw=/readyz/etcd"):
+            return [("/readyz/etcd", None)]
+    if kwargs not in ({}, {"timeout": 6}) or len(args) != 4 or args[-2:] != ("-o", "json"):
+        return
+    kind, _, name = args[1].partition("/")
+    if not NAME.fullmatch(name):
+        return
+    if kind == "namespace" and name == "kube-system":
+        return routes(ns, args)
+    root = "/api/v1/namespaces/" + ns
+    if kind == "secret" and name == project+"-api":
+        return [(root+"/secrets/"+name, None)]
+    if kind == "endpoints" and name == project+"-pg":
+        return [(root+"/endpoints/"+name, None)]
+    if kind == "configmap" and re.fullmatch(re.escape(project)+r"-(fn-[0-9a-f]{16}|pg-g[0-9]+-election)", name):
+        return [(root+"/configmaps/"+name, None)]
+    if ((kind == "deployment" and name in {project+"-"+role for role in ("auth","storage","functions","realtime","pg")})
+            or (kind in ("replicaset","pod") and name.startswith(project+"-pg-"))):
+        return routes(ns, args)
+
+
+def wrap(config, namespace, cli, *, controller=None, reader=None, inventory=None):
     config = Path(config)
-    if (controller is not None or reader is not None) and config != LOCAL:
+    if (controller is not None or reader is not None or inventory is not None) and config != LOCAL:
         return cli
     if config != VIEW and (config != LOCAL or not hasattr(os,"memfd_create")):
         return cli
     state = threading.local()
 
     def read(*args, **kwargs):
-        if reader is not None:
+        if inventory is not None:
+            paths = inventory_routes(namespace,inventory,args,kwargs)
+        elif reader is not None:
             paths = reader_routes(namespace,reader,args,kwargs)
         elif controller is not None:
             paths = controller_routes(namespace, controller, args) if not kwargs else None
@@ -200,6 +238,8 @@ def wrap(config, namespace, cli, *, controller=None, reader=None):
         if not paths:
             return cli(*args,**kwargs)
         deadline = time.monotonic()+4 if reader is not None else None
+        if inventory is not None:
+            deadline = time.monotonic()+kwargs.get("timeout",45)
         try:
             info = config.stat()
             identity = (info.st_ino, info.st_mtime_ns, info.st_size)

@@ -14,17 +14,18 @@ import (
 const SessionCookieName = "supabase_manager_session"
 
 type AuthOptions struct {
-	Service        *auth.Service
-	PublicOrigin   string
-	SecureCookies  bool
-	clusterEdition bool
-	haPreflight    bool
-	elastic        bool
-	compute        bool
-	aliyun         bool
-	sshDeploy      bool
-	projectServers bool
-	k3sSocial      map[string]string
+	Service         *auth.Service
+	PublicOrigin    string
+	SecureCookies   bool
+	clusterEdition  bool
+	haPreflight     bool
+	elastic         bool
+	compute         bool
+	aliyun          bool
+	sshDeploy       bool
+	projectServers  bool
+	projectCommands *bool
+	k3sSocial       map[string]string
 }
 
 type authHandlers struct {
@@ -110,17 +111,19 @@ func (h authHandlers) session(response http.ResponseWriter, request *http.Reques
 	}
 	writeJSON(response, http.StatusOK, struct {
 		contracts.SessionResponse
-		Compute        bool              `json:"compute,omitempty"`
-		ProjectServers bool              `json:"projectServers,omitempty"`
-		SSHDeploy      bool              `json:"sshDeploy,omitempty"`
-		Aliyun         bool              `json:"aliyun,omitempty"`
-		K3sSocial      map[string]string `json:"k3sSocial,omitempty"`
-		Elastic        bool              `json:"elastic,omitempty"`
-		HAPreflight    bool              `json:"haPreflight,omitempty"`
-		ClusterEdition bool              `json:"clusterEdition,omitempty"`
+		Compute         bool              `json:"compute,omitempty"`
+		ProjectServers  bool              `json:"projectServers,omitempty"`
+		ProjectCommands *bool             `json:"projectCommands,omitempty"`
+		SSHDeploy       bool              `json:"sshDeploy,omitempty"`
+		Aliyun          bool              `json:"aliyun,omitempty"`
+		K3sSocial       map[string]string `json:"k3sSocial,omitempty"`
+		Elastic         bool              `json:"elastic,omitempty"`
+		HAPreflight     bool              `json:"haPreflight,omitempty"`
+		ClusterEdition  bool              `json:"clusterEdition,omitempty"`
 	}{
 		SessionResponse: contracts.SessionResponse{Role: identity.Role, MFA: identity.MFA, Username: identity.Username, MustChangePassword: identity.MustChangePassword, CSRFToken: csrf},
 		K3sSocial:       h.options.k3sSocial,
+		ProjectCommands: h.options.projectCommands,
 		Aliyun:          h.options.aliyun, SSHDeploy: h.options.sshDeploy, ProjectServers: h.options.projectServers,
 		ClusterEdition: h.options.clusterEdition,
 		HAPreflight:    h.options.haPreflight, Elastic: h.options.elastic, Compute: h.options.compute,

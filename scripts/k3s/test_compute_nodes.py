@@ -188,6 +188,60 @@ class WorkerTest(unittest.TestCase):
             worker.drain(*self.args)
         self.assertFalse(self.mutations)
 
+    def test_mixed_rest_surge_only_marks_the_bound_outgoing_peer(self):
+        import v3_apps
+        dep = self.deps["deployment/shop-rest"]
+        dep["metadata"].pop("labels", None)
+        revision = "deployment.kubernetes.io/revision"
+        dep["metadata"].update(resourceVersion="17", annotations={revision: "3"})
+        dep["spec"].update(replicas=2)
+        dep["spec"]["template"]["spec"]["topologySpreadConstraints"] = [
+            dict(minDomains=2, matchLabelKeys=["pod-template-hash"], whenUnsatisfiable="DoNotSchedule")]
+        self.rs["metadata"].update(name="shop-rs", annotations={revision: "3"})
+        self.obj["status"]["allocatable"] = {"memory": "1141348Ki"}
+        pod = self.add_pod()
+        pod["status"]["phase"] = "Running"
+        fn = deepcopy(pod)
+        fn["metadata"]["labels"][topology.COMPONENT] = "functions"
+        fn["spec"]["containers"][0].update(name="functions", image=workloads.FUNCTIONS_IMAGE)
+        self.peers.extend([pod, fn])
+        seats = [dict(name="anchor"), dict(name="worker-a", uid="u1")]
+        record = dict(name="shop", namespace="lab", identity=dict(starterRole="mixed"))
+        changes = []
+        def call(verb, ref, *args, body=None):
+            if verb == "patch":
+                changes.append((ref, json.loads(body)))
+                return
+            if ref == "replicasets":
+                return json.dumps({"items": [self.rs]})
+            if ref == "pods" and "-l" not in args:
+                self.assertIn("--field-selector=spec.nodeName=worker-a", args)
+                return json.dumps({"items": [pod, dict(status=dict(phase="Running"),
+                    spec=dict(nodeName="worker-a", containers=[dict(resources=dict(requests=dict(memory="912Mi")))]))]})
+            return self.call(verb, ref, *args, body=body)
+        def hint():
+            v3_apps._rest_surge_hint(call, record, dep, seats)
+        for target, key, value in [
+                (self.obj["status"]["allocatable"], "memory", "1168Mi"),
+                (dep["spec"], "replicas", 3),
+                (record["identity"], "starterRole", "dedicated"),
+                (self.rs["metadata"]["annotations"], revision, "2"),
+                (self.rs["metadata"]["ownerReferences"][0], "uid", "foreign"),
+                (self.obj["spec"], "taints", [{"key": topology.CONTROL[0], "effect": "NoSchedule"}])]:
+            old = target.get(key)
+            target[key] = value
+            hint()
+            self.assertFalse(changes)
+            if old is None:
+                del target[key]
+            else:
+                target[key] = old
+        hint()
+        (ref, ops), = changes
+        self.assertEqual(ref, "pod/shop-rest-88")
+        self.assertEqual([op["value"] for op in ops[:2]], ["pod-1", "13"])
+        self.assertEqual(ops[-1]["value"], "-100")
+
     def test_scale_down_cost_preserves_operator_and_other_pods(self):
         pod = self.add_pod()
         self.rs["metadata"]["name"] = "shop-rs"

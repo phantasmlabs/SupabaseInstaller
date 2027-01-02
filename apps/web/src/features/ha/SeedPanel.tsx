@@ -73,7 +73,7 @@ export function SeedPanel({ run, server, seeds, disabled, expiresAt, now }: {
             {busy ? <Spinner /> : <Database />}{busy ? 'Initializing…' : seed ? 'Retry initialization' : 'Initialize PostgreSQL'}
           </Button>
           <AlertDialog open={open} onOpenChange={setOpen}>
-            <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+            <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Initialize PostgreSQL on seat A?</AlertDialogTitle>
                 <AlertDialogDescription>

@@ -3,6 +3,7 @@ import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '@/api/client'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { WorkerSession } from './WorkerSession'
 import { WorkerEdge } from './WorkerEdge'
@@ -57,40 +58,46 @@ export function WorkerAccessPanel({ access, refresh, checking }: Props) {
   const allowed = access.allowed ?? []
   const fields = [...(access.writableFields ?? []).map(key => fieldLabels[key]),
     ...(Object.keys(serviceLabels) as ServiceField[]).filter(key => allowed.includes(key)).map(key => serviceLabels[key])]
-  return <section aria-label="Project Worker access" className="mb-5 rounded-lg border px-5 py-4 text-sm">
-    <header className="flex flex-wrap items-center gap-2">
-      <ShieldCheck className="size-4 text-muted-foreground" />
-      <h2 className="font-medium">Project Worker</h2>
-      <Badge variant="outline">{checking ? 'Checking…' : status[access.state]}</Badge>
-      <Button className="ml-auto" variant="ghost" size="sm" disabled={checking} onClick={refresh}>
-        <RefreshCw className={checking ? 'size-4 animate-spin' : 'size-4'} /> Refresh
-      </Button>
-    </header>
-    {!checking && <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-      <div><dt className="text-muted-foreground">Configuration</dt><dd>{access.runtimeWrite ?
-        fields.join(', ') + (access.settingsRollback ? ' · Restore Worker limits' : '') +
-          (allowed.includes('serviceRollback') ? ' · Restore service values' : '') : 'Read-only'}</dd></div>
-      {allowed.includes('realtime.maxConcurrentUsers') && <div>
-        <dt className="text-muted-foreground">Realtime limit recovery</dt>
-        <dd>{allowed.includes('realtimeRecover') ? 'Automatic after a verified tenant rebuild' : 'Host approval required'}</dd>
-      </div>}
-      <div><dt className="text-muted-foreground">Functions runtime</dt><dd>{access.runtime === 'ready' ? 'Ready' : 'Not checked'}</dd></div>
-      <div><dt className="text-muted-foreground">Function inventory</dt>
-        <dd>{access.versions ? 'Names and release details' : access.list ? 'Names only' : 'No access'}</dd></div>
-      <div><dt className="text-muted-foreground">Function releases</dt><dd>
-        {[access.deploy && 'Deploy', access.rollback && 'Roll back', access.undoFirstDeploy && 'Undo first deployment',
-          access.delete && 'Delete', allowed.includes('restore') && 'Restore', access.logs && 'Invocation logs'].filter(Boolean).join(' · ') || 'Read-only'}
-      </dd></div>
-      {access.variables && <div><dt className="text-muted-foreground">Function variables</dt><dd>
-        {[allowed.includes('setVariable') && 'Set', allowed.includes('removeVariable') && 'Remove',
-          allowed.includes('rollbackVariable') && 'Restore'].filter(Boolean).join(' · ')}
-      </dd></div>}
-      {allowed.some(k => k.endsWith('Dispatcher')) && <div><dt className="text-muted-foreground">Dispatcher permissions</dt>
-        <dd>{[allowed.includes('enableDispatcher') && 'Enable', allowed.includes('restoreDispatcher') && 'Restore'].filter(Boolean).join(' · ')}</dd></div>}
-    </dl>}
-    <p className="mt-3 text-muted-foreground">Manage grants on the Installer host. Secret values are never displayed.</p>
-    {access.revision > 0 && !checking && <p className="mt-1 text-xs text-muted-foreground">Permission revision {access.revision}</p>}
-  </section>
+  return <Card role="region" aria-label="Project Worker access" className="mb-5">
+    <CardHeader>
+      <CardTitle className="flex flex-wrap items-center gap-2">
+        <ShieldCheck className="size-4 text-muted-foreground" />
+        <h2>Project Worker</h2>
+        <Badge variant="outline">{checking ? 'Checking…' : status[access.state]}</Badge>
+      </CardTitle>
+      <CardAction>
+        <Button variant="ghost" size="sm" disabled={checking} onClick={refresh}>
+          <RefreshCw className={checking ? 'size-4 animate-spin' : 'size-4'} /> Refresh
+        </Button>
+      </CardAction>
+    </CardHeader>
+    <CardContent>
+      {!checking && <dl className="grid gap-3 sm:grid-cols-2">
+        <div><dt className="text-muted-foreground">Configuration</dt><dd>{access.runtimeWrite ?
+          fields.join(', ') + (access.settingsRollback ? ' · Restore Worker limits' : '') +
+            (allowed.includes('serviceRollback') ? ' · Restore service values' : '') : 'Read-only'}</dd></div>
+        {allowed.includes('realtime.maxConcurrentUsers') && <div>
+          <dt className="text-muted-foreground">Realtime limit recovery</dt>
+          <dd>{allowed.includes('realtimeRecover') ? 'Automatic after a verified tenant rebuild' : 'Host approval required'}</dd>
+        </div>}
+        <div><dt className="text-muted-foreground">Functions runtime</dt><dd>{access.runtime === 'ready' ? 'Ready' : 'Not checked'}</dd></div>
+        <div><dt className="text-muted-foreground">Function inventory</dt>
+          <dd>{access.versions ? 'Names and release details' : access.list ? 'Names only' : 'No access'}</dd></div>
+        <div><dt className="text-muted-foreground">Function releases</dt><dd>
+          {[access.deploy && 'Deploy', access.rollback && 'Roll back', access.undoFirstDeploy && 'Undo first deployment',
+            access.delete && 'Delete', allowed.includes('restore') && 'Restore', access.logs && 'Invocation logs'].filter(Boolean).join(' · ') || 'Read-only'}
+        </dd></div>
+        {access.variables && <div><dt className="text-muted-foreground">Function variables</dt><dd>
+          {[allowed.includes('setVariable') && 'Set', allowed.includes('removeVariable') && 'Remove',
+            allowed.includes('rollbackVariable') && 'Restore'].filter(Boolean).join(' · ')}
+        </dd></div>}
+        {allowed.some(k => k.endsWith('Dispatcher')) && <div><dt className="text-muted-foreground">Dispatcher permissions</dt>
+          <dd>{[allowed.includes('enableDispatcher') && 'Enable', allowed.includes('restoreDispatcher') && 'Restore'].filter(Boolean).join(' · ')}</dd></div>}
+      </dl>}
+      <p className="mt-3 text-muted-foreground">Manage grants on the Installer host. Secret values are never displayed.</p>
+      {access.revision > 0 && !checking && <p className="mt-1 text-xs text-muted-foreground">Permission revision {access.revision}</p>}
+    </CardContent>
+  </Card>
 }
 
 export function ProjectWorkerAccess({ projectId, revision, section, refreshing }: {

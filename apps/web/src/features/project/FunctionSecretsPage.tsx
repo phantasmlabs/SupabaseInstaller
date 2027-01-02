@@ -1,12 +1,13 @@
+import { AsyncState } from '@/components/app/AsyncState'
 import { ProjectWorkerAccess } from './WorkerAccess'
-import { readConfiguration } from '../ha/runtimeConfiguration'
+import { configurationOptions } from '../ha/runtimeConfiguration'
 import { useQuery } from '@tanstack/react-query'
 import { Eye, EyeOff, Search, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { APIError } from '@/api/client'
-import type { FunctionVariable, FunctionsConfig, RedactedProjectConfiguration } from '@/api/types'
+import type { FunctionVariable, FunctionsConfig } from '@/api/types'
 import { PageHeader } from '@/components/app/PageHeader'
 import { Alert } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
@@ -19,13 +20,6 @@ import { OperationPanel } from '../operations/OperationPanel'
 import { functionsSchema } from './configuration/schema'
 import { affectedServices, dirtyLabels, normalizeRedactedConfiguration, sectionImpact, type PendingConfigurationSave } from './configuration/types'
 import { useConfigurationMutation } from './configuration/useConfigurationMutation'
-
-type ConfigurationSnapshot = {
-  projectId: string
-  revision: number
-  lastGoodRevision: number
-  configuration: RedactedProjectConfiguration
-}
 
 type SaveInput = {
   value: unknown
@@ -60,11 +54,7 @@ export function FunctionSecretsPage() {
   if (projectId.startsWith('ha.') && !projectId.startsWith('ha.k3s-')) {
     return <main className="page"><p>Function secrets are unavailable on this cluster.</p></main>
   }
-  const configuration = useQuery({
-    queryKey: ['project-configuration', projectId],
-    queryFn: () => readConfiguration(projectId),
-    enabled: Boolean(projectId),
-  })
+  const configuration = useQuery(configurationOptions(projectId))
   const [pending, setPending] = useState<PendingConfigurationSave>()
   const [operation, setOperation] = useState<{ projectId: string; operationId: string }>()
   const [conflict, setConflict] = useState(false)
@@ -99,9 +89,9 @@ export function FunctionSecretsPage() {
     setOperation(undefined)
   }
 
-  if (configuration.isLoading) return <main className="page">Loading function secrets…</main>
-  if (!configuration.error && configuration.data?.readOnlyValues && projectId.startsWith('ha.k3s-')) return <main className="page">
-    <PageHeader title="Edge Function variables" description="Shared by the user functions in this project." />
+  if (configuration.isLoading) return <main className="page functions-secrets-page" data-density="dashboard"><AsyncState variant="loading" /></main>
+  if (!configuration.error && configuration.data?.readOnlyValues && projectId.startsWith('ha.k3s-')) return <main className="page functions-secrets-page" data-density="dashboard">
+    <PageHeader className="functions-secrets-heading" title="Edge Function variables" description="Shared by the user functions in this project." />
     <ProjectWorkerAccess projectId={projectId} revision={configuration.data.revision} section="variables" refreshing={configuration.fetchStatus !== 'idle'} />
   </main>
   if (configuration.data?.readOnlyValues) return <main className="page"><Alert>This project has no authorized secrets worker. Existing variables are unchanged.</Alert></main>

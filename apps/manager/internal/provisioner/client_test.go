@@ -561,3 +561,45 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return fn(request)
 }
+
+func TestCleanWorkspaceRetriesOnlyRejectedLocks(t *testing.T) {
+	for _, tc := range []struct {
+		code          string
+		status, calls int
+	}{
+		{"WORKSPACE_BUSY", 409, 2},
+		{"TARGET_MISMATCH", 409, 1},
+		{"WORKSPACE_ROTATION_PENDING", 409, 1},
+		{"WORKSPACE_BUSY", 502, 1},
+	} {
+		t.Run(tc.code+http.StatusText(tc.status), func(t *testing.T) {
+			calls := 0
+			client := NewClient("http://provisioner", "token", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				var opts contracts.WorkspaceCleanupOptions
+				if r.URL.Path != "/internal/v1/projects/bee/workspace/cleanup" || json.NewDecoder(r.Body).Decode(&opts) != nil || !opts.ClearContainerLogs {
+					t.Fatal("lost cleanup target or options")
+				}
+				status, body := tc.status, `{"error":{"code":"`+tc.code+`","message":"private"}}`
+				if calls > 1 {
+					status, body = 200, `{"temporaryDirectories":3}`
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})})
+			result, err := client.CleanWorkspace(t.Context(), "bee", contracts.WorkspaceCleanupOptions{ClearContainerLogs: true})
+			if calls != tc.calls {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+			if tc.calls == 2 {
+				if err != nil || result.TemporaryDirectories != 3 {
+					t.Fatalf("result=%+v err=%v", result, err)
+				}
+			} else {
+				var ce *ClientError
+				if !errors.As(err, &ce) || ce.Code != tc.code || strings.Contains(ce.Message, "private") {
+					t.Fatalf("unexpected error %v", err)
+				}
+			}
+		})
+	}
+}

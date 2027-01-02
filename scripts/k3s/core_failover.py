@@ -610,6 +610,12 @@ pg_ctl -D data reload >/dev/null
             if self.s["phase"]=="replicate":
                 require(self.owned("deployment/"+peer)["metadata"]["uid"]==self.s["armed"]["uids"][peer],
                         "surviving standby replaced")
+                # The new Service can exist before this peer can reach it. A
+                # first SYN lost here can stall the WAL receiver for minutes.
+                # Leave the journal in replicate on failure. This checks only
+                # reachability; route still requires TLS quorum and WAL replay.
+                self.call("exec","deployment/"+peer,"-c","postgres","--",
+                          "pg_isready","-q","-h",str(address),"-p","5432","-t","2",timeout=6)
                 status = self.sample(peer)
                 require(status["started"]==self.s["armed"]["started"][peer] and status["recovery"] and
                         status["system"]==self.system,"surviving standby changed")

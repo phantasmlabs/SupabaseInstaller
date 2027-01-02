@@ -29,7 +29,7 @@ function ConfirmAction({ release, retired, target, pending, disabled, confirm }:
       {release ? 'Release allocation' : 'Allocate resources'}
     </Button>
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{release ? 'Release this allocation?' : 'Keep this allocation until released?'}</AlertDialogTitle>
           <AlertDialogDescription>

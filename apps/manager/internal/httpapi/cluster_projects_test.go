@@ -93,7 +93,14 @@ func TestStandardSettingsSocket(t *testing.T) {
 	}
 	defer l.Close()
 	cmd := clusterCommand{Action: "settings", Cluster: "cluster-a", Namespace: "shop", Application: "store", Project: "ha.k3s-" + strings.Repeat("b", 32)}
-	for _, kind := range []string{"bound", "busy", "foreign", "private", "writable", "pending"} {
+	for _, kind := range []string{"bound", "pinned", "busy", "foreign", "private", "writable", "pending"} {
+		pin := ""
+		want := `{"action":"configurationView"}`
+		if kind == "pinned" {
+			pin = strings.Repeat("a", 64)
+			want = `{"action":"configurationView","controlRelease":"` + pin + `"}`
+		}
+		t.Setenv("SBI_PROJECT_CONTROL", pin)
 		go func() {
 			c, e := l.Accept()
 			if e != nil {
@@ -106,7 +113,7 @@ func TestStandardSettingsSocket(t *testing.T) {
 				return
 			}
 			raw, _ := json.Marshal(request["request"])
-			if string(raw) != `{"action":"configurationView"}` {
+			if string(raw) != want {
 				return
 			}
 			s := clusterSettings{Revision: 3, Applied: 3, Secrets: []string{}, Values: map[string]string{"workerLimitsEnabled": "false", "configurationReadOnly": "true"}}
@@ -127,7 +134,7 @@ func TestStandardSettingsSocket(t *testing.T) {
 			json.NewEncoder(c).Encode(map[string]any{"project": cmd.Project, "cluster": cluster, "settings": s})
 		}()
 		_, err = standardSettings(t.Context(), path, cmd)
-		if (err == nil) != (kind == "bound") || (err == errReleaseBusy) != (kind == "busy") {
+		if (err == nil) != (kind == "bound" || kind == "pinned") || (err == errReleaseBusy) != (kind == "busy") {
 			t.Fatal(kind, err)
 		}
 	}

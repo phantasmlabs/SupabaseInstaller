@@ -239,11 +239,17 @@ func TestRemoteProjectRouting(t *testing.T) {
 	}
 	checkSeats([3]bool{true, true, true})
 	const holds = "/api/ha/reservations"
-	var claim contracts.HAReservation
-	if err := json.Unmarshal(admin.request(t, "POST", holds, plan, 201, "").Body.Bytes(), &claim); err != nil || len(claim.ID) != 32 || claim.ExpiresAt.Sub(claim.CreatedAt) != contracts.HAPrepareTTL {
+	// Seed a pre-upgrade claim through the old catalog service. HTTP only
+	// manages existing reservations, including across a Manager restart.
+	legacy := hapreflight.Reservations{Store: db, Agent: registry, Checks: hapreflight.New(registry, projects, backupService), Cipher: cipher}
+	admin.request(t, "POST", holds, plan, 405, "")
+	claim, err := legacy.Reserve(ctx, plan)
+	if err != nil || len(claim.ID) != 32 || claim.ExpiresAt.Sub(claim.CreatedAt) != contracts.HAPrepareTTL {
 		t.Fatalf("missing HA claim: %v", err)
 	}
-	admin.request(t, "POST", holds, plan, 409, "HA_RESERVATION_CONFLICT")
+	if _, err = legacy.Reserve(ctx, plan); err == nil {
+		t.Fatal("legacy catalog accepted a conflicting claim")
+	}
 	checkSeats([3]bool{false, false, false})
 	var held struct{ Reservations []contracts.HAReservation }
 	if err := json.Unmarshal(admin.request(t, "GET", holds, nil, 200, "").Body.Bytes(), &held); err != nil || len(held.Reservations) != 1 || held.Reservations[0].ID != claim.ID {
@@ -304,7 +310,7 @@ func TestRemoteProjectRouting(t *testing.T) {
 	}
 	admin.request(t, "POST", action+"/verify", nil, 404, "HA_RESERVATION_NOT_FOUND")
 	checkSeats([3]bool{true, true, true})
-	if err := json.Unmarshal(admin.request(t, "POST", holds, plan, 201, "").Body.Bytes(), &claim); err != nil {
+	if claim, err = legacy.Reserve(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
 	action = holds + "/" + claim.ID

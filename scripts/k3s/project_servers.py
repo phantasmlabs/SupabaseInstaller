@@ -29,6 +29,9 @@ import ssh_deploy as ssh
 from ssh_deploy import require
 
 
+UNCONFIRMED_START = "Server joined. HA evolution or controller startup was not confirmed. Check the project journal before retrying."
+
+
 def ess_request(args, req):
     # Only the fixed local controller may receive these requests. The client
     # cannot override the pool, identity, application or transport.
@@ -260,7 +263,7 @@ class Console:
             try:
                 require(cluster_join._guard(args,"starterStart",uid=result["uid"]) is True)
             except (ValueError,KeyError,OSError) as exc:
-                raise ssh.CheckFailure("Server joined. HA evolution or controller startup was not confirmed. Check the project journal before retrying.") from exc
+                raise ssh.CheckFailure(UNCONFIRMED_START) from exc
         return result
 
     def execute(self, record, key):
@@ -276,6 +279,37 @@ class Console:
         with self.lock:
             self.save(updated)
 
+    def confirm_witness(self, result):
+        if self.record != dict(phase="failed", error=UNCONFIRMED_START):
+            return
+        starter = result["starter"]
+        health = result.get("health", {})
+        if not (result.get("control") and result.get("runtimeState") == "running"
+                and starter.get("phase") == "protected" and starter.get("automatic")
+                and starter.get("synchronous") and not health.get("blocked")
+                and health.get("quorum") == "ready" and health.get("voters") == 3
+                and health.get("controller") == "recorded" and health.get("sync") == health.get("expected") == 1
+                and health.get("writer") == health.get("holder") == starter.get("primary")):
+            return
+        try:
+            now = time.time()
+            if not all(-2 <= now - health[k] <= 60 for k in ("at", "heartbeat")):
+                return
+            proof = cluster_join._guard(self.args, "confirmedWitness")
+            if not (proof["operation"] == self.args.operation and proof["digest"] == self.args.digest
+                    and proof["term"] == health["term"] and proof["controller"]):
+                return
+            nodes = {n["name"]: n for n in result["nodes"]}
+            ordered = [nodes[starter[k]] for k in ("primary","standby","witness")]
+            if len(nodes) != 3 or not all(n["ready"] for n in ordered) or proof["members"] != [
+                    {k:n[k] for k in ("name","ip","uid")} for n in ordered]:
+                return
+        except (KeyError, TypeError, ValueError, OSError):
+            return
+        self.save(dict(phase="joined", node=ordered[-1], previous=self.record, confirmation=proof))
+        result.pop("error", None)
+        result["phase"] = "joined"
+
     def request(self, message):
         req = message.pop("request")
         require(message == self.binding)
@@ -284,14 +318,20 @@ class Console:
             if self.record["phase"] == "joining" and "haStage" in self.record:
                 require(req == {"action":"status"})
                 return self.status(*self.ha_snapshot)
-        nodes = cluster_join.status(args)
+        # The pinned guard validates the cluster, namespace, owner and Ready
+        # control node itself. Do not also collect pod placement for this read.
+        # Keep the original two guard calls for installer inspections.
+        direct = req.get("action") == "configurationView" and "controlRelease" in req
+        if direct:
+            require(req == dict(action="configurationView", controlRelease=self.control["release"]))
+        nodes = None if direct else cluster_join.status(args)
         action = req["action"]
         with self.lock:
             if self.record["phase"] == "planned":
                 preview = self.record.get("plan") or self.record.get("haPlan")
                 if preview and preview.get("expires", float("inf")) <= time.time():
                     self.save(dict(phase="idle"))
-            if (self.record["phase"]=="failed" and self.record.get("stopped")
+            if (not direct and self.record["phase"]=="failed" and self.record.get("stopped")
                     and not any(n["uid"]==self.record["node"]["uid"] for n in nodes)):
                 self.save(dict(phase="drained",node=self.record["node"],progress="Worker removed."))
             if req == {"action":"status"}:
@@ -310,12 +350,13 @@ class Console:
                             project_control.match(health.pop("control"),self.control)
                             result["control"] = self.control
                         result["health"] = health
+                        self.confirm_witness(result)
                 return result
             require(self.record["phase"] not in ("joining","draining"))
-            if req == {"action":"configurationView"}:
+            if direct or req == {"action":"configurationView"}:
                 require(args.guard_socket and self.record["phase"] in ("idle","joined","drained")
                         and not self.record.get("stopped"))
-                settings = cluster_join._guard(args,"configurationView")
+                settings = cluster_join._guard(args, **req)
                 if isinstance(settings,dict) and set(settings)=={"busy"} and settings["busy"] is True:
                     return dict(cluster=args.cluster,project=self.binding["id"],busy=True)
                 return dict(cluster=args.cluster,project=self.binding["id"],settings=settings)

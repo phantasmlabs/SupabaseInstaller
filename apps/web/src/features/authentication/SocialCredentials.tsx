@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Toggle } from '../project/configuration/fields'
@@ -86,27 +87,31 @@ export function missingCredentials(draft: SocialDraft) {
 }
 
 export function SocialSetup({ draft, setDraft }: { draft: SocialDraft; setDraft: React.Dispatch<React.SetStateAction<SocialDraft>> }) {
-  return <section className="mt-6 grid gap-3 rounded-xl border border-border p-5">
-    <h2 className="font-medium">Social login</h2>
-    <p className="text-sm text-muted-foreground">Optional. Save encrypted credentials now. After installation, register each callback URL and enable login in Third-Party Auth.</p>
-    {channels.map(channel => {
-      const id = channel.id
-      const value = draft[id]
-      return <fieldset key={id} className="grid gap-4 rounded-lg border border-border p-4">
-        <Toggle className="text-sm" label={`Configure ${channel.name}`} checked={!!value} onChange={on => setDraft(previous => {
-          const next = { ...previous }
-          if (on) next[id] = { appId: '', appSecret: '' }
-          else delete next[id]
-          return next
-        })} />
-        {value && <>
-          <p className="text-xs text-muted-foreground">{channel.help}</p>
-          <CredentialFields channel={channel} value={value} update={patch => setDraft(prev => {
-            const current = prev[id]
-            return current ? { ...prev, [id]: { ...current, ...patch } } : prev
+  return <Card className="mt-6">
+    <CardHeader>
+      <CardTitle><h2>Social login</h2></CardTitle>
+      <CardDescription>Optional. Save encrypted credentials now. After installation, register each callback URL and enable login in Third-Party Auth.</CardDescription>
+    </CardHeader>
+    <CardContent className="divide-y">
+      {channels.map(channel => {
+        const id = channel.id
+        const value = draft[id]
+        return <fieldset key={id} className="grid min-w-0 gap-4 py-4 first:pt-0 last:pb-0">
+          <Toggle className="text-sm" label={`Configure ${channel.name}`} checked={!!value} onChange={on => setDraft(previous => {
+            const next = { ...previous }
+            if (on) next[id] = { appId: '', appSecret: '' }
+            else delete next[id]
+            return next
           })} />
-        </>}
-      </fieldset>
-    })}
-  </section>
+          {value && <>
+            <p className="text-xs text-muted-foreground">{channel.help}</p>
+            <CredentialFields channel={channel} value={value} update={patch => setDraft(prev => {
+              const current = prev[id]
+              return current ? { ...prev, [id]: { ...current, ...patch } } : prev
+            })} />
+          </>}
+        </fieldset>
+      })}
+    </CardContent>
+  </Card>
 }

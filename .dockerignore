@@ -3,6 +3,11 @@
 .v3-acceptance
 experiments
 deploy/local-workers
+apps/haedge
+deploy/systemd/supabase-ha-backup@.*
+scripts/build-ha-primary.py
+scripts/*install-ha-backup.py
+scripts/*upgrade-ha-app-services.py
 scripts/ha-lab
 scripts/*ha-region*.py
 scripts/install-ha-read-cache.sh

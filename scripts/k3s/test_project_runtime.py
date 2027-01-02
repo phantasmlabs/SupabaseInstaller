@@ -8,6 +8,32 @@ import project_runtime as runtime
 
 
 class ManagedApproval(TestCase):
+    def test_idle_timeout_only_returns_an_unchanged_controller_reservation(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        import runtime_topology
+        args=SimpleNamespace(cluster="east")
+        for idle,drift in ((True,False),(True,True),(False,False)):
+            with self.subTest(idle=idle,drift=drift):
+                journal=Mock()
+                journal.read.return_value={"installed":True}
+                lease=Mock(pair=True,armed=True,pin="controller",intent={"nonce":"approved"})
+                view=dict(runtimeMaintenance=lease.intent,installed=True)
+                lease.journal.read.side_effect=[view.copy(),dict(view,installed=not drift)]
+                info=dict(phase="paired",idleCDC=idle)
+                op="realtimeRepair"
+                req=dict(proof=runtime.realtime_pair.digest([op,"identity","plan",info,1,lease.pin]))
+                with patch.object(runtime.checkpoint,"runtime_transaction",return_value=nullcontext(journal)), \
+                     patch.object(runtime_topology,"Lease",return_value=lease), \
+                     patch.object(runtime_topology,"same_observation",return_value=True), \
+                     patch.object(runtime,"realtime",return_value=(info,1,"plan",None)), \
+                     patch.object(runtime.realtime_pair,"execute",side_effect=TimeoutError) as execute:
+                    with self.assertRaises(TimeoutError):
+                        runtime.protected(args,None,"identity",req,None,op,True)
+                execute.assert_called_once()
+                self.assertEqual(lease.finish.call_count,int(idle and not drift))
+                lease.journal.write.assert_not_called()
+
     def test_budget_is_retained_only_on_the_host_and_consumed_once(self):
         console=SimpleNamespace(args=SimpleNamespace(project="shop"),control=project_control.local())
         op="envoyConfigure"
@@ -72,3 +98,25 @@ class ManagedApproval(TestCase):
                 runtime.handle(args,None,("ns","deployment","owner",[]),
                                dict(action="lifecycleCheck",operation="realtimePair"))
             review.assert_not_called()
+
+    def test_only_paired_controller_pairing_reuses_fresh_project_reads(self):
+        import compute_reads
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        args=SimpleNamespace(namespace_uid="ns",operation="owner",project="shop",namespace="lab")
+        cli=Mock()
+        with TemporaryDirectory() as temp, patch.object(runtime.project_starter,"_state",return_value=Path(temp).resolve()), \
+             patch.object(runtime.checkpoint,"snapshot",return_value={"pairedController":{"uid":"owner"}}), \
+             patch.object(compute_reads,"inventory_client") as client,patch.object(runtime,"protected") as protected:
+            for req in (dict(operation="realtimePair",action="lifecycleCheck"),
+                        dict(operation="realtimePair",action="lifecycleDeploy",proof="a"*64),
+                        dict(operation="realtimeRepair",action="lifecycleCheck")):
+                client.reset_mock()
+                runtime.handle(args,cli,("ns","dep","owner",[]),req)
+                if req["operation"]=="realtimePair":
+                    client.assert_called_once_with(cli,"lab","shop")
+                    self.assertIs(protected.call_args.args[1],client.return_value)
+                else:
+                    client.assert_not_called()
+                    self.assertIs(protected.call_args.args[1],cli)

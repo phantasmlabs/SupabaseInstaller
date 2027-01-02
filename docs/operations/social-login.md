@@ -35,6 +35,7 @@ sudo ./scripts/install-supabase-manager.sh --mode standalone --non-interactive \
 | 渠道 | 输入 | 身份依据与限制 |
 | --- | --- | --- |
 | 抖音 | Client Key、Client Secret | 默认登记 `https://项目域名/oauth/v1/douyin/callback`，以 Manager 显示的完整地址为准。启用后以 `custom:douyin` 发起登录。 |
+| TikTok | Client Key、Client Secret | Login Kit for Web，需要 `user.info.basic`。登录标识为 `custom:tiktok`。 |
 | 微信 | 网站应用 AppID、AppSecret | 扫码，AppID + OpenID。无小程序或公众号支持 |
 | 微博 | App Key、AppSecret | 网站应用，App Key + uid |
 | 支付宝 | AppID、应用私钥、支付宝公钥或三个证书文件 | RSA2 2048 位，私钥支持 PKCS#1、PKCS#8，公钥使用 SPKI。需要 auth_user 和 open_id |
@@ -106,13 +107,13 @@ python3 -I -B scripts/ha-lab/social.py --standard "$work"
 python3 -I -B scripts/ha-lab/social.py "$work"
 ```
 
-通过 `--provider wechat|weibo|alipay|taobao` 选择渠道，默认微信。默认使用一个渠道和独立测试库，添加 `--multi` 则在同一库注册四个渠道。微博使用大整数 uid，淘宝使用字符串 taobao_user_id。支付宝使用临时生成的两对 RSA 密钥，模拟平台验证应用请求签名后签发带签名的响应，回调使用 auth_code。这里验证的是公钥模式。模拟平台响应由仅在 sociallab 构建标签下编译的程序返回。测试使用真实 GoTrue 会话和 PostgREST。临时表 `public.social_rows` 的 RLS 策略同时使用 `USING (owner_id = auth.uid())` 和 `WITH CHECK (owner_id = auth.uid())`。两个用户分别创建自己的记录。验证读取仅返回本人记录、伪造所有者和转移归属返回 403、跨用户更新与删除影响零行。此策略仅应用于演练表，不修改业务表权限。
+通过 `--provider wechat|weibo|alipay|taobao|douyin|tiktok` 选择渠道，默认微信。默认使用一个渠道和独立测试库，添加 `--multi` 则在同一库注册六个渠道。微博使用大整数 uid，淘宝使用字符串 taobao_user_id。支付宝使用临时生成的两对 RSA 密钥，模拟平台验证应用请求签名后签发带签名的响应，回调使用 auth_code。这里验证的是公钥模式。模拟平台响应由仅在 sociallab 构建标签下编译的程序返回。测试使用真实 GoTrue 会话和 PostgREST。临时表 `public.social_rows` 的 RLS 策略同时使用 `USING (owner_id = auth.uid())` 和 `WITH CHECK (owner_id = auth.uid())`。两个用户分别创建自己的记录。验证读取仅返回本人记录、伪造所有者和转移归属返回 403、跨用户更新与删除影响零行。此策略仅应用于演练表，不修改业务表权限。
 
 HA 模式在主库退出后立即提交回调，记录至少一次失败的渠道探测，随后验证同一请求恢复、重复回调被拒、原用户 ID 不变、旧会话刷新成功、两个用户的数据仍然隔离。2026-12-15 首轮联合演练从停止主库到全部复查用时 58.65 秒，使用双地址 TLS 连接复测为 57.39 秒。测试在单 Docker 引擎上运行，登录网关处理器与临时状态服务共用一个容器，模拟管理客户端代替实际 Manager UI。尚未覆盖跨主机故障、生产证书、公网 API 或真实平台。
 
 ## 在创建向导中预配置
 
-单机创建向导的第 3 步 Security & integrations 下，在 Auth 开启时展开 Social login 中需要的渠道。可以一次配置四个渠道。最后一步仅列出选中的渠道名称，关闭 Auth 会使本次创建请求省略全部第三方登录凭据。
+单机创建向导的第 3 步 Security & integrations 下，在 Auth 开启时展开 Social login 中需要的渠道。可以一次配置多个渠道。最后一步仅列出选中的渠道名称，关闭 Auth 会使本次创建请求省略全部第三方登录凭据。
 
 项目和渠道草稿在同一数据库事务内创建。草稿独立加密存储，不进入普通项目配置或 Compose 文件。安装成功后，留在向导中的用户会进入首个所选渠道的设置页。若中途离开，可从项目的 Third-Party Auth 重新进入。逐个复制项目专属回调地址、登记到开放平台、启用并保存。只有启用时才向 GoTrue 注册。
 
@@ -130,10 +131,12 @@ HA 模式在主库退出后立即提交回调，记录至少一次失败的渠�
 
 ## 业务调用示例
 
-### 四渠道兼容范围
+### 渠道兼容范围
 
 | 渠道 | SDK provider | 身份字段 | 已验证 | 待确认 |
 | --- | --- | --- | --- | --- |
+| 抖音 | `custom:douyin` | open_id | 模拟换码 | 真实权限及回调 |
+| TikTok | `custom:tiktok` | open_id | 模拟换码 | Login Kit 真实授权 |
 | 微信网站扫码 | `custom:wechat` | openid | 模拟换码、GoTrue 登录及刷新、RLS | 网站应用审核、真实扫码 |
 | 微博 | `custom:weibo` | uid | 大整数 uid、PKCE、刷新、RLS | 应用权限及真实回调 |
 | 支付宝 | `custom:alipay` | open_id | 公钥模式 RSA2 签名及验签、PKCE、刷新、RLS、证书配置 | 网页授权及实际返回字段 |
@@ -162,7 +165,7 @@ npm install --prefix "$tools_dir" --ignore-scripts --no-audit --no-fund \
   @supabase/supabase-js@2.120.0 @playwright/cli@0.1.26
 export PLAYWRIGHT_CLI="$tools_dir/node_modules/.bin/playwright-cli"
 sdk="$tools_dir/node_modules/@supabase/supabase-js/dist/umd/supabase.js"
-for provider in wechat weibo alipay taobao
+for provider in wechat weibo alipay taobao douyin tiktok
 do
   python3 -I -B scripts/ha-lab/social.py --standard --provider "$provider" --browser-sdk "$sdk" "$work" || break
 done
@@ -222,7 +225,7 @@ python3 -I -B scripts/ha-lab/social.py --multi "$work"
 python3 -I -B scripts/ha-lab/social.py --multi --browser-sdk "$sdk" "$work"
 ```
 
-前两条分别使用标准版和双 Auth。第三条另在 Chrome 中使用 SDK 验证默认微信渠道登录及绑定回调。四渠道并存验证通过 HTTP 客户端完成，包含身份冲突、五种身份共存、四次独立 PKCE 登录、RLS 及按渠道解绑。此模式不触发数据库切主。演练使用临时容器和模拟平台，未执行生产滚动升级。
+前两条分别使用标准版和双 Auth。第三条另在 Chrome 中使用 SDK 验证默认微信渠道登录及绑定回调。多渠道验证通过 HTTP 客户端完成，包含身份冲突、邮箱和六个渠道共存、逐个渠道的 PKCE 登录、RLS 及按渠道解绑。此模式不触发数据库切主。演练使用临时容器和模拟平台，未执行生产滚动升级。
 
 ### 业务应用接入
 

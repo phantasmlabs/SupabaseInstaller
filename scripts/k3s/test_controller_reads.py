@@ -85,6 +85,41 @@ class ControllerReads(unittest.TestCase):
             conn.close.assert_called_once()
 
 
+class InventoryReads(unittest.TestCase):
+    def test_only_local_named_inventory_reads(self):
+        cli = Mock(kube_target=(reads.LOCAL,"lab"))
+        self.assertIs(reads.inventory_client(cli,"other","shop"),cli)
+        for config in (reads.VIEW,Path("/other")):
+            self.assertIs(reads.wrap(config,"lab",cli,inventory="shop"),cli)
+        for ref in ("secrets","configmaps","secret/shop-s3","deployment/other-functions",
+                    "secret/other-api","configmap/shop-fn-bad","pod/shop-pg-a/exec","namespace/other"):
+            self.assertIsNone(reads.inventory_routes("lab","shop",("get",ref,"-o","json"),{}))
+        for ref in ("deployment/shop-functions","deployment/shop-realtime","secret/shop-api",
+                    "configmap/shop-fn-0123456789abcdef","endpoints/shop-pg","replicaset/shop-pg-xyz"):
+            self.assertTrue(reads.inventory_routes("lab","shop",("get",ref,"-o","json"),{}))
+
+    def test_reuse_transport_but_never_a_previous_result(self):
+        conn = Mock()
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [b'{"rev":1}',b'{"rev":2}',b'forbidden']
+        cli = Mock(kube_target=(reads.LOCAL,"lab"),return_value=b"cli")
+        with patch.object(reads.os,"memfd_create",create=True), patch.object(reads.Path,"stat"), \
+             patch.object(reads,"connection",return_value=conn) as connect:
+            call = reads.inventory_client(cli,"lab","shop")
+            args = ("get","deployment/shop-functions","-o","json")
+            for rev in (1,2):
+                self.assertEqual(json.loads(call(*args,timeout=6))["rev"],rev)
+            connect.assert_called_once()
+            cli.assert_not_called()
+            response.status = 403
+            self.assertEqual(call(*args,timeout=6),b"cli")
+            self.assertLessEqual(cli.call_args.kwargs["timeout"],6)
+            conn.close.assert_called_once()
+            self.assertEqual(call("exec","deployment/shop-pg",body=b"check"),b"cli")
+            self.assertEqual(conn.request.call_count,3)
+
+
 class ReaderObservations(unittest.TestCase):
     def test_only_exact_reader_inventory_gets(self):
         def paths(*args):

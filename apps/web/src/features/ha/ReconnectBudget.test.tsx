@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { inventory, json, mount, path, reservation, reservationsPath } from './haTestFixtures'
+import { inventory, json, mount, path, reservation } from './haTestFixtures'
 import type { Report } from './types'
 
 const budget = () => within(screen.getByRole('region', { name: 'Reconnect budget' }))
@@ -28,7 +28,6 @@ async function check(patch: Partial<Report> = {}) {
   }
   const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     if (url === path) return json(init?.method === 'POST' ? report : { ...inventory, example: item.plan })
-    if (url === reservationsPath && init?.method === 'POST') return json({ error: { message: 'Already reserved.' } }, 409)
     throw new Error('unexpected request')
   })
   const user = userEvent.setup()
@@ -39,7 +38,7 @@ async function check(patch: Partial<Report> = {}) {
 }
 
 it('models old Supavisor clients locally without changing PostgreSQL waves, admission or the saved plan', async () => {
-  const { fetcher, user, plan } = await check()
+  const { fetcher, plan } = await check()
   expect(budget().getByText(/retry application writes/)).toBeVisible()
   expect(backend().getByText('Peak backends').nextElementSibling).toHaveTextContent(/^211$/)
   expect(backend().getByText('Backends per wave').nextElementSibling).toHaveTextContent(/^15$/)
@@ -63,10 +62,8 @@ it('models old Supavisor clients locally without changing PostgreSQL waves, admi
   expect(pool('zone-b').getByText(wave).nextElementSibling).toHaveTextContent(/^4$/)
   expect(backend().getByText(wave).nextElementSibling).toHaveTextContent(/^15$/)
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([path, path])
-  await user.click(screen.getByRole('button', { name: 'Reserve for 15 min' }))
-  await screen.findByText('Already reserved.')
-  expect(fetcher).toHaveBeenCalledTimes(3)
-  expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual(plan)
+  expect(screen.queryByRole('button', { name: 'Reserve for 15 min' })).toBeNull()
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual(plan)
 })
 
 it('keeps zero budgets, missing routes and capacity deficits visible even after all old clients drain', async () => {

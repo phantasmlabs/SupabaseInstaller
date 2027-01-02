@@ -312,11 +312,12 @@ def remove(call, namespace, app, node, ip, uid, *, released=False):
 COST = "controller.kubernetes.io/pod-deletion-cost"
 
 
-def prefer_removal(call, namespace, app, worker_names):
+def prefer_removal(call, namespace, app, worker_names, *, rest_rollout=None):
     """Hint ReplicaSet scale-down ordering once per new elastic application pod.
 
     An optional name->UID map additionally fences node name reuse. Never replace
     an operator's explicit cost or use this hint as evidence that drain is safe.
+    A writer change may target only the pinned outgoing REST revision.
     """
     if not worker_names:
         return 0
@@ -331,6 +332,8 @@ def prefer_removal(call, namespace, app, worker_names):
     for pod in topology._items(call, "pods", "-l", selector):
         meta, spec = pod["metadata"], pod["spec"]
         role = meta.get("labels", {}).get(topology.COMPONENT)
+        if rest_rollout is not None and role != "rest":
+            continue
         if (not topology._ready(pod) or spec.get("nodeName") not in eligible or role not in ROLES or meta.get("namespace") != namespace
                 or meta.get("deletionTimestamp") or COST in meta.get("annotations", {})
                 or meta["labels"].get(topology.INSTANCE) != app
@@ -345,14 +348,22 @@ def prefer_removal(call, namespace, app, worker_names):
         candidates.append((role, meta, rs, spec["containers"][0]["image"]))
     if not candidates:
         return 0
+    if rest_rollout is not None and len(candidates) != 1:
+        return 0
     owners = {}
     for role in {item[0] for item in candidates}:
         name = app + "-" + role
         dep = json.loads(call("get", "deployment/" + name, "-o", "json"))
         meta = dep["metadata"]
+        if rest_rollout is not None and any(not meta.get(k) or meta[k] != rest_rollout.get(k)
+                                            for k in ("uid", "resourceVersion")):
+            return 0
         labels = {topology.INSTANCE: app, topology.MANAGER: "supabase-manager", topology.COMPONENT: role}
+        # V3 creates the Deployment with an operation annotation and puts
+        # application labels on its Pod template, not the parent object.
+        binding = meta if rest_rollout is None else dep["spec"]["template"]["metadata"]
         _require(meta["namespace"] == namespace and meta["name"] == name and not meta.get("deletionTimestamp")
-                 and labels.items() <= meta["labels"].items() and dep["spec"]["selector"] == {"matchLabels": labels},
+                 and labels.items() <= binding["labels"].items() and dep["spec"]["selector"] == {"matchLabels": labels},
                  "unexpected elastic deployment")
         tag=ROLES[role]
         if any(k==role and image!=tag for k,_,_,image in candidates):
@@ -362,6 +373,11 @@ def prefer_removal(call, namespace, app, worker_names):
     controlled = {}
     for rs in topology._items(call, "replicasets", "-l", selector):
         meta = rs["metadata"]
+        if rest_rollout is not None:
+            key = "deployment.kubernetes.io/revision"
+            revision = rest_rollout.get("annotations", {}).get(key)
+            if not revision or meta.get("annotations", {}).get(key) != revision:
+                continue
         if meta.get("namespace") != namespace or meta.get("deletionTimestamp"):
             continue
         try:

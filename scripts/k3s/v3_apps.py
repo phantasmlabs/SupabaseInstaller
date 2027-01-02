@@ -129,6 +129,37 @@ def probe_edits(role,layout,pod):
     return patch
 
 
+def _rest_surge_hint(call, record, obj, seats):
+    """Prefer retiring the old peer after a surge on the anchor. Never evict."""
+    import capacity
+    import compute_nodes
+    import topology
+    spec = obj["spec"]
+    template = spec["template"]["spec"]
+    if (record["identity"].get("starterRole") != "mixed" or len(seats) != 2
+            or spec.get("replicas") != 2 or spec.get("strategy") != dict(
+                type="RollingUpdate", rollingUpdate=dict(maxSurge=1, maxUnavailable=0))):
+        return
+    spread, = template["topologySpreadConstraints"]
+    if (spread.get("matchLabelKeys") != ["pod-template-hash"] or spread.get("minDomains") != 2
+            or spread.get("whenUnsatisfiable") != "DoNotSchedule"):
+        return
+    peer = seats[1]
+    node, = [n for n in topology._items(call, "nodes") if n["metadata"]["uid"] == peer["uid"]]
+    available = capacity._quantity(node["status"]["allocatable"]["memory"], "memory")
+    # Namespace-local running containers alone suffice to prove a shortfall.
+    # Do not infer admission from this lower bound or change any requests.
+    pods = topology._items(call, "pods", "--field-selector=spec.nodeName="+peer["name"])
+    def memory(container):
+        return capacity._quantity(container.get("resources", {}).get("requests", {}).get("memory", "0"), "memory")
+    used = sum(memory(c) for p in pods if p["status"]["phase"] == "Running"
+               and p["spec"]["nodeName"] == peer["name"] for c in p["spec"]["containers"])
+    rest, = template["containers"]
+    if rest["name"] == "rest" and 0 <= available-used < memory(rest):
+        compute_nodes.prefer_removal(call, record["namespace"], record["name"],
+                                     {peer["name"]: peer["uid"]}, rest_rollout=obj["metadata"])
+
+
 def reconnect(controller):
     """Discard sockets to the retired writer once per term, without replaying requests."""
     import json
@@ -171,6 +202,13 @@ def reconnect(controller):
         annotations=template["metadata"].get("annotations",{})
         if annotations.get(key)==controller.next:
             return
+        if verify_seats:
+            try:
+                _rest_surge_hint(controller.call, controller.record, obj, seats)
+            except (ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
+                # A stale or unavailable hint must not block the existing
+                # writer CAS. Revalidate the placement before proceeding.
+                verify_seats()
         # Test the exact resource version, preserving unrelated annotations and changes.
         patch=[dict(op="test",path="/metadata/resourceVersion",value=obj["metadata"]["resourceVersion"]),
                dict(op="add",path="/spec/template/metadata/annotations",value={**annotations,key:controller.next})]

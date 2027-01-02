@@ -183,7 +183,7 @@ function AppSeat({ server, primary, run, standbys, disabled, stable, expiresAt, 
         'Refresh apps status and check the original Agent.'}</AlertDescription>
     </Alert>}
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{record ? 'Stop' : 'Start'} apps {seat}?</AlertDialogTitle>
           <AlertDialogDescription>

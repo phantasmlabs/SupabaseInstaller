@@ -43,3 +43,39 @@ it('shows only fresh topology and separates unknown demand from measured zero',(
   rerender(<ClusterHealth data={{...data,health:{...health,at:1}}}/>)
   expect(screen.queryByText('shop-rest-abc')).toBeNull()
 })
+
+it('allows only consistent automatic failover observations across the clock and identity boundaries', () => {
+  const now = 1800000000
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now*1000)
+  const starter = {...data.starter!, automatic:true}
+  const offsets = [-61, -60, 0, 5, 6]
+  try {
+    for (const age of offsets)
+    for (const renewal of offsets)
+    for (const holder of ['a','b','other',undefined])
+    for (const writer of ['a','b',undefined])
+    for (const voters of [2,3])
+    for (const sync of [0,1])
+    for (const quorum of ['ready','failed','unknown'] as const) {
+      const health = {...data.health!,at:now+age,heartbeat:now+renewal,quorum,voters,writer,sync,
+        controller:'recorded' as const,holder,term:1}
+      const valid = [-60,0,5].includes(age) && [-60,0,5].includes(renewal) &&
+        (holder === 'a' || holder === 'b') && writer === 'a' && voters === 3 && sync === 1 && quorum === 'ready'
+      expect(healthBlocked({...data,starter,health}),JSON.stringify(health)).toBe(!valid)
+    }
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('withdraws service selections for stale, busy and blocked observations', () => {
+  const {rerender} = render(<ClusterHealth application="shop" data={data}/>)
+  const database = () => screen.getByText('Postgres database').closest('tr')
+  expect(database()).toHaveTextContent('Enabled')
+  for (const state of [{...data,busy:true},{...data,health:{...data.health!,at:1}},
+    {...data,health:{...data.health!,blocked:'identity' as const}}, undefined]) {
+    rerender(<ClusterHealth application="shop" data={state}/>)
+    expect(database()).toHaveTextContent('Not reported')
+    expect(screen.queryByText('0 enabled')).toBeNull()
+  }
+})

@@ -71,7 +71,7 @@ func runtimeNode(t *testing.T) *testNode {
 	return &testNode{nodeapi.NewAgentHandler("n", 5, nil, root.BasePath(), runtime, false), backend}
 }
 
-func (n *testNode) call(t *testing.T, method, path string, input any, install bool, modify func(*http.Request), want int) {
+func (n *testNode) call(t *testing.T, method, path string, input any, install bool, modify func(*http.Request), want int) string {
 	t.Helper()
 	data, _ := json.Marshal(input)
 	r := httptest.NewRequest(method, "https://10.0.0.5:9443/internal/v1/"+path, bytes.NewReader(data))
@@ -92,6 +92,7 @@ func (n *testNode) call(t *testing.T, method, path string, input any, install bo
 	if w.Code != want {
 		t.Fatalf("%s got %d want %d", path, w.Code, want)
 	}
+	return w.Body.String()
 }
 func nodeInstall() contracts.ReconcileProjectRequest {
 	return contracts.ReconcileProjectRequest{ProjectID: "p", Slug: "bee", ProjectName: "Bee", OperationID: "install"}
@@ -154,7 +155,12 @@ func TestNodeBindingSurvivesRetryDeletionAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.call(t, "POST", "projects/inspect", check, false, nil, 409)
+	body := n.call(t, "POST", "projects/bee/workspace/cleanup", contracts.WorkspaceCleanupOptions{}, false, nil, 409)
 	release()
+	var envelope contracts.ErrorEnvelope
+	if json.Unmarshal([]byte(body), &envelope) != nil || envelope.Error.Code != "WORKSPACE_BUSY" {
+		t.Fatalf("cleanup lock conflict: %s", body)
+	}
 	del := contracts.LifecycleRequest{ProjectID: "p", Slug: "bee", ProjectName: "Bee", ConfirmProjectName: "wrong", Action: contracts.LifecycleDeleteData, OperationID: "delete"}
 	n.call(t, "POST", "projects/lifecycle", del, false, nil, 400)
 	del.ConfirmProjectName = "Bee"

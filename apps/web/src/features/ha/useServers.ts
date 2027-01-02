@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/api/client'
-import { projectSlugSchema } from '../projects/projectSchema'
+import { projectSlugPattern } from '../projects/projectSlug'
 import { sameCounts, seatAllocation } from './seats'
 import { reservationKeys, seats, type HAAllocation, type HAServer } from './types'
 import { useStandbys } from './useStandbys'
@@ -14,8 +14,8 @@ const path = '/api/ha/servers'
 const itemPath = (id: string) => path + '/' + encodeURIComponent(id)
 const digest = /^[0-9a-f]{64}$/
 
-export function validSlug(slug: string) {
-  return projectSlugSchema.safeParse(slug).success
+export function validSlug(slug: unknown) {
+  return typeof slug === 'string' && projectSlugPattern.test(slug)
 }
 
 // Only keep the fields of the public startup manifest. Extra response

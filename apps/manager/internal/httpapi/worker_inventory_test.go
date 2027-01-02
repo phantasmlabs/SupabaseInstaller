@@ -2,12 +2,45 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestWorkerInventorySharesOnlyInFlightBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		block := make(chan struct{})
+		started := make(chan string, 3)
+		read := sharedInventory(func(_ context.Context, cmd clusterCommand, _ string) (inventoryReply, error) {
+			started <- cmd.Namespace
+			<-block
+			return inventoryReply{Revision: 3}, nil
+		})
+		cmd := clusterCommand{Project: "shop", Namespace: "lab"}
+		for _, ns := range []string{"lab", "lab", "another"} {
+			c := cmd
+			c.Namespace = ns
+			go func() {
+				if reply, err := read(t.Context(), c, "one"); err != nil || reply.Revision != 3 {
+					t.Error(reply, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		close(block)
+		synctest.Wait()
+		if len(started) != 2 || <-started == <-started {
+			t.Fatal("overlapping requests must share only the exact binding")
+		}
+		if _, err := read(t.Context(), cmd, "one"); err != nil || len(started) != 1 {
+			t.Fatal("completed proof reused")
+		}
+	})
+}
 
 func TestWorkerInventoryScopes(t *testing.T) {
 	b := inventoryBinding{"ha.k3s-" + strings.Repeat("b", 32), "cl", "sbi-shop", "shop"}
@@ -73,12 +106,12 @@ func TestWorkerInventoryNeverForwardsWrites(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(test.verb, "/api/projects/"+cmd.Project+"/"+test.path, nil)
-		if !serveInventory(w, r, test.path, cmd, test.op) || w.Code != test.status ||
+		if !serveInventory(w, r, test.path, cmd, test.op, fetchInventory) || w.Code != test.status ||
 			w.Code == 200 && !strings.Contains(w.Body.String(), `"state":"not-installed"`) {
 			t.Fatal(test, w.Code, w.Body.String())
 		}
 	}
-	if serveInventory(nil, nil, "runtime-settings", cmd, "") {
+	if serveInventory(nil, nil, "runtime-settings", cmd, "", fetchInventory) {
 		t.Fatal("read-only settings must stay on the existing guard")
 	}
 }

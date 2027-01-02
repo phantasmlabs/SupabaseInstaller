@@ -10,6 +10,47 @@ import starter_controller as pair
 
 
 class Health(TestCase):
+    def test_drained_slice_does_not_drop_other_workloads_or_add_routes(self):
+        record = dict(name="shop", namespace="lab", operation="one")
+        def owner(kind, uid):
+            return [dict(kind=kind, uid=uid, controller=True, apiVersion="apps/v1")]
+        def resource(kind, name, uid, **meta):
+            return dict(kind=kind, metadata=dict(name=name, uid=uid, namespace="lab",
+                        annotations={health.cluster_join.OWNER:"one"}, **meta))
+        service = "shop-rest"
+        endpoint = dict(conditions=dict(ready=True), targetRef=dict(kind="Pod", namespace="lab", uid="pod"))
+        def group(name, uid, entries):
+            return dict(resource("EndpointSlice", name+"-a", name+"-slice",
+                        ownerReferences=owner("Service",uid), labels={"kubernetes.io/service-name":name}),
+                        endpoints=entries)
+        drained = group("shop-pg-old","old",None)
+        live = group(service,"active",[endpoint])
+        items = [resource("Service",service,"active"), resource("Service","shop-pg-old","old"),
+                 dict(resource("Deployment",service,"dep"),spec=dict(replicas=1,selector=dict(matchLabels={}))),
+                 resource("ReplicaSet","rs","set",ownerReferences=owner("Deployment","dep")),
+                 dict(resource("Pod","p","pod",ownerReferences=owner("ReplicaSet","set")),spec={}),
+                 drained, live]
+        def call(verb, ref, *args, **kwargs):
+            self.assertEqual(verb,"get")
+            return json.dumps(dict(resources=[]) if ref=="--raw" else dict(items=items))
+        def routes():
+            return health.resources(call,record)["workloads"][0]["pods"][0]["services"]
+        self.assertEqual(routes(),[service])
+        for entries in (None, [], [dict(endpoint,conditions=dict(ready=False))],
+                        [dict(endpoint,conditions=dict(ready=True,terminating=True))]):
+            live["endpoints"] = entries
+            self.assertEqual(routes(),[])
+        for entries in (False, "", {}, 0):
+            live["endpoints"] = entries
+            with self.assertRaisesRegex(ValueError,"invalid endpoint list"):
+                routes()
+        live["endpoints"] = [dict(endpoint,targetRef=dict(endpoint["targetRef"],uid="foreign"))]
+        with self.assertRaisesRegex(ValueError,"unowned service endpoint"):
+            routes()
+        drained["metadata"]["ownerReferences"][0]["uid"] = "changed"
+        with self.assertRaisesRegex(ValueError,"foreign endpoint slice"):
+            routes()
+
     def test_controller_no_election_or_nonce_exposure(self):
         record = dict(name="shop",operation="a"*32,cluster="c",namespace="lab",keysUID="k",installed=True,
                       identity=dict(db=dict(name="a"),replicas=[dict(name="b")],

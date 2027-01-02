@@ -28,6 +28,8 @@ export function useProjectInventory(enabled: boolean, elastic: boolean, compute:
   const recovery = useRecoveryList(native)
   const snapshot = useElasticSnapshot(enabled && elastic)
   const policy = useComputePolicy(enabled && compute)
+  // The closed project switcher does not need a second copy of the list.
+  if (!list) return { rows: [], loading: false, errors: [] }
   const sources = [
     { label: 'Projects', query: projects },
     ...(native ? [

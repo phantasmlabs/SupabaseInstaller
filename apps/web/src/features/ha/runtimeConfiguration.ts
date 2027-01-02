@@ -1,14 +1,38 @@
+import { queryOptions } from '@tanstack/react-query'
 import { apiFetch } from '@/api/client'
 import type { DatabaseConfig, AuthConfig, FunctionsConfig, GeneralConfig, StorageConfig } from '@/api/types'
-import { defaultConfiguration } from '../projects/projectSchema'
 import type { ConfigurationSnapshot, PendingConfigurationSave } from '../project/configuration/types'
 
 type Runtime = { revision: number; applied: number; values: Record<string,string>; secrets: string[] }
 const endpoint = (id:string) => '/api/projects/'+id+'/runtime-settings'
 
-export async function readConfiguration(id:string): Promise<ConfigurationSnapshot & {projectUrl?:string}> {
+export function configurationOptions(id: string) {
+  return queryOptions<ConfigurationSnapshot>({
+    queryKey: ['project-configuration', id],
+    queryFn: () => readConfiguration(id),
+    enabled: !!id,
+    ...(id.startsWith('ha.k3s-') && {
+      // A rejected live inspection is expensive. Let maintenance polling or
+      // an explicit retry handle it instead of immediately queuing a second one.
+      retry: false,
+      // Only reuse the redacted, applied read-only view across nearby visits.
+      // Access grants and previews are separate queries. Writes invalidate this one.
+      staleTime: query => {
+        const data = query.state.data
+        return !query.state.error && data?.readOnlyValues && data.revision === data.lastGoodRevision
+          ? 30_000 : 5_000
+      },
+    }),
+  })
+}
+
+export async function readConfiguration(id:string): Promise<ConfigurationSnapshot> {
   if (!id.startsWith('ha.k3s-')) return apiFetch('/api/projects/'+id+'/configuration')
-  const runtime = await apiFetch<Runtime>(endpoint(id))
+  // The Studio link also observes this query. Keep the wizard schemas out
+  // of the dashboard shell until a cluster actually requests configuration.
+  const [runtime, { defaultConfiguration }] = await Promise.all([
+    apiFetch<Runtime>(endpoint(id)), import('../projects/projectSchema'),
+  ])
   const v = runtime.values
   const config = defaultConfiguration()
   config.revision = runtime.revision

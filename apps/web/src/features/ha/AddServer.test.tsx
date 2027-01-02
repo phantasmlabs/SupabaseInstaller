@@ -18,13 +18,13 @@ const menu = async (name:string) => {
 }
 const upload = () => user.upload(screen.getByLabelText(/SSH private key/),new File(['key'],'test.pem'))
 
-function mount(enabled = true, cloud = false, starter?:object, mixed = false, health?:object) {
+function mount(enabled = true, cloud = false, starter?:object, mixed = false, health?:object, idleCDC = false, denied?:string, witnessPhase?:string) {
   const client = new QueryClient()
   client.setQueryData(['session'],{ aliyun:cloud, projectServers:enabled, haPreflight:true, k3sSocial:{id:project, name:'shop', namespace:'prod'} })
   const commands: object[] = []
   const policy = {enabled:false,minReplicas:1,maxReplicas:3,cpuPercent:70,maxWorkers:0,budgetCents:0}
   let preview = {...policy, approval, expires:Math.floor(Date.now()/1000)+120}
-  const base = { control, runtimeState:'running', starter, health, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[])], ssh:true, aliyun:true }
+  const base = { phase:witnessPhase, control, runtimeState:'running', starter, health, busy:false, cluster:'east', nodes:[{name:'a',ip:'10.0.0.11',ready:true},...(mixed?[{name:'b',role:'mixed',ip:'10.0.0.13',ready:true}]:[]),...(witnessPhase?[{name:"vote",role:"witness",ready:true}]:[])], ssh:true, aliyun:true }
   vi.stubGlobal('fetch', vi.fn(async (url:string, init:RequestInit) => {
     if (cloud && url === '/api/host/aliyun') return Response.json({
       connected:true,region:'cn-hangzhou',inventory:['primary','spare','paused'].map((name,i)=>({
@@ -36,9 +36,11 @@ function mount(enabled = true, cloud = false, starter?:object, mixed = false, he
     if (init.method !== 'POST') return Response.json(base)
     const req = JSON.parse(String(init.body))
     commands.push(req)
+    if (req.operation==='realtimeRepair' && req.action===denied)
+      return Response.json({error:{code:'IDLE_CDC_BLOCKED',message:'Idle CDC paused. CPU usage must be at or below 75% on both Realtime hosts.'}},{status:409})
     if (/^(realtime|envoy)/.test(req.operation)) {
       const review = req.operation.startsWith('realtime')
-        ? {phase:'paired',members:['a','b'],registered:true}
+        ? {phase:'paired',members:['a','b'],registered:true,idleCDC:req.action==='lifecyclePlan' && req.operation==='realtimeRepair' && idleCDC}
         : {phase:'nginx',active:'nginx',totalSeconds:req.envoyTotal ?? 410,idleSeconds:req.envoyIdle ?? 160}
       return Response.json({lifecycle:{operation:req.operation,review,count:req.operation.endsWith('Inspect') ? 0 : 1,
         approval:req.action==='lifecyclePlan' ? approval : undefined}})
@@ -372,11 +374,35 @@ it('keeps Realtime membership read-only until a distinct repair is reviewed',asy
   expect(screen.getByRole('button',{name:'Inspect Realtime'})).toBeDisabled()
   await user.selectOptions(screen.getByRole('combobox',{name:'Realtime action'}),'realtimeRepair')
   await click('Preview changes')
-  expect(await screen.findByRole('button',{name:'Repair failed members'})).toBeDisabled()
+  expect(await screen.findByRole('button',{name:'Repair Realtime'})).toBeDisabled()
+  expect(screen.getByText(/Both members will restart/)).toBeVisible()
   await user.type(screen.getByLabelText('Administrator password'),'mock-pass')
-  await click('Repair failed members')
+  await click('Repair Realtime')
   expect(commands).toEqual([{action:'lifecyclePlan',operation:'realtimeInspect'},
     {action:'lifecyclePlan',operation:'realtimeRepair'},
+    {action:'lifecycleApply',operation:'realtimeRepair',approval,adminPassword:'mock-pass'}])
+})
+
+it.each([true,false])('accepts only a verified idle repair on a witnessed cluster (idle %s)',async idle=>{
+  const now=Math.floor(Date.now()/1000)
+  const {commands}=mount(true,false,{phase:'protected',witness:'vote',primary:'a',standby:'b',automatic:true,
+    synchronous:true},true,{at:now,heartbeat:now,writer:'a',controller:'recorded',
+    term:1,holder:'a',quorum:'ready',sync:1,expected:1,voters:3},idle)
+  await screen.findByText(/10.0.0.11/)
+  await menu('Resume idle CDC')
+  expect(screen.queryByLabelText('Realtime action')).toBeNull()
+  await click('Preview changes')
+  if (!idle) {
+    expect(await screen.findByText(/Idle CDC recovery could not be verified/)).toBeVisible()
+    expect(screen.queryByLabelText('Administrator password')).toBeNull()
+    expect(commands).toHaveLength(1)
+    return
+  }
+  expect(await screen.findByText(/without restarting either member/)).toBeVisible()
+  expect(screen.getByRole('button',{name:'Resume idle CDC'})).toBeDisabled()
+  await user.type(screen.getByLabelText('Administrator password'),'mock-pass')
+  await click('Resume idle CDC')
+  expect(commands).toEqual([{action:'lifecyclePlan',operation:'realtimeRepair'},
     {action:'lifecycleApply',operation:'realtimeRepair',approval,adminPassword:'mock-pass'}])
 })
 
@@ -422,3 +448,42 @@ it.each([['services','Upgrade database and services'],['rollback','Roll back dat
     expect(commands).toEqual([{action:'lifecyclePlan',operation:'update'},
       {action:'lifecyclePlan',operation},{action:'lifecycleApply',operation,approval,adminPassword:'mock-pass'}])
   })
+
+
+it.each(['lifecyclePlan','lifecycleApply'])('drops stale idle approval on capacity refusal during %s',async denied=>{
+  const now=Math.floor(Date.now()/1000)
+  const {commands}=mount(true,false,{phase:'protected',witness:'vote',primary:'a',standby:'b',automatic:true,
+    synchronous:true},true,{at:now,heartbeat:now,writer:'a',controller:'recorded',
+    term:1,holder:'a',quorum:'ready',sync:1,expected:1,voters:3},true,denied)
+  await screen.findByText(/10.0.0.11/)
+  await menu('Resume idle CDC')
+  await click('Preview changes')
+  if (denied==='lifecycleApply') {
+    await user.type(await screen.findByLabelText('Administrator password'),'mock-pass')
+    await click('Resume idle CDC')
+  }
+  expect(await screen.findByText(/CPU usage must be at or below 75%/)).toBeVisible()
+  expect(screen.queryByLabelText('Administrator password')).toBeNull()
+  expect(screen.getByRole('button',{name:'Preview changes'})).toBeEnabled()
+  expect(commands).toHaveLength(denied==='lifecyclePlan'?1:2)
+})
+
+it.each(['failed','joined'])('limits witnessed singleton actions for admission %s', async phase=>{
+  const now=Math.floor(Date.now()/1000)
+  const {commands}=mount(true,false,{phase:'protected',witness:'vote',primary:'a',standby:'b',automatic:true,
+    synchronous:true},true,{at:now,heartbeat:now,writer:'a',controller:'recorded',
+    term:1,holder:'a',quorum:'ready',sync:1,expected:1,voters:3,operations:{workloads:[],signals:{},used:0,usable:30,diskFree:80,lagBytes:0,realtime:{phase:'single'}}},false,undefined,phase)
+  await screen.findByText(/10.0.0.11/)
+  if (phase==='failed') {
+    await click('Actions')
+    expect(screen.queryByRole('menuitem',{name:'Realtime cluster'})).toBeNull()
+    return
+  }
+  await menu('Realtime cluster')
+  expect(screen.getAllByRole('option').map(o=>o.textContent)).toEqual(['Inspect Realtime','Register event replay','Enable two members'])
+  await user.selectOptions(screen.getByRole('combobox',{name:'Realtime action'}),'realtimePair')
+  await click('Preview changes')
+  expect(await screen.findByLabelText('Administrator password')).toBeVisible()
+  expect(screen.getByRole('button',{name:'Enable two members'})).toBeDisabled()
+  expect(commands).toEqual([{action:'lifecyclePlan',operation:'realtimePair'}])
+})

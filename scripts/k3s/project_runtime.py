@@ -73,6 +73,8 @@ def realtime(args,call,identity,journal,action):
             return result["phase"]
     info=dict(phase=state.get("phase","single"),members=sorted(plan.get("members",{})),
               registered=registered,parked=bool(state.get("parked")))
+    if "idleCDC" in plan:
+        info["idleCDC"]=True
     if state.get("expires"):
         info["expires"]=state["expires"]
     count=0 if action=="inspect" or action=="register" and registered else 1
@@ -121,13 +123,20 @@ def protected(args,call,identity,req,path,op,deploy):
         lease.begin(root)
         reserved=MemberJournal(lease)
         view=reserved.read()
-        r=runtime.active(view)
         action=REALTIME[op]
         if action=="register":
             realtime_events.install(call,view,pin,lambda:reserved.read()==view)
             phase="single"
         else:
-            phase=realtime_pair.execute(call,reserved,args.cluster,action,pin)["phase"]
+            try:
+                phase=realtime_pair.execute(call,reserved,args.cluster,action,pin)["phase"]
+            except Exception:
+                # An idle wake has no membership transaction to resume. Do not
+                # strand the election controller on a stale preview or RPC timeout.
+                # finish() still needs the original lease, writer and sync proof.
+                if action=="repair" and info.get("idleCDC") and reserved.read()==view:
+                    lease.finish()
+                raise
         live=realtime_pair.operation(reserved.read(),args.cluster)
         v3_recovery.verify_bound_writer(call,v3_recovery.source(call,live))
         require((not info["registered"] and action!="register") or realtime_events.present(call,live),
@@ -147,6 +156,11 @@ def handle(args,call,identity,req):
     snapshot=checkpoint.snapshot(path)
     require(isinstance(snapshot,dict),"missing project checkpoint")
     if snapshot.get("pairedController"):
+        if op=="realtimePair":
+            # Each request owns its transport. Re-read every guard, including
+            # under reservation. Exec, dry runs and writes still use kubectl.
+            import compute_reads
+            call=compute_reads.inventory_client(call,args.namespace,args.project)
         return protected(args,call,identity,req,path,op,deploy)
     with checkpoint.locked(path,reader_journal=True) as journal:
         current=journal.read()

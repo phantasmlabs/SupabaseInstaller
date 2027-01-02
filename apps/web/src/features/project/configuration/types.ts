@@ -5,6 +5,12 @@ export const CONFIGURATION_SECTIONS = ['general', 'services', 'storage', 'realti
 export type ConfigurationSection = typeof CONFIGURATION_SECTIONS[number]
 
 export type ConfigurationSnapshot = {
+  projectUrl?: string
+  anonKey?: string
+  connectionBudget?: {
+    limit: number; steady: number; overlap: number; operations: number; reconnect: number
+    headroom: number; poolClients: number; poolCapacity: number
+  }
   readOnlyValues?: Record<string, string>
   workerLimitsEnabled?: boolean
   projectId: string

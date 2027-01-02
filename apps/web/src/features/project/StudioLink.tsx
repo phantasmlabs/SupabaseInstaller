@@ -1,3 +1,4 @@
+import { configurationOptions } from '../ha/runtimeConfiguration'
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { useEffect } from 'react'
@@ -15,13 +16,13 @@ function useStudio(projectId: string) {
     enabled: !!projectId && !cluster,
     retry: false,
   })
-  const config = useQuery<{configuration:{ services:{studio:boolean} }}>({
-    queryKey: ['project-configuration', projectId], enabled: false,
+  const config = useQuery({ ...configurationOptions(projectId), enabled: false,
+    select: data => data.configuration?.services?.studio,
   }).data
   const data = project.data
   const host = window.location.hostname
   if (cluster) {
-    const available = config?.configuration?.services?.studio !== false && binding?.id === projectId && binding.studioPort === '18092' && host === '127.0.0.1' && window.location.protocol === 'http:'
+    const available = config !== false && binding?.id === projectId && binding.studioPort === '18092' && host === '127.0.0.1' && window.location.protocol === 'http:'
     return { url: available ? 'http://127.0.0.1:' + binding.studioPort + '/project/default' : '', loading: false }
   }
   const domain = data?.domain

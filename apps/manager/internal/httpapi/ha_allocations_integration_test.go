@@ -70,7 +70,7 @@ func checkBootstrapAllocation(t *testing.T, admin *nodeHTTPClient, reopen func()
 	admin.request(t, "POST", target+"/verify", nil, 503, "HA_STAGE_CLEANUP_PENDING")
 	admin.request(t, "POST", target+"/server", map[string]string{"slug": "bee"}, 503, "HA_STAGE_CLEANUP_PENDING")
 	admin.request(t, "DELETE", target, nil, 409, "HA_ALLOCATION_CONFLICT")
-	admin.request(t, "POST", "/api/ha/reservations", r.Plan, 409, "HA_RESERVATION_CONFLICT")
+	admin.request(t, "POST", "/api/ha/reservations", r.Plan, 405, "")
 	faults.blockCleanup.Store(false)
 	admin.request(t, "DELETE", stage, nil, 204, "")
 	for _, file := range files {
@@ -84,6 +84,6 @@ func checkBootstrapAllocation(t *testing.T, admin *nodeHTTPClient, reopen func()
 	if !reflect.DeepEqual(current, original) {
 		t.Fatal("allocation changed after stage cleanup")
 	}
-	admin.request(t, "POST", "/api/ha/reservations", r.Plan, 409, "HA_RESERVATION_CONFLICT")
+	admin.request(t, "POST", "/api/ha/reservations", r.Plan, 405, "")
 	return current
 }

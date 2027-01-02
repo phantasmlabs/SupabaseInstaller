@@ -4,6 +4,7 @@ import threading
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import v3_manager_settings as settings
@@ -98,6 +99,76 @@ class Settings(unittest.TestCase):
         record["keysUID"]="changed"
         with self.assertRaises(ValueError):
             standard_config.read(read,record,rights)
+
+    def test_batch_rejects_missing_duplicate_foreign_deleted_or_partial_objects(self):
+        from release import get_named
+        refs = ("deployment/shop-auth","deployment/shop-pg")
+        a,b = (dict(kind="Deployment",metadata=self.resources[k]["metadata"]) for k in refs)
+        for result in [dict(items=[a]),dict(items=[a,a]),dict(items=[a,b],metadata={"continue":"more"}),
+                       *(dict(items=[a,dict(b,metadata=b["metadata"] | change)]) for change in
+                         (dict(namespace="other"),dict(name="other"),dict(deletionTimestamp="now"),dict(uid="")))]:
+            with self.assertRaises(ValueError):
+                get_named(lambda *args,**kw: json.dumps(result),"prod",refs)
+
+    def test_standard_view_fresh_batches_and_writer_proof(self):
+        from contextlib import nullcontext
+        import os
+        import project_node_guard as guard
+        import standard_config as standard
+        import v3_recovery
+        from test_cluster_join import node
+
+        args = SimpleNamespace(project="shop", namespace="prod", namespace_uid="ns", cluster="live",
+                               operation="a"*32, server="10.1.0.1", kubeconfig="/test/kube")
+        record = dict(installed=True, name="shop", namespace="prod", keysUID="keys", operation=args.operation,
+                      identity=dict(cluster="live",namespaceUID="ns"),
+                      database=dict(replication=dict(identity=dict(system="1234")),failover=dict(primary="writer")))
+        rights = standard.policy(v3_recovery.bind(record),"https://shop.test","functions","1234")
+        self.resources["namespace/prod"] = dict(metadata=dict(uid="ns"))
+        for suffix, uid in [("pg-keys","keys"),("api","api")]:
+            self.resources["secret/shop-"+suffix] = dict(immutable=True, data=dict(PGRST_JWT_SECRET="sample"),
+                metadata=dict(uid=uid, namespace="prod", annotations={settings.OWNER:args.operation}))
+        for ref, item in self.resources.items():
+            kind, name = ref.split("/")
+            item.update(kind=kind.title())
+            item["metadata"]["name"] = name
+        calls = []
+        writer = b"t"
+        def kube(verb, *args, **kwargs):
+            calls.append((verb, *args))
+            if verb == "exec":
+                self.assertEqual(args[1], "deployment/writer")
+                return writer
+            self.assertEqual((verb, *args[-2:]), ("get","-o","json"))
+            refs = args[:-2]
+            if refs == ("nodes",):
+                return json.dumps(dict(items=[node("server","10.1.0.1",True)])).encode()
+            return json.dumps(dict(items=[self.resources[k] for k in reversed(refs)])).encode()
+        req = dict(action="configurationView",controlRelease=guard.project_control.local()["release"])
+        with patch.dict(os.environ, SBI_STANDARD_VIEW=rights), patch.object(guard.join.release,"kubectl",return_value=kube), \
+                patch.object(standard.checkpoint,"snapshot",return_value=record), \
+                patch.object(standard.checkpoint,"runtime_reader",return_value=nullcontext()), \
+                patch.object(v3_recovery,"identity_sql",return_value="SELECT true"):
+            with self.assertRaises(ValueError):
+                guard.handle(args, req | {"controlRelease":"wrong"})
+            self.assertFalse(calls)
+            for revision in (2, 3):
+                calls.clear()
+                self.resources["deployment/shop-auth"]["metadata"]["annotations"][settings.REV] = str(revision)
+                result = guard.handle(args,req)
+                self.assertEqual(result["revision"],revision)
+                self.assertEqual(result["secrets"],[])
+                self.assertNotIn("sample",json.dumps(result))
+                self.assertEqual([c[0] for c in calls],["get"]*4+["exec","get"])
+            writer = b"f"
+            with self.assertRaises(ValueError):
+                guard.handle(args,req)
+            self.assertEqual(calls[-1][0],"exec")
+            self.resources["namespace/prod"]["metadata"]["uid"]="foreign"
+            calls.clear()
+            with self.assertRaises(ValueError):
+                guard.handle(args,req)
+            self.assertEqual(len(calls),1)
 
     def test_secrets(self):
         self.assertEqual(self.request({"secret:FOO":"sensitive"})["secrets"], ["FOO"])

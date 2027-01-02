@@ -24,7 +24,7 @@ def binding(controller):
             and state["phase"]=="paired" and state["expires"]>time.time()
             and proof["primary"]==s["uid"] and proof["identity"]==v3_recovery.bind(r)
             and proof["system"]==s["armed"]["system"]==controller.system
-            and state["dual"]==rt.paired_template(r,state["single"])
+            and state["dual"]==rt.registered_template(r,state)
             and proof["network"]==rt.guarded_network(call,r),"unverified Realtime election")
     keys=controller.owned("secret/"+r["name"]+"-realtime-keys")
     db=controller.owned("secret/"+controller.base+"-keys")

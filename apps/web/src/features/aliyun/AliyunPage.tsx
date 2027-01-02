@@ -1,3 +1,4 @@
+import { ConfirmAction } from '@/components/app/ConfirmAction'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
@@ -122,12 +123,11 @@ function CloudConsole() {
             <Field name="Region"><Input name="region" readOnly={data.inventoryOnly} required pattern="[a-z0-9\-]+" defaultValue={data.region || 'cn-hangzhou'} list="regions" /></Field>
             <datalist id="regions">{['cn-hangzhou','cn-wulanchabu','cn-shanghai','cn-beijing','cn-shenzhen','ap-southeast-1'].map(r => <option key={r} value={r} />)}</datalist>
             <Button type="submit" variant={data.connected ? 'outline' : 'default'}>{data.connected ? 'Refresh connection' : 'Connect RAM'}</Button>
-            {data.connected && <Button type="button" variant="ghost" onClick={() => {
-              if (window.confirm('Disconnect this account? Existing resources will continue running and billing.')) {
-                setDraft('new')
-                send({action:'disconnect'})
-              }
-            }}>Disconnect</Button>}
+            {data.connected && <ConfirmAction key={JSON.stringify([data.accountId, data.region])}
+              label="Disconnect" variant="ghost" title="Disconnect this account?"
+              description={`Existing resources will continue running and billing. Account ${data.accountId ?? ''} · ${data.region}`}
+              confirm="Disconnect account" disabled={busy || state.isError}
+              onConfirm={() => { setDraft('new'); send({ action: 'disconnect' }) }} />}
           </form>
         </CardContent>
       </Card>
@@ -143,7 +143,7 @@ function CloudConsole() {
       </Card>}
       {data.planOnly && <p role="status">Preview only. You can review costs and plans. Deployment and REST restarts are disabled.</p>}
       {!data.inventoryOnly && data.connected && data.region && <>
-        {data.projects?.map(project => <ProjectCard key={project.name + project.approval + project.stage} project={project} send={send} planOnly={data.planOnly || data.singleOnly}
+        {data.projects?.map(project => <ProjectCard key={JSON.stringify([data.accountId, data.region, project.name, project.approval, project.stage])} busy={busy || state.isError} project={project} send={send} planOnly={data.planOnly || data.singleOnly}
           edit={!data.singleOnly && reusable(project) && project.region === data.region ? () => { setDraft(project); document.getElementById('cloud-plan')?.scrollIntoView?.() } : undefined} />)}
         {data.singleOnly || !data.hosts?.length ? <Card>
           <CardHeader><CardTitle>Existing servers</CardTitle>
@@ -205,9 +205,8 @@ function PlanForm({ region, hosts, draft, reset, send, existing }: {
   </Card>
 }
 
-function ProjectCard({ project: p, send, edit, planOnly }: { planOnly?: boolean; project: Deployment; send: Dispatch; edit?: () => void }) {
+function ProjectCard({ project: p, send, edit, planOnly, busy }: { busy: boolean; planOnly?: boolean; project: Deployment; send: Dispatch; edit?: () => void }) {
   const [approved, setApproved] = useState(false)
-  const [confirmRestart, setConfirmRestart] = useState(false)
   const installed = p.stage === 'installed'
   const planned = p.stage === 'planned'
   const over = p.peakCents > p.budgetCents
@@ -259,15 +258,11 @@ function ProjectCard({ project: p, send, edit, planOnly }: { planOnly?: boolean;
         </div>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => send({ action:'inspect',name:p.name })}><RefreshCw /> Check health</Button>
-          <Button type="button" variant="outline" disabled={planOnly} onClick={() => setConfirmRestart(!confirmRestart)}>{confirmRestart ? 'Cancel' : 'Restart REST'}</Button>
+          <ConfirmAction label="Restart REST" title={`Restart REST for ${p.name}?`}
+            description="Requests may be briefly interrupted. The database will stay online."
+            confirm="Confirm REST restart" disabled={busy || !!planOnly || !p.approval}
+            onConfirm={() => send({action:'restart', name:p.name, approval:p.approval})} />
         </div>
-        {!planOnly && confirmRestart && <div className="space-y-2">
-          <p>Restart REST for {p.name}? Requests may be briefly interrupted. The database will stay online.</p>
-          <Button type="button" disabled={!p.approval} onClick={() => {
-            setConfirmRestart(false)
-            send({action:'restart', name:p.name, approval:p.approval})
-          }}>Confirm REST restart</Button>
-        </div>}
       </>}
     </CardContent>
   </Card>

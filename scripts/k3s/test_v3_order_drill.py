@@ -1,6 +1,6 @@
 import unittest
 
-from v3_order_drill import reconcile
+from v3_order_drill import reconcile, standby_result
 
 
 class Orders(unittest.TestCase):
@@ -63,3 +63,31 @@ class FaultResources(unittest.TestCase):
         self.assertEqual((w["successRps"],w["p95Ms"],w["p99Ms"]),(0,None,None))
         a=dict(cpu=1,disk=1,wait=0,wal=0,lag=None,memory=1)
         self.assertIsNone(fault_resources(a,a,{},w)["costPer1000AtHourlyRateOne"])
+
+
+class StandbyLoss(unittest.TestCase):
+    def setUp(self):
+        self.before=dict(oid="before",start=0,end=1,status="ok",ack=True,ackAt=.5,readback=True)
+        self.lost=dict(oid="late",start=3,end=6.5,status="timeout",readback=False)
+        self.after=dict(self.before,oid="after",start=10,end=11,ackAt=10.5)
+
+    def check(self,*during):
+        return standby_result([self.before,*during,self.after],{"before","late","after"},2,8,10)
+
+    def test_both_timeout_outcomes_and_late_ack(self):
+        result=self.check(self.lost,dict(self.lost,oid="absent"),
+                          dict(self.lost,oid="pending",ack=True,ackAt=8.1,end=9))
+        self.assertEqual(result,dict(submittedWhileDisconnected=3,timeoutsWhileDisconnected=2,
+                         timeoutCommitted=1,timeoutAbsent=1))
+
+    def test_premature_ack_is_not_hidden_by_readback_timeout(self):
+        with self.assertRaisesRegex(ValueError,"acknowledged"):
+            self.check(dict(self.lost,ack=True,ackAt=4))
+
+    def test_window_boundaries_require_timeout_and_recovery(self):
+        for row in (dict(self.lost,start=1.99),dict(self.lost,end=8),dict(self.lost,status="503")):
+            with self.assertRaisesRegex(ValueError,"timeout"):
+                self.check(row)
+        self.after["start"]=9.99
+        with self.assertRaisesRegex(ValueError,"readback"):
+            self.check(self.lost)

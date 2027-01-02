@@ -13,6 +13,8 @@ import starter_evolve
 
 TIMEOUT = 15
 KEY = 'supabase-manager.io/starter-controller'
+# The Worker pins field ownership across activation, election and renewal.
+FIELD_MANAGER = 'kubectl-replace'
 
 
 def _payload(state):
@@ -99,7 +101,8 @@ class Member:
         if heartbeat:
             self.obj['metadata']['annotations'][KEY+'-beat'] = secrets.token_hex(8)
             self.obj['metadata']['annotations'][KEY+'-observed'] = str(int(time.time()))
-        self.rv = self.call('replace','-f','-','-o','jsonpath={.metadata.resourceVersion}',
+        self.rv = self.call('replace','-f','-','--field-manager='+FIELD_MANAGER,
+                            '-o','jsonpath={.metadata.resourceVersion}',
                             body=checkpoint._encode(self.obj)).decode().strip()
         require(self.rv,'controller commit not confirmed')
 
@@ -285,4 +288,4 @@ def activate(call,binding,record):
         starter_evolve.guard(call,record['identity'],record['operation'])
         starter_evolve.live_witness(call,record['identity'])
         obj['data']=_payload(dict(record=record,term=0,holder='',busy=False))
-        call('replace','-f','-',body=checkpoint._encode(obj))
+        call('replace','-f','-','--field-manager='+FIELD_MANAGER,body=checkpoint._encode(obj))

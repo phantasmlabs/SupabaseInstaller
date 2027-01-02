@@ -14,6 +14,7 @@ import (
 
 	"supabase-manager/apps/manager/internal/auth"
 	"supabase-manager/apps/manager/internal/authadmin"
+	"supabase-manager/apps/manager/internal/nodes"
 	"supabase-manager/apps/manager/internal/secrets"
 	"supabase-manager/internal/social"
 )
@@ -76,6 +77,43 @@ func TestK3sSocialManagement(t *testing.T) {
 	if !strings.Contains(client.request(t, "GET", "/api/session", nil, 200, "").Body.String(), `"k3sSocial":`) {
 		t.Fatal("session binding missing")
 	}
+	t.Run("bound project commands require their own Worker", func(t *testing.T) {
+		opts := options
+		opts.Nodes = &nodes.Service{}
+		opts.ClusterAudit = db
+		opts.ProjectServersSocket = filepath.Join(dir, "control.sock")
+		opts.ProjectInventory = operation
+		admin := client
+		admin.handler = NewRouter(opts)
+		var session struct {
+			ProjectCommands *bool  `json:"projectCommands"`
+			ProjectServers  bool   `json:"projectServers"`
+			CSRFToken       string `json:"csrfToken"`
+		}
+		response := admin.request(t, "GET", "/api/session", nil, 200, "")
+		if json.Unmarshal(response.Body.Bytes(), &session) != nil || session.ProjectCommands == nil ||
+			*session.ProjectCommands || !session.ProjectServers {
+			t.Fatal("standard control should not advertise legacy commands")
+		}
+		admin.csrf = session.CSRFToken
+		base := "/api/projects/" + id
+		admin.request(t, "GET", base+"/services", nil, 404, "")
+		admin.request(t, "GET", base+"/backups", nil, 404, "")
+		admin.request(t, "POST", base+"/backups", "{}", 404, "")
+		admin.request(t, "GET", "/api/ha/preflight", nil, 404, "")
+		admin.request(t, "POST", "/api/ha/reservations", "{}", 404, "")
+		opts.ProjectInventory = ""
+		opts.ClusterSocketDir = dir
+		admin.handler = NewRouter(opts)
+		if !strings.Contains(admin.request(t, "GET", "/api/session", nil, 200, "").Body.String(), `"projectCommands":true`) {
+			t.Fatal("missing command capability")
+		}
+		// A configured but offline command Worker is an error, never an
+		// empty backup list or a fallback to the standard control socket.
+		for _, path := range []string{"/services", "/backups"} {
+			admin.request(t, "GET", base+path, nil, 503, "CLUSTER_UNAVAILABLE")
+		}
+	})
 	if err := service.RecordSocialEvent(t.Context(), social.AuditEvent{Project: id, Provider: "wechat", Stage: "/callback", Result: "ok", Elapsed: 6}); err != nil {
 		t.Fatal(err)
 	}

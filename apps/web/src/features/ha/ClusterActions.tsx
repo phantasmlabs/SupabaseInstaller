@@ -4,7 +4,7 @@ import { ChevronDown, Eraser, Network, Pause, Play, Plus, Radio, RefreshCw, Rota
 import { toast } from 'sonner'
 import { apiFetch } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { AddServer, projectServersEndpoint, type useProjectServers } from './AddServer'
@@ -17,7 +17,7 @@ const realtimeActions = {
   realtimeMaintenance: ['Enter maintenance', 'Drain both members and serve Realtime from one instance on the writer host.'],
   realtimeResume: ['Resume two members', 'Verify the maintenance instance and restore two members with new TLS credentials.'],
   realtimeRenew: ['Renew member credentials', 'Drain both members, renew peer certificates and recheck replication slots before reopening.'],
-  realtimeRepair: ['Repair failed members', 'Verify departed containers and their replacements before rebuilding the pair. Both members will restart.'],
+  realtimeRepair: ['Repair Realtime', 'For idle CDC, wait for both temporary slots to close naturally. For a failed member, review the replacement before confirming.'],
   realtimeRecover: ['Recover interrupted change', 'Return an interrupted transition to a verified single instance.'],
   realtimeSingle: ['Return to one member', 'Restore the original singleton configuration and remove peer access.'],
 }
@@ -48,7 +48,7 @@ type Props = {
   refresh:()=>void; refreshing:boolean
 }
 type Plan = {operation:Operation; approval?:string; count:number; updates?:Record<string,string>; realtimeMaintenance?:boolean
-  review?:{phase:string;members?:string[];registered?:boolean;parked?:boolean;expires?:number;active?:string;candidate?:string;totalSeconds?:number;idleSeconds?:number}}
+  review?:{phase:string;members?:string[];registered?:boolean;parked?:boolean;idleCDC?:boolean;expires?:number;active?:string;candidate?:string;totalSeconds?:number;idleSeconds?:number}}
 
 export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:Props) {
   const [dialog,setDialog] = useState<'add'|'scale'|Operation>()
@@ -56,7 +56,7 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
   const live = state.isSuccess ? state.data : undefined
   const runtime = live?.runtimeState
   const inactive = runtime === 'stopped' || runtime === 'deleted'
-  const protectedHA = !!live?.starter?.witness || live?.nodes.some(n=>n.role === 'witness')
+  const protectedHA = !!live?.starter?.witness || !!live?.nodes.some(n=>n.role === 'witness')
   const h=live?.health
   const [,setClock]=useState(Date.now)
   useEffect(()=>{
@@ -72,6 +72,9 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
     JSON.stringify(control.features) === JSON.stringify(['lifecycle','releases','realtime','envoy'])
   const disabled = blocked || !negotiated || !runtime || live?.phase === 'planned' || live?.phase === 'failed'
   const managedDisabled = blocked || !negotiated || inactive || live?.phase === 'planned' || live?.phase === 'failed'
+  const witnessedSingle = protectedHA && live?.starter?.phase==='protected' && live.starter.automatic &&
+    live.starter.synchronous && live.phase==='joined' && runtime==='running' && !managedDisabled &&
+    h?.operations?.realtime?.phase==='single' && live.nodes.some(n=>n.role==='witness' && n.ready && n.name===live.starter?.witness)
   const mixed=live?.nodes.some(n=>n.role==='mixed')
   return <>
     {inactive && <span role="status">{runtime === 'deleted' ? 'Soft-deleted' : 'Stopped'}</span>}
@@ -94,7 +97,8 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
             <DropdownMenuItem disabled={disabled} onClick={()=>setDialog('restart')}><RotateCw /> Restart Project</DropdownMenuItem>
           </>}
         <DropdownMenuItem disabled={disabled || inactive} onClick={()=>setDialog('update')}><RefreshCw /> Update Supabase runtime</DropdownMenuItem>
-        {mixed && !protectedHA && <DropdownMenuItem disabled={managedDisabled} onClick={()=>setDialog('realtimeInspect')}><Radio /> Realtime cluster</DropdownMenuItem>}
+        {mixed && (!protectedHA || witnessedSingle) && <DropdownMenuItem disabled={managedDisabled} onClick={()=>setDialog('realtimeInspect')}><Radio /> Realtime cluster</DropdownMenuItem>}
+        {mixed && protectedHA && <DropdownMenuItem disabled={managedDisabled} onClick={()=>setDialog('realtimeRepair')}><Radio /> Resume idle CDC</DropdownMenuItem>}
         {mixed && live?.starter?.entry?.managed && protectedHA && <DropdownMenuItem disabled={managedDisabled} onClick={()=>setDialog('envoyInspect')}><Network /> Envoy gateway</DropdownMenuItem>}
         <DropdownMenuItem disabled={disabled} onClick={()=>setDialog('clean')}><Eraser /> Clean project workspace</DropdownMenuItem>
         {runtime !== 'deleted' && <>
@@ -105,19 +109,20 @@ export function ClusterActions({projectId,name,state,cloud,refresh,refreshing}:P
     </DropdownMenu>
     {dialog === 'add' ? <AddServer {...{projectId,name,state,cloud}} onClose={close} />
       : dialog === 'scale' ? <ProjectScaling {...{projectId,name,refresh}} onClose={close} />
-      : dialog && <Review key={control?.release} {...{projectId,name,refresh,close}} disabled={dialog in realtimeActions || dialog in envoyActions ? managedDisabled : disabled} operation={dialog} />}
+      : dialog && <Review key={control?.release+String(protectedHA)} witnessed={protectedHA} {...{projectId,name,refresh,close}} disabled={dialog==='realtimeInspect' && protectedHA ? !witnessedSingle : dialog in realtimeActions || dialog in envoyActions ? managedDisabled : disabled} operation={dialog} />}
   </>
 }
 
-function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<Props,'projectId'|'name'|'refresh'> & {
-  close:()=>void; operation:Operation; disabled:boolean
+function Review({projectId,name,refresh,close,operation:initial,disabled,witnessed}: Pick<Props,'projectId'|'name'|'refresh'> & {
+  close:()=>void; operation:Operation; disabled:boolean; witnessed:boolean
 }) {
   const [operation,setOperation] = useState(initial)
   const [plan,setPlan] = useState<Plan>()
   const [confirmation,setConfirmation] = useState('')
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
-  const [label,description] = actions[operation]
+  const idleOnly=initial==='realtimeRepair'
+  const [label,description] = idleOnly ? ['Resume idle CDC','Wait for both temporary slots to close naturally. Verify both original Realtime members before resuming the change stream.'] : actions[operation]
   const [password,setPassword]=useState('')
   const group=initial in realtimeActions ? realtimeActions : initial in envoyActions ? envoyActions : undefined
   const [total,setTotal]=useState('410')
@@ -125,7 +130,7 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
   const configuring=operation==='envoyConfigure'
   const validBudget=!configuring || /^\d+$/.test(total) && /^\d+$/.test(idle) && +total>=410 && +total<=3600 && +idle>=160 && +idle<=+total
   const reauth=!!group || ['delete','update','appsRollback','services','rollback'].includes(operation)
-  const changesJournal=initial==='update' || initial in realtimeActions && operation!=='realtimeRegister'
+  const changesJournal=initial==='update' || initial in realtimeActions && operation!=='realtimeRegister' && !plan?.review?.idleCDC
   const deleting = operation === 'delete'
   async function submit() {
     setBusy(true)
@@ -135,6 +140,7 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
         : {action:'lifecyclePlan',operation,...(configuring ? {envoyTotal:+total,envoyIdle:+idle} : {})}
       const {lifecycle} = await apiFetch<{lifecycle:Plan}>(projectServersEndpoint(projectId), {method:'POST',body:JSON.stringify(body)})
       if (lifecycle?.operation !== operation || (!plan && !lifecycle.approval) || (group && !lifecycle.review)) throw new Error('Unable to verify the cluster response.')
+      if (idleOnly && !plan && lifecycle.review?.idleCDC!==true) throw new Error('Idle CDC recovery could not be verified. Check both members before retrying.')
       if (!plan) return setPlan(lifecycle)
       toast.success(label + ' completed')
       refresh()
@@ -147,14 +153,14 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
   }
   return <Dialog open onOpenChange={open=>{if (!open && !busy) close()}}>
     <DialogContent className="cc-modal">
-      <DialogHeader>
+      <DialogHeader className="pr-6">
         <DialogTitle>{label}</DialogTitle>
         <DialogDescription><strong>{name}</strong> · {description} Database, storage, configuration and function source are retained.</DialogDescription>
       </DialogHeader>
-      {group && <label>{initial in realtimeActions ? 'Realtime action' : 'Gateway action'}
+      {group && !idleOnly && <label>{initial in realtimeActions ? 'Realtime action' : 'Gateway action'}
         <select className="block w-full rounded-md border bg-background p-2" value={operation} disabled={busy}
           onChange={event=>{setPassword('');setOperation(event.target.value as Operation);setPlan(undefined);setError('')}}>
-          {Object.entries(group).map(([key,[text]])=><option key={key} value={key}>{text}</option>)}
+          {Object.entries(group).filter(([key])=>!witnessed || initial!=='realtimeInspect' || ['realtimeInspect','realtimeRegister','realtimePair'].includes(key)).map(([key,[text]])=><option key={key} value={key}>{text}</option>)}
         </select>
       </label>}
       {configuring && <fieldset disabled={busy} className="grid grid-cols-2 gap-3">
@@ -176,6 +182,7 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
           <strong>Current state · {plan.review.phase}{plan.review.parked && ' · Traffic closed'}</strong>
           {plan.review.members?.length ? <span>Hosts · {plan.review.members.join(', ')}</span> : null}
           {initial in realtimeActions && <span>Event replay · {plan.review.registered ? 'Registered' : 'Not registered'}</span>}
+          {operation==='realtimeRepair' && <span>{plan.review.idleCDC ? 'Resume CDC without restarting either member.' : 'Rebuild the pair. Both members will restart.'}</span>}
           {plan.review.expires && <span>Renew before {new Date(plan.review.expires*1000).toLocaleString()}</span>}
           {plan.review.active && <code className="break-all">Active · {plan.review.active}</code>}
           {plan.review.candidate && <code className="break-all">Staged · {plan.review.candidate}</code>}
@@ -190,13 +197,13 @@ function Review({projectId,name,refresh,close,operation:initial,disabled}: Pick<
         {deleting && <label>Type {name} to confirm<Input value={confirmation} onChange={e=>setConfirmation(e.target.value)} /></label>}
       </>}
       {error && <p role="alert">{error}</p>}
-      <div className="cc-foot">
+      <DialogFooter>
         <Button variant="outline" disabled={busy} onClick={close}>Cancel</Button>
         <Button variant={deleting && plan ? 'destructive' : 'default'}
           disabled={busy || disabled || !validBudget || !!plan && (!plan.count || reauth && !password || deleting && confirmation !== name)} onClick={submit}>
           {busy ? 'Working…' : plan ? label : 'Preview changes'}
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   </Dialog>
 }

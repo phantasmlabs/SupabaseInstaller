@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { CalendarClock, ChevronDown, ClipboardCheck, Download, FolderOpen, RefreshCw, X } from 'lucide-react'
+import { ChevronDown, ClipboardCheck, Download, FolderOpen, RefreshCw, X } from 'lucide-react'
 import { AsyncState } from '@/components/app/AsyncState'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -9,33 +9,10 @@ import { Spinner } from '@/components/ui/spinner'
 import { PersistentAllocations } from './Allocations'
 import { Seat, downloadJSON } from './PlanDetails'
 import { StageAction, StagedConfigurations } from './StagedConfigurations'
-import { canReserve, verifyReservation, type Reservations } from './useReservations'
-import { seats, type HAReservation, type Plan, type Report } from './types'
+import { verifyReservation, type Reservations } from './useReservations'
+import { seats, type HAReservation } from './types'
 
 const hint = 'text-[13px] leading-5 text-muted-foreground'
-
-export function ReserveAction({ plan, report, reservations }: {
-  plan: Plan; report: Report; reservations: Reservations
-}) {
-  if (!canReserve(plan, report)) return null
-  const { reserve, active, setOpen, setSelected } = reservations
-  const created = reserve.variables === plan && active.find(item => item.id === reserve.data?.id)
-  return <div className="space-y-3 border-t pt-4">
-    <p className={hint}>{!plan.sourceProjectId && 'A new project can reserve without a recovery point. '}
-      Manager holds the selected ports for 15 minutes. Production deployment stays locked.</p>
-    {created ? <p role="status">
-      Reserved until <time dateTime={created.expiresAt}>{new Date(created.expiresAt).toLocaleTimeString()}</time>.{' '}
-      <a className="font-medium text-primary underline" href="#ha-reservations"
-        onClick={() => { setOpen(true); setSelected(created.id) }}>Review reservation</a>
-    </p> :
-      <Button className="w-full" disabled={reserve.isPending} onClick={() => reserve.mutate(plan)}>
-        {reserve.isPending ? <Spinner /> : <CalendarClock />}{reserve.isPending ? 'Reserving…' : 'Reserve for 15 min'}
-      </Button>}
-    {reserve.isError && reserve.variables === plan && <Alert variant="destructive">
-      <AlertTitle>Reservation failed</AlertTitle><AlertDescription>{reserve.error.message}</AlertDescription>
-    </Alert>}
-  </div>
-}
 
 export function ReservationsPanel({ reservations, load }: {
   reservations: Reservations; load?: (item: HAReservation) => void

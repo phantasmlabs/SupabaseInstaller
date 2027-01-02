@@ -9,6 +9,7 @@ type runtimeReview struct {
 	Expires      int64    `json:"expires,omitempty"`
 	Registered   bool     `json:"registered,omitempty"`
 	Parked       bool     `json:"parked,omitempty"`
+	IdleCDC      bool     `json:"idleCDC,omitempty"`
 	Active       string   `json:"active,omitempty"`
 	Candidate    string   `json:"candidate,omitempty"`
 	TotalSeconds uint     `json:"totalSeconds,omitempty"`
@@ -46,6 +47,10 @@ func (result lifecycleResult) validReview(req joinRequest) bool {
 		(strings.HasSuffix(req.Operation, "Inspect") && result.Count != 0) {
 		return false
 	}
+	if r.IdleCDC && (req.Operation != "realtimeRepair" || req.Action != "lifecyclePlan" ||
+		result.Count != 1 || r.Phase != "paired" || !r.Registered || len(r.Members) != 2 || r.Expires <= 0) {
+		return false
+	}
 	if strings.HasPrefix(req.Operation, "realtime") {
 		switch r.Phase {
 		case "single", "paired", "maintenance", "closing", "draining", "stopping", "offline", "provisioning", "starting", "restoring", "opening":
@@ -76,4 +81,35 @@ func (result lifecycleResult) validReview(req joinRequest) bool {
 	return len(r.Members) == 0 && r.Expires == 0 && !r.Registered && !r.Parked &&
 		(r.Active == "nginx" || inventoryDigest.MatchString(r.Active)) &&
 		(r.Candidate == "" || inventoryDigest.MatchString(r.Candidate)) && validEnvoyBudget(r.TotalSeconds, r.IdleSeconds)
+}
+
+func (result lifecycleResult) capacityMessage(req joinRequest) string {
+	if req.Operation != result.Operation ||
+		(req.Action != "lifecyclePlan" && req.Action != "lifecycleApply") ||
+		result.Count != 0 || result.Approval != "" || result.Review != nil ||
+		result.Compensation != "" || result.RealtimeMaintenance || len(result.Updates)+len(result.Previous) != 0 {
+		return ""
+	}
+	if req.Operation == "realtimePair" && result.IdleCDCBlocked == "" {
+		switch result.PairBlocked {
+		case "cpu":
+			return "Realtime pairing blocked. CPU usage must be at or below 75% on both hosts."
+		case "memory":
+			return "Realtime pairing blocked. Both hosts need at least 640 MiB available and no node pressure."
+		case "sample":
+			return "Realtime pairing blocked. A fresh CPU and memory sample is required on both hosts."
+		}
+	}
+	if req.Operation != "realtimeRepair" || result.PairBlocked != "" {
+		return ""
+	}
+	switch result.IdleCDCBlocked {
+	case "cpu":
+		return "Idle CDC paused. CPU usage must be at or below 75% on both Realtime hosts."
+	case "memory":
+		return "Idle CDC paused. Both compact Realtime hosts need at least 384 MiB available and no node pressure."
+	case "sample":
+		return "Idle CDC paused. A fresh CPU and memory sample is required on both Realtime hosts."
+	}
+	return ""
 }

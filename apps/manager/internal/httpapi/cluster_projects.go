@@ -129,8 +129,17 @@ func standardSettings(ctx context.Context, path string, cmd clusterCommand) (*cl
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
+	view := map[string]string{"action": "configurationView"}
+	// Only a jointly deployed Manager and control pair can request the
+	// single-guard read. Older installations keep the original wire format.
+	if pin := os.Getenv("SBI_PROJECT_CONTROL"); pin != "" {
+		if !aliyunApproval.MatchString(pin) {
+			return nil, invalid
+		}
+		view["controlRelease"] = pin
+	}
 	request := map[string]any{"id": cmd.Project, "cluster": cmd.Cluster, "namespace": cmd.Namespace,
-		"project": cmd.Application, "request": map[string]string{"action": "configurationView"}}
+		"project": cmd.Application, "request": view}
 	var reply struct {
 		Project  string           `json:"project"`
 		Cluster  string           `json:"cluster"`
@@ -312,6 +321,7 @@ func readFunctionZip(raw []byte, name string, count, limit int, validate func(ma
 }
 
 func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
+	inventory := sharedInventory(fetchInventory)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		segments := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/projects/"), "/")
 		id := segments[0]
@@ -390,6 +400,12 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 		if k3s {
 			b := o.Projects.AuthAdmin.K3sProject()
 			cmd.Cluster, cmd.Namespace, cmd.Application = b["cluster"], b["namespace"], b["name"]
+			if o.ClusterSocketDir == "" && (path == "services" || path == "backups") {
+				// The standard control and inventory sockets do not own these
+				// commands. In particular, the independent repository is private.
+				http.NotFound(w, r)
+				return
+			}
 			if strings.HasPrefix(path, "worker-logs/") {
 				serveWorkerLogs(w, r, o, cmd, strings.TrimPrefix(path, "worker-logs/"))
 				return
@@ -399,7 +415,7 @@ func clusterProjects(o RouterOptions, next http.Handler) http.Handler {
 				return
 			}
 			if o.ProjectServersSocket != "" && o.ClusterSocketDir == "" &&
-				serveInventory(w, r, path, cmd, o.ProjectInventory) {
+				serveInventory(w, r, path, cmd, o.ProjectInventory, inventory) {
 				return
 			}
 		}

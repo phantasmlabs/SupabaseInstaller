@@ -65,7 +65,7 @@ def inspect(call,args,r,role,seats,dep):
     need(c["name"]==role and c["image"]==runtime_catalog.application(call,dep,role),"unknown application")
     if role=="functions":
         change.capacity_check(call,r,dep,dep)
-        return change.route(call,r,dep)
+        return change.route(call,r,dep,dual_seats=seats if dep["spec"]["replicas"]==1 else None)
     balance._budget({role:(dep,None)},2)
     return dict(service=digest([svc["metadata"]["uid"],svc["spec"]]),image=c["image"])
 

@@ -4,6 +4,37 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { FunctionsPage } from './FunctionsPage'
 
+it('keeps the standard page visible across tab changes without reusing a completed Worker grant', async () => {
+  const id = 'ha.k3s-' + 'b'.repeat(32)
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 5_000, retry: false } } })
+  client.setQueryData(['session'], { projectCommands: false, k3sSocial: { id } })
+  let finish!: (response: Response) => void
+  const request = vi.fn(() => new Promise<Response>(resolve => { finish = resolve }))
+  vi.stubGlobal('fetch', request)
+  const page = (show: boolean) => <QueryClientProvider client={client}>
+    <MemoryRouter initialEntries={['/projects/'+id+'/functions']}>
+      <Routes><Route path="/projects/:projectId/functions" element={show ? <FunctionsPage /> : <p>Other tab</p>} /></Routes>
+    </MemoryRouter>
+  </QueryClientProvider>
+  const view = render(page(true))
+  expect(screen.getByRole('heading', { name: 'Edge Functions' })).toBeVisible()
+  expect(screen.getByRole('status')).toHaveTextContent('Checking project Worker access')
+  view.rerender(page(false))
+  view.rerender(page(true))
+  expect(request).toHaveBeenCalledTimes(1)
+  finish(Response.json({ functions: [{name:'orders'}], access: { state: 'names', revision: 2,
+    list: true, versions: false, writableFields: [], runtime: 'ready' } }))
+  expect(await screen.findByText('orders')).toBeVisible()
+  view.rerender(page(false))
+  view.rerender(page(true))
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('orders')).not.toBeVisible()
+  finish(Response.json({ error: { message: 'Worker unavailable' } }, {status: 503}))
+  expect(await screen.findByText('Worker unavailable')).toBeVisible()
+  expect(screen.queryByText('orders')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:/deploy/i})).not.toBeInTheDocument()
+})
+
 it('navigates each managed function Actions menu to its own logs page even when Functions is disabled', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ functions: [{ name: 'api' }, { name: 'deliver-push' }], enabled: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
   const Location = () => <p data-testid="location">{useLocation().pathname}</p>

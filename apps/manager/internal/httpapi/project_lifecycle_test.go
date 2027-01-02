@@ -86,3 +86,81 @@ func TestManagedReleaseReview(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleCDCReviewOnlyForPairedRepairPreview(t *testing.T) {
+	req := joinRequest{Action: "lifecyclePlan", Operation: "realtimeRepair"}
+	r := &runtimeReview{Phase: "paired", Members: []string{"a", "b"}, Registered: true, Expires: 2000000000, IdleCDC: true}
+	result := lifecycleResult{Review: r, Count: 1}
+	if !result.validReview(req) {
+		t.Fatal("idle CDC preview rejected")
+	}
+	for _, invalid := range []joinRequest{
+		{Action: "lifecycleApply", Operation: "realtimeRepair"},
+		{Action: "lifecyclePlan", Operation: "realtimePair"},
+	} {
+		if result.validReview(invalid) {
+			t.Fatal("idle CDC evidence used for a different action")
+		}
+	}
+	r.Members = []string{"a"}
+	if result.validReview(req) {
+		t.Fatal("incomplete pair")
+	}
+}
+
+func TestIdleCapacityDenialIsScoped(t *testing.T) {
+	for _, action := range []string{"lifecyclePlan", "lifecycleApply"} {
+		req := joinRequest{Action: action, Operation: "realtimeRepair"}
+		for code, want := range map[string]string{"cpu": "75%", "memory": "384 MiB", "sample": "fresh"} {
+			result := lifecycleResult{Operation: req.Operation, IdleCDCBlocked: code}
+			if !strings.Contains(result.capacityMessage(req), want) {
+				t.Fatal(code)
+			}
+			for _, bad := range []joinRequest{{Action: action, Operation: "realtimeRenew"}, {Action: "status", Operation: req.Operation}} {
+				if result.capacityMessage(bad) != "" {
+					t.Fatal(bad)
+				}
+			}
+			result.Approval = strings.Repeat("a", 64)
+			if result.capacityMessage(req) != "" {
+				t.Fatal("mixed approval and denial")
+			}
+			result.Approval = ""
+			result.Review = &runtimeReview{Phase: "paired"}
+			if result.capacityMessage(req) != "" {
+				t.Fatal("mixed review and denial")
+			}
+			result.Review = nil
+			result.IdleCDCBlocked = "arbitrary node details"
+			if result.capacityMessage(req) != "" {
+				t.Fatal("unrecognized reason")
+			}
+		}
+	}
+}
+
+func TestPairCapacityDenialIsScoped(t *testing.T) {
+	for _, action := range []string{"lifecyclePlan", "lifecycleApply"} {
+		req := joinRequest{Action: action, Operation: "realtimePair"}
+		for code, want := range map[string]string{"cpu": "75%", "memory": "640 MiB", "sample": "fresh"} {
+			result := lifecycleResult{Operation: req.Operation, PairBlocked: code}
+			if !strings.Contains(result.capacityMessage(req), want) {
+				t.Fatal(code)
+			}
+			for _, bad := range []joinRequest{{Action: action, Operation: "realtimeRepair"}, {Action: "status", Operation: req.Operation}} {
+				if result.capacityMessage(bad) != "" {
+					t.Fatal(bad)
+				}
+			}
+			result.IdleCDCBlocked = "cpu"
+			if result.capacityMessage(req) != "" {
+				t.Fatal("mixed denials")
+			}
+			result.IdleCDCBlocked = ""
+			result.Approval = "not-valid"
+			if result.capacityMessage(req) != "" {
+				t.Fatal("mixed approval")
+			}
+		}
+	}
+}

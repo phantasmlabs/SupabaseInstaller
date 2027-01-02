@@ -14,6 +14,7 @@ export interface SessionResponse {
   aliyun?: boolean
   sshDeploy?: boolean
   projectServers?: boolean
+  projectCommands?: boolean
   k3sSocial?: { studioPort?: string; storage?: string; cluster?: string; id: string; namespace: string; name: string; api: string; site: string }
 }
 

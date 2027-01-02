@@ -61,3 +61,15 @@ it('locks configuration while managed workers exist', async () => {
   mount(true, '', {...options, workers:1})
   expect(await screen.findByRole('combobox')).toBeDisabled()
 })
+
+it('only revokes purchases for the reviewed controller after confirmation', async () => {
+  const fetcher = mount(true)
+  fireEvent.click(await screen.findByText('Revoke purchases'))
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/remain billable/)
+  fireEvent.click(screen.getByText('Cancel'))
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByText('Revoke purchases'))
+  fireEvent.click(screen.getByText('Revoke authorization'))
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+  expect(JSON.parse(String(fetcher.mock.calls[1][1].body))).toEqual({action:'revoke',operation:'test',revision:0})
+})

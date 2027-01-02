@@ -4,7 +4,7 @@ import { Check, Network } from 'lucide-react'
 import { APIError, apiFetch } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { projectServersEndpoint, type ProjectServersState, type useProjectServers } from './AddServer'
 import { readKey } from './SSHDeploy'
 import { serverCandidates, useCloudInventory } from './serverCandidates'
@@ -43,9 +43,8 @@ export function ElasticHASetup(props: Props) {
     </div>
     <Dialog open={open} onOpenChange={value=>{if(!pending)setOpen(value)}}>
       <Button size="sm" variant="outline" disabled={disabled} onClick={()=>setOpen(true)}>Set up Elastic HA</Button>
-      <DialogContent className="cc-modal">
-        <DialogHeader>
-          <span className="cc-icon"><Network/></span>
+      <DialogContent className="cc-modal sm:max-w-lg">
+        <DialogHeader className="pr-6">
           <DialogTitle>Set up Elastic HA</DialogTitle>
           <DialogDescription>Use existing servers only. No instances will be purchased.</DialogDescription>
         </DialogHeader>
@@ -138,7 +137,7 @@ function SetupForm({state,projectId,cloud,roles,disabled,pending,setPending,clos
       void state.refetch()
     } finally { setPending(false) }
   }
-  return <form onSubmit={submit} autoComplete="off">
+  return <form className="grid min-w-0 gap-5" onSubmit={submit} autoComplete="off">
     <ol className="cc-steps" aria-label="Setup progress">
       {['Servers','Verify','Review'].map((step,i)=><li key={step} aria-current={i===stage?'step':undefined} data-done={i<stage}>
         <span>{i<stage?<Check size={13}/>:i+1}</span>{step}
@@ -189,9 +188,9 @@ function SetupForm({state,projectId,cloud,roles,disabled,pending,setPending,clos
       </div>}
       {(error || stale || disabled) && <p role="alert" className="text-destructive">{disabled?'Cluster unavailable or busy.':stale?'Selected server unavailable. Choose another server.':error}</p>}
     </fieldset>
-    <div className="cc-foot">
+    <DialogFooter>
       <Button variant="outline" type="button" disabled={pending} onClick={verified?back:close}>{verified?'Change servers':'Cancel'}</Button>
       <Button type="submit" disabled={pending || disabled || stale}>{pending?'Checking…':plan?'Deploy Elastic HA':verified?'Preview plan':'Check fingerprints'}</Button>
-    </div>
+    </DialogFooter>
   </form>
 }

@@ -22,13 +22,13 @@ import v3_recovery as recovery
 import v3_restore
 
 
-def verify(call,args,journal):
+def verify(call, args, state):
     with ExitStack() as stack:
         temp = "/private/tmp" if sys.platform=="darwin" else "/tmp"
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=temp)))
         repo = root/"repo"
         repo.mkdir(mode=0o700)
-        r = recovery.snapshot(journal.path)
+        r = recovery.snapshot(state)
         layout = r["identity"]
         binding = dict(name=r["name"],namespace=r["namespace"],cluster=layout["cluster"],operation=r["operation"])
         token = root/"token"
@@ -38,7 +38,7 @@ def verify(call,args,journal):
             site="https://site.example.test",authIP="10.43.0.13",tokenFile=str(token))))
         # Only substitute kubectl transport to reach Docker's private network.
         stack.enter_context(patch.object(release,"kubectl",return_value=call))
-        service = manager.Backups(binding,journal.path,repo,"/lab")
+        service = manager.Backups(binding,state,repo,"/lab")
         cfg = dict(service.binding,state=str(root/"worker"),backupSocket=str(root/"backup.sock"),
                    uid=layout["namespaceUID"],kubeconfig="/lab",v3View=True,readOnly=True)
         worker = project_worker.Project(cfg)

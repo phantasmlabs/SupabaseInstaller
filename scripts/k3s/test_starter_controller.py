@@ -56,6 +56,64 @@ class PairTest(unittest.TestCase):
         self.obj=obj
         return rv.encode()
 
+    def test_watch_renewal_uses_original_versioned_replace_for_both_writes(self):
+        from unittest.mock import Mock
+        import runtime_topology
+        self.assertTrue(self.a.elect())
+        self.a._load()
+        pin=runtime_topology.controller_scope(self.a)[0]
+        self.a.call=Mock(wraps=self.call)
+        self.assertTrue(self.a.elect())
+        updated=self.a.read()
+        updated["database"]["failover"]["armed"]["floor"]="0/20"
+        self.a.write(updated)
+        writes=[c for c in self.a.call.call_args_list if c.args[0]=="replace"]
+        for write in writes:
+            self.assertIn("--field-manager=kubectl-replace",write.args)
+        self.assertEqual([json.loads(c.kwargs["body"])["metadata"]["resourceVersion"]
+                          for c in writes],["2","3"])
+        self.b._load()
+        self.assertEqual(self.b.rv,"4")
+        self.assertEqual(self.b.read(),updated)
+        self.assertEqual(runtime_topology.controller_scope(self.b)[0],pin)
+        self.assertFalse(self.b.elect())
+
+    def test_worker_startup_pin_survives_renewal_but_rejects_unowned_writes(self):
+        import datetime
+        import installer_standard
+        from installer_host import Stop
+        from types import SimpleNamespace
+        lease=SimpleNamespace(controller_pin=lambda:"a"*64)
+        self.obj=None
+        self.record["keysUID"]="keys"
+        self.record["database"]["failover"]["armed"]["floor"]="0/10"
+        binding=pair.bootstrap(self.call,self.record)
+        member=pair.Member(self.call,binding,"a")
+        def check(expected=None):
+            live=member.read()
+            root=dict(evolution=dict(phase="complete",ha=live),pairedController=binding)
+            return installer_standard.controller_check(self.call,root,live,lease,expected)
+        def ownership(manager):
+            meta=self.obj["metadata"]
+            at=int(meta["annotations"][pair.KEY+"-observed"])
+            stamp=datetime.datetime.fromtimestamp(at,datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            meta["managedFields"]=[dict(manager=manager,time=stamp,operation="Update",
+                apiVersion="v1",fieldsType="FieldsV1",fieldsV1={"f:data":{"f:journal":{}},
+                "f:metadata":{"f:annotations":{"f:"+pair.KEY+"-beat":{},"f:"+pair.KEY+"-observed":{}}}})]
+        self.assertTrue(member.elect())
+        ownership("kubectl-replace")
+        initial=check()
+        with patch.object(pair.time,"time",return_value=int(pair.time.time())+2):
+            self.assertTrue(member.elect())
+            live=member.read()
+            live["database"]["failover"]["armed"]["floor"]="0/20"
+            member.write(live)
+            ownership("kubectl-replace")
+            self.assertEqual(check(initial),initial)
+            ownership("unknown")
+            with self.assertRaisesRegex(Stop,"controller identity or journal changed"):
+                check(initial)
+
     def test_legacy_tick_cannot_drive_shared_controller(self):
         import v3,v3_evolve
         from unittest.mock import Mock
@@ -159,6 +217,21 @@ class PairTest(unittest.TestCase):
         creator["time"] = stamp(-10)
         self.assertNotEqual(runtime.controller_scope(self.a)[0], pin)
         creator["time"] = stamp(-20)
+        # An unnamed PUT must never acquire the heartbeat timestamp exemption.
+        meta["managedFields"] = [creator, dict(writer, manager="unknown")]
+        unknown = runtime.controller_scope(self.a)[0]
+        self.assertNotEqual(unknown, pin)
+        meta["managedFields"][1]["time"] = stamp(2)
+        self.assertNotEqual(runtime.controller_scope(self.a)[0], unknown)
+        # A same-second PUT can leave observed with the previous manager.
+        observed = {"f:metadata": {"f:annotations": {"f:"+pair.KEY+"-observed": {}}}}
+        changed = {"f:data": {"f:journal": {}},
+                   "f:metadata": {"f:annotations": {"f:"+pair.KEY+"-beat": {}}}}
+        for first, second in ((observed, changed), (changed, observed)):
+            meta["managedFields"] = [creator, dict(writer, fieldsV1=first),
+                                     dict(writer, manager="unknown", fieldsV1=second)]
+            with self.assertRaisesRegex(ValueError, "unexpected controller ownership"):
+                runtime.controller_scope(self.a)
         for change in (dict(time=stamp(-30)), dict(fieldsV1={}), dict(operation="Apply")):
             meta["managedFields"] = [creator, dict(writer, **change)]
             with self.assertRaises(ValueError):

@@ -113,7 +113,7 @@ function WriterSeat({ server, primary, run, standbys, disabled, stable, expiresA
         'Refresh proxy status and check the original Agent.'}</AlertDescription>
     </Alert>}
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{record ? 'Stop' : 'Start'} proxy {seat}?</AlertDialogTitle>
           <AlertDialogDescription>

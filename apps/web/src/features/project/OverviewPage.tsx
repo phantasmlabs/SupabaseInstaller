@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Database, ExternalLink, ServerCog, ShieldCheck } from 'lucide-react'
+import { Database, ExternalLink, Globe2, ServerCog, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Alert } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { OverviewFact, OverviewSummary, OverviewServices } from './OverviewSummary'
 import { apiFetch } from '../../api/client'
 import type { Project } from '../../api/types'
 import { LifecycleActions } from './LifecycleActions'
-import { ServiceTable } from './ServiceTable'
 import { CopyButton } from '@/components/app/CopyButton'
 import { OperationPanel } from '../operations/OperationPanel'
 export function OverviewPage() {
@@ -45,22 +44,14 @@ export function OverviewPage() {
       </div>
       {!cluster && <LifecycleActions project={data} onSyncOfficialRuntime={() => setSyncOpen(true)} />}
     </header>
-    <section className="project-overview-hero" data-testid="project-overview-hero">
-      <div className="project-overview-facts">
+    <OverviewSummary database={cluster ? 'Cluster' : 'Local Docker host'} detail={studioURL + ' · ' + humanize(data.health)}>
         <OverviewFact icon={<ShieldCheck />} label="Status" value={humanize(data.health)} detail={humanize(data.status)} />
         <OverviewFact icon={<ServerCog />} label="Compute" value="Self-hosted" detail={`${humanize(data.preset)} stack`} />
-        <OverviewFact icon={<Database />} label="Primary Database" value={cluster ? 'Cluster' : 'Local Docker host'} detail={data.slug} />
-        <OverviewFact icon={<ServerCog />} label="Configuration" value={`Revision ${data.configurationRevision ?? 0}`} detail={`${enabledServiceCount} active services`} />
-      </div>
-    </section>
-    <section className="project-overview-services">
-      <div className="project-overview-section-heading"><div><h2>Services</h2></div>
-        {data.services.studio && data.status === 'RUNNING'
-          ? <a className="inline-flex items-center gap-1 text-primary" href={studioURL} target="_blank" rel="noreferrer">Open Supabase Studio <ExternalLink size={14} /></a>
-          : <span>Studio unavailable</span>}
-      </div>
-      <Card data-testid="overview-services-card"><CardHeader className="sr-only"><CardTitle>Services</CardTitle><CardDescription>Components selected for this runtime.</CardDescription></CardHeader><CardContent className="p-0"><ServiceTable services={data.services} /></CardContent></Card>
-    </section>
+        <OverviewFact icon={<Globe2 />} label="Supabase Studio" value={studioURL} detail={data.services.studio && data.status === 'RUNNING' ? <a href={studioURL} target="_blank" rel="noreferrer">Open Supabase Studio <ExternalLink /></a> : 'Studio unavailable while the project is stopped'} />
+        <OverviewFact icon={<Database />} label="Services" value={`${enabledServiceCount} active services`} detail="Components enabled for this project" />
+        <OverviewFact icon={<ServerCog />} label="Configuration" value={`Revision ${data.configurationRevision ?? 0}`} detail={`${data.slug} · ${humanize(data.preset)} preset`} />
+    </OverviewSummary>
+    <OverviewServices services={data.services} />
     <AlertDialog open={syncOpen} onOpenChange={setSyncOpen}>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -76,10 +67,6 @@ export function OverviewPage() {
       </AlertDialogContent>
     </AlertDialog>
   </main>
-}
-
-function OverviewFact({ icon, label, value, detail }: { icon: React.ReactNode; label: string; value: string; detail: React.ReactNode }) {
-  return <article className="project-overview-fact"><span className="project-overview-fact-icon">{icon}</span><div><p>{label}</p><strong title={value}>{value}</strong><small>{detail}</small></div></article>
 }
 
 function humanize(value: string) {

@@ -1,0 +1,550 @@
+{
+  "scope": "disposable Docker K3s, single host",
+  "date": "2027-01-01 Asia/Shanghai",
+  "base": "3746e00a302743ab2949bd65c2fed61421e9f651",
+  "workingTreeSha256": {
+    "scripts/k3s/core_failover.py": "2ddc16947046d711db3d790798d019ae20a2c73d847d8ee684a8a6c1ef9a266c",
+    "scripts/k3s/project_scaling.py": "d3d5ce661932ff6d17af3626c2e29355160ce7da8c1ff60cd0938ddb7a860dc6",
+    "scripts/k3s/v3_ha_smoke.py": "54e222c3968406719f955e4de0fed66d73b514277cec1113d6b3dbaad476094c",
+    "scripts/k3s/v3_order_drill.py": "1f4063b8d917f7cabfbf1212dd53334ce58d864583bfa21f9c1f12e5c13843cf",
+    "scripts/k3s/v3_smoke.py": "ce6f2b8c450127b783252010fdb28d239680d768497940e9f4062b03bf9b1549",
+    "scripts/k3s/test_v3_order_drill.py": "2b124a4abb3b4f3af7f4e307e178ccc54499d5d07ca69840d079ddb1a98eb916",
+    "scripts/k3s/test_v3_failover.py": "fb1ff0c3b39deb1111228ccd726f35eb72a9f98d58bf4bab5f124e025b91a49f",
+    "scripts/k3s/test_project_scaling.py": "8f0aeaf1bfad9ed4c261035310e3f6f4a3282df3857c8c8c96d8d7032a4051c0"
+  },
+  "orders": [
+    {
+      "run": "commerce",
+      "status": "failed",
+      "transactionChecks": "passed",
+      "takeoverTimeTarget": "missed",
+      "uniqueOrders": 838,
+      "committed": 186,
+      "checks": [
+        {
+          "fault": "both-standbys",
+          "attempted": 44,
+          "acknowledged": 28,
+          "unconfirmedCommitted": 8,
+          "unconfirmedAbsent": 8,
+          "cumulative": 36,
+          "blackoutTimeouts": 6,
+          "timeoutCommitted": 6,
+          "reconciled": true,
+          "submittedWhileDisconnected": 19,
+          "timeoutsWhileDisconnected": 6,
+          "timeoutAbsent": 0,
+          "syncRepWaiters": 8,
+          "disconnectedSeconds": 4.905953208999989,
+          "committed": 36,
+          "inventory": true,
+          "replicaDigests": 2
+        },
+        {
+          "fault": "database-stop",
+          "attempted": 622,
+          "acknowledged": 44,
+          "unconfirmedCommitted": 0,
+          "unconfirmedAbsent": 578,
+          "cumulative": 80,
+          "seconds": {
+            "isolated": 4.634,
+            "promotionStarted": 5.493,
+            "promoted": 8.583,
+            "commitReadback": 147.975,
+            "twoStandbys": 155.509
+          },
+          "window": {
+            "seconds": 158.854,
+            "requests": 3110,
+            "success": 221,
+            "failed": 2889,
+            "timeouts": 1,
+            "successRps": 1.39,
+            "p95Ms": 12.93,
+            "p99Ms": 37.79
+          },
+          "faultWindow": {
+            "seconds": 155.509,
+            "requests": 3043,
+            "success": 154,
+            "failed": 2889,
+            "timeouts": 1,
+            "successRps": 0.99,
+            "p95Ms": 13.66,
+            "p99Ms": 37.79
+          },
+          "resources": {
+            "componentCpuSeconds": {},
+            "nodes": {
+              "db": {
+                "cpuSeconds": 2.89301,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 70.458455,
+                "throttledPeriods": 39
+              },
+              "b": {
+                "cpuSeconds": 13.816136,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 7.68357,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 1.059073,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.44317396494314254,
+            "cpuSeconds": 95.910244,
+            "endMemoryBytes": 6463193088,
+            "diskWriteBytes": 395771904,
+            "walLsnAdvanceBytes": 26422192,
+            "endReplayLagBytes": 0.0,
+            "poolWaitSecondsByWriter": {
+              "retiredAtStart": 0.061089,
+              "promotedAtEnd": 0.025189
+            },
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 4.0,
+              "sbi_pool_clients": 3.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "estimatedCostPer1000": null,
+            "costPer1000AtHourlyRateOne": 0.2804996392496392,
+            "sampleLeadSeconds": 0.523,
+            "sampleTailSeconds": 0.615
+          },
+          "under20s": false,
+          "replicaDigests": 2,
+          "inventory": true,
+          "orderResponses": {
+            "ok": 44,
+            "400": 2,
+            "503": 116,
+            "transport": 460
+          },
+          "responses": {
+            "ok": 221,
+            "400": 8,
+            "503": 583,
+            "transport": 2297,
+            "timeout": 1
+          },
+          "reconciled": true
+        },
+        {
+          "fault": "business-network",
+          "attempted": 172,
+          "acknowledged": 106,
+          "unconfirmedCommitted": 0,
+          "unconfirmedAbsent": 66,
+          "cumulative": 186,
+          "seconds": {
+            "isolated": 4.076,
+            "promotionStarted": 4.89,
+            "promoted": 8.135,
+            "commitReadback": 17.171,
+            "twoStandbys": 40.458
+          },
+          "window": {
+            "seconds": 43.925,
+            "requests": 860,
+            "success": 527,
+            "failed": 333,
+            "timeouts": 7,
+            "successRps": 12.0,
+            "p95Ms": 7.74,
+            "p99Ms": 18.28
+          },
+          "faultWindow": {
+            "seconds": 40.458,
+            "requests": 792,
+            "success": 459,
+            "failed": 333,
+            "timeouts": 7,
+            "successRps": 11.35,
+            "p95Ms": 7.76,
+            "p99Ms": 17.92
+          },
+          "resources": {
+            "componentCpuSeconds": {},
+            "nodes": {
+              "db": {
+                "cpuSeconds": 2.227621,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 23.612134,
+                "throttledPeriods": 20
+              },
+              "b": {
+                "cpuSeconds": 2.583314,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 4.097359,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.380097,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.37498072673073957,
+            "cpuSeconds": 32.900525,
+            "endMemoryBytes": 6547759104,
+            "diskWriteBytes": 342249472,
+            "walLsnAdvanceBytes": 33192776,
+            "endReplayLagBytes": 0.0,
+            "poolWaitSecondsByWriter": {
+              "retiredAtStart": 0.028624,
+              "promotedAtEnd": 0.041954
+            },
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 5.0,
+              "sbi_pool_clients": 3.0,
+              "sbi_pool_waiting": 1.0
+            },
+            "estimatedCostPer1000": null,
+            "costPer1000AtHourlyRateOne": 0.024484386347131445,
+            "sampleLeadSeconds": 0.509,
+            "sampleTailSeconds": 0.936
+          },
+          "under20s": true,
+          "replicaDigests": 2,
+          "inventory": true,
+          "orderResponses": {
+            "ok": 106,
+            "timeout": 1,
+            "504": 51,
+            "transport": 14
+          },
+          "responses": {
+            "ok": 527,
+            "timeout": 7,
+            "504": 266,
+            "transport": 60
+          },
+          "reconciled": true
+        }
+      ]
+    },
+    {
+      "run": "fixed",
+      "status": "passed",
+      "transactionChecks": "passed",
+      "takeoverTimeTarget": "passed",
+      "uniqueOrders": 278,
+      "committed": 164,
+      "checks": [
+        {
+          "fault": "both-standbys",
+          "attempted": 44,
+          "acknowledged": 29,
+          "unconfirmedCommitted": 8,
+          "unconfirmedAbsent": 7,
+          "cumulative": 37,
+          "blackoutTimeouts": 5,
+          "timeoutCommitted": 5,
+          "reconciled": true,
+          "submittedWhileDisconnected": 19,
+          "timeoutsWhileDisconnected": 5,
+          "timeoutAbsent": 0,
+          "syncRepWaiters": 8,
+          "disconnectedSeconds": 4.807564292000023,
+          "committed": 37,
+          "inventory": true,
+          "replicaDigests": 2
+        },
+        {
+          "fault": "database-stop",
+          "attempted": 102,
+          "acknowledged": 52,
+          "unconfirmedCommitted": 0,
+          "unconfirmedAbsent": 50,
+          "cumulative": 89,
+          "seconds": {
+            "isolated": 4.254,
+            "promotionStarted": 4.978,
+            "promoted": 7.133,
+            "commitReadback": 14.194,
+            "twoStandbys": 22.46
+          },
+          "window": {
+            "seconds": 25.908,
+            "requests": 510,
+            "success": 262,
+            "failed": 248,
+            "timeouts": 0,
+            "successRps": 10.11,
+            "p95Ms": 22.37,
+            "p99Ms": 70.19
+          },
+          "faultWindow": {
+            "seconds": 22.46,
+            "requests": 441,
+            "success": 193,
+            "failed": 248,
+            "timeouts": 0,
+            "successRps": 8.59,
+            "p95Ms": 34.77,
+            "p99Ms": 157.15
+          },
+          "resources": {
+            "componentCpuSeconds": {},
+            "nodes": {
+              "db": {
+                "cpuSeconds": 1.952868,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 20.236303,
+                "throttledPeriods": 33
+              },
+              "b": {
+                "cpuSeconds": 2.416006,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 1.459883,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.198182,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.5327029156816391,
+            "cpuSeconds": 26.263242,
+            "endMemoryBytes": 6410887168,
+            "diskWriteBytes": 383160320,
+            "walLsnAdvanceBytes": 26654592,
+            "endReplayLagBytes": 0.0,
+            "poolWaitSecondsByWriter": {
+              "retiredAtStart": 0.068352,
+              "promotedAtEnd": 0.02405
+            },
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 4.0,
+              "sbi_pool_clients": 4.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "estimatedCostPer1000": null,
+            "costPer1000AtHourlyRateOne": 0.032325849165227405,
+            "sampleLeadSeconds": 0.621,
+            "sampleTailSeconds": 0.643
+          },
+          "under20s": true,
+          "replicaDigests": 2,
+          "inventory": true,
+          "orderResponses": {
+            "ok": 47,
+            "400": 2,
+            "503": 46,
+            "transport": 7
+          },
+          "responses": {
+            "ok": 262,
+            "400": 6,
+            "503": 233,
+            "transport": 9
+          },
+          "reconciled": true
+        },
+        {
+          "fault": "business-network",
+          "attempted": 132,
+          "acknowledged": 75,
+          "unconfirmedCommitted": 0,
+          "unconfirmedAbsent": 57,
+          "cumulative": 164,
+          "seconds": {
+            "isolated": 4.996,
+            "promotionStarted": 5.593,
+            "promoted": 7.61,
+            "commitReadback": 14.643,
+            "twoStandbys": 29.978
+          },
+          "window": {
+            "seconds": 33.581,
+            "requests": 660,
+            "success": 378,
+            "failed": 282,
+            "timeouts": 8,
+            "successRps": 11.26,
+            "p95Ms": 16.15,
+            "p99Ms": 69.61
+          },
+          "faultWindow": {
+            "seconds": 29.978,
+            "requests": 589,
+            "success": 307,
+            "failed": 282,
+            "timeouts": 8,
+            "successRps": 10.24,
+            "p95Ms": 10.33,
+            "p99Ms": 50.94
+          },
+          "resources": {
+            "componentCpuSeconds": {},
+            "nodes": {
+              "db": {
+                "cpuSeconds": 1.815007,
+                "throttledPeriods": 0
+              },
+              "app": {
+                "cpuSeconds": 20.821498,
+                "throttledPeriods": 22
+              },
+              "b": {
+                "cpuSeconds": 2.567395,
+                "throttledPeriods": 0
+              },
+              "c": {
+                "cpuSeconds": 3.030269,
+                "throttledPeriods": 0
+              },
+              "meter": {
+                "cpuSeconds": 0.311374,
+                "throttledPeriods": 0
+              }
+            },
+            "vmDiskAwaitMs": 0.40609617569102613,
+            "cpuSeconds": 28.545543,
+            "endMemoryBytes": 6265335808,
+            "diskWriteBytes": 337649664,
+            "walLsnAdvanceBytes": 33192520,
+            "endReplayLagBytes": 0.0,
+            "poolWaitSecondsByWriter": {
+              "retiredAtStart": 0.02405,
+              "promotedAtEnd": 0.015714
+            },
+            "prometheusMax": {
+              "sbi_pg_replay_lag_bytes": 0.0,
+              "sbi_pool_backends": 4.0,
+              "sbi_pool_clients": 4.0,
+              "sbi_pool_waiting": 0.0
+            },
+            "estimatedCostPer1000": null,
+            "costPer1000AtHourlyRateOne": 0.02712450235251538,
+            "sampleLeadSeconds": 0.625,
+            "sampleTailSeconds": 0.446
+          },
+          "under20s": true,
+          "replicaDigests": 2,
+          "inventory": true,
+          "orderResponses": {
+            "ok": 75,
+            "timeout": 2,
+            "504": 45,
+            "transport": 10
+          },
+          "responses": {
+            "ok": 378,
+            "timeout": 8,
+            "504": 226,
+            "transport": 48
+          },
+          "reconciled": true
+        }
+      ]
+    }
+  ],
+  "privateArtifactSha256": {
+    "before-hpa.log": "ea9b86ef7488d7330db2b3d8cb2d409e5f64e6146a24ccfb500d82e785929157",
+    "before-route.log": "ded956ac413e7280a6352ffa3c5e23c45f74403d9820c949765e72e8d67b8690",
+    "commerce.json": "77dab6a82959d75543087b1717622bc64f3535e547aa56701fb809e25c956012",
+    "commerce.log": "018b9e2f9226bb7a9220d81b43fa21b26988a10854e9d97d6bde6304a807c3e5",
+    "commerce.round-1.jsonl": "d7d882d9843b91a4a1239e736810fa9675ae1c4b22f3b27179eef5aa023d4dbd",
+    "commerce.round-2.jsonl": "d61972cc8eb8b82e1d3b64c78015e025d0dabe11d5a7cfeedb79debc616992f7",
+    "commerce.standbys.jsonl": "fde0cc5dcd096408ae68f43eac344dcbb6f3df32cd821eef029847987889863d",
+    "decoder.log": "13d155b8e018615d8345589ab8fb3e191628012665eeea171ecf4f86672554d5",
+    "decoder2.log": "9416c2b8eb35d768d5f10dc025fde2a5717e5cf6c8ae6c96b726001dbb5bea69",
+    "decoder3.log": "4a32273f2cf92a2ef4be0c3865c51d0c51715b61e6ccc9d52587e2512f62aa40",
+    "decoder4.log": "b1ed7f671f23ebdd31a2b3a7d6796791c655fa8793d539288f9961505d8b55a7",
+    "decoder5.log": "469a9d9b399062f86b2b798b4fb1e7cef5ab3c92ff7e7985b163dbc8340c0ec3",
+    "elastic.log": "4c1891441909066381905678502e72f206e1a66cc2d1d4348fea5b1f09ad1107",
+    "elastic2.log": "1a0673b4b7874041bc113479bbad66c4a96fd097239b7aecb4e71091915ceb32",
+    "finalsuite.log": "3b93da747f5f64601113263ee55f5994d9f82fcdb60aade2882a833b242b7d2d",
+    "fixed.json": "617cb1d2a9a936ee32b16daeff7fa0765bbc877a164e10aa1ca1ae9e4f2dbce3",
+    "fixed.log": "b76553e056b5ece447452130aadba6457ab4530a7558d75efcb4546c73b5ee78",
+    "fixed.round-1.jsonl": "3a70db6b282605e56ed9bafc0fd47d4c63c3e4ae3e8011eac764a38d68af8f8b",
+    "fixed.round-2.jsonl": "ca38ab870e9de5e79eb586cb4bc86dd095d2a5fedcef6af53039bd309fa02320",
+    "fixed.standbys.jsonl": "e73a1a0cf01a1f385b8f0bdf97b5e0dd304f4e9b24754aa6af2f868c25792ffb",
+    "keda_pending.py": "b544e3c678c37dfcb31018a658dfaa88f81560f778eacbdd3e516e642488f9fd",
+    "management.log": "9b96d717eee3cb65314cec19018d17313ce551eb926936e3dafcfa14240b2f60",
+    "management2.log": "9f552673ba0419da3ae4a053eded567aa0aabf882861ad3e84097848ac4c041a",
+    "pool.log": "019d813dc4646d5bd55293af62190eb126eb99d213c0ed3cd17b85d304d87376",
+    "regression.log": "993d8c6f0e3a15434e77bf0d25140c825c36bcbaefd57484156179b8be917eb0",
+    "results.py": "76ee669198c862c3cf3a1e621e879af1704fb9a5f67c4ba1415275298dfe312c",
+    "suite.log": "192e87c11899b4c54ca997be09fb1946e14428982ee00cb782322e4ea8beb15a",
+    "timeout.log": "e70be3b27cc8d5590915f492e25f0532ec759b4507c8dc7688543bf01d181619",
+    "verified.jsonl": "20274bd1d98c31325aaa8e7209a8f71d0a2b3e83d8e4e07fddc3d7711b853dac",
+    "verify.py": "cd1072e1174f83cbeae4c8ded2d5e1f5b454d58ad9b77925a35e66a89975b78a"
+  },
+  "management": {
+    "attempts": 8,
+    "phase": "fence",
+    "generation": 0,
+    "readOnlyPeers": 2,
+    "restoredQuorum": 2,
+    "originalTransactionCopies": 3,
+    "writerUnchanged": true
+  },
+  "tests": {
+    "discovered": 451,
+    "passedInSuite": 448,
+    "passedSeparately": 3
+  },
+  "timeoutTest": {
+    "requests": 3120,
+    "timeOuts": 2,
+    "acknowledged": 622,
+    "unconfirmedCommitted": 1,
+    "unconfirmedAbsentAtCheck": 1
+  },
+  "pendingScaledObject": {
+    "operatorInstalled": false,
+    "blockedTargets": [
+      "shop-rest",
+      "shop-functions"
+    ],
+    "noConflict": true,
+    "apiAbsent": true
+  },
+  "singlePitr": {
+    "sourceRowsAfterDeletion": 0,
+    "restoredRows": 2,
+    "elapsedSeconds": 8.607
+  },
+  "cpuHpa": {
+    "scaleUpSeconds": 52.39,
+    "podBytes": {
+      "rest": [
+        13996785,
+        27064393
+      ],
+      "functions": [
+        15904573,
+        18713939
+      ]
+    },
+    "scaleInAfterLoadSeconds": 342.79,
+    "withdrawn": true
+  },
+  "evolution": {
+    "ordersAtEvolution": 102,
+    "ordersAfterReaderCycle": 103,
+    "stableEndpoints": true,
+    "rollbackBeforeCommit": true,
+    "resumeAfterCommit": true,
+    "readerCycle": true
+  }
+}

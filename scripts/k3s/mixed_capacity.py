@@ -16,6 +16,10 @@ import v3_dual
 from compute import require, unique
 
 
+# Headroom for a running mixed node, before adding any workload.
+RESERVE_MIB = 384
+
+
 class Policy:
     def __init__(self, fixed=None, queue=None):
         self.fixed = {} if fixed is None else fixed
@@ -57,7 +61,7 @@ class Policy:
         if self.queue_hold(active,now,jobs):
             single.add("storage")
         allowed = set(v3_dual.LIMITS)-single
-        free = min(x[2] for x in readings)-384
+        free = min(x[2] for x in readings)-RESERVE_MIB
         reserve = sum(v3_dual.LIMITS[r][2] for r in forced-active)
         self.reason = "capacity available"
         hot = readings[1][1] >= readings[1][0]*.90 or readings[1][2] < 320
@@ -67,7 +71,7 @@ class Policy:
                     all(used<=cores*.75 for cores,used,_ in readings),
                     "fixed replicas exceed headroom or cooldown")
         if single & active:
-            require(readings[0][2]>=384+256 and readings[0][1]<=readings[0][0]*.9,
+            require(readings[0][2]>=RESERVE_MIB+256 and readings[0][1]<=readings[0][0]*.9,
                     "single seat lacks rollout capacity")
         active = (active-single) | forced
         free -= reserve

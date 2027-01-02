@@ -8,7 +8,7 @@ import (
 )
 
 func nativeHAConfig(db *sql.DB, env func(string) string) (bool, hapreflight.AutoscalePolicy, error) {
-	enabled, err := nativeHAEnabled(db, env)
+	enabled, err := nativeHAEnabled(db)
 	if err != nil {
 		return false, hapreflight.AutoscalePolicy{}, fmt.Errorf("cannot inspect native HA catalog: %w", err)
 	}
@@ -25,12 +25,9 @@ func nativeHAConfig(db *sql.DB, env func(string) string) (bool, hapreflight.Auto
 // Existing three-seat projects must remain manageable after an upgrade, even
 // between reservation and allocation or on a recovery-only Manager. Neither a
 // registered Agent nor a K3s project is evidence of a native HA deployment.
-func nativeHAEnabled(db *sql.DB, env func(string) string) (bool, error) {
-	if env("SBI_NATIVE_HA") == "1" || env("HA_AUTO_PREPARE_TRUST") == "1" ||
-		env("HA_SOCIAL_SERVER_ID") != "" || env("HA_AUTOSCALE_SERVER") != "" ||
-		(env("HA_APP_SERVICES") != "" && env("HA_APP_SERVICES") != "off") {
-		return true, nil
-	}
+// Only the catalog can select compatibility. Old installation flags may
+// survive in a reused environment, including on a new V3 Manager.
+func nativeHAEnabled(db *sql.DB) (bool, error) {
 	var existing bool
 	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ha_reservations)
 		OR EXISTS(SELECT 1 FROM ha_stages)

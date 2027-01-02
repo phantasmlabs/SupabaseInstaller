@@ -456,7 +456,10 @@ def handoff(host,old,new,args,*,supervised=False):
         stopped_state(fence)
 
     def writer_check(binding):
-        return worker_executor.check_grant(observed(binding),current,event["budget"],event["allow"],sources=log.sources)
+        # Only a management upgrade preserving the signed grant and topology.
+        # Witness adoption and new grants still require full rollout capacity.
+        return worker_executor.check_grant(observed(binding),current,event["budget"],event["allow"],
+                                           sources=log.sources,retained=not adoption and not same)
 
     writer = writer_check(bound)
     proof = dict(binding=host.binding,previous=scope,activation=activation,target=pin,

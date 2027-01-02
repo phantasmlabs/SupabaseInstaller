@@ -25,6 +25,36 @@ class Integration(unittest.TestCase):
                          identity=dict(cluster="cluster",namespaceUID="ns",single=True,db=self.nodes[0]))
         self.service=ps.Console(self.args)
 
+    def test_confirm_witness_requires_scoped_admission_and_live_holder(self):
+        import project_node_guard as guard
+        args=self.args
+        anchor,witness,peer=self.nodes
+        layout=dict(db=anchor, replicas=[peer], witness=witness, starterRole="mixed")
+        config=dict(digest=args.digest)
+        saved=dict(scope=ps.cluster_join._scope(args,config),hosts=[
+            dict(host=n["ip"],role=n["role"],user="root",port=22,fingerprint="SHA256:"+n["name"]*43)
+            for n in (peer,witness)])
+        binding=dict(cluster=args.cluster,name=args.project,namespace=args.namespace,operation=args.operation,uid="ctrl")
+        self.record.update(pairedController=binding,evolution=dict(phase="complete",
+            ha=dict(identity=layout,database=dict(failover=dict(generation=0)))))
+        with patch.object(ps.cluster_join,"starter_config",return_value=config), \
+             patch.object(ps.cluster_join,"_root_json",side_effect=lambda path:saved if path.name=="hosts.json" else binding), \
+             patch("checkpoint.runtime_preview") as preview, patch("runtime_topology.Lease") as lease, \
+             patch.object(starter_evolve,"guard"),patch.object(starter_evolve,"live_witness"):
+            preview.return_value.__enter__.return_value.read.return_value=self.record
+            pin=lease.return_value.pin=dict(holder="a/"+ "a"*32,election=1)
+            proof=guard.confirmed_witness(args,Mock(),self.nodes)
+            self.assertEqual([n["uid"] for n in proof["members"]],["a","b","w"])
+            lease.return_value.check.assert_called_once()
+            for data,key in ((pin,"holder"),(saved["scope"],"operation"),(saved["hosts"][1],"host")):
+                old=data[key]
+                data[key]="10.0.0.44"
+                with self.assertRaises(ValueError):
+                    guard.confirmed_witness(args,Mock(),self.nodes)
+                data[key]=old
+            with self.assertRaises(ValueError):
+                guard.confirmed_witness(args,Mock(),[anchor,dict(witness,uid="other"),peer])
+
     def test_preview_rechecks_role_and_pins_approval(self):
         def send(**req):
             return self.service.request(dict(self.service.binding,request=req))

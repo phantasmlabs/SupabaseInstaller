@@ -15,6 +15,10 @@ it('renders Function environment variables as a compact semantic list', () => {
   expect(screen.getByRole('columnheader', { name: 'Value' })).toBeVisible()
   expect(screen.getByRole('columnheader', { name: 'Status' })).toBeVisible()
   expect(screen.getByText('EXISTING_SECRET')).toBeVisible()
+  const list = screen.getByRole('table')
+  const limits = screen.getByText('Worker limits')
+  expect(list.compareDocumentPosition(limits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(list.closest('[data-slot="card"]')).not.toContainElement(limits)
   expect(screen.getByText('Configured')).toBeVisible()
 })
 

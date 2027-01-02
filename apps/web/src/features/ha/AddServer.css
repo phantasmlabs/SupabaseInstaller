@@ -1,5 +1,5 @@
 .sp-source {
-  display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;margin:18px var(--pad) 0;
+  display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;
   border:1px solid var(--border);background:var(--background);border-radius:9px;
 }
 .sp-source button,.sp-toolbar button {
@@ -11,7 +11,7 @@
 }
 .sp-source svg,.sp-list svg {width:15px;height:15px;flex:none}
 .sp-source button[aria-pressed=true] svg,.sp-rows button:enabled>svg:first-child {color:var(--primary)}
-.sp-list {padding:14px var(--pad) 22px}
+.sp-list {min-width:0}
 .sp-toolbar {display:flex;justify-content:space-between;align-items:center;font-weight:500}
 .sp-toolbar span span,.sp-list p,.sp-rows button {color:var(--muted-foreground);font-size:12px;font-weight:400}
 .sp-toolbar button {width:32px}

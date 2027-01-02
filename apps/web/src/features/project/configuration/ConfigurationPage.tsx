@@ -1,5 +1,6 @@
+import { AsyncState } from '@/components/app/AsyncState'
 import { sessionQueryOptions } from '@/api/session'
-import { applyRuntimeBatch, readConfiguration } from '../../ha/runtimeConfiguration'
+import { applyRuntimeBatch, configurationOptions } from '../../ha/runtimeConfiguration'
 import { ProjectWorkerAccess } from '../WorkerAccess'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
@@ -33,7 +34,6 @@ import type {
   GeneralConfig,
   NetworkConfig,
   PoolerConfig,
-  RedactedProjectConfiguration,
   Services,
   StorageConfig,
 } from "../../../api/types";
@@ -60,20 +60,6 @@ import {
 } from "./types";
 import { useConfigurationMutation } from "./useConfigurationMutation";
 
-type Snapshot = {
-  readOnlyValues?: Record<string, string>;
-  workerLimitsEnabled?: boolean;
-  projectId: string;
-  revision: number;
-  lastGoodRevision: number;
-  configuration: RedactedProjectConfiguration;
-  connectionBudget?: {
-    limit: number; steady: number; overlap: number; operations: number; reconnect: number;
-    headroom: number; poolClients: number; poolCapacity: number;
-  };
-  projectUrl?: string;
-  anonKey?: string;
-};
 type SaveInput = {
   value: unknown;
   dirty: unknown;
@@ -171,9 +157,7 @@ export function ConfigurationPage() {
     ? (requested as ConfigurationSection)
     : "general";
   const configuration = useQuery({
-    queryKey: ["project-configuration", projectId],
-    queryFn: () =>
-      readConfiguration(projectId) as Promise<Snapshot>,
+    ...configurationOptions(projectId),
     enabled: Boolean(projectId) && !authenticationRedirect,
     refetchInterval: query => maintenance(query.state.error) ? 5000 : false,
   });
@@ -310,21 +294,18 @@ export function ConfigurationPage() {
         replace
       />
     );
-  if (configuration.isLoading)
-    return (
-      <main className="page">
-        <div className="empty-state">Loading configuration…</div>
-      </main>
-    );
   const paused = maintenance(configuration.error)
   if ((configuration.error && !paused) || !configuration.data || !config)
-    return (
-      <main className="page">
-        <Alert variant={paused ? "default" : "destructive"}>
-          {paused ? "Maintenance in progress. Settings will refresh automatically." : "Unable to load project configuration."}
-        </Alert>
-      </main>
-    );
+    return <section className="project-settings-workspace" data-density="dashboard">
+      <ProjectSettingsNavigation projectId={projectId} section={section} />
+      <div className="project-settings-content">
+        <main className="page configuration-page">
+          {configuration.isPending ? <AsyncState variant="loading" /> : paused ?
+            <Alert>Maintenance in progress. Settings will refresh automatically.</Alert> :
+            <AsyncState variant="error" title="Unable to load project configuration." onRetry={() => void configuration.refetch()} />}
+        </main>
+      </div>
+    </section>;
   if (operation)
     return (
       <main className="page configuration-page">

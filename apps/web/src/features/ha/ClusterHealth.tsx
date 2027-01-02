@@ -1,3 +1,6 @@
+import { Globe2, Network, ServerCog, ShieldCheck, Database } from 'lucide-react'
+import type { Services } from '@/api/types'
+import { OverviewFact, OverviewServices, OverviewSummary } from '../project/OverviewSummary'
 import { ClusterAlerts, LiveResources, type LiveOperations } from './ClusterOperations'
 import { useEffect, useState } from 'react'
 import type { ProjectServersState } from './AddServer'
@@ -41,7 +44,20 @@ export function healthBlocked(data?: ProjectServersState) {
     !!starter?.automatic && (h.voters !== 3 || h.expected !== 1)
 }
 
-export function ClusterHealth({ data }: { data?: ProjectServersState }) {
+// Desired counts describe enabled components only. Pod readiness, routed
+// endpoints and the verified writer remain separate observations.
+function selectedServices(application: string, sample?: HealthSample) {
+  const selected: Partial<Services> = {}
+  if (!sample || sample.blocked) return selected
+  if (sample.writer) selected.database = true
+  for (const role of ['auth', 'rest', 'functions', 'storage', 'realtime', 'studio'] as const) {
+    const deployment = sample.operations?.workloads.find(d => d.name === application + '-' + role)
+    if (deployment) selected[role] = deployment.desired > 0
+  }
+  return selected
+}
+
+export function ClusterHealth({ data, application }: { data?: ProjectServersState; application?: string }) {
   const [clock, setClock] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 5000)
@@ -59,31 +75,24 @@ export function ClusterHealth({ data }: { data?: ProjectServersState }) {
     gateway: h?.gateway && {ready:'Ready', absent:'Not deployed', starting:'Starting', degraded:'Degraded'}[h.gateway],
     external: h?.externalAt && (Math.max(clock, Date.now()) - h.externalAt*1000 > 60000) ? 'Stale' : h?.external && {ready:'Passed', failed:'Failed', stale:'Stale', unknown:'Unknown'}[h.external]+(h.externalCertificateDays==null?'':' · TLS '+h.externalCertificateDays+' days'),
   }
-  return <section className="my-3 rounded-lg border border-border text-xs" aria-label="Cluster health">
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-      <strong className="font-medium">Cluster health</strong>
-      <span className="text-muted-foreground">{data?.busy ? 'Operation in progress' : stale ? 'Stale sample' :
-        sample ? 'Sampled '+new Date(sample.at*1000).toLocaleTimeString() : 'No live sample'}</span>
-    </header>
+  const reading = (key: keyof typeof labels) =>
+    h?.blocked === key ? 'Unverified' : values[key] ?? 'Unknown'
+  return <><section className="space-y-3 text-xs" aria-label="Cluster health">
     {data?.readOnly && <p className="px-4 pt-3">Read-only access · Cluster changes disabled</p>}
     {h?.blocked && <p role="alert" className="px-4 pt-3 text-destructive">Verification stopped · {h.blocked === 'identity' ? 'Project identity' : labels[h.blocked]}</p>}
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
-      {(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
-        const value = values[key]
-        const failed = h?.blocked === key || ['Failed','Degraded','Not confirmed'].includes(value ?? '')
-        const good = ['Ready','Passed'].includes(value ?? '') || key === 'writer' && !!value ||
-          key === 'sync' && !!h?.expected && h.sync === h.expected || key === 'quorum' && h?.quorum === 'ready'
-        return <div key={key} className="min-w-0">
-          <dt className="text-muted-foreground">{labels[key]}</dt>
-          <dd className="mt-1 flex items-center gap-2 font-medium [overflow-wrap:anywhere]">
-            <span aria-hidden="true" className={'size-2 shrink-0 rounded-full '+(failed ? 'bg-destructive' : good ? 'bg-primary' : 'bg-muted-foreground/50')}/>
-            {h?.blocked === key ? 'Unverified' : value ?? 'Unknown'}
-          </dd>
-        </div>
-      })}
-    </dl>
-    {h?.heartbeat && <p className="px-4 pb-3 text-muted-foreground">Controller renewal · {new Date(h.heartbeat*1000).toLocaleString()}</p>}
     <ClusterAlerts codes={stale?['sample']:h?.alerts}/>
+    <OverviewSummary database={reading('writer')} detail={data?.busy ? 'Operation in progress' : stale ? 'Stale sample' :
+        sample ? 'Sampled '+new Date(sample.at*1000).toLocaleTimeString() : 'No live sample'}>
+      <OverviewFact icon={<ShieldCheck />} label={labels.quorum} value={reading('quorum')} critical={h?.quorum === 'failed'} detail="Voting members" />
+      <OverviewFact icon={<ServerCog />} label={labels.controller} value={reading('controller')}
+        detail={h?.heartbeat ? 'Renewal · '+new Date(h.heartbeat*1000).toLocaleTimeString() : 'Failover controller'} />
+      <OverviewFact icon={<Database />} label={labels.sync} value={reading('sync')} critical={h?.sync !== h?.expected} detail="Database replication" />
+      <OverviewFact icon={<Network />} label={labels.gateway} value={reading('gateway')} critical={h?.gateway === 'degraded'} detail="Cluster ingress" />
+      <OverviewFact icon={<Globe2 />} label={labels.external} value={reading('external')} critical={h?.external === 'failed'}
+        detail={h?.externalAt ? new Date(h.externalAt*1000).toLocaleString() : 'External reachability'} />
+    </OverviewSummary>
     {h?.operations && <LiveResources value={h.operations}/>}
   </section>
+    {application && <OverviewServices selected services={selectedServices(application, h)} />}
+  </>
 }

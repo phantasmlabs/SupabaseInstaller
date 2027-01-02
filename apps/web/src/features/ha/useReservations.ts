@@ -80,7 +80,7 @@ export function useReservations(enabled: boolean, initiallyOpen = false) {
     if (value) setNow(Date.now())
     changeOpen(value)
   }
-  // Fetch only on explicit inspection or reservation. Ordinary preflight
+  // Fetch only on explicit inspection. Ordinary preflight
   // and standalone sessions must not probe additional endpoints.
   const list = useQuery({
     queryKey,
@@ -106,18 +106,6 @@ export function useReservations(enabled: boolean, initiallyOpen = false) {
     return () => window.clearTimeout(timer)
   }, [nextExpiry, now])
 
-  const reserve = useMutation({
-    networkMode: 'always', retry: false,
-    mutationFn: async (plan: Plan) => checkReservation(await apiFetch<HAReservation>(path, {
-      method: 'POST', body: JSON.stringify(plan),
-    })),
-    onSuccess: async item => {
-      await client.cancelQueries({ queryKey })
-      client.setQueryData<HAReservation[]>(queryKey, old => [item, ...(old ?? []).filter(r => r.id !== item.id)])
-      setSelected(item.id)
-      setOpen(true)
-    },
-  })
   const release = useMutation({
     networkMode: 'always', retry: false,
     mutationFn: (id: string) => apiFetch<void>(itemPath(id), { method: 'DELETE' }),
@@ -126,10 +114,9 @@ export function useReservations(enabled: boolean, initiallyOpen = false) {
       await client.cancelQueries({ queryKey })
       client.setQueryData<HAReservation[]>(queryKey, old => old?.filter(r => r.id !== id))
       setSelected(current => current === id ? '' : current)
-      if (reserve.data?.id === id) reserve.reset()
     },
   })
-  return { open, setOpen, selected, setSelected, list, active, reserve, release, stages, allocations, now }
+  return { open, setOpen, selected, setSelected, list, active, release, stages, allocations, now }
 }
 
 export type Reservations = ReturnType<typeof useReservations>

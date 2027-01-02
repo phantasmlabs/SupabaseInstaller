@@ -18,6 +18,19 @@ import worker_ledger as ledger
 import worker_services as services
 
 
+def pool_transition(action,capture,confirm):
+    """Predict both views from one read. Only the template-owned pool may differ."""
+    settings,functions=capture["projectionInputs"]
+    key="realtime.databasePoolSize"
+    before,after=ledger.POOL_TRANSITIONS[action]
+    need(settings["values"].get(key)==(after if confirm else before),
+         "unexpected Realtime database pool")
+    def projected(value):
+        updated=dict(settings,values={**settings["values"],key:value})
+        return digest([updated,functions])
+    return dict(before=before,after=after,origin=projected(before),target=projected(after))
+
+
 def target_spec(r,dep,role,action):
     spec=deepcopy(dep["spec"])
     if action=="pair":
@@ -121,11 +134,12 @@ def observe_target(scope):
 
 
 def transition(files,scope,event,action,check,approval,confirm):
-    need(action in ("pair","single","election") and scope["protocol"]==2 and
+    need(action in ledger.TOPOLOGY_ACTIONS and scope["protocol"]==2 and
          event["action"]=="grant" and event["permissions"],"registered Worker required")
     log=ledger.Ledger(files,scope,inspect_pending=confirm)
     if log.pending:
         need(log.pending["review"]["kind"]=="topology","other pending Worker write")
+        need(log.pending["review"]["name"]==action,"different pending topology approval")
     scope=log.effective(scope)
     path=files.home/("topology-"+log.head+"-"+action)
     if confirm:
@@ -143,7 +157,15 @@ def transition(files,scope,event,action,check,approval,confirm):
         s=mixed_topology.writer(r)
         state,capture=writer.read_state(scope,call,r)
         need(capture.get("tenant")==log.tenant and all(state[k]==log.current[k] for k in
-             ("functions","projection","revision")),"configuration, function or tenant drift")
+             ("functions","revision")),"configuration, function or tenant drift")
+        pool=None
+        if action in ledger.POOL_TRANSITIONS and (not confirm or "poolTransition" in plan):
+            pool=pool_transition(action,capture,confirm)
+            need(pool["origin"]==log.current["projection"] and
+                 (not confirm or pool==plan["poolTransition"] and state["projection"]==pool["target"]),
+                 "unapproved Realtime projection change")
+        else:
+            need(state["projection"]==log.current["projection"],"configuration drift")
         refs={n:digest(obj) for n,(obj,_) in capture["maps"].items()}
         ctl=controller(call,args,root,r)
         source=capture["maps"][capture["source"]][0]
@@ -157,6 +179,8 @@ def transition(files,scope,event,action,check,approval,confirm):
                       writer=s["uid"],generation=s["generation"],timeline=s["armed"]["timeline"],
                       candidate=s["armed"]["uids"][s["receiverNames"][0]],revision=state["revision"],
                       assets=assets,targets=targets,tenant=digest(row),source=capture["source"],references=refs)
+            if pool:
+                plan["poolTransition"]=pool
             review=plan
         else:
             need(ctl==plan["controller"] and refs==plan["references"] and capture["source"]==plan["source"]

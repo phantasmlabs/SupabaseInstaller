@@ -1,3 +1,4 @@
+import { hasBackupTab, loadClusterProject, projectSection, projectTabs, warmOnIntent } from './projectTabs'
 import { ObserverPage } from '../features/settings/AccessPanel'
 import { StudioLink } from '../features/project/StudioLink'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -8,6 +9,7 @@ import { apiFetch, setCSRFToken } from '../api/client'
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarInset,
   SidebarMenu,
   SidebarMenuButton,
@@ -37,6 +39,9 @@ export function AuthenticatedShell() {
   return <AppShell />
 }
 
+const tabIcons = { overview: LayoutDashboard, authentication: ShieldCheck, functions: Code2,
+  backups: DatabaseBackup, infrastructure: ServerCog, configuration: Settings }
+
 export function AppShell() {
   const clusterEdition = useClusterEdition()
   const navigate = useNavigate()
@@ -49,20 +54,20 @@ export function AppShell() {
   const isProjectCreation = Boolean(matchPath('/projects/new', pathname))
   const isProjectRoute = Boolean(projectId) && !isProjectCreation
   const projectPath = projectMatch ? pathname.slice(projectMatch.pathnameBase.length) || '/' : '/'
-  const isOverview = Boolean(matchPath('/', projectPath) || matchPath('/overview', projectPath))
-  const isAuthentication = Boolean(matchPath({ path: '/authentication', end: false }, projectPath))
-  const isFunctions = Boolean(matchPath({ path: '/functions', end: false }, projectPath))
-  const isFunctionsIndex = Boolean(matchPath('/functions', projectPath))
-  const isBackups = Boolean(matchPath('/backups', projectPath))
-  const isConfiguration = Boolean(matchPath('/configuration', projectPath))
+  const activeTab = projectSection(projectPath)
   const showSidebar = !isProjectsLanding && !isProjectCreation && !pathname.startsWith('/ha/')
   const session = useQuery({ ...sessionQueryOptions(), enabled: false }).data
   const cluster = projectId?.startsWith('ha.')
-  const inventory = useProjectInventory(clusterEdition && isProjectRoute, !!session?.elastic, !!session?.compute, isProjectRoute)
+  const [dismissHover, setDismissHover] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const bound = projectId?.startsWith('ha.k3s-') && session?.k3sSocial?.id === projectId
+  const boundName = bound ? session?.k3sSocial?.name : undefined
+  const list = isProjectRoute && (switching || !boundName)
+  const inventory = useProjectInventory(clusterEdition && list && (switching || !!cluster), !!session?.elastic, !!session?.compute, list)
   const projects = inventory.rows.filter(row => row.href.startsWith('/projects/')).map(row => ({ name: row.name, id: decodeURIComponent(row.href.split('/')[2]) }))
   const [projectSearch, setProjectSearch] = useState('')
   const activeProject = projects.find((project) => project.id === projectId)
-  const visibleProjects = projects.filter((project) => project.name.toLocaleLowerCase().includes(projectSearch.trim().toLocaleLowerCase())) ?? []
+  const visibleProjects = projects.filter((project) => project.name.toLocaleLowerCase().includes(projectSearch.trim().toLocaleLowerCase()))
   const logout = useMutation({
     mutationFn: () => apiFetch('/api/session', { method: 'DELETE' }),
     onSuccess: () => {
@@ -71,6 +76,20 @@ export function AppShell() {
       navigate('/login', { replace: true })
     },
   })
+  const account = (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={showSidebar
+        ? <SidebarMenuButton className="primary-sidebar-menu-button" aria-label="Account" collapsibleIcon={false} />
+        : <button className="account-trigger" aria-label="Account" />}>
+        <UserCircle /><span>Account</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side={showSidebar ? 'right' : 'bottom'} align="end">
+        {session?.aliyun && <DropdownMenuItem render={<NavLink to="/aliyun" />}><Cloud /> Alibaba Cloud</DropdownMenuItem>}
+        <DropdownMenuItem render={<NavLink to="/settings" />}><ServerCog /> Manager settings</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={logout.isPending} onClick={() => logout.mutate()}><LogOut /> Sign out</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
   return (
       <SidebarProvider defaultOpen={false}>
       {showSidebar && <Sidebar collapsible="icon" className="primary-sidebar">
@@ -84,42 +103,46 @@ export function AppShell() {
                 </SidebarMenuItem>
               </SidebarMenu>
             </nav>}
-            {isProjectRoute && projectId && <nav aria-label="Project navigation" className="primary-project-navigation">
+            {isProjectRoute && projectMatch && <nav aria-label="Project navigation" className="primary-project-navigation"
+              data-dismiss-hover={dismissHover || undefined} onPointerLeave={() => setDismissHover(false)}
+              onClick={event => { if (event.detail && (event.target as Element).closest('a')) setDismissHover(true) }}>
               <SidebarMenu>
-                <SidebarMenuItem><SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={isOverview} render={<Link to={`/projects/${projectId}/overview`} title="Project Overview" aria-current={isOverview ? 'page' : undefined} />}><LayoutDashboard /><span>Project Overview</span></SidebarMenuButton></SidebarMenuItem>
-                <SidebarMenuItem><SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={isAuthentication} render={<Link to={`/projects/${projectId}/authentication`} title="Authentication" aria-current={isAuthentication ? 'page' : undefined} />}><ShieldCheck /><span>Authentication</span></SidebarMenuButton></SidebarMenuItem>
-                <SidebarMenuItem><SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={isFunctions} render={<Link to={`/projects/${projectId}/functions`} title="Edge Functions" aria-current={isFunctionsIndex ? 'page' : undefined} />}><Code2 /><span>Edge Functions</span></SidebarMenuButton></SidebarMenuItem>
-                <SidebarMenuItem><SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={isBackups} render={<Link to={`/projects/${projectId}/backups`} title="Backups" aria-current={isBackups ? 'page' : undefined} />}><DatabaseBackup /><span>Backups</span></SidebarMenuButton></SidebarMenuItem>
-                {cluster && <SidebarMenuItem><SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={projectPath === '/infrastructure'} render={<NavLink to={`/projects/${projectId}/infrastructure`} title="Infrastructure" />}><ServerCog /><span>Infrastructure</span></SidebarMenuButton></SidebarMenuItem>}
-                <SidebarMenuItem><SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={isConfiguration} render={<Link to={`/projects/${projectId}/configuration`} title="Project Settings" aria-current={isConfiguration ? 'page' : undefined} />}><Settings /><span>Project Settings</span></SidebarMenuButton></SidebarMenuItem>
+                {projectTabs.map(({ path, label, load }) => {
+                  if (path === 'infrastructure' && !cluster) return null
+                  if (path === 'backups' && !hasBackupTab(projectId!, session)) return null
+                  const Icon = tabIcons[path]
+                  const current = path === activeTab
+                  const clusterPanel = cluster && (path === 'overview' || (path === 'configuration' && !bound))
+                  const warm = warmOnIntent(current ? undefined : clusterPanel ? loadClusterProject : load)
+                  const destination = path === 'authentication' && cluster ? 'authentication/sign-in-providers' : path
+                  return <SidebarMenuItem key={path}>
+                    <SidebarMenuButton className="primary-sidebar-menu-button" collapsibleIcon={false} isActive={current}
+                      render={<Link to={projectMatch.pathnameBase + '/' + destination} title={label}
+                        {...warm} aria-current={current ? 'page' : undefined} />}>
+                      <Icon /><span>{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                })}
               </SidebarMenu>
             </nav>}
           </SidebarContent>
+          <SidebarFooter>{account}</SidebarFooter>
       </Sidebar>}
       <SidebarInset>
         <header className="topbar" data-density="dashboard" aria-label="Dashboard header">
           {showSidebar && <ResponsiveSidebarTrigger />}
           <div className="topbar-left">
-            <Link className="workspace-home" to="/projects" aria-label="Workspace home"><Database size={18} /><span>Supabase Manager</span></Link>
-            {isProjectRoute && <><span className="topbar-slash" aria-hidden="true" /><DropdownMenu onOpenChange={(open) => { if (!open) setProjectSearch('') }}><DropdownMenuTrigger className="topbar-project-trigger" aria-label="Show projects"><Database /><span>{activeProject?.name ?? projectId}</span><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-project-menu" sideOffset={8} align="start"><label className="topbar-project-search"><Search /><input aria-label="Find projects" autoFocus value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Find projects..." /></label>{visibleProjects.map((project) => <DropdownMenuItem key={project.id} render={<Link to={`/projects/${project.id}/overview`} />} className="topbar-menu-item" data-current={project.id === projectId || undefined}><span>{project.name}</span>{project.id === projectId && <span className="topbar-menu-current">✓</span>}</DropdownMenuItem>)}<DropdownMenuSeparator /><DropdownMenuItem render={<Link to="/projects/new" />} className="topbar-menu-item topbar-menu-create"><Plus /><span>New project</span></DropdownMenuItem></DropdownMenuContent></DropdownMenu><span className="topbar-slash" aria-hidden="true" /><DropdownMenu><DropdownMenuTrigger className="topbar-project-trigger topbar-branch-trigger" aria-label="Show branches"><span>main</span><Badge variant="outline">{cluster ? 'Cluster' : 'Local'}</Badge><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-branch-menu" sideOffset={8} align="start"><DropdownMenuRadioGroup value="main"><DropdownMenuRadioItem value="main" className="topbar-menu-item"><span>main</span><Badge variant="outline">{cluster ? 'Cluster' : 'Local'}</Badge></DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu></>}
-            {!isProjectRoute && <span className="edition-label">{clusterEdition ? 'Cluster' : 'Standalone'}</span>}
+            <Link className="topbar-logo" to="/projects" aria-label="Workspace home"><Database size={18} /></Link>
+            {isProjectRoute && <><span className="topbar-slash" aria-hidden="true" /><DropdownMenu onOpenChange={(open) => { setSwitching(open); if (!open) setProjectSearch('') }}><DropdownMenuTrigger className="topbar-project-trigger" aria-label="Show projects"><Database /><span>{boundName ?? activeProject?.name ?? projectId}</span><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-project-menu" sideOffset={8} align="start"><label className="topbar-project-search"><Search /><input aria-label="Find projects" autoFocus value={projectSearch} onChange={(event) => setProjectSearch(event.target.value)} placeholder="Find projects..." /></label>{visibleProjects.map((project) => <DropdownMenuItem key={project.id} render={<Link to={`/projects/${encodeURIComponent(project.id)}/overview`} />} className="topbar-menu-item" data-current={project.id === projectId || undefined}><span>{project.name}</span>{project.id === projectId && <span className="topbar-menu-current">✓</span>}</DropdownMenuItem>)}<DropdownMenuSeparator /><DropdownMenuItem render={<Link to="/projects/new" />} className="topbar-menu-item topbar-menu-create"><Plus /><span>New project</span></DropdownMenuItem></DropdownMenuContent></DropdownMenu><span className="topbar-slash" aria-hidden="true" /><DropdownMenu><DropdownMenuTrigger className="topbar-project-trigger topbar-branch-trigger" aria-label="Show branches"><span>main</span><Badge variant="outline">{cluster ? 'Cluster' : 'Local'}</Badge><ChevronsUpDown /></DropdownMenuTrigger><DropdownMenuContent className="topbar-menu topbar-branch-menu" sideOffset={8} align="start"><DropdownMenuRadioGroup value="main"><DropdownMenuRadioItem value="main" className="topbar-menu-item"><span>main</span><Badge variant="outline">{cluster ? 'Cluster' : 'Local'}</Badge></DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu></>}
+            {!isProjectRoute && clusterEdition && <span className="edition-label">Cluster</span>}
           </div>
-          {isProjectRoute && projectId && <StudioLink projectId={projectId} />}
+          {isProjectRoute && projectId && (cluster || activeTab !== 'overview') && <StudioLink projectId={projectId} />}
           {(clusterEdition || session?.sshDeploy || session?.aliyun) && !isProjectRoute && <nav aria-label="Workspace" className="workspace-nav">
             <NavLink to="/projects">Projects</NavLink>
             <NavLink to="/ha/nodes">Servers</NavLink>
             <NavLink to="/settings">Settings</NavLink>
           </nav>}
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<button className="account-trigger" aria-label="Account" />}>
-                <UserCircle /><span>Account</span>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="bottom" align="end">
-                {session?.aliyun && <DropdownMenuItem render={<NavLink to="/aliyun" />}><Cloud /> Alibaba Cloud</DropdownMenuItem>}
-                <DropdownMenuItem render={<NavLink to="/settings" />}><ServerCog /> Manager settings</DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" disabled={logout.isPending} onClick={() => logout.mutate()}><LogOut /> Sign out</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+          {!showSidebar && account}
         </header>
         <div className="content-shell"><Outlet /></div>
       </SidebarInset>
@@ -128,9 +151,9 @@ export function AppShell() {
 }
 
 function ResponsiveSidebarTrigger() {
-  const { isMobile, openMobile, setOpenMobile, state } = useSidebar()
+  const { isMobile, openMobile, setOpenMobile } = useSidebar()
   const { key } = useLocation()
   useEffect(() => { setOpenMobile(false) }, [key, setOpenMobile])
-  const isOpen = isMobile ? openMobile : state === 'expanded'
-  return <SidebarTrigger className="desktop-sidebar-trigger" aria-label={isOpen ? 'Close sidebar' : 'Open sidebar'} />
+  if (!isMobile) return null
+  return <SidebarTrigger className="desktop-sidebar-trigger" aria-label={openMobile ? 'Close sidebar' : 'Open sidebar'} />
 }

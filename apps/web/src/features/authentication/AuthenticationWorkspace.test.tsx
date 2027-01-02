@@ -47,6 +47,10 @@ it('keeps only the requested Authentication configuration links', async () => {
   expect(await screen.findByRole('link', { name: 'Emails' })).toHaveAttribute('aria-current', 'page')
   expect(screen.getByRole('heading', { name: 'Authentication', level: 1 })).toBeVisible()
   expect(screen.getByText('NOTIFICATIONS')).toBeVisible()
+  const links = screen.getByRole('navigation', {name:'Authentication navigation'}).querySelectorAll('a')
+  expect(Array.from(links, link => link.textContent)).toEqual([
+    'Emails', 'Sign In / Providers', 'Rate Limits', 'Multi-Factor', 'URL Configuration', 'CAPTCHA',
+  ])
   expect(screen.getByRole('link', { name: 'Sign In / Providers' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Rate Limits' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Multi-Factor' })).toBeVisible()

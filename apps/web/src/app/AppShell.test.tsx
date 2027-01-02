@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AppShell } from './AppShell'
@@ -134,6 +134,10 @@ it('collapses the primary sidebar after a project tab is clicked', async () => {
   expect(sidebar).toHaveAttribute('data-state', 'collapsed')
   await user.click(screen.getByRole('link', { name: 'Authentication' }))
   expect(sidebar).toHaveAttribute('data-state', 'collapsed')
+  const menu = screen.getByRole('navigation', {name:'Project navigation'})
+  expect(menu).toHaveAttribute('data-dismiss-hover')
+  fireEvent.pointerLeave(menu)
+  expect(menu).not.toHaveAttribute('data-dismiss-hover')
   await user.click(screen.getByRole('link', { name: 'Backups' }))
   expect(screen.getByRole('link', { name: 'Backups' })).toHaveAttribute('aria-current', 'page')
   expect(sidebar).toHaveAttribute('data-state', 'collapsed')

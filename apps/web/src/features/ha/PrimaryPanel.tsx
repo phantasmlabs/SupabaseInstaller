@@ -112,7 +112,7 @@ export function PrimaryPanel({ server, primaries, standbys, seed, run, disabled,
           {primary && <StandbyPanel primary={primary} run={run} standbys={standbys}
             disabled={locked} pinned={!!pinned} strict={strict} expiresAt={expiresAt} now={now} />}
           <AlertDialog open={open} onOpenChange={setOpen}>
-            <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+            <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>{primary ? 'Stop Patroni on seat A?' : 'Start Patroni on seat A?'}</AlertDialogTitle>
                 <AlertDialogDescription>

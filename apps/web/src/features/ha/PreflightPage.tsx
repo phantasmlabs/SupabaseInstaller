@@ -16,8 +16,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { PlanFields } from './PlanFields'
 import { ReconnectBudget } from './ReconnectBudget'
-import { ReserveAction, ReservationsPanel } from './Reservations'
-import { checkPreview, useReservations, type Reservations } from './useReservations'
+import { ReservationsPanel } from './Reservations'
+import { checkPreview, useReservations } from './useReservations'
 import { seats, serviceLabels, type SeatCapacity, type HAReservation, type Inventory, type Plan, type Report } from './types'
 
 const path = '/api/ha/preflight'
@@ -48,14 +48,14 @@ export function PreflightPage() {
       load={inventory.data && !inventory.isError ? load : undefined} />}
     {inventory.isLoading && <AsyncState variant="loading" />}
     {inventory.isError && <AsyncState variant="error" title="Cluster inventory unavailable" description={inventory.error.message} onRetry={() => void inventory.refetch()} />}
-    {inventory.data && <Planner key={loaded?.version ?? 0} loaded={loaded?.item} reservations={reservations}
+    {inventory.data && <Planner key={loaded?.version ?? 0} loaded={loaded?.item}
       inventory={inventory.data} refreshing={inventory.isFetching} unavailable={inventory.isError}
       refresh={() => void inventory.refetch()} />}
   </main>
 }
 
-function Planner({ inventory, refreshing, unavailable, refresh, loaded, reservations }: {
-  loaded?: HAReservation; reservations: Reservations
+function Planner({ inventory, refreshing, unavailable, refresh, loaded }: {
+  loaded?: HAReservation
   inventory: Inventory; refreshing: boolean; unavailable: boolean; refresh: () => void
 }) {
   const recovery = useLocation().state?.recovery
@@ -124,8 +124,6 @@ function Planner({ inventory, refreshing, unavailable, refresh, loaded, reservat
             {report && report.issues.length > 0 && <ul className="list-disc space-y-2 pl-4 text-[13px] marker:text-destructive">
               {report.issues.map((issue, i) => <li key={i}>{issue.message}</li>)}
             </ul>}
-            {report && !refreshing && !stale && !invalid && matched.length === 3 && new Set(matched.map(m => m.nodeId)).size === 3 &&
-              <ReserveAction plan={plan} report={report} reservations={reservations} />}
           </CardContent>
         </Card>
         <Card className="bg-muted/30">

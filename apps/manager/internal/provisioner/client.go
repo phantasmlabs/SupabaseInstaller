@@ -171,8 +171,21 @@ func (c *Client) CleanWorkspace(ctx context.Context, slug string, options contra
 	if slug == "" {
 		return result, errors.New("project slug is required")
 	}
-	err := c.post(ctx, "/internal/v1/projects/"+url.PathEscape(slug)+"/workspace/cleanup", options, &result)
-	return result, err
+	path := "/internal/v1/projects/" + url.PathEscape(slug) + "/workspace/cleanup"
+	// Retry only explicit pre-execution lock rejections. A transport failure
+	// could mean the containers have already been recreated.
+	for delay := 100 * time.Millisecond; ; delay *= 2 {
+		err := c.post(ctx, path, options, &result)
+		var conflict *ClientError
+		if !errors.As(err, &conflict) || conflict.Status != http.StatusConflict || conflict.Code != "WORKSPACE_BUSY" || delay > 2*time.Second {
+			return result, err
+		}
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }
 
 func (c *Client) FunctionLogs(ctx context.Context, slug, name string, query contracts.FunctionLogQuery) (contracts.FunctionLogPage, error) {
@@ -559,10 +572,15 @@ func canonicalProvisionerError(path, code string) (canonical string, acceptsDiag
 		return "Provisioner request is invalid", false
 	}
 	switch {
-	case strings.HasSuffix(path, "/workspace/cleanup") && code == "WORKSPACE_BUSY":
-		return "Project maintenance is in progress", false
-	case strings.HasSuffix(path, "/workspace/cleanup") && code == "WORKSPACE_ROTATION":
-		return "Database password rotation is unresolved. Check the rotation and database identity before cleaning.", false
+	case strings.HasPrefix(path, "/internal/v1/projects/") && strings.HasSuffix(path, "/workspace/cleanup"):
+		switch code {
+		case "WORKSPACE_BUSY":
+			return "Another operation is using this project. Try again when it finishes.", false
+		case "WORKSPACE_ROTATION_PENDING", "WORKSPACE_ROTATION":
+			return "Complete database password rotation before cleaning the workspace.", false
+		case "TARGET_MISMATCH":
+			return "The remote node could not verify this project. Check its deployment target.", false
+		}
 	case path == "/internal/v1/backups/migrate-identity" && code == "IDENTITY_HISTORY_REQUIRED":
 		return "Verified deployment history required", false
 	case path == "/internal/v1/backups" || path == "/internal/v1/backups/check":

@@ -163,6 +163,30 @@ def paired_template(r,original,*,legacy=False):
     return result
 
 
+def compact_template(r,single):
+    """Reconstruct the existing compact template for exact comparison only."""
+    layout=r["identity"]
+    require(layout.get("compactMixed") is True and layout["starterRole"]=="mixed"
+            and layout.get("witness") and len(layout["replicas"])==1,"compact mixed pair required")
+    dual=paired_template(r,single)
+    app,=dual["template"]["spec"]["containers"]
+    require(app["image"]=="supabase/realtime:v2.102.3" and
+            all(e["name"]!="RELEASE_MODE" for e in app["env"]),"unsupported compact runtime")
+    flags,=[e for e in app["env"] if e["name"]=="ERL_AFLAGS"]
+    flags["value"]+=" +MMmcs 0 +Mummbcs 256 +Musmbcs 256 +Mulmbcs 1024"
+    app["env"].append(dict(name="RELEASE_MODE",value="interactive"))
+    return dual
+
+
+def registered_template(r,state):
+    original=paired_template(r,state["single"])
+    if state["dual"]==original:
+        return original
+    optimized=compact_template(r,state["single"])
+    require(state["dual"]==optimized,"unreviewed paired template")
+    return optimized
+
+
 def owned(call,r,kind):
     obj=v3_dual.owned(call,r,kind,r["name"]+"-realtime")
     meta=obj["metadata"]
@@ -303,13 +327,15 @@ end
 """
 
 
-def start_cdc(call,r,pins):
+def start_cdc(call,r,pins,*,idle=False):
     """An approved transition may start missing temporary slots. Never reset an existing slot."""
-    def ready():
+    def ready(expect_empty=False):
         sample=slot_sample(call,r,pins,False)
         check_wal(sample)
+        if expect_empty:
+            require(sample["slots"]==0,"CDC ownership changed after review")
         return sample["slots"]==len(SLOTS)
-    if not ready():
+    if not ready(idle):
         member=pins[sorted(pins)[0]]
         # Elixir can also log a warning on stdout during first connection.
         # Correlate the single reply and still require independent SQL proof.
@@ -541,17 +567,49 @@ def base_proof(call,r):
         credentialUID=keys["metadata"]["uid"],network=guarded_network(call,r),images=images)
 
 
-def check_capacity(call,r):
+class MemberCapacityError(ValueError):
+    def __init__(self,reason):
+        super().__init__("insufficient Realtime headroom")
+        self.reason=reason
+
+
+class IdleCapacityError(MemberCapacityError):
+    pass
+
+
+def check_capacity(call,r,*,idle=False,quiet=False):
+    # Read-only planning performs a burst of local kubectl calls. Start a
+    # fixed measurement window AFTER those probes, before reserving the
+    # controller. Never retry a failed reading or wait inside maintenance.
+    since=None
+    if quiet and r["identity"].get("compactMixed") is True:
+        since=time.time()
+        time.sleep(22)
+
     entries={n["name"]:(n,obj) for n,obj in compute_nodes._inventory(call)}
+    # Idle CDC uses the two original processes. Replacement still needs a full member.
+    in_place=idle and r["identity"].get("compactMixed") is True
+    refusal=IdleCapacityError if in_place else MemberCapacityError
+    required=mixed_capacity.RESERVE_MIB+(0 if in_place else 256)
     for node in [r["identity"]["db"],r["identity"]["replicas"][0]]:
         live,obj=entries[node["name"]]
         require(live["uid"]==node["uid"] and live["ip"]==node["ip"] and live["schedulable"],
                 "Realtime host changed")
-        cpu,used,free=mixed_capacity.read(call,obj)
-        require(used<=cpu*.75 and free>=640,"insufficient Realtime headroom")
+        if since is not None:
+            reading=mixed_capacity.sample(call,obj)
+            # An old kubelet window cannot authorize even a lightly loaded host.
+            if min(reading.cpu_time,reading.memory_time)<since+10:
+                raise refusal("sample")
+            cpu,used,free=reading[:3]
+        else:
+            cpu,used,free=mixed_capacity.read(call,obj)
+        if not free>=required:
+            raise refusal("memory")
+        if not used<=cpu*.75:
+            raise refusal("cpu")
 
 
-def verify_active(call,r):
+def verified_members(call,r):
     state=r.get("realtimePair",{})
     require(state.get("phase")=="paired","Realtime handoff incomplete")
     dep,svc,proof=base_proof(call,r)
@@ -563,9 +621,55 @@ def verify_active(call,r):
         require(set(state["fingerprints"])==set(pins) and all(
             realtime_member.inspect(call,state,host).startswith("running ") for host in pins),
             "unconfirmed Realtime process")
+    return dep,pins
+
+
+def verify_active(call,r):
+    dep,pins=verified_members(call,r)
     slots=evidence(call,r,pins)
     require(pods(call,r,dep)==pins,"Realtime peer changed during inspection")
     return slots
+
+
+def idle_tenant(call,r,pins):
+    """Bind both caches and both database rows without exporting tenant settings."""
+    row=json.loads(sql(call,r,"""BEGIN READ ONLY; SET LOCAL search_path=pg_catalog;
+        SELECT json_build_array(t.id,e.id,t.max_concurrent_users,
+            encode(sha256(convert_to(jsonb_build_array(t,t.xmin,e,e.xmin)::text,'UTF8')),'hex'))
+        FROM _realtime.tenants t JOIN _realtime.extensions e ON e.tenant_external_id=t.external_id
+        WHERE NOT pg_is_in_recovery() AND t.external_id='realtime-dev' AND t.suspend IS FALSE
+            AND t.postgres_cdc_default='postgres_cdc_rls' AND e.type='postgres_cdc_rls'
+            AND (SELECT count(*) FROM _realtime.tenants)=1
+            AND (SELECT count(*) FROM _realtime.extensions)=1; COMMIT;"""))
+    ident,extension,limit,fingerprint=row
+    require(type(limit) is int and limit>0 and re.fullmatch("[0-9a-f]{64}",fingerprint),
+            "invalid CDC tenant")
+    expression="""
+t = Realtime.Tenants.Cache.get_tenant_by_external_id("realtime-dev")
+%{external_id: "realtime-dev", suspend: false, postgres_cdc_default: "postgres_cdc_rls",
+  extensions: [%{type: "postgres_cdc_rls"} = e]} = t
+true = Realtime.Crypto.decrypt!(t.jwt_secret) == System.fetch_env!("API_JWT_SECRET")
+%{"region" => "us-east-1"} = Realtime.PostgresCdc.filter_settings(t.postgres_cdc_default, t.extensions)
+IO.write(t.id <> ":" <> e.id <> ":" <> Integer.to_string(t.max_concurrent_users))"""
+    for pin in pins.values():
+        result=call("exec","pod/"+pin["name"],"-c","realtime","--",
+                    *business_signals.realtime_rpc(expression,True),timeout=8)
+        require(result.decode().strip()==f"{ident}:{extension}:{limit}","Realtime tenant cache changed")
+    return fingerprint
+
+
+def idle_review(call,r,pins):
+    require("fingerprints" in r["realtimePair"] and verified_members(call,r)[1]==pins,
+            "expected unchanged supervised peers")
+    verify_pools(call,r,pins)
+    tenant=idle_tenant(call,r,pins)
+    require(clients(call,pins)==0,"active Realtime clients")
+    sample=slot_sample(call,r,pins,False)
+    check_wal(sample)
+    # wal2json can exit before pgoutput. Reusing a connection still draining
+    # on its old idle timer can give a momentary, misleading two-slot result.
+    require(sample["slots"]==0,"wait for both temporary CDC slots to exit naturally")
+    return dict(tenant=tenant,slots=0)
 
 
 def endpoints(call,r,svc,members):
@@ -792,7 +896,7 @@ def reviewed_root(root):
     return result
 
 
-def prepare(call,root,cluster,action):
+def prepare(call,root,cluster,action,*,review=False):
     import v3_evolve
     r=operation(root,cluster)
     require(v3_evolve.source_binding(call,r)==root["singleBinding"],"source keys or routes changed")
@@ -825,7 +929,7 @@ def prepare(call,root,cluster,action):
                     "drain legacy peers before enrolling supervised members")
         elif phase=="paired":
             require("fingerprints" in state,"missing supervised member credentials")
-        require(proof==state["proof"] and state["dual"]==paired_template(r,state["single"],legacy=legacy)
+        require(proof==state["proof"] and state["dual"]==(paired_template(r,state["single"],legacy=True) if legacy else registered_template(r,state))
                 and state["before"]==base64.b64encode(baseline).decode()
                 and state["route"]["selector"]==state["single"]["selector"]["matchLabels"]
                 and state["closed"]==dict(state["route"],selector={**state["route"]["selector"],DRAIN:r["operation"]})
@@ -854,12 +958,17 @@ def prepare(call,root,cluster,action):
         require(dep["spec"]==state["dual"] and svc["spec"]==state["route"] and
                 original==base64.b64decode(state["rules"],validate=True),"unverified Realtime repair state")
     serving=pins
-    if action!="inspect" and not (action=="single" and phase=="maintenance"):
+    idle=None
+    if action=="repair" and pins==state["members"]:
+        check_capacity(call,r,idle=True,quiet=review and "pairedController" in root)
+        require(realtime_events.present(call,r),"register the event replay log first")
+        idle=idle_review(call,r,pins)
+    elif action!="inspect" and not (action=="single" and phase=="maintenance"):
         verified=safe_to_stop(call,r,dep,pins,state,action)
         if verified is not None:
             serving=verified
         if action in ("pair","resume","repair","renew"):
-            check_capacity(call,r)
+            check_capacity(call,r,quiet=action=="pair" and review and "pairedController" in root)
             require(realtime_events.present(call,r),"register the event replay log first")
             change(call,r,"deployment",dep,state["dual"],dry=True)
         if dep["spec"]["replicas"]:
@@ -873,12 +982,14 @@ def prepare(call,root,cluster,action):
               deployment=proof["uid"],revision=digest([reviewed_root(root),dep["spec"],svc["spec"],state,
                   dep["metadata"]["resourceVersion"],svc["metadata"]["resourceVersion"],
                   base64.b64encode(original).decode()]))
+    if idle:
+        plan["idleCDC"]=idle
     return plan,state,dep,svc,original
 
 
 def execute(call,journal,cluster,action,approved=None,*,park=False):
     root=journal.read()
-    plan,state,dep,svc,original=prepare(call,root,cluster,action)
+    plan,state,dep,svc,original=prepare(call,root,cluster,action,review=approved is None)
     token=digest(plan)
     if approved is None:
         return dict(plan,sha256=token)
@@ -890,6 +1001,16 @@ def execute(call,journal,cluster,action,approved=None,*,park=False):
             "Realtime plan changed")
     r=operation(root,cluster)
     require(not park or action=="maintenance","only runtime maintenance can park Realtime")
+    if "idleCDC" in plan:
+        # This approval cannot enter the member replacement path, even on failure.
+        pins=plan["members"]
+        require(pods(call,r,dep)==pins and clients(call,pins)==0 and journal.read()==root,
+                "Realtime changed before CDC startup")
+        start_cdc(call,r,pins,idle=True)
+        require(idle_tenant(call,r,pins)==plan["idleCDC"]["tenant"] and
+                endpoints(call,r,svc,pins) and journal.read()==root,"changed CDC binding")
+        verify_active(call,r)
+        return dict(phase="paired")
     enable=action in ("pair","resume","repair","renew")
     if action=="single" and plan["phase"]=="maintenance":
         del r["realtimePair"]

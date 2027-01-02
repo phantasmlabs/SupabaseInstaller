@@ -23,6 +23,66 @@ class ProjectServers(unittest.TestCase):
     def request(self,**req):
         return self.service.request(dict(self.service.binding,request=req))
 
+    def test_confirm_only_original_witness_with_current_evidence(self):
+        import copy
+        old = dict(phase="failed", error=ps.UNCONFIRMED_START)
+        self.service.save(old)
+        now = int(ps.time.time())
+        pins = [dict(name=name, ip="10.1.0."+str(i), uid=name+"-uid")
+                for i,name in enumerate(("a","b","w"),1)]
+        status = dict(phase="failed", error=old["error"], control=self.service.control, runtimeState="running",
+                      nodes=[dict(n,ready=True) for n in pins],
+                      starter=dict(phase="protected", automatic=True, synchronous=True,
+                                   primary="a",standby="b",witness="w"),
+                      health=dict(at=now, heartbeat=now, controller="recorded", writer="a",holder="a",
+                                  term=1,quorum="ready",voters=3,sync=1,expected=1))
+        proof = dict(members=pins, term=1, controller="ctrl", operation="a"*32, digest="b"*64)
+        guard=ps.cluster_join._guard
+        for field,value in (("term",2),("operation","foreign"),("digest","changed"),("members",pins[:-1])):
+            guard.return_value=dict(proof, **{field:value})
+            self.service.confirm_witness(copy.deepcopy(status))
+            self.assertEqual(self.service.record,old)
+        guard.return_value=proof
+        for field,value in (("heartbeat",now-80),("sync",0),("blocked","identity"),("quorum","failed")):
+            self.service.confirm_witness(dict(status,health=dict(status["health"],**{field:value})))
+            self.assertEqual(self.service.record,old)
+        wrong=copy.deepcopy(status)
+        wrong["nodes"][2]["uid"]="replacement"
+        self.service.confirm_witness(wrong)
+        self.assertEqual(self.service.record,old)
+        self.service.save(dict(old,stopped=True))
+        self.service.confirm_witness(status)
+        self.assertEqual(self.service.record,dict(old,stopped=True))
+        self.service.save(old)
+        self.service.confirm_witness(status)
+        self.assertEqual(status["phase"],"joined")
+        self.assertNotIn("error",status)
+        self.assertEqual(ps.read(self.service.path)["previous"],old)
+        self.assertEqual(self.service.record["node"]["uid"],"w-uid")
+
+    def test_pinned_configuration_skips_only_the_display_inventory(self):
+        self.service.args.guard_socket = "/run/test.sock"
+        guard, status = ps.cluster_join._guard, ps.cluster_join.status
+        guard.return_value = {"revision": 2}
+        req = dict(action="configurationView", controlRelease=self.service.control["release"])
+        self.assertEqual(self.request(**req)["settings"], {"revision": 2})
+        guard.assert_called_once_with(self.service.args, **req)
+        status.assert_not_called()
+        guard.return_value = {"busy": True}
+        self.assertTrue(self.request(**req)["busy"])
+        for change in [dict(controlRelease="other"), dict(extra=True)]:
+            with self.assertRaises(ValueError):
+                self.request(**(req | change))
+        for phase in ("joining", "draining", "planned", "failed"):
+            self.service.record = dict(phase=phase)
+            with self.assertRaises(ValueError):
+                self.request(**req)
+        self.assertEqual(guard.call_count, 2)
+        self.service.record = dict(phase="idle")
+        self.request(action="configurationView")
+        status.assert_called_once_with(self.service.args)
+        guard.assert_called_with(self.service.args, action="configurationView")
+
     def test_lifecycle_excludes_active_membership_changes(self):
         for phase in ("joining", "draining", "planned", "failed"):
             self.service.record = dict(phase=phase)

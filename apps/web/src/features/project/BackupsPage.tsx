@@ -323,7 +323,7 @@ function LocalPointAction({ disabled, busy, unsupported, coordinationEnabled, on
       {busy && <Spinner aria-hidden="true" />}Create local recovery point
     </Button>
     <AlertDialog open={open} onOpenChange={changeOpen}>
-      <AlertDialogContent className="max-h-[90dvh] overflow-y-auto data-[size=default]:sm:max-w-md">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Create a local recovery point?</AlertDialogTitle>
           <AlertDialogDescription>

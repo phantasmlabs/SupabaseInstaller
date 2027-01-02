@@ -108,7 +108,7 @@ export function DCSPanel({ server, trust, workspace, run, dcs, seeds, primaries,
           seed={seeds.list.isSuccess && seed?.state === 'initialized' && matchesSeed(seed, run) ? seed : undefined}
           disabled={locked || seeds.list.isFetching} strict={strict} expiresAt={trust.expiresAt} now={now} />}
         <AlertDialog open={open} onOpenChange={setOpen}>
-          <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+          <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>{run ? 'Stop all three etcd members?' : 'Start all three etcd members?'}</AlertDialogTitle>
               <AlertDialogDescription>

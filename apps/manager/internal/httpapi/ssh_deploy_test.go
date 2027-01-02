@@ -144,6 +144,51 @@ func TestProjectJoinBound(t *testing.T) {
 		t.Fatal(res.Body.String())
 	}
 	client.request(t, "POST", path, body, 409, "ENTRY_BLOCKED")
+	// A genuine guard mismatch always wins over the capacity explanation.
+	pin := strings.Repeat("a", 64)
+	t.Setenv("SBI_PROJECT_CONTROL", pin)
+	for _, tc := range []struct {
+		operation, release, reason string
+		status                     int
+		code                       string
+	}{
+		{"realtimeRepair", pin, "cpu", 409, "IDLE_CDC_BLOCKED"},
+		{"realtimeRepair", pin, "memory", 409, "IDLE_CDC_BLOCKED"},
+		{"realtimeRepair", pin, "sample", 409, "IDLE_CDC_BLOCKED"},
+		{"realtimeRepair", strings.Repeat("b", 64), "cpu", 409, "CONTROL_MISMATCH"},
+		{"realtimeRepair", pin, "untrusted detail", 503, "JOIN_OFFLINE"},
+		{"realtimePair", pin, "cpu", 409, "REALTIME_PAIR_BLOCKED"},
+		{"realtimePair", pin, "memory", 409, "REALTIME_PAIR_BLOCKED"},
+		{"realtimePair", pin, "sample", 409, "REALTIME_PAIR_BLOCKED"},
+		{"realtimePair", strings.Repeat("b", 64), "cpu", 409, "CONTROL_MISMATCH"},
+		{"realtimePair", pin, "untrusted detail", 503, "JOIN_OFFLINE"},
+	} {
+		go func() {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			var msg struct {
+				Request joinRequest `json:"request"`
+			}
+			if json.NewDecoder(c).Decode(&msg) != nil || msg.Request.ControlRelease != pin || msg.Request.Operation != tc.operation {
+				return
+			}
+			result := &lifecycleResult{Operation: tc.operation}
+			if tc.operation == "realtimePair" {
+				result.PairBlocked = tc.reason
+			} else {
+				result.IdleCDCBlocked = tc.reason
+			}
+			json.NewEncoder(c).Encode(joinState{Cluster: "cluster", Control: &ProjectControl{Protocol: 1, Release: tc.release, Features: []string{"lifecycle", "releases", "realtime", "envoy"}},
+				Lifecycle: result})
+		}()
+		reply := client.request(t, "POST", path, fmt.Sprintf(`{"action":"lifecyclePlan","operation":%q}`, tc.operation), tc.status, tc.code)
+		if strings.Contains(reply.Body.String(), "untrusted detail") || strings.Contains(reply.Body.String(), "approval") {
+			t.Fatal("refusal disclosed details")
+		}
+	}
 }
 
 func TestScalingLimits(t *testing.T) {

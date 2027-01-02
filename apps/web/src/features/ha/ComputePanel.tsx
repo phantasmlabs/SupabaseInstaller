@@ -1,3 +1,4 @@
+import { ConfirmAction } from '@/components/app/ConfirmAction'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '@/api/client'
@@ -108,11 +109,11 @@ export function ComputePanel({ target }: { target?: string } = {}) {
             <Button type="button" variant="outline" disabled={busy} onClick={() =>
               change.mutate({ action: data.paused ? 'resume' : 'pause', operation: data.operation, revision: data.revision })
             }>{data.paused ? 'Resume scaling' : 'Pause scaling'}</Button>
-            {data.purchases && <Button type="button" variant="outline" disabled={busy} onClick={() => {
-              if (window.confirm('Revoke new ECS purchases for this controller? Existing instances remain billable. This cannot be undone in Manager.')) {
-                change.mutate({ action: 'revoke', operation: data.operation, revision: data.revision })
-              }
-            }}>Revoke purchases</Button>}
+            {data.purchases && <ConfirmAction key={JSON.stringify([data.operation, data.revision, workloadKey(data)])}
+              label="Revoke purchases" title="Revoke new ECS purchases for this controller?"
+              description={`${data.namespace} / ${data.application} · Existing instances remain billable. This cannot be undone in Manager.`}
+              confirm="Revoke authorization" disabled={busy}
+              onConfirm={() => change.mutate({ action: 'revoke', operation: data.operation, revision: data.revision })} />}
           </form>
           {data.cloud && <p>{data.month || 'Current month'} · Reserved {money(data.reserved)} · Host budget ceiling {money(data.monthlyCeiling)}. Limits apply to new allocations.</p>}
           {data.events.length > 0 && <details><summary>Recent controller events</summary>

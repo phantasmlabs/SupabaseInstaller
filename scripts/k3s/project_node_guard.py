@@ -13,8 +13,64 @@ import project_scaling
 import project_control
 
 
+def confirmed_witness(args, call, nodes):
+    """Prove the current admission from original SSH trust and the live controller."""
+    import checkpoint
+    import project_starter
+    import runtime_topology
+    import starter_evolve
+    from ssh_deploy import require
+
+    config = join.starter_config(args)
+    saved = join._root_json(join.STARTER_STATE / "hosts.json")
+    require(saved["scope"] == join._scope(args, config) and not config.get("registration"))
+    hosts = saved["hosts"]
+    join._validate_hosts(args, hosts)
+    require([h["role"] for h in hosts] == ["mixed", "witness"])
+    binding = join._root_json(join.STARTER_STATE / ("controller-" + args.operation + ".json"))
+    with checkpoint.runtime_preview(project_starter._state(args)) as journal:
+        root = journal.read()
+        project_starter._bound(args, root)
+        require(not checkpoint.unresolved(root) and root["pairedController"] == binding
+                and binding == dict(cluster=args.cluster, operation=args.operation, name=args.project,
+                                    namespace=args.namespace, uid=binding["uid"]) and binding["uid"])
+        ha = root["evolution"]["ha"]
+        layout = ha["identity"]
+        require(root["evolution"]["phase"] == "complete" and layout["starterRole"] == "mixed"
+                and ha["database"]["failover"]["generation"] == 0 and not ha.get("realtimePair"))
+        peer, = layout["replicas"]
+        pins = [layout["db"], peer, layout["witness"]]
+        require([h["host"] for h in hosts] == [n["ip"] for n in pins[1:]])
+        require(len(nodes) == 3 and all(n["ready"] for n in nodes)
+                and sorted((n["name"], n["ip"], n["uid"], n.get("role") or "") for n in nodes) ==
+                sorted((n["name"], n["ip"], n["uid"], role)
+                       for n, role in zip(pins, ("", "mixed", "witness"))))
+        lease = runtime_topology.Lease(call, journal, root)
+        require(lease.armed and lease.pair and lease.pin["holder"].split("/")[0] == layout["db"]["name"])
+        starter_evolve.guard(call, layout, args.operation)
+        starter_evolve.live_witness(call, layout)
+        lease.check()
+        return dict(operation=args.operation, digest=config["digest"], members=[
+                    {k:n[k] for k in ("name","ip","uid")} for n in pins],
+                    controller=binding["uid"], term=lease.pin["election"])
+
+
 def handle(args, req):
+    if req.get("action") == "configurationView" and "controlRelease" in req:
+        if req != dict(action="configurationView", controlRelease=project_control.local()["release"]):
+            raise ValueError("Configuration release changed")
+        req = dict(action="configurationView")
+    if req == {"action":"configurationView"} and os.environ.get("SBI_STANDARD_VIEW"):
+        import checkpoint
+        import standard_config
+        call, _, _ = join._cluster(args, batch_metadata=True)
+        try:
+            return standard_config.view(args,call,os.environ["SBI_STANDARD_VIEW"])
+        except checkpoint.RuntimeBusy:
+            return dict(busy=True)
     call, nodes, identity = join._cluster(args)
+    if req == {"action":"confirmedWitness"}:
+        return confirmed_witness(args, call, nodes)
     if req.get("action") in ("lifecycleStatus", "lifecycleCheck", "lifecycleDeploy"):
         import project_lifecycle
         import project_runtime
@@ -32,7 +88,16 @@ def handle(args, req):
         # the database UID and the Deployment revisions have not changed.
         members = sorted((n["name"], n["uid"], n.get("role",""), n["ready"]) for n in nodes)
         if req.get("operation") in project_runtime.ACTIONS:
-            return project_runtime.handle(args,call,(*identity,members),req)
+            try:
+                return project_runtime.handle(args,call,(*identity,members),req)
+            except project_runtime.realtime_pair.IdleCapacityError as exc:
+                if req["operation"]!="realtimeRepair" or exc.reason not in ("cpu","memory","sample"):
+                    raise
+                return dict(operation="realtimeRepair",idleCDCBlocked=exc.reason)
+            except project_runtime.realtime_pair.MemberCapacityError as exc:
+                if req["operation"]!="realtimePair" or exc.reason not in ("cpu","memory","sample"):
+                    raise
+                return dict(operation="realtimePair",pairBlocked=exc.reason)
         if req.get("operation") in ("stop","restart","delete"):
             import checkpoint
             import project_starter
@@ -67,17 +132,10 @@ def handle(args, req):
                 lease.finish()
                 return result
         return project_lifecycle.guard(args, call, (*identity, members), req)
-    if req == {"action":"configurationView"} and os.environ.get("SBI_STANDARD_VIEW"):
-        import checkpoint
-        import standard_config
-        try:
-            return standard_config.view(args,call,os.environ["SBI_STANDARD_VIEW"])
-        except checkpoint.RuntimeBusy:
-            # A read refused before it started is a valid protocol response.
-            # Leave identity errors and every other failure visible to systemd.
-            return dict(busy=True)
     if req == {"action":"healthStatus"}:
+        import compute_reads
         import project_health
+        call = compute_reads.inventory_client(call,args.namespace,args.project)
         return dict(project_health.observe(args,call),control=project_control.local())
     if req == {"action":"starterStatus"} or req.get("action")=="starterStart":
         import project_starter

@@ -228,7 +228,12 @@ def resources(call, record):
             continue
         ref, = [r for r in m["ownerReferences"] if r.get("controller")]
         require(ref["kind"]=="Service" and ref["uid"]==services[service]["metadata"]["uid"],"foreign endpoint slice")
-        for ep in o.get("endpoints",[]):
+        # Kubernetes can serialize the empty slice of a drained Service as null.
+        entries = o.get("endpoints")
+        if entries is None:
+            continue
+        require(isinstance(entries,list),"invalid endpoint list")
+        for ep in entries:
             if ep["conditions"].get("ready") and not ep["conditions"].get("terminating"):
                 target=ep["targetRef"]
                 require(target["kind"]=="Pod" and target["namespace"]==ns,"foreign endpoint")

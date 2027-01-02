@@ -16,9 +16,10 @@ func TestNativeHASelection(t *testing.T) {
 	}{
 		{"fresh cluster", nil, "", false},
 		{"K3s project", map[string]string{"MANAGER_PROJECT_ONLY": "1", "HA_ELASTIC_SNAPSHOT": "/run/sample", "HA_APP_SERVICES": "off"}, "", false},
-		{"explicit", map[string]string{"SBI_NATIVE_HA": "1"}, "", true},
-		{"existing policy", map[string]string{"HA_AUTOSCALE_SERVER": "existing"}, "", true},
-		{"existing services", map[string]string{"HA_APP_SERVICES": "auth,storage"}, "", true},
+		{"explicit", map[string]string{"SBI_NATIVE_HA": "1"}, "", false},
+		{"existing policy", map[string]string{"HA_AUTOSCALE_SERVER": "existing"}, "", false},
+		{"existing services", map[string]string{"HA_APP_SERVICES": "auth,storage"}, "", false},
+		{"stale trust and social", map[string]string{"HA_AUTO_PREPARE_TRUST": "1", "HA_SOCIAL_SERVER_ID": "old"}, "", false},
 		{"pending reservation", nil, `INSERT INTO ha_reservations VALUES ('00000000000000000000000000000001','{}','{}',1,900000000001)`, true},
 		{"recovery only", map[string]string{"SBI_NATIVE_HA": "0"}, `INSERT INTO ha_recoveries(project_id,system_id,attempt,manifest_sha256,controller,witness,public_key,term,revision) VALUES ('p','1','t','hash','c','w',zeroblob(32),'term',1)`, true},
 	} {
@@ -33,7 +34,7 @@ func TestNativeHASelection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := nativeHAEnabled(s.DB(), func(key string) string { return tc.env[key] })
+			got, _, err := nativeHAConfig(s.DB(), func(key string) string { return tc.env[key] })
 			if err != nil || got != tc.want {
 				t.Fatalf("native HA = %v, want %v, err=%v", got, tc.want, err)
 			}
@@ -58,7 +59,9 @@ func TestNativeHAConfigIsolation(t *testing.T) {
 	if enabled || err != nil || policy.Server != "" || policy.Rest != 0 || policy.Functions != 0 {
 		t.Fatalf("inactive configuration: %v %+v %v", enabled, policy, err)
 	}
-	env["SBI_NATIVE_HA"] = "1"
+	if _, err := s.DB().Exec(`INSERT INTO ha_reservations VALUES ('00000000000000000000000000000001','{}','{}',1,900000000001)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := nativeHAConfig(s.DB(), get); err == nil {
 		t.Fatal("active native HA accepted invalid configuration")
 	}
@@ -71,9 +74,6 @@ func TestNativeHAConfigIsolation(t *testing.T) {
 		t.Fatalf("legacy configuration: %v %+v %v", enabled, policy, err)
 	}
 	delete(env, "HA_AUTOSCALE_SERVER")
-	if _, err := s.DB().Exec(`INSERT INTO ha_reservations VALUES ('00000000000000000000000000000001','{}','{}',1,900000000001)`); err != nil {
-		t.Fatal(err)
-	}
 	if _, _, err := nativeHAConfig(s.DB(), get); err == nil {
 		t.Fatal("existing native installation accepted nonzero targets without a server")
 	}

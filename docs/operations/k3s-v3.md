@@ -48,7 +48,7 @@ PostgreSQL 上限 100。PgBouncer 接收最多 256 个客户端，后端上限 3
 
 只调整上游 HTTP 连接池，数据库池仍为 8。已有请求继续完成，收敛期间可能短时超过新上限。超出的请求在代理等待，沿用原有超时。接管或隔离时取消在途及排队请求，正常缩容先停接再排空。空白名单与旧账本保持原行为。旧项目升级控制器后仍按账本中的代理模板校验，不要手工补写连接上限。实测取舍见 [P5 容量报告](../audits/v3-p5-capacity.md)。
 
-启用、修改和停用 HPA 时，预览及提交都校验写库、预算、应用归属和两个应用所有运行副本的 CPU。若停用受阻，先修复 metrics-server、等待副本就绪和 60 秒内的新采样，再重做预览与确认。回退前先暂停已单独授权的 ESS，核对在途操作。独立 KEDA 与项目 HPA 不能同时控制同一应用。购机条件见 [ESS 容量策略](k3s-ess.md)。
+启用、修改和停用 HPA 时，预览及提交都校验写库、预算、应用归属和两个应用所有运行副本的 CPU。若停用受阻，先修复 metrics-server、等待副本就绪和 60 秒内的新采样，再重做预览与确认。回退前先暂停已单独授权的 ESS，核对在途操作。独立 KEDA 与项目 HPA 不能同时控制同一应用。预览、提交和逐项写入 HPA 前核查可用的 API。已安装 KEDA 时，按命名空间和目标 Deployment 检查 ScaledObject，即使它还没生成 HPA 也会阻止冲突。无法完整读取时停止操作。购机条件见 [ESS 容量策略](k3s-ess.md)。
 
 使用目标集群上下文执行 `kubectl -n lab port-forward --address 127.0.0.1 svc/shop-db-prom 9090:9090`。Prometheus 每 3 秒采集一次，使用临时存储。先检查 sbi_pg_up 和 sbi_pool_up 均为 1，再查看 sbi_pool_waiting、sbi_pool_backends、sbi_pool_saturation_ratio、rate(sbi_pool_transactions_total[1m])、sbi_pg_connections、sbi_pg_lock_waiting 和 sbi_pg_rollbacks_total。无副本时不应把缺失的复制延迟当作零。
 
@@ -93,7 +93,7 @@ bash scripts/install-supabase-node.sh k3s v3 watch --state /var/lib/sbi/v3/shop 
 
 本地模拟使用 `TMPDIR="$PWD" python3 -I -B scripts/k3s/v3_ha_smoke.py`，增加 `--partition` 测整节点业务网络中断。Docker exec 模拟独立管理链路，不验证真实 SSH 和云电源隔离。K3s 控制面和应用共用一台测试容器，演练范围仅覆盖数据层。
 
-单独执行 `python3 -IBu scripts/k3s/v3_ha_smoke.py --management-loss` 检查无隔离回执时的阻断。仅使用本机一次性集群和缓存的 `python:3.13-slim`。先切断独立 Docker 管理网络中的探针，核对业务写入，再阻断旧主的业务网卡。管理回调在探针不可达时拒绝退役。至少观察 20 秒和三次失败，核对代次、写入口、旧主 Deployment 和两台只读备库。恢复网络后核对原写入和双备同步。演练不会清除待确认的退役状态，也不证明生产 SSH 或现场隔离路径可用。
+单独执行 `python3 -IBu scripts/k3s/v3_ha_smoke.py --management-loss` 检查无隔离回执时的阻断。仅使用本机一次性集群和缓存的 `python:3.13-slim`。先切断独立 Docker 管理网络中的探针，核对业务写入，再阻断旧主的业务网卡。管理回调在探针不可达时拒绝退役。至少观察 20 秒和三次失败，核对代次、写入口、旧主 Deployment 和两台只读备库。恢复网络后核对原写主和入口身份不变、两条登记的 TLS 同步流追平、原事务在写主和两台只读备库均可读。演练不会清除待确认的退役状态，也不证明生产 SSH 或现场隔离路径可用。
 
 ### 2026-12-17 本地演练记录
 
@@ -489,8 +489,9 @@ SBI_JOINT_MANAGER="$run_dir/manager" python3 -IBu scripts/k3s/v3_site_smoke.py -
 python3 -IBu scripts/k3s/v3_compare.py --local-reads --isolate --seconds 30 --readers 2 --bind-images --output "$run_dir/commerce.json"
 ```
 
+- 先单独断开两台备库的复制链路，保留 `.standbys.jsonl`。检查新订单在同步等待期间没有提前确认，恢复后按订单号逐笔查明超时结果，核对库存和双备摘要。`standbyLoss` 中的超时统计仅含在完全断开窗口内发起且在重连前超时的订单。
 - 持续下单覆盖停库和业务网隔离。默认跑两轮，可加 `--rounds 4` 或 `--rounds 6` 在同一集群交替复测。保留每轮 `.jsonl` 流水，按请求序号关联发起、RPC 确认、读回及最终入库状态。按订单号查询不确定结果，禁止直接重发。逐轮核对 `commitReadback` 小于 20 秒和双备摘要。单独记录 `twoStandbys`。新装标准 V3 HA 的 REST Pod 在替代实例通过就绪探针并持续就绪 1 秒后允许旧实例退出，原有账本保留 5 秒。
-- `window` 覆盖整轮，`faultWindow` 仅统计注入至双备恢复间完成的请求，分位数按成功请求计算。`resources` 记录节点 CPU、内存、写盘、共享盘平均等待、WAL 插入位置前进量、复制差距与连接池采样峰值。前后采样有少量额外时间，见 `sampleLeadSeconds` 和 `sampleTailSeconds`。跨时间线的 WAL 位置差可能含段间空隙。旧主和新主 PgBouncer 的累计等待分开列出，不能相减。未取得小时单价时只列成本系数。接管超时照常落盘并返回失败。
+- `window` 覆盖整轮，`faultWindow` 仅统计注入至双备恢复间完成的请求，分位数按成功请求计算。`resources` 记录节点 CPU、内存、写盘、共享盘平均等待、WAL 插入位置前进量、复制差距与连接池采样峰值。前后采样有少量额外时间，见 `sampleLeadSeconds` 和 `sampleTailSeconds`。跨时间线的 WAL 位置差可能含段间空隙。旧主和新主 PgBouncer 的累计等待分开列出，不能相减。未取得小时单价时只列成本系数。接管超时照常落盘并返回失败。分别查看 `transactionChecks` 与 `takeoverTimeTarget`。核账通过只说明交易检查达标，须单列未达到时间目标的轮次。
 - 异地演练需要 Go、OpenSSL 和本机回环端口。用两个先后运行的 single 集群和独立 MinIO，分别保管三把临时密钥。源站撤流销毁后复制加密归档，清除源暂存区，再恢复隔离 Manager，核验物理全备、独立 WAL、函数、对象、原会话及 Realtime。只对演练创建的空目标补回全备后的一笔合成订单，验证同一回环 HTTPS 入口读写，最后从新站备份再次恢复核账。脚本清理临时数据。正常 PITR 仍限定在原集群的临时只读库。计时起点、适用范围见[独立目标复验](../audits/v3-continuity-recovery-performance.md)。
 - 读巡检在标准 Linux K3s 本机配置上复用到回环 API 的 TLS 连接，每次重新读取清单。其他配置、变更和 SQL 执行继续走 kubectl。`--local-reads` 在实验中用独立 Python 进程连接 K3s server 的回环地址，`--isolate` 另插入相同流量的 CLI 分流对照。核对商品命中、订单 P95、超时、暂停回放回主、追平、排空和同步流。[本地记录和限制](../audits/v3-continuity-recovery-performance.md)。
 

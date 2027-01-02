@@ -173,6 +173,8 @@ type starterStatus struct {
 	Message      string       `json:"message,omitempty"`
 }
 type lifecycleResult struct {
+	PairBlocked         string            `json:"pairBlocked,omitempty"`
+	IdleCDCBlocked      string            `json:"idleCDCBlocked,omitempty"`
 	Review              *runtimeReview    `json:"review,omitempty"`
 	RealtimeMaintenance bool              `json:"realtimeMaintenance,omitempty"`
 	Compensation        string            `json:"compensation,omitempty"`
@@ -476,6 +478,19 @@ func projectServersHandler(socket string, b map[string]string) http.HandlerFunc 
 		}
 		if (s.Control != nil || req.ControlProtocol != 0 || (pin != "" && req.Action == "status" && !s.Busy)) && !s.Control.Matches(pin) {
 			writeError(w, 409, "CONTROL_MISMATCH", "Project server and node guard capabilities could not be verified. Check the Installer release.")
+			return
+		}
+		if s.Lifecycle != nil && (s.Lifecycle.IdleCDCBlocked != "" || s.Lifecycle.PairBlocked != "") {
+			message := s.Lifecycle.capacityMessage(req)
+			if message == "" {
+				fail()
+				return
+			}
+			code := "IDLE_CDC_BLOCKED"
+			if s.Lifecycle.PairBlocked != "" {
+				code = "REALTIME_PAIR_BLOCKED"
+			}
+			writeError(w, 409, code, message)
 			return
 		}
 		if s.Lifecycle != nil && s.Lifecycle.Compensation != "" {

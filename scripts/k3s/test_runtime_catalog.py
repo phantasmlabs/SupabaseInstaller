@@ -13,6 +13,25 @@ import worker_bundle
 
 
 class OfflineRelease(unittest.TestCase):
+    def test_standalone_control_uses_only_its_own_manifest(self):
+        from unittest.mock import patch
+        rel = "apps/provisioner/internal/officialtemplate/releases.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            standard = catalog.manifest_path(root / "scripts/k3s/runtime_catalog.py")
+            self.assertEqual(standard, root / rel)
+            standard.parent.mkdir(parents=True)
+            standard.write_bytes(catalog.PATH.read_bytes())
+            private = catalog.manifest_path(root / "opt/control/runtime_catalog.py")
+            self.assertEqual(private, root / "opt/control" / rel)
+            expected = catalog.catalog()
+            with patch.object(catalog, "PATH", private):
+                with self.assertRaises(FileNotFoundError):
+                    catalog.catalog()
+                private.parent.mkdir(parents=True)
+                private.write_bytes(standard.read_bytes())
+                self.assertEqual(catalog.catalog(), expected)
+
     def test_build_lock_includes_both_sides_and_respects_node_role(self):
         lock=Path(__file__).with_name("standard_airgap")/"sources.lock"
         refs=dict(line.split("@") for line in lock.read_text().splitlines())

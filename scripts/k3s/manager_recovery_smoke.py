@@ -15,12 +15,18 @@ def pair(call, args, journal, join):
         starter_evolve.guard(call,layout,journal.read()["operation"])
         starter_evolve.live_witness(call,layout)
         print("K3 witness and independent restore agent ready",flush=True)
-    exercise(call,args,journal)
 
 
-def exercise(call,args,journal):
+def data_nodes(call, args, journal):
+    import v3_recovery
+    v3_recovery.registered_receivers(journal.read())
+
+
+def exercise(call, args, state, _installed):
+    # v3_smoke has released the installation writer and rechecked the
+    # snapshot. The backup Worker must acquire its own shared lease.
     from manager_recovery_verify import verify
-    verify(call,args,journal)
+    verify(call, args, state)
 
 
 if __name__ == "__main__":
@@ -31,6 +37,6 @@ if __name__ == "__main__":
     layout = parser.parse_args().layout
     if layout in ("K2","K3"):
         v3_smoke.run(pair,evolving=True,starter=True,recovery=layout=="K3",
-                     mixed_mib=3072 if layout=="K3" else None)
+                     mixed_mib=3072 if layout=="K3" else None,after_evolution=exercise)
     else:
-        v3_smoke.run(exercise,recovery=True)
+        v3_smoke.run(data_nodes,recovery=True,after_install=exercise)

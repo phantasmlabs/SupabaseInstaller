@@ -162,7 +162,7 @@ export function ServerFilesPanel({ server, record, files, disabled, now, confirm
               'Check the current node status and Agent connectivity before retrying.'}</AlertDescription>
           </Alert>}
           <AlertDialog open={open} onOpenChange={setOpen}>
-            <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+            <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>{record ? copy.removeTitle : copy.createTitle}</AlertDialogTitle>
                 <AlertDialogDescription>

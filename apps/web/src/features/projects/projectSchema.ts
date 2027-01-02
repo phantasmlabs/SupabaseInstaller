@@ -1,3 +1,4 @@
+import { projectSlugPattern } from "./projectSlug";
 import { emailAuthSchema, mailerSchema, mfaSchema, rateLimitSchema } from "../project/configuration/sharedSchema";
 import { z } from "zod";
 import { capacityIssues, capacitySchema } from "../project/configuration/capacity";
@@ -139,7 +140,7 @@ export const validDomain = (value: string) => {
   if (host.length > 253 || !host.includes(".")) return false;
   return host
     .split(".")
-    .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+    .every((label) => projectSlugPattern.test(label));
 };
 
 export const projectDomainFromBase = (slug: string, siteUrl: string) => {
@@ -747,7 +748,7 @@ export interface ProjectForm {
 export const projectSlugSchema = z
   .string()
   .regex(
-    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+    projectSlugPattern,
     "Use lowercase letters, numbers, and hyphens",
   );
 export const projectSchema = z
@@ -951,6 +952,7 @@ export function slugify(value: string) {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 63);
+    .replace(/^-/, "")
+    .slice(0, 63)
+    .replace(/-$/, "");
 }
